@@ -1336,7 +1336,7 @@ An explicit `--model` or `--effort` overrides the matching token from `config/se
 An explicit harness also bypasses reading the pin file during spawn or control-plane relaunch, so malformed unused pin configuration cannot block that override. A relaunch supplying explicit `--harness`, `--model`, and `--effort` therefore does not read this configuration.
 
 Remote secondmate routes accept verified harness adapters only and reject raw launch commands.
-When `config/crew-dispatch.json` exists, crewmate and scout spawns require an explicit resolved harness instead of automatically falling back to `config/crew-harness`.
+When `config/crew-dispatch.json` exists, crewmate and scout spawns require an explicit resolved harness instead of automatically falling back to `config/crew-harness`, and a dispatch rule or override ([Crew dispatch profiles](#crew-dispatch-profiles-configcrew-dispatchjson)).
 
 The inherited-local-material contract is owned by [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md); its harness-relevant consequence is that a secondmate's own crewmates use the primary's dispatch profiles and static harness value.
 Those inherited values are defaults and rules only; `fm-spawn` still permits a consciously chosen explicit runtime outside the config.
@@ -1760,7 +1760,15 @@ Firstmate resolves the rule's profile object or array under `AGENTS.md` section 
 **Spawn requirements**
 
 - When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command).
-- Batch spawns satisfy the same requirement with a shared `--harness`.
+- It also requires `--dispatch-rule <index|default>` or `--dispatch-override "<reason>"`, and refuses both flags without the file.
+  The index is the zero-based position of the rule in `rules`, and `default` names the top-level `default` profiles.
+  With a rule, the spawn refuses unless its harness, model, and effort equal one profile of that rule's `use`; a profile that omits `model` or `effort` matches only a spawn that leaves that axis unset.
+  An override skips that match, takes one non-empty line, and is recorded.
+  The task's record carries `dispatch_rule=` or `dispatch_override=`.
+- A relaunch reuses the recorded value and refuses `--dispatch-rule` and `--dispatch-override`.
+  `fm-control.sh relaunch` re-checks the replacement harness, model, and effort against the recorded rule before it stops the agent, and a recorded override or a record from before this requirement is not re-judged.
+  [`bin/fm-dispatch-rule-lib.sh`](../bin/fm-dispatch-rule-lib.sh) owns the match, and `fm-spawn.sh` owns the flags.
+- Batch spawns satisfy the same requirements with a shared `--harness` and a shared `--dispatch-rule` or `--dispatch-override`.
 - Secondmate spawns are exempt and resolve through `config/secondmate-harness` using the registered mate's id; see [Choose the secondmate harness](#choose-the-secondmate-harness) for pin precedence and legacy parsing.
 
 **Contract owners**
