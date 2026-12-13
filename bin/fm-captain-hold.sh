@@ -2357,7 +2357,7 @@ command_released() {  # <task-id> [--contains <text>]
   state=$(show_field "$show" state)
   hold_kind=$(show_field_value "$show" hold_kind)
   body=$(show_field "$show" body)
-  [ "$state" != done ] && [ "$hold_kind" != captain ] || return 1
+  [ "$state" != "done" ] && [ "$hold_kind" != captain ] || return 1
   [ "$(recorded_resolution_mode "$body" || true)" = released ] || return 1
   [ -n "$needle" ] || return 0
   decision=$(newest_recorded_decision "$body") || return 1
