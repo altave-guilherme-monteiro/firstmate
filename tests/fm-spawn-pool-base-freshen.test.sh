@@ -100,6 +100,39 @@ REC
   pass "a remote-seeded secondmate home allocates and launches from its Treehouse pool"
 }
 
+test_spawn_refuses_a_slot_holding_a_retired_lead_home() {
+  local rec id out status
+  id='pool-lead-residue-r20'
+  rec=$(make_case lead-residue "$id")
+  read_case_record "$rec"
+  printf 'finance\n' > "$POOL_DIR/.fm-secondmate-home"
+  mkdir -p "$POOL_DIR/data" "$POOL_DIR/state" "$POOL_DIR/config"
+  printf 'private\n' > "$POOL_DIR/data/backlog.md"
+
+  out=$(run_spawn "$id" --scout)
+  status=$?
+  expect_code 1 "$status" "a slot holding a retired lead home must refuse the spawn"$'\n'"$out"
+  assert_contains "$out" "retired lead home's private material" "the refusal did not explain the cause"
+  assert_contains "$out" "$POOL_DIR/.fm-secondmate-home" "the refusal did not name the marker"
+  assert_contains "$out" "$POOL_DIR/data" "the refusal did not name the data directory"
+  assert_contains "$out" "$POOL_DIR/state" "the refusal did not name the state directory"
+  assert_contains "$out" "$POOL_DIR/config" "the refusal did not name the config directory"
+  assert_absent "$HOME_DIR/state/$id.meta" "a refused spawn must publish no task record"
+
+  id='pool-lead-tracked-r21'
+  rec=$(make_case lead-tracked "$id")
+  read_case_record "$rec"
+  mkdir -p "$POOL_DIR/data"
+  printf 'tracked\n' > "$POOL_DIR/data/fixture.txt"
+  git -C "$POOL_DIR" add data/fixture.txt
+  git -C "$POOL_DIR" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -qm 'tracked data'
+  out=$(run_spawn "$id" --scout)
+  status=$?
+  expect_code 0 "$status" "a data directory that holds tracked files is project content and must not refuse"$'\n'"$out"
+  assert_grep "worktree=$POOL_DIR" "$HOME_DIR/state/$id.meta" "the clean slot was not used"
+  pass "a pool slot holding a retired lead home's private material is refused, and tracked project directories are not"
+}
+
 test_linked_spawning_home_rejects_primary_before_refresh() {
   local rec id out status returned primary spawning before_reflog
   for returned in primary primary-alias spawning scout; do
@@ -1379,6 +1412,7 @@ test_opt_in_still_refuses_an_unclean_slot_first() {
 }
 
 test_remote_seeded_home_spawns_from_treehouse_pool
+test_spawn_refuses_a_slot_holding_a_retired_lead_home
 test_pool_slot_claim_follows_the_spawn_outcome
 test_refused_launch_leaves_the_pool_for_a_retry_and_a_second_task
 test_refused_launch_spares_per_id_paths_under_a_contended_spawn_lock

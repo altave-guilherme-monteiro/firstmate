@@ -357,6 +357,11 @@
 #   itself a linked worktree of the project repository still launches. A pane
 #   that never reaches an isolated worktree refuses at the end of that wait,
 #   naming the last path seen and why it was rejected.
+#   A fresh ship or scout also refuses a worktree that holds .fm-secondmate-home
+#   or an untracked data/, state/, or config/ directory, the private material of a
+#   retired lead's pool slot, and names each path; a relaunch refuses only the
+#   marker, because the worker itself may have created such a directory
+#   (bin/fm-lead-residue-lib.sh owns the test).
 #   That placement is proven only at launch. Every ship or scout therefore
 #   receives `FM_TASK_ID=<task-id>` before launch, on the same backend-specific
 #   environment channel as GOTMPDIR, and bin/fm-test-run.sh refuses to execute the
@@ -985,6 +990,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
 # shellcheck source=bin/fm-dispatch-rule-lib.sh
 . "$SCRIPT_DIR/fm-dispatch-rule-lib.sh"
+# shellcheck source=bin/fm-lead-residue-lib.sh
+. "$SCRIPT_DIR/fm-lead-residue-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
 # a direct report (see bin/fm-gate-refuse-lib.sh).
 fm_refuse_if_gate_agent
@@ -4553,9 +4560,15 @@ spawn_endpoint_hint() {
 }
 
 validate_spawn_worktree() { # <source> <inspect-target>
-  local source=$1 inspect_target=$2
+  local source=$1 inspect_target=$2 residue residue_scope=all
   if ! spawn_worktree_isolated "$WT"; then
     echo "error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${SPAWN_WT_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target" >&2
+    exit 1
+  fi
+  [ "$RELAUNCH" -eq 0 ] || residue_scope=marker
+  residue=$(fm_lead_residue_paths "$SPAWN_WT_TOP" "$residue_scope" | paste -sd, -)
+  if [ -n "$residue" ]; then
+    echo "error: $source yielded a worktree that holds a retired lead home's private material ($residue; worktree '$WT'); refusing to launch a worker into it, because it would run as that lead's primary. Clear those paths from the slot, then spawn again. Inspect target $inspect_target" >&2
     exit 1
   fi
 }
