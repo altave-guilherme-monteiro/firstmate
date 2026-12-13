@@ -700,6 +700,85 @@ test_relaunch_requires_a_note_for_a_ship_task() {
   pass "fm-control relaunch: a ship task refuses without the progress note its replacement needs"
 }
 
+enable_relaunch_dispatch_rules() {  # <case-dir>
+  mkdir -p "$1/home/config"
+  printf '%s\n' '{"rules":[{"when":"bounded work","use":{"harness":"claude","model":"sonnet","effort":"high"}}],"default":{"harness":"claude","model":"sonnet","effort":"high"}}' \
+    > "$1/home/config/crew-dispatch.json"
+}
+
+record_dispatch_axes() {  # <case-dir> <id> <model> <effort> [extra meta line]
+  local meta="$1/home/state/$2.meta"
+  grep -v '^model=\|^effort=' "$meta" > "$meta.tmp"
+  {
+    echo "model=$3"
+    echo "effort=$4"
+    [ -z "${5:-}" ] || echo "$5"
+  } >> "$meta.tmp"
+  mv "$meta.tmp" "$meta"
+}
+
+test_relaunch_keeps_the_recorded_dispatch_rule() {
+  local dir out rc
+  dir=$(new_case dispatch-keep rl31)
+  add_ship_task "$dir" rl31 claude
+  enable_relaunch_dispatch_rules "$dir"
+  record_dispatch_axes "$dir" rl31 sonnet high "dispatch_rule=0"
+  out=$(run_control "$dir" rl31 relaunch --note "continuing"); rc=$?
+  expect_code 0 "$rc" "a relaunch inside the recorded rule should succeed"$'\n'"$out"
+  [ "$(meta_field "$dir" rl31 dispatch_rule)" = 0 ] || fail "the recorded dispatch rule must survive the relaunch"
+  [ "$(meta_field "$dir" rl31 model)" = sonnet ] || fail "the model must stay inside the rule"
+  pass "fm-control relaunch: a relaunch inside the recorded dispatch rule succeeds and keeps the rule"
+}
+
+test_relaunch_refuses_a_profile_outside_the_recorded_rule_before_exit() {
+  local dir out rc
+  dir=$(new_case dispatch-out rl32)
+  add_ship_task "$dir" rl32 claude
+  enable_relaunch_dispatch_rules "$dir"
+  record_dispatch_axes "$dir" rl32 sonnet high "dispatch_rule=0"
+  out=$(run_control "$dir" rl32 relaunch --model opus --note "continuing"); rc=$?
+  expect_code 1 "$rc" "a model outside the recorded rule should refuse"
+  assert_contains "$out" "is not in dispatch rule '0'" "the refusal should name the recorded rule"
+  [ -z "$(cat "$dir/fake/literal")" ] || fail "a refused relaunch must send nothing"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "a refused relaunch must not stop the agent"
+  pass "fm-control relaunch: a profile outside the recorded dispatch rule refuses before the agent stops"
+}
+
+test_relaunch_with_a_recorded_override_or_legacy_record_is_not_rejudged() {
+  local dir out rc
+  dir=$(new_case dispatch-override rl33)
+  add_ship_task "$dir" rl33 claude
+  enable_relaunch_dispatch_rules "$dir"
+  record_dispatch_axes "$dir" rl33 opus medium "dispatch_override=the user named opus"
+  out=$(run_control "$dir" rl33 relaunch --note "continuing"); rc=$?
+  expect_code 0 "$rc" "a recorded override should keep its profile on relaunch"$'\n'"$out"
+  [ "$(meta_field "$dir" rl33 dispatch_override)" = "the user named opus" ] \
+    || fail "the recorded override must survive the relaunch"
+
+  dir=$(new_case dispatch-legacy rl34)
+  add_ship_task "$dir" rl34 claude
+  enable_relaunch_dispatch_rules "$dir"
+  record_dispatch_axes "$dir" rl34 opus medium
+  out=$(run_control "$dir" rl34 relaunch --note "continuing"); rc=$?
+  expect_code 0 "$rc" "a record from before the gate should relaunch unchanged"$'\n'"$out"
+  assert_no_grep "dispatch_rule=" "$dir/home/state/rl34.meta" "a relaunch must not invent a dispatch rule"
+  pass "fm-control relaunch: a recorded override or a record from before the gate is not re-judged"
+}
+
+test_spawn_relaunch_refuses_to_replace_the_dispatch_record() {
+  local dir out rc
+  dir=$(new_case dispatch-flags rl35)
+  add_ship_task "$dir" rl35 claude
+  enable_relaunch_dispatch_rules "$dir"
+  printf 'zsh' > "$dir/fake/command"
+  out=$(run_spawn "$dir" rl35 --relaunch --dispatch-rule default); rc=$?
+  expect_code 1 "$rc" "--dispatch-rule should be refused alongside --relaunch"
+  assert_contains "$out" "recorded dispatch rule or override" "the refusal should name the recorded dispatch rule"
+  out=$(run_spawn "$dir" rl35 --relaunch --dispatch-override "new reason"); rc=$?
+  expect_code 1 "$rc" "--dispatch-override should be refused alongside --relaunch"
+  pass "fm-spawn --relaunch: the recorded dispatch rule or override cannot be replaced"
+}
+
 # --- 2. harness switch -------------------------------------------------------
 
 test_harness_switch_moves_the_record_and_clears_prior_wiring() {
@@ -3025,6 +3104,10 @@ test_disabled_relaunch_clears_prior_trace_context
 test_relaunch_appends_the_progress_note_to_the_instructions
 test_relaunch_note_inbox_listing_is_safe_on_empty_inbox
 test_relaunch_requires_a_note_for_a_ship_task
+test_relaunch_keeps_the_recorded_dispatch_rule
+test_relaunch_refuses_a_profile_outside_the_recorded_rule_before_exit
+test_relaunch_with_a_recorded_override_or_legacy_record_is_not_rejudged
+test_spawn_relaunch_refuses_to_replace_the_dispatch_record
 test_harness_switch_moves_the_record_and_clears_prior_wiring
 test_refused_relaunch_onto_polytoken_keeps_the_project_hook_layer
 test_refused_polytoken_profile_leaves_the_running_agent

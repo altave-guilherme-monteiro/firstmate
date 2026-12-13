@@ -368,7 +368,7 @@ SH
   chmod +x "$probe_dir/probe"
 
   out=$(run_case_spawn raw-compound-a1 "$PROJ_DIR" --mode no-mistakes --yolo off \
-    "cd $probe_dir && ./probe")
+    --dispatch-override "test profile" "cd $probe_dir && ./probe")
   status=$?
   expect_code 0 "$status" "raw compound launch spawn should succeed: $out"
   launch=$(cat "$LAUNCH_LOG")
