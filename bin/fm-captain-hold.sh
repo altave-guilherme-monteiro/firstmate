@@ -36,6 +36,7 @@
 #   fm-captain-hold.sh complete <origin-id> (--none | <task-id>...)
 #   fm-captain-hold.sh verify <origin-id>
 #   fm-captain-hold.sh open <task-id> [--identity] [--distinguish-absent]
+#   fm-captain-hold.sh released <task-id> [--contains <text>]
 #   fm-captain-hold.sh diverged
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
@@ -237,6 +238,16 @@
 # crew task reaches a due stale alarm - its open backlog hold need not appear in
 # the task's last status line - and on a 0 bounds repeated alarms from new pane
 # hashes for the decision.
+#
+# `released` is the read-only predicate bin/fm-pr-merge.sh asks for a recorded
+# user approval: exit 0 means the task is open, no longer held for the captain,
+# and its newest resolution record has mode `released`, which only
+# `answer --release` writes. Exit 1 means it is not, whether the task is absent,
+# still held, closed, answered another way, or never answered. With
+# `--contains <text>` the newest record's captain decision must also contain that
+# exact text; the decision is recovered through its recorded digest, so a hold's
+# own reason or an older record can never satisfy it. It prints nothing and
+# mutates nothing.
 #
 # `diverged` is the read-only guard over the seam between the two records of
 # one captain call. See "record divergence" beside command_diverged below.
@@ -2298,6 +2309,65 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
   exit 2
 }
 
+newest_recorded_decision() {  # <shown-body>
+  local shown=$1 digest body region line candidate i
+  local -a lines=()
+  digest=$(recorded_decision_digest "$shown") || return 1
+  body=$(decode_shown_value "$shown") || return 1
+  case "$body" in
+    *"Captain decision:"$'\n'*) region=${body#*"Captain decision:"$'\n'} ;;
+    *) return 1 ;;
+  esac
+  while IFS= read -r line; do
+    lines+=("$line")
+  done <<EOF_REGION
+$region
+EOF_REGION
+  for ((i = 1; i <= ${#lines[@]} && i <= RELEASED_DECISION_LINE_MAX; i++)); do
+    candidate=$(printf '%s\n' "${lines[@]:0:i}")
+    if [ "$(sha256_text "$candidate")" = "$digest" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+command_released() {  # <task-id> [--contains <text>]
+  local id='' needle='' show state hold_kind body decision
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --contains)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
+        needle=$2
+        shift
+        ;;
+      -*) usage >&2; exit 2 ;;
+      *)
+        [ -z "$id" ] || { usage >&2; exit 2; }
+        id=$1
+        ;;
+    esac
+    shift
+  done
+  validate_slug task-id "$id"
+  fm_tasks_axi_compatible || fail "compatible tasks-axi is required"
+  task_show "$id" || return 1
+  show=$TASK_SHOW_OUTPUT
+  state=$(show_field "$show" state)
+  hold_kind=$(show_field_value "$show" hold_kind)
+  body=$(show_field "$show" body)
+  [ "$state" != done ] && [ "$hold_kind" != captain ] || return 1
+  [ "$(recorded_resolution_mode "$body" || true)" = released ] || return 1
+  [ -n "$needle" ] || return 0
+  decision=$(newest_recorded_decision "$body") || return 1
+  case "$decision" in
+    *"$needle"*) return 0 ;;
+  esac
+  return 1
+}
+
+RELEASED_DECISION_LINE_MAX=256
 HOLD_SPEC_TITLE_MAX=80
 HOLD_SPEC_FILE_MAX_BYTES=65536
 HOLD_LIST_LIMIT=500
@@ -2809,6 +2879,7 @@ case "${1:-}" in
   complete) shift; command_complete "$@" ;;
   verify) shift; command_verify "$@" ;;
   open) shift; command_open "$@" ;;
+  released) shift; command_released "$@" ;;
   diverged) shift; command_diverged "$@" ;;
   reconcile) shift; command_reconcile "$@" ;;
   -h|--help) usage ;;
