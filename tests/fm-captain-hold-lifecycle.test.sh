@@ -970,6 +970,48 @@ EOF
   pass "release frees held work with the captain's words recorded and the body preserved"
 }
 
+test_released_predicate_reads_only_a_release_record() {
+  local home rc
+  home=$(make_home released-predicate)
+  tasks_in "$home" add sample-gate "Ship the gated widget" --kind ship --repo sample >/dev/null \
+    || fail "could not create the gated work item"
+  run_captain "$home" released sample-gate && fail "a task never held read as released"
+  run_captain "$home" released sample-missing && fail "an absent task read as released"
+
+  run_captain "$home" hold sample-gate --reason "needs the go for the deploy step" >/dev/null \
+    || fail "could not hold the work item"
+  run_captain "$home" released sample-gate && fail "a held task read as released"
+
+  printf 'Merge it and waive the lint check.\nNothing else.\n' > "$home/go.txt"
+  run_captain "$home" answer sample-gate --decision-file "$home/go.txt" --release >/dev/null \
+    || fail "answer --release failed"
+  run_captain "$home" released sample-gate || fail "a released task did not read as released"
+  run_captain "$home" released sample-gate --contains "lint" || fail "the released words were not found"
+  run_captain "$home" released sample-gate --contains "Nothing else." \
+    || fail "a second line of the released words was not found"
+  rc=0
+  run_captain "$home" released sample-gate --contains "deploy" || rc=$?
+  [ "$rc" -eq 1 ] || fail "text from the hold reason satisfied --contains (rc=$rc)"
+  rc=0
+  run_captain "$home" released sample-gate --contains "coverage" || rc=$?
+  [ "$rc" -eq 1 ] || fail "absent text satisfied --contains (rc=$rc)"
+  rc=0
+  run_captain "$home" released sample-gate --bogus 2>/dev/null || rc=$?
+  [ "$rc" -eq 2 ] || fail "an unknown flag was not a usage error (rc=$rc)"
+
+  run_captain "$home" hold sample-gate --reason "a second call" >/dev/null \
+    || fail "could not re-hold the work item"
+  run_captain "$home" released sample-gate && fail "a re-held task still read as released"
+
+  run_captain "$home" hold sample-closed --title "A closed call" --reason "the captain decides" --repo sample >/dev/null \
+    || fail "could not hold the closed call"
+  printf 'Decided.\n' > "$home/decided.txt"
+  run_captain "$home" answer sample-closed --decision-file "$home/decided.txt" >/dev/null \
+    || fail "could not answer the closed call"
+  run_captain "$home" released sample-closed && fail "a closed answer read as released"
+  pass "released reads only an open, unheld task whose newest record is a release, and --contains reads only the captain's words"
+}
+
 # The hold-set stamp must be durable before the captain hold becomes visible.
 # A wrapper observes the real tasks-axi hold boundary, and a forced stamp-write
 # failure proves the command never publishes the hold without its timestamp.
@@ -3465,6 +3507,7 @@ test_pr_merge_entrypoint_separates_an_unreadable_record_from_an_absent_one() {
   # A home with no backlog at all records no captain calls, so nothing can be
   # held and the merge proceeds.
   rm "$home/data/backlog.md"
+  printf 'yolo=on\n' >> "$home/state/$id.meta"
   run_pr_merge "$home" "$id" "$pr" > "$home/absent-pr.out" 2> "$home/absent-pr.err" \
     || fail "the PR merge entrypoint refused a home carrying no backlog"
   merge_count=$(grep -c 'pr merge 43 ' "$home/gh.log" || true)
@@ -4964,6 +5007,7 @@ test_retained_body_keeps_its_utf8_bytes
 test_completion_gate_attests_and_transfers
 test_answer_records_and_closes
 test_release_frees_held_work
+test_released_predicate_reads_only_a_release_record
 test_hold_stamp_precedes_hold_visibility
 test_interrupted_answer_preserves_hold_age
 test_deferral_leaves_captains_call_until_due

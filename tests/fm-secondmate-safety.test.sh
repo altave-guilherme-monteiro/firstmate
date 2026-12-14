@@ -1648,6 +1648,62 @@ EOF
   pass "secondmate teardown retires empty homes and releases routing"
 }
 
+test_secondmate_teardown_clears_lead_residue_from_the_returned_slot() {
+  local home subhome fakebin log lease fmroot rc case_name
+  for case_name in clears keeps-unremovable; do
+    home="$TMP_ROOT/residue-$case_name-home"
+    subhome="$TMP_ROOT/residue-$case_name-subhome"
+    fmroot="$TMP_ROOT/residue-$case_name-fmroot"
+    make_firstmate_git_root "$fmroot"
+    git -C "$fmroot" worktree add --quiet --detach "$subhome" HEAD
+    mkdir -p "$home/state" "$home/data" "$subhome/state" "$subhome/data" "$subhome/config"
+    printf 'domain\n' > "$subhome/.fm-secondmate-home"
+    printf 'private\n' > "$subhome/data/backlog.md"
+    cat > "$home/state/domain.meta" <<EOF
+window=firstmate:fm-domain
+worktree=$subhome
+project=$subhome
+harness=echo
+kind=secondmate
+mode=secondmate
+yolo=off
+home=$subhome
+projects=alpha
+EOF
+    printf '%s\n' '- domain - design domain (home: '"$subhome"'; scope: design domain; projects: alpha; added 2026-06-22)' > "$home/data/secondmates.md"
+    fakebin=$(make_fake_tmux "$TMP_ROOT/residue-$case_name-fake")
+    log="$TMP_ROOT/residue-$case_name-fake/tmux.log"
+    lease="$TMP_ROOT/residue-$case_name-fake/lease"
+    printf 'domain\n' > "$lease"
+    rc=0
+    if [ "$case_name" = clears ]; then
+      PATH="$fakebin:$PATH" FM_ROOT_OVERRIDE="$fmroot" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" \
+        FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/residue-$case_name-fake/pane.txt" FM_FAKE_TREEHOUSE_LEASE_FILE="$lease" \
+        FM_FAKE_TREEHOUSE_RETURN_KEEP=1 \
+        "$ROOT/bin/fm-teardown.sh" domain >/dev/null 2>"$TMP_ROOT/residue-$case_name-fake/err" || rc=$?
+      [ "$rc" -eq 0 ] || fail "teardown of a lead whose slot stays in the pool failed (rc=$rc)"$'\n'"$(cat "$TMP_ROOT/residue-$case_name-fake/err")"
+      [ -d "$subhome" ] || fail "the returned slot should stay in the pool"
+      [ ! -e "$subhome/.fm-secondmate-home" ] || fail "the returned slot kept the lead marker"
+      [ ! -e "$subhome/data" ] || fail "the returned slot kept the lead's data directory"
+      [ ! -e "$subhome/state" ] || fail "the returned slot kept the lead's state directory"
+      [ ! -e "$subhome/config" ] || fail "the returned slot kept the lead's config directory"
+    else
+      [ "$(id -u)" -ne 0 ] || continue
+      PATH="$fakebin:$PATH" FM_ROOT_OVERRIDE="$fmroot" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" \
+        FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/residue-$case_name-fake/pane.txt" FM_FAKE_TREEHOUSE_LEASE_FILE="$lease" \
+        FM_FAKE_TREEHOUSE_RETURN_KEEP=1 FM_FAKE_TREEHOUSE_RETURN_READONLY=1 \
+        "$ROOT/bin/fm-teardown.sh" domain >/dev/null 2>"$TMP_ROOT/residue-$case_name-fake/err" || rc=$?
+      chmod u+w "$subhome"
+      [ "$rc" -eq 4 ] || fail "an uncleared lead residue should report a lost slot (rc=$rc)"$'\n'"$(cat "$TMP_ROOT/residue-$case_name-fake/err")"
+      grep -F "private paths" "$TMP_ROOT/residue-$case_name-fake/err" >/dev/null \
+        || fail "the lost-slot warning did not explain the residue"
+      grep -F "$subhome/.fm-secondmate-home" "$TMP_ROOT/residue-$case_name-fake/err" >/dev/null \
+        || fail "the lost-slot warning did not name the marker"
+    fi
+  done
+  pass "secondmate teardown clears a retired lead's private paths from the returned slot and names any it cannot clear"
+}
+
 # A second mate's status log relays child outcomes, so a merged child PR there
 # must never let the supervision branch retire the mate itself.
 test_branch_actor_cannot_retire_secondmate() {
@@ -3163,6 +3219,7 @@ test_secondmate_spawn_requires_seeded_matching_home
 test_secondmate_spawn_refuses_operational_dirs_outside_subhome
 test_fm_send_refuses_bare_window_without_home_meta
 test_secondmate_teardown_retires_empty_home
+test_secondmate_teardown_clears_lead_residue_from_the_returned_slot
 test_branch_actor_cannot_retire_secondmate
 test_secondmate_teardown_refuses_ambiguous_and_mismatched_registry_bindings
 test_secondmate_teardown_sweeps_process_events_before_removal

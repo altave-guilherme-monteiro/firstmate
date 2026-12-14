@@ -253,7 +253,15 @@
 #   With no harness arg, a crewmate/scout spawn resolves the CREW harness only when
 #   config/crew-dispatch.json is absent. When that file exists, crewmate/scout
 #   spawns require an explicit harness so firstmate cannot silently skip dispatch
-#   profile consultation. A --secondmate spawn is exempt and resolves the SECONDMATE
+#   profile consultation. They also require --dispatch-rule <index|default>, the
+#   zero-based rule whose `use` list must contain the spawn's harness, model,
+#   and effort (bin/fm-dispatch-rule-lib.sh owns the match), or
+#   --dispatch-override "<one-line reason>", which skips the match and is
+#   recorded. The meta record carries dispatch_rule= or dispatch_override=, and
+#   a relaunch reuses the recorded value and re-checks the effective profile
+#   against it; a record that predates the gate is not re-judged. Both flags
+#   are refused without that file, on a --secondmate spawn, and on a relaunch.
+#   A --secondmate spawn is exempt and resolves the SECONDMATE
 #   harness (config/secondmate-harness -> config/crew-harness -> own), so the
 #   secondmate-vs-crewmate split is DURABLE across every respawn (recovery,
 #   /updatefirstmate, restart). A bare adapter name (claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|gemini|muse|rovo|omp|agy|devin|commandcode|cortex|kiro)
@@ -349,6 +357,11 @@
 #   itself a linked worktree of the project repository still launches. A pane
 #   that never reaches an isolated worktree refuses at the end of that wait,
 #   naming the last path seen and why it was rejected.
+#   A fresh ship or scout also refuses a worktree that holds .fm-secondmate-home
+#   or an untracked data/, state/, or config/ directory, the private material of a
+#   retired lead's pool slot, and names each path; a relaunch refuses only the
+#   marker, because the worker itself may have created such a directory
+#   (bin/fm-lead-residue-lib.sh owns the test).
 #   That placement is proven only at launch. Every ship or scout therefore
 #   receives `FM_TASK_ID=<task-id>` before launch, on the same backend-specific
 #   environment channel as GOTMPDIR, and bin/fm-test-run.sh refuses to execute the
@@ -392,8 +405,9 @@
 #   and --issue/--no-issue apply to every pair. A ship batch therefore carries one
 #   delivery contract and one issue reference or waiver recorded on every pair, and each
 #   pair still checks it against its own brief; a batch spanning modes is two invocations.
-#   If config/crew-dispatch.json exists, shared --harness is required for crewmate
-#   and scout batches. The loop lives here, in bash, so callers never hand-write a
+#   If config/crew-dispatch.json exists, shared --harness and a shared
+#   --dispatch-rule or --dispatch-override are required for crewmate and scout
+#   batches. The loop lives here, in bash, so callers never hand-write a
 #   multi-task shell loop (the tool shell is zsh, which does not word-split unquoted
 #   $vars and silently breaks ad-hoc `for ... in $pairs` loops).
 # Launch delivery:
@@ -974,6 +988,10 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-omp-profile-lib.sh
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
+# shellcheck source=bin/fm-dispatch-rule-lib.sh
+. "$SCRIPT_DIR/fm-dispatch-rule-lib.sh"
+# shellcheck source=bin/fm-lead-residue-lib.sh
+. "$SCRIPT_DIR/fm-lead-residue-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
 # a direct report (see bin/fm-gate-refuse-lib.sh).
 fm_refuse_if_gate_agent
@@ -991,6 +1009,8 @@ YOLO=
 BRANCH_PREFIX=fm/
 ISSUE_ARG=
 NO_ISSUE_ARG=
+DISPATCH_RULE=
+DISPATCH_OVERRIDE=
 TRACEPARENT_ARG=
 HARNESS_SET=0
 MODEL_SET=0
@@ -1005,6 +1025,8 @@ UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 ISSUE_SET=0
 NO_ISSUE_SET=0
+DISPATCH_RULE_SET=0
+DISPATCH_OVERRIDE_SET=0
 TRACEPARENT_SET=0
 RELAUNCH=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
@@ -1064,6 +1086,14 @@ for a in "$@"; do
     no-issue)
       NO_ISSUE_ARG=$a
       NO_ISSUE_SET=1
+      ;;
+    dispatch-rule)
+      DISPATCH_RULE=$a
+      DISPATCH_RULE_SET=1
+      ;;
+    dispatch-override)
+      DISPATCH_OVERRIDE=$a
+      DISPATCH_OVERRIDE_SET=1
       ;;
     traceparent)
       TRACEPARENT_ARG=$a
@@ -1143,6 +1173,16 @@ for a in "$@"; do
     NO_ISSUE_ARG=${a#--no-issue=}
     NO_ISSUE_SET=1
     ;;
+  --dispatch-rule) want_value=dispatch-rule ;;
+  --dispatch-rule=*)
+    DISPATCH_RULE=${a#--dispatch-rule=}
+    DISPATCH_RULE_SET=1
+    ;;
+  --dispatch-override) want_value=dispatch-override ;;
+  --dispatch-override=*)
+    DISPATCH_OVERRIDE=${a#--dispatch-override=}
+    DISPATCH_OVERRIDE_SET=1
+    ;;
   --traceparent) want_value=traceparent ;;
   --traceparent=*)
     TRACEPARENT_ARG=${a#--traceparent=}
@@ -1190,6 +1230,26 @@ case "$NO_ISSUE_ARG" in
 esac
 [ "$UPSTREAM_CONSENT_SET" -eq 0 ] || [ -n "$UPSTREAM_CONSENT" ] || {
   echo "error: --upstream-consent requires a non-empty <host>/<owner>/<repo> value" >&2
+  exit 1
+}
+[ "$DISPATCH_RULE_SET" -eq 0 ] || fm_dispatch_rule_name_valid "$DISPATCH_RULE" || {
+  echo "error: --dispatch-rule must be a rule index or 'default' (got '$DISPATCH_RULE')" >&2
+  exit 1
+}
+[ "$DISPATCH_OVERRIDE_SET" -eq 0 ] || fm_dispatch_rule_reason_valid "$DISPATCH_OVERRIDE" || {
+  echo "error: --dispatch-override requires a non-empty single-line reason; a line break would forge a second key in the task's meta record" >&2
+  exit 1
+}
+[ "$DISPATCH_RULE_SET" -eq 0 ] || [ "$DISPATCH_OVERRIDE_SET" -eq 0 ] || {
+  echo "error: --dispatch-rule and --dispatch-override are mutually exclusive; pass at most one" >&2
+  exit 1
+}
+[ "$KIND" != secondmate ] || { [ "$DISPATCH_RULE_SET" -eq 0 ] && [ "$DISPATCH_OVERRIDE_SET" -eq 0 ]; } || {
+  echo "error: --dispatch-rule and --dispatch-override apply only to ship and scout spawns; a secondmate resolves its runtime from config/secondmate-harness" >&2
+  exit 1
+}
+[ "$DISPATCH_RULE_SET" -eq 0 ] && [ "$DISPATCH_OVERRIDE_SET" -eq 0 ] || [ -f "$CONFIG/crew-dispatch.json" ] || {
+  echo "error: --dispatch-rule and --dispatch-override need config/crew-dispatch.json, which this home does not have" >&2
   exit 1
 }
 [ "$TRACEPARENT_SET" -eq 0 ] || [ -n "$TRACEPARENT_ARG" ] || {
@@ -1256,6 +1316,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
   }
   [ "$NO_ISSUE_SET" -eq 0 ] || {
     echo "error: --relaunch preserves the task's recorded issue reference or waiver; --no-issue cannot override it" >&2
+    exit 1
+  }
+  [ "$DISPATCH_RULE_SET" -eq 0 ] && [ "$DISPATCH_OVERRIDE_SET" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's recorded dispatch rule or override; --dispatch-rule and --dispatch-override cannot replace it" >&2
     exit 1
   }
 else
@@ -2083,11 +2147,17 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
     echo "error: config/crew-dispatch.json is active - pass an explicit harness resolved from the dispatch rules (the consultation backstop, so the rules are never silently skipped)." >&2
     exit 1
   fi
+  if [ "$KIND" != secondmate ] && [ "$DISPATCH_RULE_SET" -eq 0 ] && [ "$DISPATCH_OVERRIDE_SET" -eq 0 ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
+    echo "error: config/crew-dispatch.json is active - pass --dispatch-rule <index|default> or --dispatch-override \"<reason>\" for the batch." >&2
+    exit 1
+  fi
   rc=0
   shared_args=()
   [ -z "$HARNESS_ARG" ] || shared_args+=(--harness "$HARNESS_ARG")
   [ -z "$MODEL" ] || shared_args+=(--model "$MODEL")
   [ -z "$EFFORT" ] || shared_args+=(--effort "$EFFORT")
+  [ "$DISPATCH_RULE_SET" -eq 0 ] || shared_args+=(--dispatch-rule "$DISPATCH_RULE")
+  [ "$DISPATCH_OVERRIDE_SET" -eq 0 ] || shared_args+=(--dispatch-override "$DISPATCH_OVERRIDE")
   [ -z "$BACKEND_ARG" ] || shared_args+=(--backend "$BACKEND_ARG")
   # One delivery contract applies to every pair in a batch, exactly like the shared
   # harness. Each pair still re-validates it against its own brief, so a batch
@@ -2492,6 +2562,8 @@ if [ "$RELAUNCH" -eq 1 ]; then
   fi
   ISSUE_ARG=$(fm_meta_get "$RELAUNCH_META" issue)
   NO_ISSUE_ARG=$(fm_meta_get "$RELAUNCH_META" issue_waived)
+  DISPATCH_RULE=$(fm_meta_get "$RELAUNCH_META" dispatch_rule)
+  DISPATCH_OVERRIDE=$(fm_meta_get "$RELAUNCH_META" dispatch_override)
   RELAUNCH_WT=$(fm_meta_get "$RELAUNCH_META" worktree)
   [ -n "$RELAUNCH_WT" ] && [ -d "$RELAUNCH_WT" ] || {
     echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in" >&2
@@ -2559,6 +2631,23 @@ else
   ARG3=${POS[2]:-}
 fi
 [ -z "$HARNESS_ARG" ] || ARG3=$HARNESS_ARG
+
+# Dispatch rule gate (docs/configuration.md "Crew dispatch profiles"): with
+# config/crew-dispatch.json present, a ship or scout launch must name the rule
+# that allows its harness, model, and effort, or carry a recorded override
+# reason. A launch with no harness at all falls through to the harness backstop
+# below. A relaunch re-checks the recorded rule against the effective profile;
+# a record that predates this gate holds neither value and is not re-judged.
+if [ "$KIND" != secondmate ] && [ -n "$ARG3" ] && [ -f "$CONFIG/crew-dispatch.json" ]; then
+  if [ -n "$DISPATCH_OVERRIDE" ]; then
+    :
+  elif [ -n "$DISPATCH_RULE" ]; then
+    fm_dispatch_rule_check "$CONFIG/crew-dispatch.json" "$DISPATCH_RULE" "$ARG3" "$MODEL" "$EFFORT" || exit 1
+  elif [ "$RELAUNCH" -eq 0 ]; then
+    echo "error: config/crew-dispatch.json is active - pass --dispatch-rule <index|default> naming the rule that allows this harness, model, and effort, or --dispatch-override \"<reason>\" (the consultation backstop, so the rules are never silently skipped)." >&2
+    exit 1
+  fi
+fi
 
 shell_quote() {
   printf "'"
@@ -4471,9 +4560,15 @@ spawn_endpoint_hint() {
 }
 
 validate_spawn_worktree() { # <source> <inspect-target>
-  local source=$1 inspect_target=$2
+  local source=$1 inspect_target=$2 residue residue_scope=all
   if ! spawn_worktree_isolated "$WT"; then
     echo "error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${SPAWN_WT_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target" >&2
+    exit 1
+  fi
+  [ "$RELAUNCH" -eq 0 ] || residue_scope=marker
+  residue=$(fm_lead_residue_paths "$SPAWN_WT_TOP" "$residue_scope" | paste -sd, -)
+  if [ -n "$residue" ]; then
+    echo "error: $source yielded a worktree that holds a retired lead home's private material ($residue; worktree '$WT'); refusing to launch a worker into it, because it would run as that lead's primary. Clear those paths from the slot, then spawn again. Inspect target $inspect_target" >&2
     exit 1
   fi
 }
@@ -7007,6 +7102,8 @@ preserve_relaunch_meta() {
   [ -z "${BRANCH:-}" ] || echo "branch=$BRANCH"
   [ -z "$ISSUE_ARG" ] || echo "issue=$ISSUE_ARG"
   [ -z "$NO_ISSUE_ARG" ] || echo "issue_waived=$NO_ISSUE_ARG"
+  [ -z "$DISPATCH_RULE" ] || echo "dispatch_rule=$DISPATCH_RULE"
+  [ -z "$DISPATCH_OVERRIDE" ] || echo "dispatch_override=$DISPATCH_OVERRIDE"
   echo "tasktmp=$TASK_TMP"
   [ -z "$BASE_BRANCH" ] || echo "base_branch=$BASE_BRANCH"
   [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"

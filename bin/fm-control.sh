@@ -85,6 +85,10 @@
 #              worker account pin (bin/fm-worker-account-lib.sh) here, so a pin
 #              that no longer resolves or is signed out refuses before the old
 #              agent stops.
+#              A ship or scout recorded with dispatch_rule= must keep the
+#              replacement harness, model, and effort inside that rule of
+#              config/crew-dispatch.json (bin/fm-dispatch-rule-lib.sh), so a
+#              profile outside it refuses here, before the old agent stops.
 #              A replacement omp secondmate likewise passes its per-secondmate
 #              omp profile pin (bin/fm-omp-profile-lib.sh) before the old agent
 #              stops.
@@ -201,6 +205,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-omp-profile-lib.sh
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
+# shellcheck source=bin/fm-dispatch-rule-lib.sh
+. "$SCRIPT_DIR/fm-dispatch-rule-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
 
@@ -1071,6 +1077,17 @@ resolve_relaunch_profile() {
     fm_control_harness_wiring_paths "$PRIOR_HARNESS" "$WT" "$STATE" "$ID" "$KIND" \
         | grep -qxF "$(fm_polytoken_hooks_file "$WT")" \
       || fm_polytoken_require_hooks_free "$WT" || return 1
+  fi
+  # Likewise the recorded dispatch rule of a ship or scout: a replacement
+  # profile outside it refuses here, before the old agent stops, exactly as
+  # the launch owner would refuse it afterwards (bin/fm-spawn.sh).
+  local recorded_rule recorded_override dispatch_model=$TARGET_MODEL dispatch_effort=$TARGET_EFFORT
+  recorded_rule=$(fm_meta_get "$META" dispatch_rule)
+  recorded_override=$(fm_meta_get "$META" dispatch_override)
+  if [ "$KIND" != secondmate ] && [ -z "$recorded_override" ] && [ -n "$recorded_rule" ] \
+     && [ -f "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/crew-dispatch.json" ]; then
+    fm_dispatch_rule_check "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/crew-dispatch.json" \
+      "$recorded_rule" "$TARGET_HARNESS" "$dispatch_model" "$dispatch_effort" || return 1
   fi
   # Likewise config/crew-exclude-tools: a malformed file, or a replacement
   # runtime that cannot hide the listed tools, refuses here, before the old

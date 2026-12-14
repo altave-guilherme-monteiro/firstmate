@@ -201,7 +201,11 @@
 # work, kills child runtime endpoints, and removes the retired home. Removing a
 # leased home releases its durable treehouse lease so the pool slot is freed,
 # never left leased forever. If the treehouse return fails, teardown leaves the
-# leased home and state in place instead of hiding a still-held lease.
+# leased home and state in place instead of hiding a still-held lease. After a
+# successful return it clears the lead's .fm-secondmate-home marker and untracked
+# data/, state/, and config/ directories from the slot and verifies none remains
+# (bin/fm-lead-residue-lib.sh); a path it cannot clear is named and the slot is
+# reported lost, like any other dirty return.
 # Usage: fm-teardown.sh <task-id> [--force] [--legacy-record]
 #   --force skips ordinary-task dirty and landed-work checks, skips scout report
 #   checks, and discards secondmate child work for kind=secondmate. Only use it
@@ -398,7 +402,8 @@ for _teardown_source in \
   fm-nm-run-lib.sh \
   fm-wake-lib.sh \
   fm-path-lib.sh \
-  fm-lease-lib.sh
+  fm-lease-lib.sh \
+  fm-lead-residue-lib.sh
 do
   teardown_require_source "$SCRIPT_DIR/$_teardown_source"
 done
@@ -427,6 +432,8 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+# shellcheck source=bin/fm-lead-residue-lib.sh
+. "$SCRIPT_DIR/fm-lead-residue-lib.sh"
 # Archive paths live only in teardown; presentation/wake readers stay unaware.
 teardown_archive_directory() {  # <directory>
   if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then
@@ -2107,6 +2114,31 @@ teardown_note_dirty_return() {
   printf '%s\n' "$residue" | sed 's/^/  /' >&2
 }
 
+# A returned lead home still holds the lead's private marker and gitignored
+# data/, state/, and config/ directories, which neither `git clean -fd` nor the
+# pool's reset removes, so the next worker given the slot would run as that
+# lead's primary (bin/fm-lead-residue-lib.sh owns the test; bin/fm-spawn.sh
+# refuses such a slot). They are cleared only after the return succeeded, so a
+# refused return leaves the home and its records in place for a retry. A path
+# that cannot be cleared is named, and the slot is reported lost like any other
+# dirty return.
+teardown_clear_lead_residue() {
+  local slot=$1 residue path
+  [ -d "$slot" ] || return 0
+  while IFS= read -r path; do
+    case "$path" in
+      "$slot"/*) rm -rf -- "$path" || true ;;
+    esac
+  done <<EOF
+$(fm_lead_residue_paths "$slot" all)
+EOF
+  residue=$(fm_lead_residue_paths "$slot" all)
+  [ -n "$residue" ] || return 0
+  TEARDOWN_POOL_SLOT_LOST=1
+  echo "warning: returned pool slot $slot still holds a retired lead home's private paths; the pool lost this slot. Remaining paths:" >&2
+  printf '%s\n' "$residue" | sed 's/^/  /' >&2
+}
+
 print_discard_hold_hint() {
   local spec spec_file
   spec_file="\${TMPDIR:-/tmp}/$ID-discard.json"
@@ -2924,6 +2956,7 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend>
       restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
       return 1
     }
+    teardown_clear_lead_residue "$abs_home_path"
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
     return 0
   fi

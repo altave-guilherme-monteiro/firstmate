@@ -469,7 +469,7 @@ test_active_dispatch_profile_allows_explicit_harness() {
   mv "$HOME_DIR/config/preferred.json" "$HOME_DIR/config/crew-dispatch.json"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
-    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort high)
+    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort high --dispatch-override "test profile")
   status=$?
   expect_code 0 "$status" "explicit harness should satisfy active dispatch-profile requirement"
   assert_contains "$out" "spawned $id harness=codex" "spawn did not report explicit codex harness"
@@ -488,12 +488,188 @@ test_active_dispatch_profile_allows_positional_harness() {
   enable_dispatch_profile "$HOME_DIR"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
-    "$id" "$PROJ_DIR" codex --model gpt-5 --effort high)
+    "$id" "$PROJ_DIR" codex --model gpt-5 --effort high --dispatch-override "test profile")
   status=$?
   expect_code 0 "$status" "positional harness should satisfy active dispatch-profile requirement"
   assert_contains "$out" "spawned $id harness=codex" "spawn did not report positional codex harness"
   assert_meta_profile "$HOME_DIR/state/$id.meta" codex gpt-5 high
   pass "active crew-dispatch profile allows the legacy positional harness form"
+}
+
+test_active_dispatch_profile_requires_a_rule_or_override() {
+  local rec id out status
+  id=profile-rule-required-z21
+  rec=$(make_spawn_case profile-rule-required claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort medium)
+  status=$?
+  expect_code 1 "$status" "a ship spawn with a harness but no dispatch rule should be refused"
+  assert_contains "$out" "pass --dispatch-rule <index|default>" "refusal did not name the missing dispatch rule"
+  assert_absent "$HOME_DIR/state/$id.meta" "the refusal should happen before meta is written"
+  pass "active crew-dispatch profile requires a dispatch rule or override"
+}
+
+test_dispatch_rule_accepts_a_member_profile_and_records_it() {
+  local rec id out status
+  id=profile-rule-member-z22
+  rec=$(make_spawn_case profile-rule-member claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort medium --dispatch-rule default)
+  status=$?
+  expect_code 0 "$status" "a profile inside the named rule should spawn: $out"
+  assert_grep "dispatch_rule=default" "$HOME_DIR/state/$id.meta" "meta did not record the dispatch rule"
+  assert_no_grep "dispatch_override=" "$HOME_DIR/state/$id.meta" "meta recorded an override for a rule spawn"
+  pass "a profile inside the named dispatch rule spawns and the rule is recorded"
+}
+
+test_dispatch_rule_accepts_an_indexed_rule_for_a_scout() {
+  local rec id out status
+  id=profile-rule-index-z23
+  rec=$(make_spawn_case profile-rule-index claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --scout --harness grok --model grok-4 --effort high --dispatch-rule 0)
+  status=$?
+  expect_code 0 "$status" "a scout profile inside rule 0 should spawn: $out"
+  assert_grep "dispatch_rule=0" "$HOME_DIR/state/$id.meta" "meta did not record the indexed rule"
+  pass "a scout inside an indexed dispatch rule spawns"
+}
+
+test_dispatch_rule_refuses_a_profile_outside_the_rule() {
+  local rec id out status
+  id=profile-rule-outside-z24
+  rec=$(make_spawn_case profile-rule-outside claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort high --dispatch-rule default)
+  status=$?
+  expect_code 1 "$status" "an effort outside the rule should be refused"
+  assert_contains "$out" "is not in dispatch rule 'default'" "refusal did not name the rule"
+  assert_contains "$out" "allowed: codex/gpt-5/medium" "refusal did not list the allowed profile"
+  assert_absent "$HOME_DIR/state/$id.meta" "the refusal should happen before meta is written"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --model gpt-4 --effort medium --dispatch-rule default)
+  status=$?
+  expect_code 1 "$status" "a model outside the rule should be refused"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness claude --model gpt-5 --effort medium --dispatch-rule default)
+  status=$?
+  expect_code 1 "$status" "a harness outside the rule should be refused"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --dispatch-rule default)
+  status=$?
+  expect_code 1 "$status" "an unset model and effort should not match a profile that names them"
+  assert_absent "$HOME_DIR/state/$id.meta" "no refusal should write meta"
+  pass "a profile outside the named dispatch rule is refused before any record exists"
+}
+
+test_dispatch_rule_refuses_a_missing_or_malformed_rule() {
+  local rec id out status
+  id=profile-rule-bad-z25
+  rec=$(make_spawn_case profile-rule-bad claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort medium --dispatch-rule 7)
+  status=$?
+  expect_code 1 "$status" "a rule index past the end should be refused"
+  assert_contains "$out" "dispatch rule '7' does not exist" "refusal did not name the missing rule"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort medium --dispatch-rule first)
+  status=$?
+  expect_code 1 "$status" "a non-numeric rule should be refused"
+  assert_contains "$out" "--dispatch-rule must be a rule index or 'default'" "refusal did not explain the rule syntax"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --dispatch-rule default --dispatch-override "why")
+  status=$?
+  expect_code 1 "$status" "a rule and an override together should be refused"
+  assert_contains "$out" "mutually exclusive" "refusal did not explain the exclusion"
+  assert_absent "$HOME_DIR/state/$id.meta" "no refusal should write meta"
+  pass "a missing, malformed, or doubled dispatch rule is refused"
+}
+
+test_dispatch_override_skips_the_rule_and_is_recorded() {
+  local rec id out status
+  id=profile-override-z26
+  rec=$(make_spawn_case profile-override claude "$id")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort high --dispatch-override "the user named this model")
+  status=$?
+  expect_code 0 "$status" "an override should spawn a profile outside every rule: $out"
+  assert_grep "dispatch_override=the user named this model" "$HOME_DIR/state/$id.meta" "meta did not record the override reason"
+  assert_no_grep "dispatch_rule=" "$HOME_DIR/state/$id.meta" "meta recorded a rule for an override spawn"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "profile-override-multi-z27" "$PROJ_DIR" --harness codex --dispatch-override $'two\nlines')
+  status=$?
+  expect_code 1 "$status" "a multi-line override reason should be refused"
+  assert_contains "$out" "non-empty single-line reason" "refusal did not explain the reason shape"
+  pass "a dispatch override skips the rule check and its reason is recorded"
+}
+
+test_dispatch_flags_need_the_dispatch_file_and_a_crewmate() {
+  local rec id out status sm
+  id=profile-flags-scope-z28
+  rec=$(make_spawn_case profile-flags-scope codex "$id")
+  read_case_record "$rec"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness codex --dispatch-rule default)
+  status=$?
+  expect_code 1 "$status" "a dispatch flag without config/crew-dispatch.json should be refused"
+  assert_contains "$out" "need config/crew-dispatch.json" "refusal did not name the missing file"
+
+  enable_dispatch_profile "$HOME_DIR"
+  sm="$CASE_DIR/secondmate-home"
+  make_seeded_secondmate_home "$sm" "$id"
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$sm" --secondmate --dispatch-override "x")
+  status=$?
+  expect_code 1 "$status" "a dispatch flag on a secondmate spawn should be refused"
+  assert_contains "$out" "apply only to ship and scout spawns" "refusal did not explain the secondmate scope"
+  pass "dispatch flags need config/crew-dispatch.json and refuse a secondmate spawn"
+}
+
+test_batch_forwards_the_dispatch_rule_and_requires_one() {
+  local rec id1 id2 out status
+  id1=profile-batch-rule-a-z29
+  id2=profile-batch-rule-b-z30
+  rec=$(make_spawn_case profile-batch-rule claude "$id1" "$id2")
+  read_case_record "$rec"
+  enable_dispatch_profile "$HOME_DIR"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id1=$PROJ_DIR" "$id2=$PROJ_DIR" --harness codex --model gpt-5 --effort medium)
+  status=$?
+  expect_code 1 "$status" "a batch without a dispatch rule should be refused"
+  assert_contains "$out" "for the batch" "batch refusal did not say it covers the batch"
+  assert_absent "$HOME_DIR/state/$id1.meta" "a refused batch should write no meta"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id1=$PROJ_DIR" "$id2=$PROJ_DIR" --harness codex --model gpt-5 --effort medium --dispatch-rule default)
+  status=$?
+  expect_code 0 "$status" "a batch with a shared rule should spawn: $out"
+  assert_grep "dispatch_rule=default" "$HOME_DIR/state/$id1.meta" "first batch task did not record the rule"
+  assert_grep "dispatch_rule=default" "$HOME_DIR/state/$id2.meta" "second batch task did not record the rule"
+  pass "batch dispatch requires and forwards the shared dispatch rule"
 }
 
 # Replacing inherited config rather than appending the hooks entry loses the
@@ -590,7 +766,7 @@ test_active_dispatch_profile_allows_raw_launch_command() {
   enable_dispatch_profile "$HOME_DIR"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
-    "$id" "$PROJ_DIR" "custom-agent --flag")
+    "$id" "$PROJ_DIR" "custom-agent --flag" --dispatch-override "test profile")
   status=$?
   expect_code 0 "$status" "raw launch command should satisfy active dispatch-profile requirement"
   assert_contains "$out" "spawned $id harness=custom-agent" "spawn did not report raw command harness"
@@ -1270,7 +1446,8 @@ test_batch_preserves_native_ultra() {
   read_case_record "$rec"
   enable_dispatch_profile "$HOME_DIR"
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
-    "$id1=$PROJ_DIR" "$id2=$PROJ_DIR" --harness pi --model codex-native/gpt-6-astra --effort ultra)
+    "$id1=$PROJ_DIR" "$id2=$PROJ_DIR" --harness pi --model codex-native/gpt-6-astra --effort ultra \
+    --dispatch-override "test profile")
   expect_code 0 "$?" "native Ultra batch failed: $out"
   assert_meta_profile "$HOME_DIR/state/$id1.meta" pi codex-native/gpt-6-astra ultra
   assert_meta_profile "$HOME_DIR/state/$id2.meta" pi codex-native/gpt-6-astra ultra
@@ -1813,7 +1990,7 @@ test_batch_forwards_shared_profile_flags() {
   enable_dispatch_profile "$HOME_DIR"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
-    "$id1=$PROJ_DIR" "$id2=$PROJ_DIR" --harness codex --model gpt-5 --effort high)
+    "$id1=$PROJ_DIR" "$id2=$PROJ_DIR" --harness codex --model gpt-5 --effort high --dispatch-override "test profile")
   status=$?
   expect_code 0 "$status" "batch spawn with shared profile flags should succeed"
   assert_contains "$out" "spawned $id1 harness=codex" "first batch task did not use shared harness"
@@ -2728,6 +2905,14 @@ test_active_dispatch_profile_requires_explicit_harness_for_ship
 test_active_dispatch_profile_requires_explicit_harness_for_scout
 test_active_dispatch_profile_allows_explicit_harness
 test_active_dispatch_profile_allows_positional_harness
+test_active_dispatch_profile_requires_a_rule_or_override
+test_dispatch_rule_accepts_a_member_profile_and_records_it
+test_dispatch_rule_accepts_an_indexed_rule_for_a_scout
+test_dispatch_rule_refuses_a_profile_outside_the_rule
+test_dispatch_rule_refuses_a_missing_or_malformed_rule
+test_dispatch_override_skips_the_rule_and_is_recorded
+test_dispatch_flags_need_the_dispatch_file_and_a_crewmate
+test_batch_forwards_the_dispatch_rule_and_requires_one
 test_active_dispatch_profile_allows_raw_launch_command
 test_chained_raw_launch_strips_ai_trailer_in_every_step
 test_claude_threads_model_and_effort
