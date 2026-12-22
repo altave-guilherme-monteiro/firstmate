@@ -679,6 +679,7 @@ fm_test_run \
   test_create_task_without_limits_file_touches_no_systemd \
   test_create_task_refuses_an_invalid_limits_file \
   test_lead_home_gets_its_own_slice \
+  test_permanent_memory_splits_the_total_allowance \
   test_container_ensure_gates_binary_version_and_generation \
   test_send_text_submit_confirms_through_send_wait \
   test_send_delimiters_and_binary_socket_pins
