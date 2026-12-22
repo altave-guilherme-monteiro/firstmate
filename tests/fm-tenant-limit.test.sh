@@ -137,7 +137,7 @@ test_selection_uses_the_record_and_the_scrum_master() {
 }
 
 test_the_launcher_is_recognized_as_an_agent() {
-  [ "$(bash -c '. "$1/bin/fm-backend.sh"; fm_agent_process_classify python3 claude "claude -I fm-tenant-limit.py run"' _ "$ROOT")" = agent ] ||
+  [ "$(bash -c '. "$1/bin/fm-agent-process-lib.sh"; fm_agent_process_classify python3 claude "claude -I fm-tenant-limit.py run"' _ "$ROOT")" = agent ] ||
     fail "the launcher should count as a running agent"
   pass "the launcher counts as a running agent"
 }

@@ -701,6 +701,29 @@ ok - pi 1.6.0: a real rejected first prompt never records a session or reads bus
 # pi-signed not installed - launch-auth signature not checked
 ```
 
+## Tenant limit with a real session
+
+`bin/fm-tenant-limit.py` depends on facts that Claude Code owns: the managed settings file, its connector list, and a login file that it can read in the limit.
+`tests/fm-tenant-live-e2e.test.sh` starts real sessions with test data, in the limit and without it, and needs a Chromium program.
+The connector list accepts a name without spaces or an address, so a claude.ai connector is named by its address.
+
+Verified 2026-12-22 on Claude Code 2.1.356, bubblewrap 0.9.0, and tmux 3.4 on Linux 5.15 (WSL).
+
+```sh
+FM_TENANT_LIVE=1 FM_TENANT_LIVE_BROWSER=<chromium program> bash tests/fm-tenant-live-e2e.test.sh
+```
+
+```
+ok - a real start with an unknown tenant is refused
+ok - a limited worker is recognized as a running agent
+ok - 2.1.356 (Claude Code): without the limit, the session reads each item of the other tenant
+ok - 2.1.356 (Claude Code): a limited worker reads only the items of its tenant
+ok - a limited worker gets a steering message and reports its status
+ok - a new start keeps the tenant and the limit
+ok - a Scrum Master session has the same limit
+ok - the claude command of the host did not change
+```
+
 ## Worker account pin sign-in check
 
 `bin/fm-worker-account-lib.sh` decides whether a pinned or declared account is signed in from vendor output: the exit status of `claude auth status` and `codex login status`, the JSON of `pi auth check`, and the provider column of `pi --list-models`.
