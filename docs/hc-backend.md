@@ -176,6 +176,8 @@ Firstmate never names a space, and the app calls an unnamed space after its firs
 - Naming a Herdr.app space needs the running app and is not done; see [Herdr.app spaces](#herdrapp-spaces) for the name the app chooses.
   The `herdr.space`/`herdr.tab` label contract above is the app's documented bridge (its window projects labeled terminals as spaces/tabs and keeps unlabeled ones hidden), verified against a real window: [`verification/runtime-backends.md`](verification/runtime-backends.md#hc) records the live exercise.
 - hc has no event stream this adapter consumes; supervision polls like tmux.
+- `exit` and `relaunch` work on hc for a terminal that survives: `dead` (a shell with no harness in its foreground group) takes a replacement agent.
+  A `missing` terminal stays unproven, so both verbs refuse and no terminal is re-created ([`agent-control.md`](agent-control.md#reclaiming-a-task-whose-endpoint-is-gone)).
 
 ## Tests
 
