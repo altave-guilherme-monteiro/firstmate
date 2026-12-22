@@ -226,10 +226,13 @@ pass "a real start with an unknown tenant is refused"
 
 start_worker "$LAB/limited" "$LIMITED" --tenant personal
 start_worker "$LAB/open" "$OPEN"
-(cd "$ROOT" && export FM_HOME="$LAB/limited" FM_SECONDMATE_SCOPE="test scope" &&
-  FM_SECONDMATE_CHARTER="$(write_task "$LAB/master/data/out")" bin/fm-brief.sh "$SM_ID" --secondmate --no-projects &&
-  FM_SECONDMATE_CHARTER="test Scrum Master" bin/fm-home-seed.sh "$SM_ID" "$LAB/master" --no-projects) \
-  > "$LAB/evidence/master.seed" 2>&1 || fail "the Scrum Master home was not made: $(cat "$LAB/evidence/master.seed")"
+make_master() {
+  env FM_HOME="$LAB/limited" FM_SECONDMATE_SCOPE="test scope" FM_SECONDMATE_CHARTER="$(write_task "$LAB/master/data/out")" \
+    "$ROOT/bin/fm-brief.sh" "$SM_ID" --secondmate --no-projects &&
+    env FM_HOME="$LAB/limited" FM_SECONDMATE_SCOPE="test scope" FM_SECONDMATE_CHARTER="test Scrum Master" \
+      "$ROOT/bin/fm-home-seed.sh" "$SM_ID" "$LAB/master" --no-projects
+}
+make_master > "$LAB/evidence/master.seed" 2>&1 || fail "the Scrum Master home was not made: $(cat "$LAB/evidence/master.seed")"
 mkdir -p "$LAB/master/data/out"
 lab_spawn "$LAB/limited" "$SM_ID" --secondmate > "$LAB/evidence/$SM_ID.spawn" ||
   fail "the start of the Scrum Master failed: $(cat "$LAB/evidence/$SM_ID.spawn")"
