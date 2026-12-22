@@ -575,7 +575,7 @@ test_permanent_memory_splits_the_total_allowance() {
   assert_contains "$log" "set-property --runtime fm-workers-main_" "the home limits go on the worker slice"
   run=$(grep $'\x1frun\x1f' "$D/log")
   assert_contains "$run" "--slice=fm-workers-main_" "a worker starts in its home worker slice"
-  assert_contains "$run" $'\x1fchoom\x1f-n\x1f500\x1f--\x1f' "a worker starts with a higher OOM score"
+  assert_contains "$run" $'\x1fchoom\x1f-n\x1f1000\x1f--\x1f' "a worker starts with a higher OOM score"
 
   : > "$D/log"
   hc_shell 'fm_backend_hc_create_task fmtest fm-nabors /proj /proj "'"$lead"'" "" permanent' >/dev/null 2>&1 || fail "a lead create_task must succeed"

@@ -25,7 +25,9 @@
 #                               ship and scout workers and carry its limits
 # Every local home then reads the total_* keys and permanent_memory from the
 # root home, also when it has no file of its own. A worker shell starts under
-# `choom` with a higher oom_score_adj, so the kernel selects a worker first.
+# `choom` with the highest oom_score_adj, so the kernel selects a worker first.
+# A lower value is not enough: user processes can start at 200, and then a large
+# permanent process scores above a small worker.
 # Each permanent scope also asks for MemoryMin, because without the cgroup2
 # mount option memory_recursiveprot the slice value alone reaches no process.
 #
@@ -69,7 +71,7 @@ FM_RESOURCE_LIMITS_TOTAL_SLICE=fm.slice
 FM_RESOURCE_LIMITS_MIN_FREE_BYTES=1073741824
 FM_RESOURCE_LIMITS_PERMANENT_SLICE=fm-permanent.slice
 FM_RESOURCE_LIMITS_WORKERS_SLICE=fm-workers.slice
-FM_RESOURCE_LIMITS_WORKER_OOM_SCORE_ADJ=500
+FM_RESOURCE_LIMITS_WORKER_OOM_SCORE_ADJ=1000
 
 fm_resource_limits_size_valid() {
   case "$1" in

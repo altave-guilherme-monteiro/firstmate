@@ -1274,7 +1274,8 @@ graph TD
 
 - Each local home reads the `total_` keys and `permanent_memory` from the root home, also when it has no file of its own.
 - A lead starts in `fm-permanent.slice`, and its home limits apply to its workers only.
-- A ship or scout worker starts in the worker slice of its home, with `choom -n 500`, so the system selects a worker first at the total limit.
+- A ship or scout worker starts in the worker slice of its home, with `choom -n 1000`, so the system selects a worker first at the total limit.
+  The system can still select a permanent process first when that process holds about 80% of the total limit more than each worker.
 - The workers reach their own limit before the total limit, so the permanent agents always have at least `permanent_memory` below the total.
 - `MemoryMin` also goes on each permanent scope, because without the `memory_recursiveprot` mount option the slice value alone protects no process.
 - An Orchestrator that you start by hand is in this slice only with this command: `systemd-run --user --scope --slice=fm-permanent.slice -p MemoryMin=2G -- claude`, with your value and your agent command.
