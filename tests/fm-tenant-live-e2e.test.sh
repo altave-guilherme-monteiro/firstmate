@@ -135,7 +135,7 @@ write_tenants() {
   cat <<CONF
 [personal]
 scrum_master=$SM_ID
-mcp=claude.ai Gmail
+mcp=https://gmailmcp.googleapis.com/*
 write=$LAB/account
 read=$LOGIN
 read=$LAB/personal

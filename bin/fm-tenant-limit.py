@@ -26,7 +26,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve()
 TENANT_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-SERVER_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]*")
+SERVER_PATTERN = re.compile(r"[A-Za-z0-9_-]+|https://[A-Za-z0-9.-]+/[A-Za-z0-9._/*-]*")
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:_-]*")
 CONNECT_PATTERN = re.compile(r"CONNECT (\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):(\d{1,5}) HTTP/1\.[01]")
 SUPPORTED_HARNESSES = ("claude",)
@@ -364,11 +364,15 @@ def limited_environment(environment: Mapping[str, str], scratch: Path) -> dict[s
     return {**passed, **proxy, "TMPDIR": str(scratch)}
 
 
+def server_entry(server: str) -> dict[str, str]:
+    return {"serverUrl" if server.startswith("https://") else "serverName": server}
+
+
 def tool_policy(tenant: Tenant) -> str:
     return json.dumps(
         {
             "permissions": {"deny": list(DENIED_TOOLS)},
-            "allowedMcpServers": [{"serverName": name} for name in tenant.servers],
+            "allowedMcpServers": [server_entry(server) for server in tenant.servers],
         }
     )
 

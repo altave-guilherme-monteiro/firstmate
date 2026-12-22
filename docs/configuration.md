@@ -565,7 +565,7 @@ write=/home/me/context-personal
 read=/home/me/notes/projects
 tool=/home/me/.local/bin
 tool=/home/me/.local/share/claude
-mcp=claude.ai Gmail
+mcp=https://gmailmcp.googleapis.com/*
 
 [work]
 write=/home/me/.claude-work
@@ -579,7 +579,7 @@ tool=/home/me/.local/share/claude
 | `read=` | A private file or folder that the session can read. |
 | `write=` | A private file or folder that the session can read and change. |
 | `tool=` | A program file or folder that the session can read. Two tenants can have the same line. |
-| `mcp=` | The name of a permitted connector or MCP server. Without a line, all of them are refused. |
+| `mcp=` | The `https://` address of a permitted connector, or the name of a local MCP server without spaces. Without a line, all of them are refused. |
 | `scrum_master=` | The identifier of the local lead that is the Scrum Master of the tenant. |
 
 A path must be absolute, must exist, and must have no symbolic link.

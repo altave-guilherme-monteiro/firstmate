@@ -164,6 +164,8 @@ read=store"
 read=$CASE/absent"
   assert_bad_config "unknown or invalid setting" "[personal]
 deny=$CASE/work"
+  assert_bad_config "unknown or invalid setting" "[personal]
+mcp=name with spaces"
   assert_bad_config "invalid or repeated tenant" "[personal]
 [personal]"
   assert_bad_config "no tenant is configured" ""
@@ -228,6 +230,18 @@ test_the_limit_permits_its_own_tenant() {
   assert_contains "$out" git-config-kept "the Git configuration must stay read-only"
   assert_contains "$out" report-written "the task folder should be writable"
   pass "the limit permits the files, the copy, and the task folder of its own tenant"
+}
+
+test_the_tool_policy_has_only_listed_servers() {
+  local policy
+  prepare_limited policy
+  sed -i 's|^scrum_master=.*|mcp=local-server\nmcp=https://mail.example.com/*|' "$HOME_DIR/config/tenants"
+  policy=$(run_limited 'cat /etc/claude-code/managed-settings.json; echo; LC_ALL=C; export LC_ALL; echo x > /etc/claude-code/managed-settings.json || echo policy-kept')
+  assert_contains "$policy" '"allowedMcpServers": [{"serverName": "local-server"}, {"serverUrl": "https://mail.example.com/*"}]' \
+    "the policy should name only the listed servers"
+  assert_contains "$policy" "mcp__claude-in-chrome" "the policy should refuse the browser tools"
+  assert_contains "$policy" policy-kept "the session must not change the policy: $policy"
+  pass "the tool policy has only the listed servers, and the session cannot change it"
 }
 
 test_the_network_refuses_local_services() {
@@ -305,6 +319,7 @@ test_unsafe_configurations_are_refused
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
+  test_the_tool_policy_has_only_listed_servers
   test_the_network_refuses_local_services
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record
