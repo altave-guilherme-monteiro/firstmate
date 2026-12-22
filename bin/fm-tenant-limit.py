@@ -358,14 +358,10 @@ def system_arguments() -> Iterator[str]:
             yield from ("--ro-bind", name, name)
 
 
-def environment_arguments(environment: Mapping[str, str], scratch: Path) -> Iterator[str]:
-    yield "--clearenv"
-    for name in PASSED_VARIABLES:
-        if name in environment:
-            yield from ("--setenv", name, environment[name])
-    for name in PROXY_VARIABLES:
-        yield from ("--setenv", name, f"http://{INNER_HOST}:{INNER_PORT}")
-    yield from ("--setenv", "TMPDIR", str(scratch))
+def limited_environment(environment: Mapping[str, str], scratch: Path) -> dict[str, str]:
+    passed = {name: environment[name] for name in PASSED_VARIABLES if name in environment}
+    proxy = {name: f"http://{INNER_HOST}:{INNER_PORT}" for name in PROXY_VARIABLES}
+    return {**passed, **proxy, "TMPDIR": str(scratch)}
 
 
 def tool_policy(tenant: Tenant) -> str:
@@ -386,7 +382,7 @@ def limit_arguments(tenant: Tenant, task: Task, private: Path, command: str) -> 
         arguments += [mount.access.value, str(mount.source), str(mount.target)]
     arguments += ["--ro-bind", str(private / "policy.json"), str(POLICY_FILE)]
     arguments += ["--ro-bind", str(private / "net"), str(INNER_SOCKET.parent)]
-    arguments += [*environment_arguments(os.environ, task.scratch), "--chdir", str(task.worktree)]
+    arguments += ["--chdir", str(task.worktree)]
     return [*arguments, "--", INNER_PYTHON, "-I", str(SCRIPT), "inner", "--", command]
 
 
@@ -645,11 +641,13 @@ def relay_terminal(master: int) -> None:
             write_all(master, typed)
 
 
-def run_in_terminal(arguments: Sequence[str]) -> int:
+def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str]) -> int:
     outer = sys.stdin.fileno()
     master, slave = os.openpty()
     copy_size(outer, slave)
-    child = subprocess.Popen([SETSID, "--ctty", *arguments], stdin=slave, stdout=slave, stderr=slave)
+    child = subprocess.Popen(
+        [SETSID, "--ctty", *arguments], stdin=slave, stdout=slave, stderr=slave, env=environment
+    )
     os.close(slave)
     signal.signal(signal.SIGWINCH, lambda *_: copy_size(outer, master))
     for name in (signal.SIGTERM, signal.SIGHUP):
@@ -663,6 +661,12 @@ def run_in_terminal(arguments: Sequence[str]) -> int:
         termios.tcsetattr(outer, termios.TCSADRAIN, saved)
         os.close(master)
     return code
+
+
+def run_command(arguments: Sequence[str], environment: Mapping[str, str]) -> int:
+    if sys.stdin.isatty():
+        return run_in_terminal(arguments, environment)
+    return subprocess.run(arguments, env=environment, check=False).returncode
 
 
 def finish(child: subprocess.Popen[bytes]) -> int:
@@ -683,7 +687,7 @@ def run_limited(tenant: Tenant, task: Task, command: str) -> int:
             start_server(server, serve_proxy)
             arguments = limit_arguments(tenant, task, private, command)
             relay.thread.start()
-            code = run_in_terminal(arguments) if sys.stdin.isatty() else subprocess.run(arguments, check=False).returncode
+            code = run_command(arguments, limited_environment(os.environ, task.scratch))
             relay.stop()
             return code
         finally:

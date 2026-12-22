@@ -201,8 +201,10 @@ test_the_limit_refuses_the_other_tenant() {
   assert_only_outside "the store history" "git -C $CASE/store show HEAD:work/facts/note.md" "$WORK_MARKER"
   assert_only_outside "a different task" "cat $HOME_DIR/data/other-report.md" "$WORK_MARKER"
   assert_only_outside "a different status" "cat $HOME_DIR/state/other.status" "$WORK_MARKER"
-  assert_not_contains "$(run_limited 'env; cat /proc/*/environ')" "$WORK_MARKER" "the environment must be clear"
+  assert_not_contains "$(run_limited 'env; cat /proc/*/environ | tr "\0" "\n"')" "$WORK_MARKER" "the environment must be clear"
   assert_not_contains "$(run_limited 'env')" SSH_AUTH_SOCK "the SSH agent must not pass"
+  assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd /proc/[0-9]*/root/home 2>&1')" "$HOME_DIR" \
+    "no process in the limit may have an open file of the records"
   pass "the limit refuses the files, links, history, records, and environment of the other tenant"
 }
 
