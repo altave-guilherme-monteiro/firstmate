@@ -290,11 +290,8 @@ test_a_reused_pid_gets_no_signal() {
   sleep 30 &
   target=$!
   AGENT_PIDS+=("$target")
-  (
-    # shellcheck source=bin/fm-early-stop.sh
-    . "$EARLY_STOP"
-    fm_es_signal "$target" 1 KILL
-  ) && fail "a signal went to a process with another start time"
+  bash -c '. "$1" && ! fm_es_signal "$2" 1 KILL' _ "$EARLY_STOP" "$target" \
+    || fail "a signal went to a process with another start time"
   process_running "$target" || fail "the process with a reused PID stopped"
   pass "a signal needs the same PID and the same start time"
 }

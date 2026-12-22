@@ -316,15 +316,15 @@ fm_es_status() {
 }
 
 fm_es_stop_heavy() {
-  local record state id names=''
+  local record state id stopped_ids=''
   fm_es_terminate "${FM_ES_TARGETS[@]}"
   for record in "${FM_ES_HEAVY_RECORDS[@]}"; do
     IFS='|' read -r _ state id _ <<<"$record"
-    names+=" $id"
+    stopped_ids+=" $id"
     fm_es_status "$state" "$id" working "the early stop ended a heavy test of this task: $FM_ES_VALUES"
   done
   fm_wake_append check "$FM_ES_STATUS_KEY:tests:$(date +%s)" \
-    "check: early-stop: stopped the heavy tests of:$names; reason: memory is low; $FM_ES_VALUES"
+    "check: early-stop: stopped the heavy tests of:$stopped_ids; reason: memory is low; $FM_ES_VALUES"
 }
 
 fm_es_newest_worker() {
