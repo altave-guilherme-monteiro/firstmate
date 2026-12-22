@@ -71,11 +71,11 @@ On 2026-12-22 the fork was 251 commits behind upstream, and a test merge had 20 
 |---|---|---|---|---|
 | C1 | Tracked | B3 | Prove the work chain from a Scrum Master to a lead. Use the preferred mechanism first. | One item goes down and returns after a restart of each agent in the chain |
 | C2 | Tracked | C1 | Add charter templates for the Scrum Master and the three leads. | A new home starts from each template, and its checks pass |
-| C3 | Private | C2, D2 | Start the technical, product, and systems leads for the personal tenant. | Each lead completes one real task |
-| C4 | Tracked | - | Give a session only the credentials and the store folder of its tenant. | A real session fails to read the store folder and each credential of the other tenant |
+| C3 | Private | C2, D2 | Start the technical, product, and systems leads, and use them for the personal tenant. | Each lead completes one real task |
+| C4 | Tracked | - | Give a Scrum Master or worker session only the credentials and the store folder of its tenant. | A real worker session fails to read the store folder and each credential of the other tenant |
 | C5 | Private | C2, C4, D2 | The user logs in to the work account. Start the professional Scrum Master with that account. | The task record shows the work account, and a test message is sent only after approval |
 | C6 | Private | C5 | Move the work context into keyed notes. | Each open item of the old leads has one key and one owner |
-| C7 | Private | C3, C6 | Start the three leads for the work tenant. | Each lead completes one real work task |
+| C7 | Private | C3, C6 | Use the same three leads for the work tenant. | Each lead completes one real work task |
 | C8 | Private | C7 | Copy the reports, learnings, complete backlog, and open decisions of each old lead to their new location. | A comparison of the lists before and after shows no missing entry |
 | C9 | Private | C8 | Close each old lead after the user approves it. | The guarded retirement passes, and the comparison from C8 is still correct |
 
