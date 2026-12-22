@@ -678,12 +678,20 @@ def finish(child: subprocess.Popen[bytes]) -> int:
     return code if code >= 0 else SIGNAL_CODE_BASE - code
 
 
+def bind_in(server: socket.socket, folder: Path) -> None:
+    descriptor = os.open(folder, os.O_PATH | os.O_DIRECTORY)
+    try:
+        server.bind(f"/proc/self/fd/{descriptor}/{INNER_SOCKET.name}")
+    finally:
+        os.close(descriptor)
+
+
 def run_limited(tenant: Tenant, task: Task, command: str) -> int:
     private = prepare_private(task, tenant)
     relay = StatusRelay(task, private)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         try:
-            server.bind(str(private / "net" / INNER_SOCKET.name))
+            bind_in(server, private / "net")
             start_server(server, serve_proxy)
             arguments = limit_arguments(tenant, task, private, command)
             relay.thread.start()

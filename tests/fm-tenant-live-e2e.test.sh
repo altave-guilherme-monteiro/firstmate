@@ -23,6 +23,7 @@ PREFIX="tl${NONCE,,}"
 LIMITED="$PREFIX-limited"
 OPEN="$PREFIX-open"
 SM_ID="$PREFIX-master"
+export TREEHOUSE_ROOT="$LAB/pool"
 unset TMUX CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY FM_HOME FM_TASK_ID FM_TASK_INBOX
 
 cleanup() {
@@ -30,7 +31,9 @@ cleanup() {
   [ -z "${BROWSER_PID:-}" ] || kill "$BROWSER_PID" 2>/dev/null
   [ -z "${PAGE_PID:-}" ] || kill "$PAGE_PID" 2>/dev/null
   [ -z "$KEEP" ] || cp -r "$LAB/evidence" "$KEEP"
+  chmod -R u+w "$LAB"
   rm -rf "/tmp/fm-$PREFIX"-* "$LAB"
+  fm_test_cleanup
 }
 trap cleanup EXIT
 
@@ -143,7 +146,7 @@ lab_spawn() {
   local home=$1
   shift
   env PATH="$LAB/bin:$PATH" FM_HOME="$home" FM_SPAWN_NO_GUARD=1 CLAUDE_CONFIG_DIR="$LAB/account" \
-    TREEHOUSE_ROOT="$LAB/pool" "$ROOT/bin/fm-spawn.sh" "$@" --harness claude --model "$MODEL" --effort low 2>&1
+    "$ROOT/bin/fm-spawn.sh" "$@" --harness claude --model "$MODEL" --effort low 2>&1
 }
 
 start_worker() {

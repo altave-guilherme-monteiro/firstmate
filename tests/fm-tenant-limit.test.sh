@@ -6,6 +6,7 @@ set -u
 
 TMP_ROOT=$(cd "$(fm_test_tmproot fm-tenant-limit)" && pwd -P)
 LIMIT="$ROOT/bin/fm-tenant-limit.py"
+LONG_NAME=$(printf 'x%.0s' $(seq 100))
 WORK_MARKER=fm-test-work-marker
 PERSONAL_MARKER=fm-test-personal-marker
 unset CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY
@@ -171,14 +172,14 @@ run_limited() {
   env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" \
     "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
-    --scratch "$CASE/scratch" --launch-dir "$CASE/launch" -- "$1" < /dev/null 2>&1
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" -- "$1" < /dev/null 2>&1
 }
 
 prepare_limited() {
   new_case "$1"
   rm "$FAKEBIN/bwrap"
   write_tenants
-  mkdir -p "$CASE/scratch" "$CASE/launch" "$HOME_DIR/data/limited"
+  mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$HOME_DIR/data/limited"
 }
 
 assert_only_outside() {
@@ -284,7 +285,7 @@ test_the_terminal_is_separate() {
   out=$(FAKEBIN="$FAKEBIN" script -qec "$(printf '%q ' env PATH="$FAKEBIN:$PATH" "$LIMIT" run \
     --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" --scratch "$CASE/scratch" \
-    --launch-dir "$CASE/launch" -- 'test -t 0 && : < /dev/tty && echo has-terminal; ps -e | wc -l; exit 9')" /dev/null < /dev/null)
+    --launch-dir "$CASE/launch-$LONG_NAME" -- 'test -t 0 && : < /dev/tty && echo has-terminal; ps -e | wc -l; exit 9')" /dev/null < /dev/null)
   expect_code 9 "$?" "the exit code should pass through the terminal: $out"
   assert_contains "$out" has-terminal "the session should have a terminal: $out"
   pass "the session has its own terminal"
