@@ -137,7 +137,10 @@ fm_resource_limits_parse() {  # <file> <permanent-allowed>
 fm_resource_limits_root_config() {  # <home>; empty output for the root home
   (
     lib=$(dirname "${BASH_SOURCE[0]}")
-    . "$lib/fm-wake-lib.sh" && . "$lib/fm-project-capacity-lib.sh" || exit 1
+    # shellcheck source=bin/fm-wake-lib.sh
+    . "$lib/fm-wake-lib.sh" || exit 1
+    # shellcheck source=bin/fm-project-capacity-lib.sh
+    . "$lib/fm-project-capacity-lib.sh" || exit 1
     fm_project_capacity_config_dir "$1" ''
   )
 }

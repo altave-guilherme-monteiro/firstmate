@@ -34,6 +34,7 @@ make_world() {
   H="$W/home"
   mkdir -p "$H/state" "$H/data" "$H/config" "$W/proc" "$W/bin"
   cp "$(command -v bash)" "$W/bin/claude"
+  # shellcheck disable=SC2016
   printf '%s\n' 'trap "echo TERM >>\"$1\"" TERM' 'shift' '[ "$#" -eq 0 ] || "$@" &' 'while :; do sleep 0.2; done' >"$W/agent.sh"
   printf '%s\n' 'while :; do sleep 0.2; done' >"$W/fm-proof-heavy.sh"
   printf '%s\n' 'early-stop' 'warn-avail-gb 4' 'stop-avail-gb 2' 'heavy fm-proof-heavy' >"$H/config/machine-guard"
@@ -171,7 +172,7 @@ test_heavy_tests_stop_first_then_one_worker_at_a_time() {
   heavy=$(child_of "$second" fm-proof-heavy)
   measure_times 3 1000
   ! process_running "$heavy" || fail "the heavy test is still running"
-  process_running "$first" && process_running "$second" || fail "a worker stopped while the heavy stop was enough"
+  { process_running "$first" && process_running "$second"; } || fail "a worker stopped while the heavy stop was enough"
   assert_equals 1 "$(wake_count 'heavy tests')" "one record for the heavy stop"
   assert_grep "working [key=early-stop]" "$H/state/fix-b2.status" "the owner learns of the stopped test"
 
@@ -290,6 +291,7 @@ test_a_reused_pid_gets_no_signal() {
   target=$!
   AGENT_PIDS+=("$target")
   (
+    # shellcheck source=bin/fm-early-stop.sh
     . "$EARLY_STOP"
     fm_es_signal "$target" 1 KILL
   ) && fail "a signal went to a process with another start time"

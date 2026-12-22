@@ -2,6 +2,7 @@
 set -u
 
 FM_ES_SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=bin/fm-resource-limits-lib.sh
 . "$FM_ES_SCRIPT_DIR/fm-resource-limits-lib.sh"
 
 FM_ES_PROC=${FM_PROC_ROOT_OVERRIDE:-/proc}
@@ -32,9 +33,13 @@ fm_es_usage() {
 }
 
 fm_es_load() {
+  # shellcheck source=bin/fm-wake-lib.sh
   . "$FM_ES_SCRIPT_DIR/fm-wake-lib.sh"
+  # shellcheck source=bin/fm-secondmate-registry-lib.sh
   . "$FM_ES_SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+  # shellcheck source=bin/fm-agent-process-lib.sh
   . "$FM_ES_SCRIPT_DIR/fm-agent-process-lib.sh"
+  # shellcheck source=bin/fm-backend.sh
   . "$FM_ES_SCRIPT_DIR/fm-backend.sh"
 }
 
@@ -476,7 +481,9 @@ fm_es_move_locks() {
 
 fm_es_clear_locks() {
   local id=$1 copy gitdir common user
+  # shellcheck source=bin/fm-wake-lib.sh
   . "$FM_ES_SCRIPT_DIR/fm-wake-lib.sh"
+  # shellcheck source=bin/fm-agent-process-lib.sh
   . "$FM_ES_SCRIPT_DIR/fm-agent-process-lib.sh"
   [ -e "$STATE/$id.early-stop" ] || return 0
   copy=$(CDPATH='' cd -- "$2" && pwd -P) || return 1
@@ -497,6 +504,7 @@ fm_es_clear_locks() {
 }
 
 fm_es_relaunched() {
+  # shellcheck source=bin/fm-wake-lib.sh
   . "$FM_ES_SCRIPT_DIR/fm-wake-lib.sh"
   [ -e "$STATE/$1.early-stop" ] || return 0
   rm -f "$STATE/$1.early-stop"
