@@ -1264,16 +1264,22 @@ Each machine has one file, in its local root home, and every lead home on that m
 protected
 warn-avail-gb 4
 warn-disk-gb 10
-heavy (^|[;&|][[:space:]]*)(bin/fm-test-run\.sh[[:space:]]+--all|bin/fm-lint\.sh)
-heavy (^|[;&|][[:space:]]*)(docker|podman)[[:space:]]+(build|run|compose)
+heavy (^|[;&|][[:space:]]*)(npm|pnpm)[[:space:]]+(test|run[[:space:]]+build)
 ```
 
 | Line | Meaning | Without the line |
 | --- | --- | --- |
-| `protected` | This is the machine in use. It needs at least one `heavy` line. | Another machine |
+| `protected` | This is the machine in use. | Another machine |
 | `warn-avail-gb <N>` | Warning level of available memory, in whole GB | 4 on a protected machine, else 2 |
 | `warn-disk-gb <N>` | Warning level of free disk, in whole GB, on the file system of the root home | 10 |
-| `heavy <extended regex>` | A command that `resource-guard` refuses on a protected machine. It can repeat. | No command |
+| `heavy <extended regex>` | One more command that `resource-guard` refuses on a protected machine. It can repeat. | Only the default commands |
+
+On a protected machine, `resource-guard` always refuses these commands:
+
+- `bin/fm-lint.sh` and `shellcheck`, because one lint of a large script can use all the memory of a machine.
+- `bin/fm-test-run.sh --all`.
+- `docker` and `podman` with `build`, `run`, or `compose`.
+
 
 An invalid line makes `bin/fm-spawn.sh` refuse, and makes the hook refuse each command on that machine.
 

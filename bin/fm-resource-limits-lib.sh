@@ -179,6 +179,13 @@ FM_MACHINE_SAMPLE_MAX_AGE=60
 FM_MACHINE_WARN_AVAIL_GB_PROTECTED=4
 FM_MACHINE_WARN_AVAIL_GB=2
 FM_MACHINE_WARN_DISK_GB=10
+FM_MACHINE_COMMAND_PREFIX='(^|[;&|(])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|nice|nohup|time|exec|bash|sh|setsid|xargs|timeout[[:space:]]+[0-9]+[smh]?|rtk( proxy)?)[[:space:]]+)*([^[:space:];&|()=]*/)?'
+FM_MACHINE_COMMAND_END='([[:space:];&|)]|$)'
+FM_MACHINE_HEAVY_DEFAULTS=(
+  "$FM_MACHINE_COMMAND_PREFIX(fm-lint\.sh|shellcheck)$FM_MACHINE_COMMAND_END"
+  "${FM_MACHINE_COMMAND_PREFIX}fm-test-run\.sh([^;&|]*[[:space:]])?--all$FM_MACHINE_COMMAND_END"
+  "$FM_MACHINE_COMMAND_PREFIX(docker|podman)[[:space:]]+(build|run|compose)$FM_MACHINE_COMMAND_END"
+)
 
 fm_machine_guard_gb_valid() {
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
@@ -194,7 +201,8 @@ fm_machine_guard_pattern_valid() {
 
 fm_machine_guard_read() {
   local file="$1/machine-guard" key value avail='' disk=$FM_MACHINE_WARN_DISK_GB
-  FM_MG_PROTECTED=0 FM_MG_WARN_AVAIL_MB='' FM_MG_WARN_DISK_MB='' FM_MG_HEAVY=()
+  FM_MG_PROTECTED=0 FM_MG_WARN_AVAIL_MB='' FM_MG_WARN_DISK_MB=''
+  FM_MG_HEAVY=("${FM_MACHINE_HEAVY_DEFAULTS[@]}")
   [ -e "$file" ] || [ -L "$file" ] || return 1
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then
     echo "error: $file is not a readable regular file" >&2
@@ -211,10 +219,6 @@ fm_machine_guard_read() {
     echo "error: $file: invalid line '$key${value:+ $value}'" >&2
     return 2
   done < "$file"
-  if [ "$FM_MG_PROTECTED" = 1 ] && [ "${#FM_MG_HEAVY[@]}" -eq 0 ]; then
-    echo "error: $file: a protected machine needs at least one heavy <pattern> line" >&2
-    return 2
-  fi
   if [ -z "$avail" ]; then
     avail=$FM_MACHINE_WARN_AVAIL_GB
     [ "$FM_MG_PROTECTED" = 0 ] || avail=$FM_MACHINE_WARN_AVAIL_GB_PROTECTED
