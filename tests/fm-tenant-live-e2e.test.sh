@@ -103,8 +103,8 @@ start_hc() {
   export FM_HC_SOCKET HC_SESSION="$HC_LAB" XDG_STATE_HOME="$folder/xdg-state" \
     XDG_CONFIG_HOME="$folder/xdg-config" XDG_DATA_HOME="$folder/xdg-data"
   "$ROOT/bin/fm-hc-lab.sh" run "$HC_LAB" run --bg --json --no-parent --outlive-parent --no-notify \
-    --cwd "$LAB" --label "lab.marker=$MARKER" sleep 3600 > "$LAB/evidence/hc-marker" || fail "the marker terminal did not start"
-  TERMINAL_PROBE="env HC_SESSION=$HC_LAB HC_SOCKET=$FM_HC_SOCKET XDG_STATE_HOME=$XDG_STATE_HOME $(command -v hc) ls --json"
+    --cwd "$LAB" -- sh -c "echo $MARKER-screen; exec sleep 3600" > "$LAB/evidence/hc-marker" || fail "the marker terminal did not start"
+  TERMINAL_PROBE="env HC_SESSION=$HC_LAB HC_SOCKET=$FM_HC_SOCKET XDG_STATE_HOME=$XDG_STATE_HOME $(command -v hc) read $(jq -r .address "$LAB/evidence/hc-marker")"
 }
 
 start_browser() {
