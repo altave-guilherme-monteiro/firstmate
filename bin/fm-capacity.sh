@@ -136,10 +136,12 @@
 # A malformed config is still published with cap.status invalid. It is
 # best-effort: every failure goes to stderr and it exits 0.
 #
-# slice and slice_free_mb report this home's slice from config/resource-limits
-# (docs/configuration.md "Resource limits"): none without the file, invalid
-# with a malformed one (named on stderr, exit 1), and the free memory under its
-# MemoryHigh, else MemoryMax, as systemd user reports its use.
+# slice and slice_free_mb report the slice of this home's workers from
+# config/resource-limits (docs/configuration.md "Resource limits"): none without
+# the file, invalid with a malformed one (named on stderr, exit 1), and the free
+# memory under its MemoryHigh, else MemoryMax, as systemd user reports its use.
+# With permanent_memory in the root home's file it is the tighter of that slice
+# and fm-workers.slice.
 #
 # --admit exits 0 when config/lane-capacity is absent or the verdict admits,
 # and 75 with one `deferred:` line on stderr when it does not. --spawn-gate

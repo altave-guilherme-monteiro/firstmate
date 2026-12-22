@@ -526,6 +526,51 @@ test_lead_home_gets_its_own_slice() {
   pass "hc: a lead home runs in its own slice named after the lead"
 }
 
+# shellcheck disable=SC2016 # the inner shell expands it
+test_permanent_memory_splits_the_total_allowance() {
+  local lead run log
+  setup_case limits-allowance
+  add_systemd_fakes "$D"
+  printf '#!/bin/sh\nexit 0\n' > "$D/fakebin/choom"
+  chmod +x "$D/fakebin/choom"
+  printf '{"address":"t9"}\n' > "$D/run.json"
+  mkdir -p "$HOMEDIR/config"
+  printf 'memory_max=5G\ntotal_memory_max=9G\npermanent_memory=2G\n' > "$HOMEDIR/config/resource-limits"
+  lead="$D/lead"
+  mkdir -p "$lead/config"
+  printf 'nabors\n' > "$lead/.fm-secondmate-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$HOMEDIR" > "$lead/.fm-secondmate-parent"
+
+  hc_shell 'fm_backend_hc_create_task fmtest fm-a1 /proj /proj "$FM_HOME"' >/dev/null 2>&1 || fail "a worker create_task must succeed"
+  log=$(cat "$D/systemd.log")
+  assert_contains "$log" "set-property --runtime fm.slice MemoryMax=9G" "the total stays on fm.slice"
+  assert_contains "$log" "set-property --runtime fm-permanent.slice MemoryMin=2G" "the allowance is protected"
+  assert_contains "$log" "set-property --runtime fm-workers.slice MemoryMax=7516192768" "the workers get the total less the allowance"
+  assert_contains "$log" "set-property --runtime fm-workers-main_" "the home limits go on the worker slice"
+  run=$(grep $'\x1frun\x1f' "$D/log")
+  assert_contains "$run" "--slice=fm-workers-main_" "a worker starts in its home worker slice"
+  assert_contains "$run" $'\x1fchoom\x1f-n\x1f500\x1f--\x1f' "a worker starts with a higher OOM score"
+
+  : > "$D/log"
+  hc_shell 'fm_backend_hc_create_task fmtest fm-nabors /proj /proj "'"$lead"'" "" permanent' >/dev/null 2>&1 || fail "a lead create_task must succeed"
+  run=$(grep $'\x1frun\x1f' "$D/log")
+  assert_contains "$run" $'--slice=fm-permanent.slice\x1f-p\x1fMemoryMin=2G\x1f--\x1f' "a lead starts in the permanent slice"
+  assert_not_contains "$run" choom "a permanent agent keeps its OOM score"
+
+  : > "$D/log"
+  hc_shell 'fm_backend_hc_create_task fmtest fm-b2 /proj /proj "'"$lead"'"' >/dev/null 2>&1 || fail "a lead's worker create_task must succeed"
+  assert_contains "$(grep $'\x1frun\x1f' "$D/log")" "--slice=fm-workers-lead_nabors_" "a lead's worker reads the root allowance"
+
+  printf 'permanent_memory=1G\n' > "$lead/config/resource-limits"
+  expect_refused hc_shell 'fm_backend_hc_create_task fmtest fm-c3 /proj /proj "'"$lead"'"'
+  rm "$lead/config/resource-limits"
+  printf 'total_memory_max=2G\npermanent_memory=2G\n' > "$HOMEDIR/config/resource-limits"
+  expect_refused hc_shell 'fm_backend_hc_create_task fmtest fm-d4 /proj /proj "$FM_HOME"'
+  printf 'permanent_memory=2G\n' > "$HOMEDIR/config/resource-limits"
+  expect_refused hc_shell 'fm_backend_hc_create_task fmtest fm-e5 /proj /proj "$FM_HOME"'
+  pass "hc: permanent_memory splits the total between permanent agents and workers"
+}
+
 test_container_ensure_gates_binary_version_and_generation() {
   local out
   setup_case gate

@@ -4572,13 +4572,15 @@ if [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
 fi
 SPAWN_LIMITS_HOME=$FM_HOME
 SPAWN_LIMITS_CONFIG=$CONFIG
+SPAWN_LIMITS_ROLE=worker
 if [ "$KIND" = secondmate ]; then
   SPAWN_LIMITS_HOME=$PROJ_ABS
   SPAWN_LIMITS_CONFIG=$PROJ_ABS/config
+  SPAWN_LIMITS_ROLE=permanent
 fi
 if [ "$BACKEND" = hc ] && [ "$RELAUNCH" -eq 0 ]; then
   SPAWN_LIMITS_RC=0
-  fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" || SPAWN_LIMITS_RC=$?
+  fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE" || SPAWN_LIMITS_RC=$?
   case "$SPAWN_LIMITS_RC" in
     0) ;;
     75) echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once the slice has free memory" >&2; exit 75 ;;
@@ -5720,7 +5722,7 @@ EOF
       validate_spawn_worktree "treehouse get --lease" "$WT (leased to $ID)"
       HC_CWD=$WT
     fi
-    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$HC_CWD" "$PROJ_ABS" "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG") || exit 1
+    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$HC_CWD" "$PROJ_ABS" "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE") || exit 1
     T="$HC_SES:$HC_TERMINAL"
     ;;
   orca)

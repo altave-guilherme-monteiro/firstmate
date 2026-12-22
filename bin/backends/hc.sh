@@ -329,9 +329,9 @@ fm_backend_hc_windows_host() {
 # --keep so a lost terminal program is replaced with a shell at the same address.
 # With [limits-home] whose config/resource-limits exists, the shell runs in a
 # systemd user scope under that home's slice (bin/fm-resource-limits-lib.sh);
-# without systemd user it launches unchanged.
-fm_backend_hc_create_task() {  # <session> <window-label> <cwd> <project-dir> [limits-home] [limits-config-dir]
-  local session=$1 label=$2 cwd=$3 project=$4 limits_home=${5:-} limits_config=${6:-}
+# without systemd user it launches unchanged. [role] is worker or permanent.
+fm_backend_hc_create_task() {  # <session> <window-label> <cwd> <project-dir> [limits-home] [limits-config-dir] [role]
+  local session=$1 label=$2 cwd=$3 project=$4 limits_home=${5:-} limits_config=${6:-} role=${7:-worker}
   local home scoped space dup out address bash_path rc
   local -a program=() keep=()
   if [ "${FM_HC_KEEP_TASKS:-}" = 1 ]; then
@@ -356,9 +356,9 @@ fm_backend_hc_create_task() {  # <session> <window-label> <cwd> <project-dir> [l
   fi
   if [ -n "$limits_home" ]; then
     rc=0
-    fm_resource_limits_prepare "$limits_home" "$limits_config" || rc=$?
+    fm_resource_limits_prepare "$limits_home" "$limits_config" "$role" || rc=$?
     [ "$rc" -ne 2 ] || return 1
-    [ "$rc" -ne 0 ] || program=(-- systemd-run --user --scope --quiet --collect "--slice=$FM_RL_SLICE" -- "${SHELL:-/bin/sh}")
+    [ "$rc" -ne 0 ] || program=(-- "${FM_RL_LAUNCH[@]}" "${SHELL:-/bin/sh}")
   fi
   out=$(fm_backend_hc_cli "$session" run --bg --json --no-parent --outlive-parent --no-notify \
     ${keep[@]+"${keep[@]}"} \
