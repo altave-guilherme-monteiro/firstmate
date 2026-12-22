@@ -290,7 +290,7 @@ The steering inbox already gives numbered files, a confirmation, and a second no
 `bin/fm-task-inbox-lib.sh` owns that mechanism.
 A session must stay available, or must start again from its record, until the result is accepted.
 
-## Context store - Planned
+## Context store - Partial
 
 The context store is a private Git repository of small Markdown notes.
 The path is the key, and the front matter fields are the values.
@@ -323,8 +323,9 @@ source: https://example.com/pull/39
 Depends on [[schemas-package]].
 ```
 
-- Only one script writes to the store.
+- Only one script writes to the store. `bin/fm-context.sh` is that script, and its `--help` owns the commands and the rules.
 - The script refuses a value without a source and a state that is not in the list.
+- The store itself and its notes do not exist yet.
 - The states are `next`, `doing`, `waiting`, `proof`, `done`, and `dropped`.
 - The Scrum Master of a tenant is the only writer of that tenant.
 - The Orchestrator is the only writer of `kpi/`.
