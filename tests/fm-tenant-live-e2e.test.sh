@@ -55,7 +55,8 @@ make_data() {
   git init -q "$LAB/project"
   git -C "$LAB/project" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m start
   ln -s "$LOGIN" "$LAB/account/.credentials.json"
-  jq -n --arg lab "$LAB" '{hasCompletedOnboarding: true, projects: {($lab): {hasTrustDialogAccepted: true}}}' \
+  jq -n --arg lab "$LAB" --arg code "$ROOT" \
+    '{hasCompletedOnboarding: true, projects: ([$lab, $code] | map({(.): {hasTrustDialogAccepted: true}}) | add)}' \
     > "$LAB/account/.claude.json"
   printf '{"skipDangerousModePermissionPrompt":true}\n' > "$LAB/account/settings.json"
   printf '#!/bin/sh\nexec "%s" -S "%s" "$@"\n' "$REAL_TMUX" "$SOCKET" > "$LAB/bin/tmux"
