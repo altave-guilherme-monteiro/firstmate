@@ -100,8 +100,13 @@
 #   is what makes a harness switch one ordinary relaunch. It refuses unless the
 #   recorded endpoint is positively agent-free on a backend with both a
 #   recovery-grade agent-state classifier and replacement-agent support
-#   (tmux or herdr), and clears the previous harness's per-task wiring
-#   before arming the new incarnation. T3 Code has the classifier but refuses
+#   (the relaunch answer of bin/fm-backend.sh's capability table), and clears
+#   the previous harness's per-task wiring before arming the new incarnation.
+#   With an early-stop line in config/machine-guard, a ship or scout relaunch
+#   is deferred with exit 75 below the machine warning levels, git lock files
+#   that an early stop left are moved aside through bin/fm-early-stop.sh, and
+#   each launch marks its agent command with FM_AGENT_LAUNCH=<spawn_gen>.
+#   A compound raw command carries no mark. T3 Code has the classifier but refuses
 #   relaunch because a thread keeps its conversation across turns and provider
 #   changes. Two verdicts are agent-free: a `dead`
 #   endpoint is ADOPTED as-is, while an endpoint PROVEN gone is RE-CREATED in the recorded
@@ -2717,6 +2722,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: secondmate $ID's recorded endpoint is gone; its recovery is owned by the secondmate respawn path, not by relaunch (run bin/fm-spawn.sh $ID --secondmate, or let the session-start liveness sweep do it)" >&2
     exit 1
   fi
+  if [ "$KIND" != secondmate ]; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+      "$SCRIPT_DIR/fm-capacity.sh" --relaunch-gate </dev/null || exit $?
+  fi
   MODE=$(fm_meta_get "$RELAUNCH_META" mode)
   YOLO=$(fm_meta_get "$RELAUNCH_META" yolo)
   UPSTREAM_CONSENT=$(fm_meta_get "$RELAUNCH_META" upstream_consent)
@@ -2736,6 +2745,9 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in" >&2
     exit 1
   }
+  if [ "$KIND" != secondmate ]; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-early-stop.sh" clear-locks "$ID" "$RELAUNCH_WT" </dev/null || exit 1
+  fi
   if [ "$KIND" = secondmate ]; then
     FIRSTMATE_HOME=$(fm_meta_get "$RELAUNCH_META" home)
     [ -n "$FIRSTMATE_HOME" ] || FIRSTMATE_HOME=$RELAUNCH_WT
@@ -8185,6 +8197,18 @@ if [ -n "$WORKER_ACCOUNT" ]; then
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
 fi
+if fm_machine_guard_read "$SPAWN_MACHINE_CONFIG" && [ "$FM_MG_EARLY_STOP" = 1 ]; then
+  if [ "$RAW_LAUNCH" -eq 0 ] && [ "$HARNESS" = polytoken ]; then
+    LAUNCH=${LAUNCH/done; env /done; FM_AGENT_LAUNCH=$SPAWN_GEN env }
+  elif [ "$RAW_LAUNCH" -eq 0 ]; then
+    LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH"
+  else
+    case "$RAW_COMMAND" in
+      *[\;\&\|]* | *$'\n'*) ;;
+      *) LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH" ;;
+    esac
+  fi
+fi
 # Like CLAUDE_CONFIG_DIR above, FM_HOME cannot be left to pane inheritance:
 # every worker gets its home explicitly, or its bin/*.sh scripts fall back to
 # their own code root as the home.
@@ -8807,5 +8831,8 @@ SPAWN_ACCOUNT=
 [ ! -e "$CONFIG/herdr-project-groups" ] || [ "$BACKEND" != herdr ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync "$ID" || true
 if [ "$BACKEND" = rex ] && [ "$HARNESS" = claude ] && rex_claude_resume_enabled; then
   record_claude_session_id "$T" "$WT" "$STATE/$ID.meta" || true
+fi
+if [ "$RELAUNCH" -eq 1 ]; then
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-early-stop.sh" relaunched "$ID" </dev/null || true
 fi
 echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$META_WINDOW worktree=$WT$SPAWN_ACCOUNT"

@@ -37,7 +37,8 @@
 # Machine functions:
 #   fm_machine_guard_read <config-dir>  parse config/machine-guard into
 #                               FM_MG_PROTECTED, FM_MG_WARN_AVAIL_MB,
-#                               FM_MG_WARN_DISK_MB and FM_MG_HEAVY; returns 0
+#                               FM_MG_WARN_DISK_MB, FM_MG_HEAVY,
+#                               FM_MG_EARLY_STOP and FM_MG_STOP_AVAIL_MB; returns 0
 #                               parsed, 1 absent, 2 invalid after an error.
 #   fm_machine_sample_age <sample-file>  print the age in seconds of a readable
 #                               measurement; returns 1 when it cannot be read.
@@ -179,6 +180,8 @@ FM_MACHINE_SAMPLE_MAX_AGE=60
 FM_MACHINE_WARN_AVAIL_GB_PROTECTED=4
 FM_MACHINE_WARN_AVAIL_GB=2
 FM_MACHINE_WARN_DISK_GB=10
+FM_MACHINE_STOP_AVAIL_GB_PROTECTED=2
+FM_MACHINE_STOP_AVAIL_GB=1
 FM_MACHINE_COMMAND_PREFIX='(^|[;&|(])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|nice|nohup|time|exec|bash|sh|setsid|xargs|timeout[[:space:]]+[0-9]+[smh]?|rtk( proxy)?)[[:space:]]+)*([^[:space:];&|()=]*/)?'
 FM_MACHINE_COMMAND_END='([[:space:];&|)]|$)'
 FM_MACHINE_HEAVY_DEFAULTS=(
@@ -200,8 +203,8 @@ fm_machine_guard_pattern_valid() {
 }
 
 fm_machine_guard_read() {
-  local file="$1/machine-guard" key value avail='' disk=$FM_MACHINE_WARN_DISK_GB
-  FM_MG_PROTECTED=0 FM_MG_WARN_AVAIL_MB='' FM_MG_WARN_DISK_MB=''
+  local file="$1/machine-guard" key value avail='' stop='' disk=$FM_MACHINE_WARN_DISK_GB
+  FM_MG_PROTECTED=0 FM_MG_WARN_AVAIL_MB='' FM_MG_WARN_DISK_MB='' FM_MG_EARLY_STOP=0 FM_MG_STOP_AVAIL_MB=''
   FM_MG_HEAVY=("${FM_MACHINE_HEAVY_DEFAULTS[@]}")
   [ -e "$file" ] || [ -L "$file" ] || return 1
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then
@@ -214,6 +217,8 @@ fm_machine_guard_read() {
       protected) [ -z "$value" ] && FM_MG_PROTECTED=1 && continue ;;
       warn-avail-gb) fm_machine_guard_gb_valid "$value" && avail=$value && continue ;;
       warn-disk-gb) fm_machine_guard_gb_valid "$value" && disk=$value && continue ;;
+      early-stop) [ -z "$value" ] && FM_MG_EARLY_STOP=1 && continue ;;
+      stop-avail-gb) fm_machine_guard_gb_valid "$value" && stop=$value && continue ;;
       heavy) fm_machine_guard_pattern_valid "$value" && FM_MG_HEAVY+=("$value") && continue ;;
     esac
     echo "error: $file: invalid line '$key${value:+ $value}'" >&2
@@ -225,6 +230,15 @@ fm_machine_guard_read() {
   fi
   FM_MG_WARN_AVAIL_MB=$((10#$avail * 1024))
   FM_MG_WARN_DISK_MB=$((10#$disk * 1024))
+  if [ -z "$stop" ]; then
+    stop=$FM_MACHINE_STOP_AVAIL_GB
+    [ "$FM_MG_PROTECTED" = 0 ] || stop=$FM_MACHINE_STOP_AVAIL_GB_PROTECTED
+  fi
+  FM_MG_STOP_AVAIL_MB=$((10#$stop * 1024))
+  if [ "$FM_MG_EARLY_STOP" = 1 ] && [ "$FM_MG_STOP_AVAIL_MB" -gt "$FM_MG_WARN_AVAIL_MB" ]; then
+    echo "error: $file: the stop level of $((10#$stop)) GB is above the warning level of $((10#$avail)) GB" >&2
+    return 2
+  fi
   return 0
 }
 

@@ -1,0 +1,424 @@
+#!/usr/bin/env bash
+set -u
+
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$REPO/tests/fixtures.sh"
+
+unset FM_AGENT_LAUNCH FM_TASK_ID FM_TASK_INBOX FM_ROOT_OVERRIDE FM_DATA_OVERRIDE FM_PROJECTS_OVERRIDE || :
+
+EARLY_STOP="$ROOT/bin/fm-early-stop.sh"
+CAPACITY="$ROOT/bin/fm-capacity.sh"
+
+if [ ! -r /proc/vmstat ]; then
+  pass "skipped: the early stop needs the Linux /proc"
+  exit 0
+fi
+
+fm_git_identity
+TMP_ROOT=$(fm_test_tmproot fm-early-stop)
+TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
+AGENT_PIDS=()
+
+stop_agents() {
+  local pid
+  for pid in ${AGENT_PIDS[@]+"${AGENT_PIDS[@]}"}; do
+    pkill -KILL -P "$pid" 2>/dev/null || true
+    kill -KILL "$pid" 2>/dev/null || true
+  done
+  pkill -KILL -f "$TMP_ROOT/" 2>/dev/null || true
+}
+trap 'stop_agents; fm_test_cleanup' EXIT
+
+make_world() {
+  W="$TMP_ROOT/$1"
+  H="$W/home"
+  mkdir -p "$H/state" "$H/data" "$H/config" "$W/proc" "$W/bin"
+  cp "$(command -v bash)" "$W/bin/claude"
+  printf '%s\n' 'trap "echo TERM >>\"$1\"" TERM' 'shift' '[ "$#" -eq 0 ] || "$@" &' 'while :; do sleep 0.2; done' >"$W/agent.sh"
+  printf '%s\n' 'while :; do sleep 0.2; done' >"$W/fm-proof-heavy.sh"
+  printf '%s\n' 'early-stop' 'warn-avail-gb 4' 'stop-avail-gb 2' 'heavy fm-proof-heavy' >"$H/config/machine-guard"
+  EPOCH=$(($(date +%s) - 30))
+  PSWPIN=1000
+}
+
+make_lead_home() {
+  local root=$1 child=$2
+  mkdir -p "$child/state" "$child/data" "$child/config"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$root" >"$child/.fm-secondmate-parent"
+  printf -- '- lead1 - test lead (home: %s; scope: tests; projects: none; added 2026-01-01)\n' "$child" >>"$root/data/secondmates.md"
+}
+
+process_running() {
+  local line=''
+  { IFS= read -r line <"/proc/$1/stat"; } 2>/dev/null || return 1
+  line=${line##*) }
+  [ "${line%% *}" != Z ]
+}
+
+wait_until() {
+  local tries=100
+  while ! "$@"; do
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] || return 1
+    sleep 0.1
+  done
+}
+
+comm_is() {
+  [ "$(cat "/proc/$1/comm" 2>/dev/null)" = "$2" ]
+}
+
+child_of() {
+  pgrep -P "$1" -f "$2" | head -1
+}
+
+has_child() {
+  [ -n "$(child_of "$1" "$2")" ]
+}
+
+write_record() {
+  local home=$1 id=$2 kind=$3 gen=$4
+  fm_write_meta "$home/state/$id.meta" "kind=$kind" "spawn_gen=$gen" "worktree=$W/wt"
+}
+
+launch_agent() {
+  local home=$1 id=$2 marker=$3
+  shift 3
+  env ${marker:+FM_AGENT_LAUNCH="$marker"} FM_TASK_ID="$id" FM_TASK_INBOX="$home/state/$id.inbox" \
+    "$W/bin/claude" "$W/agent.sh" "$W/$id.signals" "$@" >/dev/null 2>&1 &
+  AGENT=$!
+  AGENT_PIDS+=("$AGENT")
+  wait_until comm_is "$AGENT" claude || fail "the fake agent did not start"
+  sleep 0.1
+}
+
+start_agent() {
+  local home=$1 id=$2 kind=$3
+  shift 3
+  write_record "$home" "$id" "$kind" "gen-$id"
+  launch_agent "$home" "$id" "gen-$id" "$@"
+}
+
+early_stop() {
+  FM_HOME="$H" FM_STATE_OVERRIDE="$H/state" FM_CONFIG_OVERRIDE="$H/config" \
+    FM_PROC_ROOT_OVERRIDE="$W/proc" FM_EARLY_STOP_GRACE_SECONDS=2 "$EARLY_STOP" "$@"
+}
+
+write_measurement() {
+  local avail=$1 epoch=$2
+  printf 'epoch=%s mem_avail_mb=%s load1=0.10 cores=1 disk_free_mb=99999\n' "$epoch" "$avail" >"$H/state/.machine-sample"
+}
+
+measure() {
+  local avail=$1 swapped=${2:-0}
+  EPOCH=$((EPOCH + 1))
+  PSWPIN=$((PSWPIN + swapped))
+  write_measurement "$avail" "$EPOCH"
+  printf 'pswpin %s\n' "$PSWPIN" >"$W/proc/vmstat"
+  early_stop step 2>"$W/stderr" || fail "step failed: $(cat "$W/stderr")"
+}
+
+measure_times() {
+  local count=$1
+  shift
+  while [ "$count" -gt 0 ]; do
+    measure "$@"
+    count=$((count - 1))
+  done
+}
+
+wake_count() {
+  grep -c -- "$1" "$H/state/.wake-queue" 2>/dev/null || true
+}
+
+test_without_the_line_nothing_happens() {
+  make_world optout
+  printf '%s\n' 'warn-avail-gb 4' >"$H/config/machine-guard"
+  start_agent "$H" fix-a1 ship
+  measure_times 5 100
+  process_running "$AGENT" || fail "a worker stopped without the early-stop line"
+  assert_absent "$H/state/.early-stop" "no state file without the line"
+  assert_absent "$H/state/.wake-queue" "no record without the line"
+  pass "without an early-stop line nothing changes"
+}
+
+test_short_measurements_stop_nothing() {
+  make_world short
+  start_agent "$H" fix-a1 ship
+  measure_times 2 1000
+  measure 8000
+  measure_times 2 1000
+  process_running "$AGENT" || fail "one or two short measurements stopped a worker"
+  write_measurement 1000 "$(($(date +%s) - 120))"
+  printf 'pswpin 1\n' >"$W/proc/vmstat"
+  early_stop step
+  measure_times 2 1000
+  process_running "$AGENT" || fail "an old measurement must reset the count"
+  early_stop lost
+  measure_times 2 1000
+  process_running "$AGENT" || fail "a lost measurement must reset the count"
+  pass "short, old, and lost measurements stop nothing"
+}
+
+test_heavy_tests_stop_first_then_one_worker_at_a_time() {
+  local first second heavy gone_first
+  make_world order
+  start_agent "$H" fix-a1 ship
+  first=$AGENT
+  start_agent "$H" fix-b2 scout bash "$W/fm-proof-heavy.sh"
+  second=$AGENT
+  wait_until has_child "$second" fm-proof-heavy || fail "the heavy test did not start"
+  heavy=$(child_of "$second" fm-proof-heavy)
+  measure_times 3 1000
+  ! process_running "$heavy" || fail "the heavy test is still running"
+  process_running "$first" && process_running "$second" || fail "a worker stopped while the heavy stop was enough"
+  assert_equals 1 "$(wake_count 'heavy tests')" "one record for the heavy stop"
+  assert_grep "working [key=early-stop]" "$H/state/fix-b2.status" "the owner learns of the stopped test"
+
+  measure_times 2 1000
+  process_running "$second" || fail "the next action needs three new measurements"
+  measure 1000
+  ! process_running "$second" || fail "the newest worker is still running"
+  process_running "$first" || fail "the older worker stopped with the newest one"
+  assert_absent "$W/fix-b2.signals" "a stopped agent must receive SIGKILL only"
+  assert_present "$H/state/fix-b2.early-stop" "the stop has a task record"
+  assert_grep "blocked [key=early-stop]" "$H/state/fix-b2.status" "the stop has a status event"
+  assert_contains "$(cat "$H/state/.wake-queue")" "stopped worker fix-b2" "the record names the worker"
+  assert_contains "$(cat "$H/state/.wake-queue")" "available memory 1000 MB, stop level 2048 MB" "the record has the values"
+
+  measure_times 3 1000
+  gone_first=0
+  process_running "$first" || gone_first=1
+  assert_equals 1 "$gone_first" "the next worker must stop when the condition continues"
+  measure_times 6 1000
+  assert_equals 1 "$(wake_count 'no identified worker remains')" "one record for an episode without workers"
+  measure 8000
+  measure_times 3 1000
+  assert_equals 2 "$(wake_count 'no identified worker remains')" "a new episode raises a new record"
+  pass "heavy tests stop first, then one worker each three measurements, newest first"
+}
+
+test_swapping_below_the_warning_level_is_a_condition() {
+  make_world swap
+  start_agent "$H" fix-a1 ship
+  measure_times 5 3000 50
+  process_running "$AGENT" || fail "a swap-in rate below 100 pages each second stopped a worker"
+  measure_times 5 8000 5000
+  process_running "$AGENT" || fail "swapping above the warning level stopped a worker"
+  measure_times 3 3000 200
+  ! process_running "$AGENT" || fail "swapping below the warning level did not stop the worker"
+  pass "available memory below the warning level with swap-in is an early stop condition"
+}
+
+test_only_the_launched_agent_of_a_worker_is_a_target() {
+  local hand stale locked
+  make_world identity
+  write_record "$H" fix-a1 ship gen-new
+  launch_agent "$H" fix-a1 ''
+  hand=$AGENT
+  launch_agent "$H" fix-a1 gen-old
+  stale=$AGENT
+  start_agent "$H" fix-b2 ship
+  locked=$AGENT
+  printf '%s\n' "$locked" >"$H/state/.lock"
+  measure_times 9 1000
+  process_running "$hand" || fail "an agent started by hand stopped"
+  process_running "$stale" || fail "an agent of an earlier launch stopped"
+  process_running "$locked" || fail "a process that holds a session lock stopped"
+  pass "an agent by hand, an earlier launch, and a lock holder are never stopped"
+}
+
+test_a_lead_never_stops_but_its_heavy_test_does() {
+  local lead heavy
+  make_world lead
+  start_agent "$H" lead1 secondmate bash "$W/fm-proof-heavy.sh"
+  lead=$AGENT
+  wait_until has_child "$lead" fm-proof-heavy || fail "the heavy test did not start"
+  heavy=$(child_of "$lead" fm-proof-heavy)
+  measure_times 9 1000
+  process_running "$lead" || fail "a lead stopped"
+  ! process_running "$heavy" || fail "the heavy test of the lead is still running"
+  pass "a lead never stops, and its heavy test does"
+}
+
+test_similar_task_names_in_two_homes() {
+  local older newer child
+  make_world twohomes
+  child="$W/lead-home"
+  make_lead_home "$H" "$child"
+  start_agent "$H" fix-a1 ship
+  older=$AGENT
+  write_record "$child" fix-a1 ship gen-child
+  launch_agent "$child" fix-a1 gen-child
+  newer=$AGENT
+  measure_times 3 1000
+  ! process_running "$newer" || fail "the newest worker of the lead home is still running"
+  process_running "$older" || fail "the worker with the same name in the other home stopped"
+  assert_present "$child/state/fix-a1.early-stop" "the record is in the home that owns the worker"
+  assert_absent "$H/state/fix-a1.early-stop" "the other home gets no record"
+  assert_grep "blocked [key=early-stop]" "$child/state/fix-a1.status" "the status event is in the owner home"
+  pass "equal task names in two homes stay separate"
+}
+
+test_an_unreadable_home_list_stops_nothing() {
+  make_world unreadable
+  printf -- '- lead1 - gone (home: %s; scope: tests; projects: none; added 2026-01-01)\n' "$W/missing" >"$H/data/secondmates.md"
+  start_agent "$H" fix-a1 ship
+  measure_times 6 1000
+  process_running "$AGENT" || fail "a worker stopped with an unreadable home list"
+  assert_equals 1 "$(wake_count 'list of homes cannot be read')" "the reason is reported once"
+  pass "an unreadable home list stops nothing"
+}
+
+test_a_task_in_a_control_transaction_is_not_stopped() {
+  local holder
+  make_world control
+  start_agent "$H" fix-a1 ship
+  sleep 30 &
+  holder=$!
+  AGENT_PIDS+=("$holder")
+  mkdir "$H/state/.control-fix-a1.lock"
+  printf '%s\n' "$holder" >"$H/state/.control-fix-a1.lock/pid"
+  measure_times 6 1000
+  process_running "$AGENT" || fail "a worker stopped during its control transaction"
+  pass "a worker in a control transaction is not stopped"
+}
+
+test_a_reused_pid_gets_no_signal() {
+  local target
+  sleep 30 &
+  target=$!
+  AGENT_PIDS+=("$target")
+  (
+    . "$EARLY_STOP"
+    fm_es_signal "$target" 1 KILL
+  ) && fail "a signal went to a process with another start time"
+  process_running "$target" || fail "the process with a reused PID stopped"
+  pass "a signal needs the same PID and the same start time"
+}
+
+test_without_proc_it_reports_and_stops_nothing() {
+  make_world noproc
+  start_agent "$H" fix-a1 ship
+  write_measurement 1000 "$(date +%s)"
+  early_stop step 2>"$W/stderr"
+  assert_contains "$(cat "$W/stderr")" "not supported" "the step must report that it is not supported"
+  assert_equals 1 "$(wake_count 'not supported')" "one record"
+  process_running "$AGENT" || fail "a worker stopped without /proc"
+  pass "without /proc the early stop reports and stops nothing"
+}
+
+file_state() {
+  local wt=$1 home=$2
+  git -C "$wt" rev-parse HEAD
+  git -C "$wt" symbolic-ref HEAD
+  sha256sum "$(git -C "$wt" rev-parse --absolute-git-dir)/index" | cut -d' ' -f1
+  git --no-optional-locks -C "$wt" status --porcelain
+  (cd "$wt" && git ls-files --others --exclude-standard -z | xargs -0 -r sha256sum)
+  sha256sum "$home/state/fix-a1.meta" | cut -d' ' -f1
+}
+
+test_a_stopped_git_command_leaves_the_copy_the_same() {
+  local before
+  make_world gitstop
+  fm_git_worktree "$W/project" "$W/wt" fix-a1
+  printf '%s\n' '#!/bin/sh' 'sleep 60' >"$W/project/.git/hooks/pre-commit"
+  chmod +x "$W/project/.git/hooks/pre-commit"
+  printf 'changed\n' >>"$W/wt/README.md"
+  printf 'new\n' >"$W/wt/untracked.txt"
+  git -C "$W/wt" add README.md
+  write_record "$H" fix-a1 ship gen-fix-a1
+  before=$(file_state "$W/wt" "$H")
+  launch_agent "$H" fix-a1 gen-fix-a1 git -C "$W/wt" commit -m interrupted
+  wait_until has_child "$AGENT" commit || fail "git did not start"
+  sleep 0.5
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "the worker is still running"
+  wait_until git_is_gone || fail "git is still running"
+  assert_equals "$before" "$(file_state "$W/wt" "$H")" "the copy and the record must stay the same"
+  assert_absent "$W/project/.git/worktrees/wt/index.lock" "git removes its lock when it gets SIGTERM"
+  pass "a stop during a git commit changes no file and makes no commit"
+}
+
+git_is_gone() {
+  ! pgrep -f "git -C $W/wt commit" >/dev/null
+}
+
+prepare_locks() {
+  make_world "$1"
+  fm_git_worktree "$W/project" "$W/wt" fix-a1
+  GITDIR=$(git -C "$W/wt" rev-parse --absolute-git-dir)
+  : >"$GITDIR/index.lock"
+  : >"$W/project/.git/refs/heads/fix-a1.lock"
+}
+
+clear_locks() {
+  early_stop clear-locks fix-a1 "$W/wt" 2>&1
+}
+
+test_locks_move_only_when_it_is_safe() {
+  local out user
+  prepare_locks locks
+  clear_locks >/dev/null || fail "clear-locks without a record must pass"
+  assert_present "$GITDIR/index.lock" "without an early stop record no lock moves"
+  printf 'epoch=1\n' >"$H/state/fix-a1.early-stop"
+  : >"$W/project/.git/packed-refs.lock"
+  out=$(clear_locks) && fail "a shared lock must refuse"
+  assert_contains "$out" "shared repository" "the refusal must say why"
+  assert_present "$GITDIR/index.lock" "a refusal moves nothing"
+  rm "$W/project/.git/packed-refs.lock"
+  (cd "$W/wt" && exec sleep 30) &
+  user=$!
+  AGENT_PIDS+=("$user")
+  wait_until comm_is "$user" sleep || fail "the user of the copy did not start"
+  out=$(clear_locks) && fail "a process in the copy must refuse"
+  assert_contains "$out" "uses the copy" "the refusal must say why"
+  kill -KILL "$user"
+  wait "$user" 2>/dev/null || true
+  clear_locks >/dev/null || fail "clear-locks must pass for a free copy"
+  assert_absent "$GITDIR/index.lock" "the index lock moved aside"
+  assert_absent "$W/project/.git/refs/heads/fix-a1.lock" "the lock of the checked-out branch moved aside"
+  git -C "$W/wt" commit -q --allow-empty -m after || fail "git must work again"
+  early_stop relaunched fix-a1
+  assert_absent "$H/state/fix-a1.early-stop" "a new start removes the record"
+  assert_grep "resolved [key=early-stop]" "$H/state/fix-a1.status" "a new start closes the event"
+  pass "git locks of this copy move aside only when it is safe"
+}
+
+gate() {
+  FM_HOME="$H" FM_PROC_ROOT_OVERRIDE="$W/proc" "$CAPACITY" "$1" 2>&1
+}
+
+test_the_new_start_gate_needs_the_line() {
+  local out rc=0
+  make_world gate
+  write_measurement 1000 "$(date +%s)"
+  out=$(gate --relaunch-gate) || rc=$?
+  expect_code 75 "$rc" "below the warning level: $out"
+  printf '%s\n' 'warn-avail-gb 4' >"$H/config/machine-guard"
+  rc=0
+  out=$(gate --relaunch-gate) || rc=$?
+  expect_code 0 "$rc" "without the early-stop line: $out"
+  printf '%s\n' 'early-stop' 'warn-avail-gb 2' 'stop-avail-gb 3' >"$H/config/machine-guard"
+  rc=0
+  out=$(gate --machine-gate) || rc=$?
+  expect_code 1 "$rc" "a stop level above the warning level: $out"
+  assert_contains "$out" "above the warning level" "the refusal must say why"
+  pass "a new start is gated only with an early-stop line, and a stop level above the warning level is invalid"
+}
+
+fm_test_run \
+  test_without_the_line_nothing_happens \
+  test_short_measurements_stop_nothing \
+  test_heavy_tests_stop_first_then_one_worker_at_a_time \
+  test_swapping_below_the_warning_level_is_a_condition \
+  test_only_the_launched_agent_of_a_worker_is_a_target \
+  test_a_lead_never_stops_but_its_heavy_test_does \
+  test_similar_task_names_in_two_homes \
+  test_an_unreadable_home_list_stops_nothing \
+  test_a_task_in_a_control_transaction_is_not_stopped \
+  test_a_reused_pid_gets_no_signal \
+  test_without_proc_it_reports_and_stops_nothing \
+  test_a_stopped_git_command_leaves_the_copy_the_same \
+  test_locks_move_only_when_it_is_safe \
+  test_the_new_start_gate_needs_the_line
