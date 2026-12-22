@@ -133,7 +133,7 @@ test_settings_are_opt_in_and_validated() {
   set_memory_mb "$m" 100
   assert_gate "$m" 0 "a machine without config/machine-guard"
   assert_absent "$m/home/state/.machine-sample" "no setting, no monitor"
-  for bad in 'unknown-key 1' 'warn-avail-gb lots' 'protected' 'heavy ['; do
+  for bad in 'unknown-key 1' 'warn-avail-gb lots' 'protected yes' 'heavy ['; do
     configure "$m" "$bad"
     assert_gate "$m" 1 "the invalid line '$bad'" "machine-guard"
   done
@@ -208,22 +208,39 @@ assert_hook() {
 }
 
 test_resource_guard_refuses_heavy_work_on_the_protected_machine() {
-  local m out
+  local m out command
   m=$(make_machine hook)
   assert_hook "$m" 0 'docker build .' >/dev/null
   configure "$m" 'heavy make'
   assert_hook "$m" 0 'make test' >/dev/null
-  configure "$m" protected 'heavy (^|[;&|][[:space:]]*)docker[[:space:]]+(build|run|compose)' 'heavy fm-test-run\.sh --all'
-  out=$(assert_hook "$m" 2 'docker build .')
+  configure "$m" protected
+  out=$(assert_hook "$m" 2 'bin/fm-lint.sh')
   assert_contains "$out" "resource-guard" "the refusal must name the hook"
   assert_contains "$out" "protected" "the refusal must say why"
-  assert_hook "$m" 2 $'git status\ndocker compose up' >/dev/null
-  assert_hook "$m" 2 'bin/fm-test-run.sh --all' >/dev/null
-  assert_hook "$m" 0 'git log --grep docker' >/dev/null
-  assert_hook "$m" 0 'bin/fm-test-run.sh tests/one.test.sh' >/dev/null
+  for command in \
+    'FM_LINT_JOBS=1 bin/fm-lint.sh bin/fm-watch.sh' \
+    'shellcheck --external-sources bin/fm-watch.sh' \
+    'git ls-files "*.sh" | xargs shellcheck' \
+    'timeout 600 ~/tools/shellcheck x.sh' \
+    $'git status\ndocker compose up' \
+    'cd /srv/app && podman build .' \
+    'bin/fm-test-run.sh --all'; do
+    assert_hook "$m" 2 "$command" >/dev/null
+  done
+  for command in \
+    'cat bin/fm-lint.sh' \
+    'command -v shellcheck' \
+    'git log --grep docker' \
+    'bin/fm-test-run.sh tests/one.test.sh' \
+    'make test'; do
+    assert_hook "$m" 0 "$command" >/dev/null
+  done
+  configure "$m" protected 'heavy (^|[;&|][[:space:]]*)make([[:space:]]|$)'
+  assert_hook "$m" 2 'make test' >/dev/null
+  assert_hook "$m" 2 'bin/fm-lint.sh' >/dev/null
   configure "$m" 'nonsense'
   assert_hook "$m" 2 'git status' >/dev/null
-  pass "resource-guard refuses the configured commands only on the protected machine"
+  pass "resource-guard refuses lint, full suites, containers, and configured commands on a protected machine only"
 }
 
 spawn_guarded() {
