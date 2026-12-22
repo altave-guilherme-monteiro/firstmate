@@ -8147,7 +8147,7 @@ case "$LAUNCH" in
     exit 1
   }
   LAUNCH=${LAUNCH//__BRIEFDOORBELL__/"$(shell_quote "$brief_doorbell")"}
-  fm_operational_doorbell_path "$brief_doorbell" TENANT_RECORD || TENANT_RECORD=
+  [ -z "$TENANT" ] || fm_operational_doorbell_path "$brief_doorbell" TENANT_RECORD || exit 1
   ;;
 esac
 case "$LAUNCH" in

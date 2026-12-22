@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 
 FM_TENANT_LIMIT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-tenant-limit.py"
+# shellcheck source=bin/fm-operational-input.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-operational-input.sh"
 
 fm_tenant_configured() {
   [ -e "$1/tenants" ] || [ -L "$1/tenants" ]

@@ -75,7 +75,7 @@ PASSED_VARIABLES = (
     "USER",
 )
 PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
-DENIED_TOOLS = ("mcp__claude-in-chrome", "mcp__claude-code-remote", "RemoteTrigger")
+DENIED_TOOLS = ("mcp__claude-in-chrome", "mcp__claude-code-remote", "mcp__claude-artifacts", "RemoteTrigger")
 DENIED_HOSTS = ("bridge.claudeusercontent.com",)
 PERMITTED_PORT = 443
 INNER_PORT = 3128

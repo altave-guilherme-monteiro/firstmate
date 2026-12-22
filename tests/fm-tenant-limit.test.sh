@@ -109,6 +109,8 @@ test_the_record_keeps_the_tenant() {
   expect_code 0 "$rc" "a permitted start should succeed: $out"
   assert_grep "tenant=personal" "$HOME_DIR/state/tenant-kept.meta" "the task record should have the tenant"
   assert_contains "$(cat "$CASE/launch.log")" "fm-tenant-limit.py' run" "the launch should start in the limit"
+  assert_contains "$(cat "$CASE/launch.log")" "--visible '$HOME_DIR/state/operational-inbox/" \
+    "the session should see its launch message"
   pass "the task record keeps the tenant, and the launch starts in the limit"
 }
 
