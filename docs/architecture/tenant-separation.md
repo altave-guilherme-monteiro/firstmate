@@ -1,0 +1,174 @@
+# Tenant separation
+
+Status: proposed on 2026-12-22, for task C4 of [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
+[`../decisions/0003-tenant-separation.md`](../decisions/0003-tenant-separation.md) owns the reasons.
+[`../configuration.md`](../configuration.md#tenant-separation-configtenants) owns the format of the private file.
+
+## Purpose
+
+A Scrum Master or worker session gets only the credentials and the store folder of its tenant.
+The operating system applies the limit to the agent and to all its child processes.
+A lead and the Orchestrator have no limit, because they serve both tenants.
+
+## Requirements
+
+| Identifier | Requirement | Component |
+|---|---|---|
+| `REQ_Tenant_StoreRead` | The session cannot read the store folder of the other tenant. | File view |
+| `REQ_Tenant_CredentialRead` | The session cannot read a credential of the other tenant. | File view, environment, process view |
+| `REQ_Tenant_OwnAccess` | The session can read its own folder and its own credentials. | Permitted list |
+| `REQ_Tenant_UnknownRefused` | A start with an unknown tenant or without a tenant is refused before a terminal or a copy exists. | Start check |
+| `REQ_Tenant_HostRefused` | A start is refused when the host, the worker runtime, or the terminal backend cannot apply the limit. | Start check |
+| `REQ_Tenant_Browser` | The session cannot get to a signed-in browser. | Tool policy, network view, file view |
+| `REQ_Tenant_WorkNotes` | A personal session cannot read a note folder that is not on its list. | File view |
+| `REQ_Tenant_Connector` | The session has only the connectors on its list. | Tool policy |
+| `REQ_Tenant_Restart` | A new start of the task uses the recorded tenant. | Task record |
+| `REQ_Tenant_OptIn` | Without the private file, a start does not change. | Start check |
+
+## Structure
+
+```mermaid
+flowchart LR
+  subgraph Outside[Outside the limit]
+    P[Pane shell] --> L[Launcher]
+    L --> X[Network relay]
+    L --> R[Status relay]
+    S[(Task records)]
+    R --> S
+  end
+  subgraph Inside[Inside the limit]
+    A[Agent and child processes]
+    F[Permitted files]
+    A --> F
+  end
+  L -->|starts with bwrap| A
+  A -->|new terminal| L
+  A -->|HTTPS| X
+  A -->|status lines and busy events| R
+  X --> I[Public Internet]
+```
+
+| Component | Work |
+|---|---|
+| `bin/fm-tenant-lib.sh` | Selects the tenant at the start, and puts the launcher in front of the agent command. |
+| `bin/fm-tenant-limit.py` | Reads and checks the private file, builds the limit, and relays the terminal, the network, and the status. |
+| `bin/fm-spawn.sh` | Calls the library, and writes `tenant=` to the task record. |
+
+## File view
+
+The session starts with an empty file system.
+The launcher adds only these paths:
+
+- The system programs, and a short list of files from `/etc`.
+- The paths on the list of the tenant.
+- The copy of the repository, and the Git data that the copy needs.
+- The task folder, the steering inbox, the launch message, and the scripts of the Orchestrator, which are read-only.
+- For a Scrum Master, its home.
+
+A new credential that is on no list is therefore not visible to a session of either tenant.
+A new store folder and a new digest note in a folder that is not on the list are also not visible.
+
+The start is refused when a private path of one tenant is equal to, contains, or is in a path of the other tenant.
+The start is also refused when a path contains the home folder of the user, or is a symbolic link.
+
+### Context store
+
+The history of one Git repository contains the notes of both tenants.
+The recommended layout is thus one store repository for each tenant.
+Each repository keeps the top folder of its tenant, so the keys do not change, and `bin/fm-context.sh` operates in the limit.
+With one shared repository, the list names only the folder of the tenant.
+The history is then not visible, and `bin/fm-context.sh` does not operate in the limit.
+
+### Personal notes with work content
+
+The list names the note folders that a personal session can read.
+It does not name the folder that receives the digest notes.
+All notes in that folder are thus refused, and a new digest note is refused without a change of the list.
+The list can name one file of that folder when a session needs it.
+A digest in a permitted folder is visible.
+Thus the digest writer must write only to the folder that is not on the list.
+
+## Process, environment, and terminal
+
+- The session has its own process list. It cannot see the environment, the open files, or the memory of a process outside.
+- The environment is cleared. Only a fixed list of names without credentials passes.
+- The session has a new terminal, so it cannot put input into the pane shell.
+- The sockets of the terminal tool, the SSH agent, the desktop, and the system manager are not visible.
+- When the agent stops, all its child processes stop.
+
+## Network
+
+The session has its own network, without an interface to the host.
+A relay outside accepts only the `CONNECT` method on port 443, and plain HTTP requests are refused.
+It refuses each address that is not public, and each address of the host itself.
+The local debug port of a browser, a local server, and the private network are thus not available.
+This also stops an SSH login to another machine of the user, where no limit applies.
+Git must use HTTPS in the limit, because SSH does not pass.
+
+## Browser and connectors
+
+- The profile folder, the debug port, and the local sockets of the browser are not visible.
+- The relay refuses the hosts of the remote browser bridge.
+- A managed settings file, which the session cannot change, refuses the browser tools.
+- The same file permits only the connectors that the list names with `mcp=`. A new connector is thus refused.
+
+A child `claude` process reads the same managed file.
+
+## Status
+
+The task record folder contains records of both tenants, and scripts outside execute some of its files.
+The session thus gets a private folder in its place.
+The launcher copies complete status lines, turn ends, and busy events of this task to the real records.
+It writes only the files of its own task.
+
+## Supported combinations
+
+| Part | Permitted | Refused |
+|---|---|---|
+| Worker runtime | `claude` | All others. Their login files, connectors, and browser tools have no proof in the limit. |
+| Launch command | The template of the runtime | A raw command, because its content is unknown |
+| Terminal backend | `tmux`, `hc` | `t3code`, because its server starts the agent. All others, because the detection of a running agent has no proof there. |
+| Host | Linux with `bwrap` and user namespaces | A host without them, and a host with its own managed settings of Claude |
+| Lead on another machine | - | A Scrum Master on a remote route |
+
+The account of the session must be a configuration folder of its own on the `write=` list.
+The default folder is refused, because it contains the sessions of all agents.
+
+## Routes to the other tenant
+
+| Route | State | How |
+|---|---|---|
+| Files of the other tenant | Closed | They are not on the list. |
+| Paths in the environment, and inherited variables | Closed | The environment is cleared. |
+| SSH agent and other agent sockets | Closed | The sockets are not visible. |
+| `/proc` of other processes | Closed | The session has its own process list. |
+| Symbolic links | Closed | A link to a path outside has no target in the session. |
+| Git history of the store | Closed | See "Context store". |
+| Other copies of the store, and old sessions | Closed for files | They are not on the list. |
+| Terminal tool and system manager | Closed | The sockets are not visible. |
+| Input into the pane shell | Closed | The session has a different terminal. |
+| Browser profile, debug port, and local sockets | Closed | See "Browser and connectors". |
+| SSH to another machine | Closed | The relay refuses private addresses and port 22. |
+| Hard link in a permitted folder | **Open** | A process outside can link a private file into a permitted folder. |
+| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The Git configuration and hooks are read-only, which decreases this risk. |
+| The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
+| A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
+| Public servers | **Open** | A service of the other tenant with a public address and no login is available. |
+| Virtual socket to Windows on a WSL host | **Open** | This socket type ignores the network view. The files and sockets for Windows programs are not visible. |
+| A defect in the kernel | **Open** | The host and the session share one kernel. |
+
+The separation is thus not complete.
+It stops each direct read, and it does not stop all hostile content.
+
+## Effect on a Scrum Master
+
+The terminal tool is not available in the limit.
+A Scrum Master in the limit thus cannot start a worker, also not its `organizer`.
+It gives this work to the Orchestrator, or it does the work in its own session.
+A later start service outside the limit can remove this restriction.
+
+## Proof
+
+[`../../tests/fm-tenant-limit.test.sh`](../../tests/fm-tenant-limit.test.sh) proves the start checks and the limit with test data.
+[`../../tests/fm-tenant-live-e2e.test.sh`](../../tests/fm-tenant-live-e2e.test.sh) starts a real `claude` worker with test data.
+It does each read in the limit and without the limit.

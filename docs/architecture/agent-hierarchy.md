@@ -492,6 +492,8 @@ An expired login becomes a decision for the user, and the Scrum Master does not 
 | Machine | Each tenant has a list of permitted machines. |
 | Screen | Herdr has one space for each tenant. |
 
+[`tenant-separation.md`](tenant-separation.md) owns the limit for the context and credentials layers.
+
 ## Final proof - Planned
 
 The reviewer is a new session that did not do the work and cannot edit it.
