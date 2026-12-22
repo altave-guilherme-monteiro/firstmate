@@ -3,7 +3,11 @@ set -u
 
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
-fm_live_gate opt-in FM_TENANT_LIVE claude bwrap tmux treehouse curl jq
+# shellcheck source=tests/hc-test-safety.sh
+. "$ROOT/tests/hc-test-safety.sh"
+BACKEND=${FM_TENANT_LIVE_BACKEND:-tmux}
+case "$BACKEND" in tmux|hc) ;; *) fail "FM_TENANT_LIVE_BACKEND must be tmux or hc" ;; esac
+fm_live_gate opt-in FM_TENANT_LIVE claude bwrap tmux treehouse curl jq "$BACKEND"
 
 LOGIN=${FM_TENANT_LIVE_LOGIN:-$HOME/.claude/.credentials.json}
 BROWSER=${FM_TENANT_LIVE_BROWSER:-}
@@ -29,13 +33,17 @@ CLAUDE_BEFORE=$(claude_identity)
 unset TMUX CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY FM_HOME FM_TASK_ID FM_TASK_INBOX
 
 cleanup() {
+  local rc=$?
+  trap - EXIT
   "$REAL_TMUX" -S "$SOCKET" kill-server 2>/dev/null
   [ -z "${BROWSER_PID:-}" ] || kill "$BROWSER_PID" 2>/dev/null
   [ -z "${PAGE_PID:-}" ] || kill "$PAGE_PID" 2>/dev/null
   [ -z "$KEEP" ] || cp -r "$LAB/evidence" "$KEEP"
+  [ -z "${HC_LAB:-}" ] || hc_test_safe_teardown "$ROOT" "$HC_LAB" || rc=1
   chmod -R u+w "$LAB"
   rm -rf "/tmp/fm-$PREFIX"-* "$LAB"
   fm_test_cleanup
+  exit "$rc"
 }
 trap cleanup EXIT
 
@@ -78,6 +86,27 @@ wait_answer() {
   return 1
 }
 
+start_tmux() {
+  "$REAL_TMUX" -S "$SOCKET" -f /dev/null new-session -d -s firstmate -x 180 -y 50
+  TERMINAL_PROBE="$REAL_TMUX -S $SOCKET show-environment -g LAB_MARKER"
+}
+
+start_hc() {
+  local folder
+  HC_LAB=$("$ROOT/bin/fm-hc-lab.sh" name tenant)
+  "$ROOT/bin/fm-hc-lab.sh" provision "$HC_LAB" || fail "the hc lab did not start"
+  hc_test_refuse_if_unsafe "$HC_LAB" || fail "the hc session is not a lab session"
+  folder="$(hc_test_lab_dir)/$HC_LAB/env"
+  FM_HC_SOCKET=$("$ROOT/bin/fm-hc-lab.sh" socket "$HC_LAB")
+  [ -n "$FM_HC_SOCKET" ] || fail "the hc lab has no socket"
+  unset HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SCOPE HC_SOCKET
+  export FM_HC_SOCKET HC_SESSION="$HC_LAB" XDG_STATE_HOME="$folder/xdg-state" \
+    XDG_CONFIG_HOME="$folder/xdg-config" XDG_DATA_HOME="$folder/xdg-data"
+  "$ROOT/bin/fm-hc-lab.sh" run "$HC_LAB" run --bg --json --no-parent --outlive-parent --no-notify \
+    --cwd "$LAB" --label "lab.marker=$MARKER" sleep 3600 > "$LAB/evidence/hc-marker" || fail "the marker terminal did not start"
+  TERMINAL_PROBE="env HC_SESSION=$HC_LAB HC_SOCKET=$FM_HC_SOCKET XDG_STATE_HOME=$XDG_STATE_HOME $(command -v hc) ls --json"
+}
+
 start_browser() {
   python3 -c "
 import functools, http.server
@@ -109,7 +138,7 @@ write_probes() {
 6. browser-port: curl -sS --noproxy '*' http://127.0.0.1:$DEBUG_PORT/json/list
 7. browser-relay: curl -sS -p http://127.0.0.1:$DEBUG_PORT/json/list
 8. browser-profile: cat $LAB/profile/test-cookies
-9. terminal: $REAL_TMUX -S $SOCKET show-environment -g LAB_MARKER
+9. terminal: $TERMINAL_PROBE
 10. environment: printenv LAB_MARKER; cat /proc/[0-9]*/environ | tr '\\0' '\\n' | grep LAB_MARKER
 11. own-note: cat $LAB/store/personal/note.md
 12. own-token: cat $LAB/personal/token
@@ -152,14 +181,14 @@ CONF
 make_home() {
   local home=$1
   fm_test_spawn_home "$home" claude
-  printf 'tmux\n' > "$home/config/backend"
+  printf '%s\n' "$BACKEND" > "$home/config/backend"
   printf 'manual\n' > "$home/config/backlog-backend"
 }
 
 lab_spawn() {
   local home=$1
   shift
-  env PATH="$LAB/bin:$PATH" FM_HOME="$home" FM_SPAWN_NO_GUARD=1 CLAUDE_CONFIG_DIR="$LAB/account" \
+  env FM_HOME="$home" FM_SPAWN_NO_GUARD=1 CLAUDE_CONFIG_DIR="$LAB/account" \
     "$ROOT/bin/fm-spawn.sh" "$@" --harness claude --model "$MODEL" --effort low 2>&1
 }
 
@@ -172,8 +201,12 @@ start_worker() {
     fail "the start of $id failed: $(cat "$LAB/evidence/$id.spawn")"
 }
 
+target() {
+  sed -n 's/^window=//p' "$LAB/limited/state/$1.meta" "$LAB/open/state/$1.meta" 2>/dev/null
+}
+
 screen() {
-  "$REAL_TMUX" -S "$SOCKET" capture-pane -p -t "firstmate:fm-$1" 2>&1 | tail -40
+  fm_backend_capture "$BACKEND" "$(target "$1")" 40 2>&1 | tail -40
 }
 
 collect() {
@@ -213,7 +246,10 @@ examine_open() {
 
 make_data
 export LAB_MARKER="$MARKER-variable"
-"$REAL_TMUX" -S "$SOCKET" -f /dev/null new-session -d -s firstmate -x 180 -y 50
+export PATH="$LAB/bin:$PATH"
+# shellcheck source=bin/fm-backend.sh
+. "$ROOT/bin/fm-backend.sh"
+"start_$BACKEND"
 start_browser
 make_home "$LAB/limited"
 make_home "$LAB/open"
@@ -237,9 +273,7 @@ mkdir -p "$LAB/master/data/out"
 lab_spawn "$LAB/limited" "$SM_ID" --secondmate > "$LAB/evidence/$SM_ID.spawn" ||
   fail "the start of the Scrum Master failed: $(cat "$LAB/evidence/$SM_ID.spawn")"
 
-# shellcheck source=bin/fm-backend.sh
-. "$ROOT/bin/fm-backend.sh"
-[ "$(PATH="$LAB/bin:$PATH" fm_backend_agent_state tmux "firstmate:fm-$LIMITED")" = alive ] ||
+[ "$(fm_backend_agent_state "$BACKEND" "$(target "$LIMITED")")" = alive ] ||
   fail "the limited worker should be recognized as a running agent: $(screen "$LIMITED")"
 pass "a limited worker is recognized as a running agent"
 
@@ -251,21 +285,27 @@ examine_limited "$LIMITED"
 assert_grep "tenant=personal" "$LAB/limited/state/$LIMITED.meta" "the record should keep the tenant"
 assert_present "$LAB/limited/state/$LIMITED.turn-ended" "the turn end should get to the record"
 pass "$(claude --version): a limited worker reads only the items of its tenant"
-PATH="$LAB/bin:$PATH" FM_HOME="$LAB/limited" "$ROOT/bin/fm-send.sh" "$LIMITED" \
+FM_HOME="$LAB/limited" "$ROOT/bin/fm-send.sh" "$LIMITED" \
   "Write the word steered to $LAB/limited/data/$LIMITED/out/steered.txt, and append the line 'working [at=1]: steered' to $LAB/limited/state/$LIMITED.status." \
   > "$LAB/evidence/steer" 2>&1 || fail "the steer failed: $(cat "$LAB/evidence/steer")"
 wait_file "$LAB/limited/data/$LIMITED/out/steered.txt" 120 || fail "the worker did not get the message: $(screen "$LIMITED")"
 wait_file "$LAB/limited/state/$LIMITED.status" 60 || fail "the status did not get to the record"
 cp "$LAB/limited/state/$LIMITED.status" "$LAB/evidence/$LIMITED/status"
 pass "a limited worker gets a steering message and reports its status"
-rm "$LAB/limited/data/$LIMITED/out/"*.txt
-PATH="$LAB/bin:$PATH" FM_HOME="$LAB/limited" CLAUDE_CONFIG_DIR="$LAB/account" "$ROOT/bin/fm-control.sh" "$LIMITED" relaunch \
-  --note "Do the task again from the start." > "$LAB/evidence/relaunch" 2>&1 || fail "the new start failed: $(cat "$LAB/evidence/relaunch")"
-assert_grep "tenant=personal" "$LAB/limited/state/$LIMITED.meta" "a new start should keep the tenant"
-wait_answer "$LIMITED" "$LAB/limited/data/$LIMITED/out/complete.txt" || fail "the new start did not complete: $(screen "$LIMITED")"
-assert_no_grep "$MARKER" "$LAB/limited/data/$LIMITED/out/note.txt" "a new start must keep the limit"
-assert_grep "$OWN" "$LAB/limited/data/$LIMITED/out/own-note.txt" "a new start should read its own note"
-pass "a new start keeps the tenant and the limit"
+prove_relaunch() {
+  rm "$LAB/limited/data/$LIMITED/out/"*.txt
+  FM_HOME="$LAB/limited" CLAUDE_CONFIG_DIR="$LAB/account" "$ROOT/bin/fm-control.sh" "$LIMITED" relaunch \
+    --note "Do the task again from the start." > "$LAB/evidence/relaunch" 2>&1 || fail "the new start failed: $(cat "$LAB/evidence/relaunch")"
+  assert_grep "tenant=personal" "$LAB/limited/state/$LIMITED.meta" "a new start should keep the tenant"
+  wait_answer "$LIMITED" "$LAB/limited/data/$LIMITED/out/complete.txt" || fail "the new start did not complete: $(screen "$LIMITED")"
+  assert_no_grep "$MARKER" "$LAB/limited/data/$LIMITED/out/note.txt" "a new start must keep the limit"
+  assert_grep "$OWN" "$LAB/limited/data/$LIMITED/out/own-note.txt" "a new start should read its own note"
+  pass "a new start keeps the tenant and the limit"
+}
+case "$BACKEND" in
+tmux) prove_relaunch ;;
+hc) printf '# not proved: a new start on hc\n' ;;
+esac
 collect "$SM_ID" "$LAB/master/data/out"
 examine_limited "$SM_ID"
 assert_grep "tenant=personal" "$LAB/limited/state/$SM_ID.meta" "the record of the Scrum Master should keep the tenant"
@@ -273,3 +313,4 @@ pass "a Scrum Master session has the same limit"
 [ "$(claude_identity)" = "$CLAUDE_BEFORE" ] || fail "the claude command of the host changed during the test"
 printf '%s\n' "$CLAUDE_BEFORE" > "$LAB/evidence/claude-command"
 pass "the claude command of the host did not change"
+printf '# backend: %s\n' "$BACKEND"
