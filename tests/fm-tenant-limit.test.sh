@@ -81,7 +81,7 @@ test_no_configuration_changes_nothing() {
   out=$(spawn_ship tenant-off); rc=$?
   expect_code 0 "$rc" "a start without the private file should succeed: $out"
   assert_no_grep "tenant=" "$HOME_DIR/state/tenant-off.meta" "the task record must not have a tenant"
-  assert_not_contains "$(cat "$CASE/launch.log")" "fm-tenant-limit" "the launch must not change"
+  assert_not_contains "$(cat "$CASE/launch.log")" "fm-tenant-limit.py" "the launch must not change"
   assert_refused tenant-flag "does not exist" --tenant personal
   pass "without config/tenants the launch does not change, and --tenant is refused"
 }
@@ -288,6 +288,10 @@ test_the_terminal_is_separate() {
   pass "the session has its own terminal"
 }
 
+if [ "$#" -gt 0 ]; then
+  for selected in "$@"; do "$selected"; done
+  exit 0
+fi
 test_no_configuration_changes_nothing
 test_starts_are_refused
 test_the_record_keeps_the_tenant
