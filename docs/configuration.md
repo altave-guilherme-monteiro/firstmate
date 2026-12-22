@@ -1252,6 +1252,43 @@ When systemd user is not available, the spawn warns and launches unchanged.
 A fresh hc spawn whose slice has under 1 GB free below `memory_high`, else `memory_max`, prints `deferred:` and exits 75, and the backlog item stays queued.
 `bin/fm-capacity.sh` reports the slice and its free memory, and `bin/fm-resource-limits-lib.sh` owns the slice names and the mechanics.
 
+## Machine guard (config/machine-guard)
+
+The optional local, gitignored `config/machine-guard` file sets the warning levels of one machine and arms the `resource-guard` hook.
+With the file absent nothing changes.
+Each machine has one file, in its local root home, and every lead home on that machine reads it.
+
+```text
+# A comment is a whole line.
+protected
+warn-avail-gb 4
+warn-disk-gb 10
+heavy (^|[;&|][[:space:]]*)(bin/fm-test-run\.sh[[:space:]]+--all|bin/fm-lint\.sh)
+heavy (^|[;&|][[:space:]]*)(docker|podman)[[:space:]]+(build|run|compose)
+```
+
+| Line | Meaning | Without the line |
+| --- | --- | --- |
+| `protected` | This is the machine in use. It needs at least one `heavy` line. | Another machine |
+| `warn-avail-gb <N>` | Warning level of available memory, in whole GB | 4 on a protected machine, else 2 |
+| `warn-disk-gb <N>` | Warning level of free disk, in whole GB, on the file system of the root home | 10 |
+| `heavy <extended regex>` | A command that `resource-guard` refuses on a protected machine. It can repeat. | No command |
+
+An invalid line makes `bin/fm-spawn.sh` refuse, and makes the hook refuse each command on that machine.
+
+`bin/fm-capacity.sh --monitor` writes the available memory, processor load, and free disk to `state/.machine-sample` each ten seconds, with a time stamp.
+The start check and a live watcher start the monitor again when the measurement is over twenty seconds old.
+A fresh ship, scout, or lead spawn prints `deferred:` with the measured value and the limit, and exits 75, when a value is below its warning level.
+It does the same when the measurement cannot be read, or is over one minute old.
+The backlog item stays queued.
+`--relaunch` replaces an agent that already holds a place, so it does not read the levels.
+
+`bin/fm-spawn.sh` adds `resource-guard` to the hooks of each claude worker and lead that it starts while the file exists.
+The hook matches each line of a shell command, so anchor a pattern to the command position.
+It does not cover another harness, and `bin/fm-spawn.sh` gives a warning for such a start on a protected machine.
+It does not cover a session that `bin/fm-spawn.sh` did not start, such as the Orchestrator session.
+It is a guard against accidents, and not a security limit: a command inside a script file does not match.
+
 ## PR-ready line after green (config/ready-after-green)
 
 The optional local, gitignored `config/ready-after-green` presence flag opts a secondmate home into publishing its child's PR-ready parent line only after the child has reported checks green.

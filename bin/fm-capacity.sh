@@ -11,6 +11,20 @@
 #                             declares admit-spawns (bin/fm-spawn.sh's check)
 #   fm-capacity.sh --spawn-gate-enabled  exit 0 when --spawn-gate would judge
 #                             a spawn, 1 when it would admit unconditionally
+#   fm-capacity.sh --sample   write one machine measurement to
+#                             state/.machine-sample: time, available memory,
+#                             1-minute load, cores, and free disk
+#   fm-capacity.sh --monitor  --sample each 10 s (FM_MACHINE_SAMPLE_INTERVAL)
+#                             while config/machine-guard exists; a newer
+#                             monitor replaces an older one
+#   fm-capacity.sh --machine-gate  bin/fm-spawn.sh's machine check: start the
+#                             monitor when the measurement is over two
+#                             intervals old, then judge it against the warning
+#                             levels (bin/fm-resource-limits-lib.sh). Exit 0
+#                             admits, 75 defers, 1 an invalid setting
+#
+# config/machine-guard and state/.machine-sample describe one machine, so these
+# three modes read the local root home's files from every home on it.
 #
 # It reads this home's state/*.meta, the optional config/lane-capacity, the
 # pressure files and reserve flags that file names, and the host's own probes.
@@ -271,9 +285,12 @@ case "${1:-}" in
   --admit) mode=admit ;;
   --spawn-gate) mode=spawn_gate ;;
   --spawn-gate-enabled) mode=spawn_gate_enabled ;;
-  *) echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--help]" >&2; exit 2 ;;
+  --sample) mode=sample ;;
+  --monitor) mode=monitor ;;
+  --machine-gate) mode=machine_gate ;;
+  *) echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--machine-gate|--monitor|--sample|--help]" >&2; exit 2 ;;
 esac
-[ "$#" -le 1 ] || { echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--help]" >&2; exit 2; }
+[ "$#" -le 1 ] || { echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--machine-gate|--monitor|--sample|--help]" >&2; exit 2; }
 
 is_uint() {
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
@@ -291,6 +308,65 @@ file_mtime() {
   is_uint "$m" || m=$(/usr/bin/stat -f %m "$1" 2>/dev/null) || m=
   is_uint "$m" && printf '%s\n' "$m"
 }
+
+machine_paths() {
+  local root home_real
+  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  . "$SCRIPT_DIR/fm-project-capacity-lib.sh"
+  root=$(fm_firstmate_root_home "$FM_HOME") || return 1
+  home_real=$(CDPATH='' cd -- "$FM_HOME" 2>/dev/null && pwd -P) || return 1
+  machine_config=$(fm_project_capacity_config_dir "$FM_HOME" "$CONFIG") || return 1
+  machine_home=$root
+  machine_state=$STATE
+  [ "$root" = "$home_real" ] || machine_state=$root/state
+}
+
+on_machine() {
+  FM_HOME=$machine_home FM_STATE_OVERRIDE=$machine_state FM_CONFIG_OVERRIDE=$machine_config "$@"
+}
+
+machine_monitor() {
+  local pid_file="$machine_state/.machine-monitor"
+  printf '%s\n' "$$" > "$pid_file" || return 1
+  while [ -e "$machine_config/machine-guard" ] && [ "$(cat "$pid_file" 2>/dev/null)" = "$$" ]; do
+    on_machine "$SCRIPT_DIR/fm-capacity.sh" --sample </dev/null >/dev/null 2>&1
+    sleep "$FM_MACHINE_SAMPLE_INTERVAL"
+  done
+}
+
+start_machine_monitor() {
+  local detach=()
+  command -v setsid >/dev/null 2>&1 && detach=(setsid)
+  on_machine nohup ${detach[@]+"${detach[@]}"} "$SCRIPT_DIR/fm-capacity.sh" --monitor </dev/null >/dev/null 2>&1 &
+}
+
+machine_sample_is_current() {
+  local age
+  age=$(fm_machine_sample_age "$1") && [ "$age" -le $((2 * FM_MACHINE_SAMPLE_INTERVAL)) ]
+}
+
+machine_gate() {
+  local rc=0 sample="$machine_state/.machine-sample" tries=50
+  fm_machine_guard_read "$machine_config" || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  [ "$rc" -eq 0 ] || { echo "error: $FM_MG_ERROR" >&2; return 1; }
+  if ! machine_sample_is_current "$sample"; then
+    start_machine_monitor
+    while [ "$tries" -gt 0 ] && ! machine_sample_is_current "$sample"; do
+      tries=$((tries - 1))
+      sleep 0.1
+    done
+  fi
+  fm_machine_admit "$sample"
+}
+
+case "$mode" in
+  monitor|machine_gate)
+    machine_paths || { echo "fm-capacity: cannot resolve the local root home of $FM_HOME" >&2; exit 1; }
+    if [ "$mode" = monitor ]; then machine_monitor; else machine_gate; fi
+    exit
+    ;;
+esac
 
 now=$(date +%s)
 
@@ -519,6 +595,16 @@ is_uint "$v" && disk_free_mb=$v
 probe_disks=
 [ "$disk_free_mb" = unknown ] || probe_disks="home	$(awk -v m="$disk_free_mb" 'BEGIN{printf "%.1f", m / 1024}')
 "
+
+if [ "$mode" = sample ]; then
+  [ -n "$probe_avail_gb" ] && [ "$disk_free_mb" != unknown ] || exit 1
+  tmp=$(mktemp "$STATE/.machine-sample.XXXXXX") || exit 1
+  printf 'epoch=%s mem_avail_mb=%s load1=%s cores=%s disk_free_mb=%s\n' "$(date +%s)" \
+    "$(awk -v g="$probe_avail_gb" 'BEGIN{printf "%d", g * 1024}')" "$load1" "$cores" "$disk_free_mb" > "$tmp" &&
+    mv -f "$tmp" "$STATE/.machine-sample" && exit 0
+  rm -f "$tmp"
+  exit 1
+fi
 
 # --- pressure ---------------------------------------------------------------
 level_rank() {

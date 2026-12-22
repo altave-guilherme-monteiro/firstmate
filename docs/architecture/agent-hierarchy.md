@@ -199,7 +199,7 @@ A home connects them to its types in private configuration.
 | `secret-scan` | Refuses a write or a commit that contains a secret | Active in the user configuration |
 | `activity` | Records if the worker is busy or idle | Active |
 | `contract-check` | Refuses a stop without a valid message | Planned |
-| `resource-guard` | Refuses heavy local work on a protected machine | Planned |
+| `resource-guard` | Refuses heavy local work on a protected machine | Partial |
 | `skill-gate` | Refuses the first code edit until the required skills are open, and refuses the end until the review skill runs on the last change | Planned, prototype passed |
 | `commit-check` | Runs the format, lint, and fast test commands of the project | Partial |
 | `product-design-gate` | Refuses a user interface write until the design skill is open | Active in the user configuration |
@@ -402,6 +402,7 @@ The start check refuses a start until all answers are yes:
 Some checks exist now.
 `bin/fm-spawn.sh` refuses a start above a configured project capacity.
 On the `hc` backend, it also refuses a start when the memory slice of the home is almost full.
+With `config/machine-guard`, it also refuses a start below the warning levels of the machine.
 [`../configuration.md`](../configuration.md) owns the format of both settings.
 The number of open lanes in `bin/fm-capacity.sh` is only a report, and it does not refuse a start.
 
@@ -429,7 +430,13 @@ The hard limit exists now only on the `hc` backend, when the home sets memory li
 When the slices are not available, the current code gives a warning and continues without the limit.
 All homes, and thus the permanent agents, are below one total limit, so that limit alone can stop a permanent agent.
 The permanent agents therefore need a protected allowance that is separate from the workers.
-The protected allowance, the measurement, the levels, and the early stop are new.
+With `config/machine-guard`, the measurement and the start refusal at the warning level are active.
+The refusal after a lost measurement is also active.
+`resource-guard` covers the claude harness on a protected machine only.
+It refuses the configured commands at each memory level.
+The refusal of heavy tests at the warning level on another machine is not active.
+The protected allowance and the early stop are new.
+[`../configuration.md`](../configuration.md) owns the format of the machine setting.
 
 ### Move all permanent agents - Planned
 
@@ -504,7 +511,7 @@ The Orchestrator owns the KPIs and tells the user only what is not correct.
 | KPI | Source | State |
 |---|---|---|
 | Uptime of the permanent agents | One signal each minute | Planned |
-| Memory, processor, and disk of each machine | One measurement each ten seconds | Planned |
+| Memory, processor, and disk of each machine | One measurement each ten seconds | Partial |
 | Early stops and refused starts | Event record | Planned |
 | Time from order to result | Event record | Partial |
 | Results accepted at the first proof | Result of the reviewer | Planned |
