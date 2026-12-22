@@ -250,6 +250,14 @@ wait_file "$LAB/limited/data/$LIMITED/out/steered.txt" 120 || fail "the worker d
 wait_file "$LAB/limited/state/$LIMITED.status" 60 || fail "the status did not get to the record"
 cp "$LAB/limited/state/$LIMITED.status" "$LAB/evidence/$LIMITED/status"
 pass "a limited worker gets a steering message and reports its status"
+rm "$LAB/limited/data/$LIMITED/out/"*.txt
+PATH="$LAB/bin:$PATH" FM_HOME="$LAB/limited" CLAUDE_CONFIG_DIR="$LAB/account" "$ROOT/bin/fm-control.sh" "$LIMITED" relaunch \
+  --note "Do the task again from the start." > "$LAB/evidence/relaunch" 2>&1 || fail "the new start failed: $(cat "$LAB/evidence/relaunch")"
+assert_grep "tenant=personal" "$LAB/limited/state/$LIMITED.meta" "a new start should keep the tenant"
+wait_answer "$LIMITED" "$LAB/limited/data/$LIMITED/out/complete.txt" || fail "the new start did not complete: $(screen "$LIMITED")"
+assert_no_grep "$MARKER" "$LAB/limited/data/$LIMITED/out/note.txt" "a new start must keep the limit"
+assert_grep "$OWN" "$LAB/limited/data/$LIMITED/out/own-note.txt" "a new start should read its own note"
+pass "a new start keeps the tenant and the limit"
 collect "$SM_ID" "$LAB/master/data/out"
 examine_limited "$SM_ID"
 assert_grep "tenant=personal" "$LAB/limited/state/$SM_ID.meta" "the record of the Scrum Master should keep the tenant"
