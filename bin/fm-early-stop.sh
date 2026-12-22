@@ -427,13 +427,7 @@ fm_es_lost() {
 }
 
 fm_es_own_process() {
-  local pid=$1 self=$$
-  fm_es_has_ancestor_in "$pid" "$self" && return 0
-  while [ "$self" -gt 1 ]; do
-    [ "$pid" != "$self" ] || return 0
-    self=${FM_ES_PPID[$self]:-0}
-  done
-  return 1
+  [ "$1" = $$ ] || fm_es_has_ancestor_in "$1" $$ || fm_es_has_ancestor_in $$ "$1"
 }
 
 fm_es_copy_user() {
