@@ -328,10 +328,11 @@ test_a_stopped_git_command_leaves_the_copy_the_same() {
   printf 'new\n' >"$W/wt/untracked.txt"
   git -C "$W/wt" add README.md
   write_record "$H" fix-a1 ship gen-fix-a1
-  before=$(file_state "$W/wt" "$H")
   launch_agent "$H" fix-a1 gen-fix-a1 git -C "$W/wt" commit -m interrupted
   wait_until has_child "$AGENT" commit || fail "git did not start"
-  sleep 0.5
+  sleep 1
+  assert_present "$W/project/.git/worktrees/wt/index.lock" "git holds its lock while the hook runs"
+  before=$(file_state "$W/wt" "$H")
   measure_times 3 1000
   ! process_running "$AGENT" || fail "the worker is still running"
   wait_until git_is_gone || fail "git is still running"
