@@ -154,11 +154,13 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | NABORS version skill | `.agents/skills/nabors-programme/` |
 | User preference files change only by explicit instruction | `AGENTS.md`, `.agents/skills/stow/` |
 | Brief additions | `docs/fork/brief-include.md` |
+| Context store script | `bin/fm-context.sh`, `docs/configuration.md` |
 | Lead charter templates and worker types | `docs/fork/charters/`, `docs/fork/worker-types/` |
 | Affected-only pull request CI for each behaviour test lane (`--affected`, `--ci-scope`) | `bin/fm-test-run.sh`, `.github/workflows/ci.yml`, `docs/fm-test-portable-shards.md` |
 | Leads on the hc backend | `bin/fm-backend.sh`, `docs/hc-backend.md`, `docs/configuration.md` |
 | Resource allowances for each home | `bin/fm-resource-limits-lib.sh`, `bin/backends/hc.sh`, `bin/fm-spawn.sh`, `bin/fm-capacity.sh` |
 | Typed holds and the Decisions panel read API | `bin/fm-captain-hold.sh`, `bin/fm-hold-spec-lib.sh`, the watcher, the fleet snapshot, and cleanup scripts |
+| Machine warning levels and `resource-guard`, opt-in with `config/machine-guard` | `bin/fm-capacity.sh`, `bin/fm-resource-limits-lib.sh`, `bin/fm-resource-guard.sh`, `bin/fm-spawn.sh`, `bin/fm-watch.sh`, `docs/configuration.md` |
 | Signed steering records, opt-in with `config/steer-signing` | `bin/fm-task-inbox-lib.sh`, `bin/fm-verify-steer.sh`, `bin/fm-brief.sh`, `docs/configuration.md` |
 
 ## Upstream rule - Active

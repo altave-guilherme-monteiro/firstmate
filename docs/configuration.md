@@ -11,7 +11,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Task windows and worker tools | [Runtime backend](#runtime-backend-configbackend--fm_backend) and [harness support](#harness-support) |
 | Worker permissions, accounts, or environment | [Codex approval review](#codex-automatic-approval-review), [Claude permission mode](#claude-permission-mode-configclaude-permission-mode), [Codex permission mode](#codex-permission-mode-configcodex-permission-mode), [persistent managed-policy failover](#persistent-managed-policy-failover), [worker account pin](#worker-account-pin-configclaude-account-configpi-account), [several Claude accounts](#several-claude-accounts-configclaude-accounts), [several Codex accounts](#several-codex-accounts-configcodex-accounts), [worker tool exclusions](#worker-tool-exclusions-configcrew-exclude-tools), [worker launch environment](#worker-launch-environment-configlaunch-env-allowlist), and its [Orca environment source](#orca-environment-source-configlaunch-env-tmux-session) |
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
-| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
+| Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [context store](#context-store-configcontext-store), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
@@ -543,6 +543,13 @@ The file's presence turns the gate on; its content is not interpreted.
 `FM_CONFIG_OVERRIDE` overrides where the file is read, as for every other `config/` choice.
 While the gate is on, the AGENTS.md section 7 line applies and the script checks a triage report before a row from it becomes a captain ask.
 The script's own header and `--help` own its CLI, exit codes, and the checked table format.
+
+## Context store (config/context-store)
+
+The optional local, gitignored `config/context-store` names the private context store of this home and the one top folder that this home can write.
+Without the file, [`bin/fm-context.sh`](../bin/fm-context.sh) refuses each command.
+The script's `--help` owns the file format, the commands, and the refusals.
+Secondmate homes do not inherit the file, because each home has its own write scope.
 
 ## Backlog backend (.tasks.toml / config/backlog-backend)
 
@@ -1252,6 +1259,48 @@ The limits are applied with `systemctl --user set-property --runtime` at each hc
 When systemd user is not available, the spawn warns and launches unchanged.
 A fresh hc spawn whose slice has under 1 GB free below `memory_high`, else `memory_max`, prints `deferred:` and exits 75, and the backlog item stays queued.
 `bin/fm-capacity.sh` reports the slice and its free memory, and `bin/fm-resource-limits-lib.sh` owns the slice names and the mechanics.
+
+## Machine guard (config/machine-guard)
+
+The optional local, gitignored `config/machine-guard` file sets the warning levels of one machine and arms the `resource-guard` hook.
+With the file absent nothing changes.
+Each machine has one file, in its local root home, and every lead home on that machine reads it.
+
+```text
+# A comment is a whole line.
+protected
+warn-avail-gb 4
+warn-disk-gb 10
+heavy (^|[;&|][[:space:]]*)(npm|pnpm)[[:space:]]+(test|run[[:space:]]+build)
+```
+
+| Line | Meaning | Without the line |
+| --- | --- | --- |
+| `protected` | This is the machine in use. | Another machine |
+| `warn-avail-gb <N>` | Warning level of available memory, in whole GB | 4 on a protected machine, else 2 |
+| `warn-disk-gb <N>` | Warning level of free disk, in whole GB, on the file system of the root home | 10 |
+| `heavy <extended regex>` | One more command that `resource-guard` refuses on a protected machine. It can repeat. | Only the default commands |
+
+On a protected machine, `resource-guard` always refuses these commands:
+
+- `bin/fm-lint.sh` and `shellcheck`, because one lint of a large script can use all the memory of a machine.
+- `bin/fm-test-run.sh --all`.
+- `docker` and `podman` with `build`, `run`, or `compose`.
+
+An invalid line makes `bin/fm-spawn.sh` refuse, and makes the hook refuse each command on that machine.
+
+`bin/fm-capacity.sh --monitor` writes the available memory, processor load, and free disk to `state/.machine-sample` each ten seconds, with a time stamp.
+The start check and a live watcher start the monitor again when the measurement is over twenty seconds old.
+A fresh ship, scout, or lead spawn prints `deferred:` with the measured value and the limit, and exits 75, when a value is below its warning level.
+It does the same when the measurement cannot be read, or is over one minute old.
+The backlog item stays queued.
+`--relaunch` replaces an agent that already holds a place, so it does not read the levels.
+
+`bin/fm-spawn.sh` adds `resource-guard` to the hooks of each claude worker and lead that it starts while the file exists.
+The hook matches each line of a shell command, so anchor a pattern to the command position.
+It does not cover another harness, and `bin/fm-spawn.sh` gives a warning for such a start on a protected machine.
+It does not cover a session that `bin/fm-spawn.sh` did not start, such as the Orchestrator session.
+It is a guard against accidents, and not a security limit: a command inside a script file does not match.
 
 ## PR-ready line after green (config/ready-after-green)
 

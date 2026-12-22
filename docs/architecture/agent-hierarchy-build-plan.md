@@ -41,7 +41,7 @@ Workers get the correct skills and rules in their instructions, and nothing bloc
 | D4, D7, D10 | Now, only as instruction text in the [worker types](../fork/worker-types/shared.md). The enforcement comes later. |
 | B3, C3, C5, C7 | Now, only the start of each Scrum Master and lead. Their proofs come later. |
 | D1, D2 | Separate tasks. The short version does not change them. |
-| B1, B2, B4, B5, C1, C4, C6, C8, C9 | Later |
+| B2, B4, B5, C1, C4, C6, C8, C9 | Later |
 | D3, D5, D6, D8, D9, D11 to D17 | Later. This includes automatic enforcement, KPIs, and machine placement. |
 | E, including the quality review surface | Later |
 | F and G | Later |
@@ -60,8 +60,7 @@ On 2026-12-22 the fork was 251 commits behind upstream, and a test merge had 20 
 
 | Task | Surface | Needs | Work | Proof |
 |---|---|---|---|---|
-| B1 | Tracked | A2 | Add the store script with `get`, `set`, `list`, and `check`. | Tests refuse an incorrect state, a missing source, and another tenant. Parallel writes lose no data. |
-| B2 | Private | B1 | Create the private store repository with both tenant folders. | A check of all notes passes, and Obsidian opens the folder |
+| B2 | Private | - | Create the private store repository with both tenant folders. | A check of all notes passes, and Obsidian opens the folder |
 | B3 | Private | B2 | Change the assistant lead into the personal Scrum Master with a new charter. Remove its access to work mail and work messages. | One real request becomes an item and returns with a result. The session cannot read work mail. |
 | B4 | Private | B3 | Move the personal context into keyed notes. | Ten selected facts are found by key, and each has a source |
 | B5 | Private | B3 | Start the daily and weekly recurring tasks. | Five daily digests in sequence arrive on time |
@@ -73,7 +72,7 @@ On 2026-12-22 the fork was 251 commits behind upstream, and a test merge had 20 
 | C1 | Tracked | B3 | Prove the work chain from a Scrum Master to a lead. Use the preferred mechanism first. | One item goes down and returns after a restart of each agent in the chain |
 | C2 | Tracked | C1 | Add charter templates for the Scrum Master and the three leads. | A new home starts from each template, and its checks pass |
 | C3 | Private | C2, D2 | Start the technical, product, and systems leads for the personal tenant. | Each lead completes one real task |
-| C4 | Tracked | B1 | Give a session only the credentials and the store folder of its tenant. | A real session fails to read the store folder and each credential of the other tenant |
+| C4 | Tracked | - | Give a session only the credentials and the store folder of its tenant. | A real session fails to read the store folder and each credential of the other tenant |
 | C5 | Private | C2, C4, D2 | The user logs in to the work account. Start the professional Scrum Master with that account. | The task record shows the work account, and a test message is sent only after approval |
 | C6 | Private | C5 | Move the work context into keyed notes. | Each open item of the old leads has one key and one owner |
 | C7 | Private | C3, C6 | Start the three leads for the work tenant. | Each lead completes one real work task |
@@ -112,7 +111,7 @@ These changes are not part of the PR that adds this plan.
 |---|---|---|---|---|
 | D14 | Tracked | D5, D10, D12 | Remove no-mistakes as the default delivery path from `AGENTS.md`, the scripts, and the brief additions. The new default is `direct-PR` with `commit-check`, a security scan, and reviewer proof. | An unregistered project gets `direct-PR`, and existing runs are complete |
 | D15 | Private | D14 | Change the delivery setting of each registered project. | The registry has no project with the old path |
-| D16 | Tracked | B1, C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. | A start without an item is refused, and a start without a card is permitted |
+| D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. | A start without an item is refused, and a start without a card is permitted |
 | D17 | Private | D16 | The user approves the related changes in the private user rules. | The private rules and the tracked rules agree |
 
 ## E. Quality review surface
