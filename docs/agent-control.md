@@ -110,6 +110,8 @@ With `config/rex-claude-resume` set to `on`, a Claude worker relaunched on Rex r
    This reference is a launch input, never authority to send, close, or act on the pane.
    [`docs/herdr-backend.md`](herdr-backend.md#agent-status-authority-and-relaunch) owns the mechanism and measured behavior.
 
+With an `early-stop` line in `config/machine-guard`, a ship or scout relaunch below a warning level of the machine is refused before the running agent is touched (`docs/configuration.md` "Early stop").
+
 Switching harness is therefore one ordinary relaunch rather than a separate mechanism.
 
 ### Reclaiming a task whose endpoint is gone

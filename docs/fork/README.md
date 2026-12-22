@@ -121,6 +121,7 @@ graph TD
 
 - Each home sets its allowance in `config/resource-limits`: `memory_high`, `memory_max`, and `cpu_quota`.
 - The main home also sets the total allowance on `fm.slice` with the `total_` keys.
+- With `permanent_memory` in the main home, the leads are in `fm-permanent.slice`, and the home slices of the workers are below `fm-workers.slice`.
 - `docs/configuration.md` "Resource limits" owns the file format.
 - On the `hc` backend, each lead terminal and each worker terminal starts in a scope under the slice of its home.
 - A dispatch refuses when the slice of the home has under 1 GB of free memory.
@@ -160,7 +161,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Leads on the hc backend | `bin/fm-backend.sh`, `docs/hc-backend.md`, `docs/configuration.md` |
 | Resource allowances for each home | `bin/fm-resource-limits-lib.sh`, `bin/backends/hc.sh`, `bin/fm-spawn.sh`, `bin/fm-capacity.sh` |
 | Typed holds and the Decisions panel read API | `bin/fm-captain-hold.sh`, `bin/fm-hold-spec-lib.sh`, the watcher, the fleet snapshot, and cleanup scripts |
-| Machine warning levels and `resource-guard`, opt-in with `config/machine-guard` | `bin/fm-capacity.sh`, `bin/fm-resource-limits-lib.sh`, `bin/fm-resource-guard.sh`, `bin/fm-spawn.sh`, `bin/fm-watch.sh`, `docs/configuration.md` |
+| Machine warning levels, early stop, and `resource-guard`, opt-in with `config/machine-guard` | `bin/fm-capacity.sh`, `bin/fm-early-stop.sh`, `bin/fm-resource-limits-lib.sh`, `bin/fm-resource-guard.sh`, `bin/fm-spawn.sh`, `bin/fm-watch.sh`, `docs/configuration.md` |
 | Signed steering records, opt-in with `config/steer-signing` | `bin/fm-task-inbox-lib.sh`, `bin/fm-verify-steer.sh`, `bin/fm-brief.sh`, `docs/configuration.md` |
 
 ## Upstream rule - Active

@@ -56,6 +56,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-test-isolation-proof.sh` | Concurrent isolation harness and portable candidate set owner |
 | `fm-ensure-agents-md.sh` | Manually initialize project agent-memory files (see the helper's header and help) |
 | `fm-capacity.sh`         | Report of open lanes against the optional `config/lane-capacity` target, or a measured `auto` budget, and host headroom for queued-work dispatch; `--publish` writes this home's `state/lane-capacity.json`, `--spawn-gate` is the opt-in spawn check, and `--machine-gate`, `--monitor`, and `--sample` measure the machine and judge its warning levels |
+| `fm-early-stop.sh`       | Memory early stop of one machine with an `early-stop` line in `config/machine-guard`: stops heavy tests, then the newest worker, and moves aside the git locks of a stopped worker before its relaunch |
 | `fm-resource-guard.sh`   | `resource-guard` hook: refuses the configured heavy commands on a protected machine |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |

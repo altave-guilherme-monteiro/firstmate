@@ -428,6 +428,8 @@ These values are the first settings, and measurements can change them.
 | Early stop | Less than 2 GB | Less than 1 GB | Stop heavy tests first. Then stop the newest worker with the lowest priority. |
 | Hard limit | The limit of the control group | The limit of the control group | The system stops processes only in the group of the agents. |
 
+- Available memory below the warning level together with swapping is also an early stop condition.
+  The amount of swap in use alone never starts a stop.
 - An early stop keeps the copy exactly as it is, with the branch, the uncommitted files, and the record.
 - An early stop does not start a commit, a test, or a hook, because these use more memory.
 - The lead can start the task again from the same copy.
@@ -438,14 +440,15 @@ These values are the first settings, and measurements can change them.
 The hard limit exists now only on the `hc` backend, when the home sets memory limits and systemd user slices are available.
 When the slices are not available, the current code gives a warning and continues without the limit.
 All homes, and thus the permanent agents, are below one total limit, so that limit alone can stop a permanent agent.
-The permanent agents therefore need a protected allowance that is separate from the workers.
+With `permanent_memory` in the limits of the root home, the permanent agents have a protected allowance, and the workers have their own limit below the total.
 With `config/machine-guard`, the measurement and the start refusal at the warning level are active.
 The refusal after a lost measurement is also active.
 `resource-guard` covers the claude harness on a protected machine only.
 It refuses lint, full suites, containers, and the configured commands at each memory level.
 The refusal of heavy tests at the warning level on another machine is not active.
-The protected allowance and the early stop are new.
-[`../configuration.md`](../configuration.md) owns the format of the machine setting.
+With an `early-stop` line in `config/machine-guard`, the early stop is active.
+The early stop does not use a priority, because no task has a priority field now.
+[`../configuration.md`](../configuration.md) owns the format of both settings and the rules of the early stop.
 
 ### Move all permanent agents - Planned
 
