@@ -154,6 +154,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | NABORS version skill | `.agents/skills/nabors-programme/` |
 | User preference files change only by explicit instruction | `AGENTS.md`, `.agents/skills/stow/` |
 | Brief additions | `docs/fork/brief-include.md` |
+| Context store script | `bin/fm-context.sh`, `docs/configuration.md` |
 | Affected-only pull request CI for each behaviour test lane (`--affected`, `--ci-scope`) | `bin/fm-test-run.sh`, `.github/workflows/ci.yml`, `docs/fm-test-portable-shards.md` |
 | Leads on the hc backend | `bin/fm-backend.sh`, `docs/hc-backend.md`, `docs/configuration.md` |
 | Resource allowances for each home | `bin/fm-resource-limits-lib.sh`, `bin/backends/hc.sh`, `bin/fm-spawn.sh`, `bin/fm-capacity.sh` |
