@@ -551,6 +551,53 @@ Without the file, [`bin/fm-context.sh`](../bin/fm-context.sh) refuses each comma
 The script's `--help` owns the file format, the commands, and the refusals.
 Secondmate homes do not inherit the file, because each home has its own write scope.
 
+## Tenant separation (config/tenants)
+
+The optional local, gitignored `config/tenants` gives each worker and Scrum Master session only the files of its tenant.
+Without the file, each launch is unchanged, and `--tenant` is refused.
+[`architecture/tenant-separation.md`](architecture/tenant-separation.md) owns the design, the supported combinations, and the routes that stay open.
+
+```text
+[personal]
+scrum_master=personal-scrum-master
+write=/home/me/.claude-personal
+write=/home/me/context-personal
+read=/home/me/notes/projects
+tool=/home/me/.local/bin
+tool=/home/me/.local/share/claude
+mcp=claude.ai Gmail
+
+[work]
+write=/home/me/.claude-work
+write=/home/me/context-work
+tool=/home/me/.local/bin
+tool=/home/me/.local/share/claude
+```
+
+| Key | Meaning |
+| --- | --- |
+| `read=` | A private file or folder that the session can read. |
+| `write=` | A private file or folder that the session can read and change. |
+| `tool=` | A program file or folder that the session can read. Two tenants can have the same line. |
+| `mcp=` | The name of a permitted connector or MCP server. Without a line, all of them are refused. |
+| `scrum_master=` | The identifier of the local lead that is the Scrum Master of the tenant. |
+
+A path must be absolute, must exist, and must have no symbolic link.
+A path that is on no list is not visible to the session, so a new credential is refused until a line names it.
+Use a `write=` line for a folder and not for one file, because some programs replace a file when they write it.
+A file with an incorrect line, or with a private path that overlaps the other tenant, refuses each launch.
+
+With the file present, each ship or scout spawn needs `--tenant <name>`.
+The task record keeps the name as `tenant=`, and a relaunch uses the recorded name.
+A Scrum Master gets its tenant from `scrum_master=`, also in an automatic recovery.
+Other leads have no limit.
+
+Each limited session needs its own Claude account folder on a `write=` line, selected with a [worker account pin](#worker-account-pin-configclaude-account-configpi-account) or `--account`.
+The host needs `bwrap` (package `bubblewrap`) and `/usr/bin/python3`.
+In the limit, Git needs HTTPS, and local servers and the terminal tool are not available.
+Secondmate homes inherit the file, because a lead starts workers for both tenants.
+[`bin/fm-tenant-limit.py`](../bin/fm-tenant-limit.py) owns the checks and the limit.
+
 ## Backlog backend (.tasks.toml / config/backlog-backend)
 
 The tracked `.tasks.toml` pins the default `tasks-axi` markdown backend to `data/backlog.md`, with `done_keep = 10`; it names no archive, so tasks-axi keeps `done-archive.md` beside whichever backlog it is writing, which is `data/done-archive.md` in the single-home layout and the active home's own `data/` everywhere else.

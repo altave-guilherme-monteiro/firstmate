@@ -581,6 +581,9 @@
 #   unless --account moves it. Without the list, --account refuses and nothing
 #   else changes. docs/configuration.md "Several Claude accounts" and "Several
 #   Codex accounts" own the contract.
+# Tenant limit (config/tenants, --tenant <name>):
+#   Opt-in. docs/configuration.md "Tenant separation" owns the contract, and
+#   bin/fm-tenant-limit.py owns the refusals and the limit.
 # Per-secondmate omp profile (config/secondmate-accounts/<id>/omp-profile):
 #   Opt-in, and read only for a local secondmate's own omp agent;
 #   bin/fm-omp-profile-lib.sh owns the file and its refusals. A pinned launch

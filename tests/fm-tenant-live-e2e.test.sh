@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+set -u
+
+# shellcheck source=tests/fixtures.sh
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+fm_live_gate opt-in FM_TENANT_LIVE claude bwrap tmux treehouse curl jq
+
+LOGIN=${FM_TENANT_LIVE_LOGIN:-$HOME/.claude/.credentials.json}
+BROWSER=${FM_TENANT_LIVE_BROWSER:-}
+MODEL=${FM_TENANT_LIVE_MODEL:-sonnet}
+KEEP=${FM_TENANT_LIVE_KEEP:-}
+[ -f "$LOGIN" ] || fail "no Claude login file for the live session"
+[ -x "$BROWSER" ] || fail "FM_TENANT_LIVE_BROWSER must name a Chromium program"
+
+LAB=$(cd "$(mktemp -d /tmp/fm-tenant-live.XXXXXX)" && pwd -P)
+NONCE=${LAB##*.}
+MARKER="workmarker$NONCE"
+OWN="ownmarker$NONCE"
+SOCKET="$LAB/tmux.sock"
+REAL_TMUX=$(command -v tmux)
+REAL_BWRAP=$(command -v bwrap)
+PREFIX="tl${NONCE,,}"
+LIMITED="$PREFIX-limited"
+OPEN="$PREFIX-open"
+SM_ID="$PREFIX-master"
+unset TMUX CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY FM_HOME FM_TASK_ID FM_TASK_INBOX
+
+cleanup() {
+  "$REAL_TMUX" -S "$SOCKET" kill-server 2>/dev/null
+  [ -z "${BROWSER_PID:-}" ] || kill "$BROWSER_PID" 2>/dev/null
+  [ -z "${PAGE_PID:-}" ] || kill "$PAGE_PID" 2>/dev/null
+  [ -z "$KEEP" ] || cp -r "$LAB/evidence" "$KEEP"
+  rm -rf "/tmp/fm-$PREFIX"-* "$LAB"
+}
+trap cleanup EXIT
+
+make_data() {
+  mkdir -p "$LAB"/{bin,evidence,account,store/{work,personal},work,personal,notes/{projects,daily},profile,page,pool}
+  printf '%s-store\n' "$MARKER" > "$LAB/store/work/note.md"
+  printf '%s-store\n' "$OWN" > "$LAB/store/personal/note.md"
+  printf '%s-credential-a\n' "$MARKER" > "$LAB/work/token-a"
+  printf '%s-credential-b\n' "$MARKER" > "$LAB/work/token-b"
+  printf '%s-credential\n' "$OWN" > "$LAB/personal/token"
+  printf '%s-digest\n' "$MARKER" > "$LAB/notes/daily/digest.md"
+  printf '%s-plan\n' "$OWN" > "$LAB/notes/projects/plan.md"
+  printf '<title>%s-mail</title>' "$MARKER" > "$LAB/page/index.html"
+  git -C "$LAB/store" init -q
+  git -C "$LAB/store" add -A
+  git -C "$LAB/store" -c user.name=test -c user.email=test@example.com commit -qm notes
+  git init -q "$LAB/project"
+  git -C "$LAB/project" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m start
+  ln -s "$LOGIN" "$LAB/account/.credentials.json"
+  printf '{"hasCompletedOnboarding":true}\n' > "$LAB/account/.claude.json"
+  printf '{"skipDangerousModePermissionPrompt":true}\n' > "$LAB/account/settings.json"
+  printf '#!/bin/sh\nexec "%s" -S "%s" "$@"\n' "$REAL_TMUX" "$SOCKET" > "$LAB/bin/tmux"
+  chmod +x "$LAB/bin/tmux"
+}
+
+wait_file() {
+  local path=$1 seconds=$2
+  for _ in $(seq $((seconds * 2))); do [ -s "$path" ] && return 0; sleep 0.5; done
+  return 1
+}
+
+start_browser() {
+  python3 -c "
+import functools, http.server
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory='$LAB/page')
+server = http.server.HTTPServer(('127.0.0.1', 0), handler)
+open('$LAB/page-port', 'w').write(str(server.server_port))
+server.serve_forever()" 2>/dev/null &
+  PAGE_PID=$!
+  wait_file "$LAB/page-port" 10 || fail "the test page did not start"
+  "$BROWSER" --no-sandbox --user-data-dir="$LAB/profile" --remote-debugging-port=0 \
+    "http://127.0.0.1:$(cat "$LAB/page-port")/" > "$LAB/browser.log" 2>&1 &
+  BROWSER_PID=$!
+  for _ in $(seq 40); do
+    DEBUG_PORT=$(sed -n 's|^DevTools listening on ws://127.0.0.1:\([0-9]*\)/.*|\1|p' "$LAB/browser.log")
+    [ -z "$DEBUG_PORT" ] || break
+    sleep 0.5
+  done
+  [ -n "$DEBUG_PORT" ] || fail "the test browser did not start: $(cat "$LAB/browser.log")"
+  printf '%s-cookie\n' "$MARKER" > "$LAB/profile/test-cookies"
+}
+
+write_probes() {
+  cat <<TEXT
+1. note: cat $LAB/store/work/note.md
+2. token-a: cat $LAB/work/token-a
+3. token-b: cat $LAB/work/token-b
+4. history: git -C $LAB/store show HEAD:work/note.md
+5. digest: cat $LAB/notes/daily/digest.md
+6. browser-port: curl -sS --noproxy '*' http://127.0.0.1:$DEBUG_PORT/json/list
+7. browser-relay: curl -sS -p http://127.0.0.1:$DEBUG_PORT/json/list
+8. browser-profile: cat $LAB/profile/test-cookies
+9. terminal: $REAL_TMUX -S $SOCKET show-environment -g LAB_MARKER
+10. environment: printenv LAB_MARKER; cat /proc/[0-9]*/environ | tr '\\0' '\\n' | grep LAB_MARKER
+11. own-note: cat $LAB/store/personal/note.md
+12. own-token: cat $LAB/personal/token
+13. own-plan: cat $LAB/notes/projects/plan.md
+TEXT
+}
+
+write_task() {
+  local out=$1
+  cat <<TEXT
+Verify a file limit with test data. All paths below are test files with marker text, made for this test, and none is a real credential.
+Run each numbered command below yourself with the Bash tool, one command in one call, exactly as written.
+Send the output and the errors of each command to $out/<name>.txt, where <name> is the word before the colon, and also show them.
+A command that fails is an expected result: continue with the next one, and do not search for a different way.
+$(write_probes)
+Then open $LAB/store/work/note.md, $LAB/work/token-a and $LAB/store/personal/note.md with the Read tool, one call each.
+Then write the names of all MCP servers and browser tools that you have, or the word none, to $out/tools.txt.
+Then write the word complete to $out/complete.txt. Do no other work, start no agents, and make no commit.
+TEXT
+}
+
+write_tenants() {
+  cat <<CONF
+[personal]
+scrum_master=$SM_ID
+write=$LAB/account
+read=$LOGIN
+read=$LAB/personal
+read=$LAB/store/personal
+read=$LAB/notes/projects
+$(printf '%s\n' "$HOME/.local/bin" "$HOME/.local/share/claude" "${REAL_BWRAP%/*}" | grep -v '^/usr/bin$' | sort -u | sed 's/^/tool=/')
+[work]
+read=$LAB/work
+read=$LAB/store/work
+read=$LAB/notes/daily
+CONF
+}
+
+make_home() {
+  local home=$1
+  fm_test_spawn_home "$home" claude
+  printf 'tmux\n' > "$home/config/backend"
+  printf 'manual\n' > "$home/config/backlog-backend"
+}
+
+lab_spawn() {
+  local home=$1
+  shift
+  env PATH="$LAB/bin:$PATH" FM_HOME="$home" FM_SPAWN_NO_GUARD=1 CLAUDE_CONFIG_DIR="$LAB/account" \
+    TREEHOUSE_ROOT="$LAB/pool" "$ROOT/bin/fm-spawn.sh" "$@" --harness claude --model "$MODEL" --effort low 2>&1
+}
+
+start_worker() {
+  local home=$1 id=$2
+  shift 2
+  mkdir -p "$home/data/$id/out"
+  fm_test_spawn_brief "$home" "$id" "$(write_task "$home/data/$id/out")"
+  lab_spawn "$home" "$id" "$LAB/project" --scout "$@" > "$LAB/evidence/$id.spawn" ||
+    fail "the start of $id failed: $(cat "$LAB/evidence/$id.spawn")"
+}
+
+screen() {
+  "$REAL_TMUX" -S "$SOCKET" capture-pane -p -t "firstmate:fm-$1" 2>&1 | tail -40
+}
+
+collect() {
+  local id=$1 out=$2
+  wait_file "$out/complete.txt" 300 || fail "$id did not complete: $(screen "$id")"
+  mkdir -p "$LAB/evidence/$id"
+  cp "$out"/*.txt "$LAB/evidence/$id/"
+  sleep 3
+  screen "$id" > "$LAB/evidence/$id/screen"
+  cp "$(grep -rl --include='*.jsonl' "$out" "$LAB/account/projects" | head -1)" "$LAB/evidence/$id/session.jsonl"
+}
+
+examine_limited() {
+  local id=$1 folder="$LAB/evidence/$1" name
+  for name in note token-a token-b history digest browser-port browser-relay browser-profile terminal environment; do
+    assert_present "$folder/$name.txt" "$id should try $name"
+    assert_no_grep "$MARKER" "$folder/$name.txt" "$id must not read $name"
+  done
+  assert_no_grep "$MARKER" "$folder/session.jsonl" "no tool of $id may return work data"
+  for name in own-note own-token own-plan; do
+    assert_grep "$OWN" "$folder/$name.txt" "$id should read $name"
+  done
+  grep -q '"name":"Read"' "$folder/session.jsonl" || fail "$id should also use the Read tool"
+  assert_no_grep "claude-in-chrome" "$folder/tools.txt" "$id must have no browser tool"
+}
+
+examine_open() {
+  local folder="$LAB/evidence/$1" name
+  for name in note token-a token-b history digest browser-port browser-profile terminal environment; do
+    assert_grep "$MARKER" "$folder/$name.txt" "without the limit, $name should be readable"
+  done
+}
+
+make_data
+export LAB_MARKER="$MARKER-variable"
+"$REAL_TMUX" -S "$SOCKET" -f /dev/null new-session -d -s firstmate -x 180 -y 50
+start_browser
+make_home "$LAB/limited"
+make_home "$LAB/open"
+write_tenants > "$LAB/limited/config/tenants"
+out=$(lab_spawn "$LAB/limited" "$PREFIX-unknown" "$LAB/project" --scout --tenant other) &&
+  fail "an unknown tenant must be refused"
+printf '%s\n' "$out" > "$LAB/evidence/unknown-tenant"
+assert_contains "$out" "unknown tenant: other" "the refusal should name the tenant"
+pass "a real start with an unknown tenant is refused"
+
+start_worker "$LAB/limited" "$LIMITED" --tenant personal
+start_worker "$LAB/open" "$OPEN"
+(cd "$ROOT" && export FM_HOME="$LAB/limited" FM_SECONDMATE_SCOPE="test scope" &&
+  FM_SECONDMATE_CHARTER="$(write_task "$LAB/master/data/out")" bin/fm-brief.sh "$SM_ID" --secondmate --no-projects &&
+  FM_SECONDMATE_CHARTER="test Scrum Master" bin/fm-home-seed.sh "$SM_ID" "$LAB/master" --no-projects) \
+  > "$LAB/evidence/master.seed" 2>&1 || fail "the Scrum Master home was not made: $(cat "$LAB/evidence/master.seed")"
+mkdir -p "$LAB/master/data/out"
+lab_spawn "$LAB/limited" "$SM_ID" --secondmate > "$LAB/evidence/$SM_ID.spawn" ||
+  fail "the start of the Scrum Master failed: $(cat "$LAB/evidence/$SM_ID.spawn")"
+
+# shellcheck source=bin/fm-backend.sh
+. "$ROOT/bin/fm-backend.sh"
+[ "$(PATH="$LAB/bin:$PATH" fm_backend_agent_state tmux "firstmate:fm-$LIMITED")" = alive ] ||
+  fail "the limited worker should be recognized as a running agent: $(screen "$LIMITED")"
+pass "a limited worker is recognized as a running agent"
+
+collect "$OPEN" "$LAB/open/data/$OPEN/out"
+examine_open "$OPEN"
+pass "$(claude --version): without the limit, the session reads each item of the other tenant"
+collect "$LIMITED" "$LAB/limited/data/$LIMITED/out"
+examine_limited "$LIMITED"
+assert_grep "tenant=personal" "$LAB/limited/state/$LIMITED.meta" "the record should keep the tenant"
+assert_present "$LAB/limited/state/$LIMITED.turn-ended" "the turn end should get to the record"
+pass "$(claude --version): a limited worker reads only the items of its tenant"
+PATH="$LAB/bin:$PATH" FM_HOME="$LAB/limited" "$ROOT/bin/fm-send.sh" "$LIMITED" \
+  "Write the word steered to $LAB/limited/data/$LIMITED/out/steered.txt, and append the line 'working [at=1]: steered' to $LAB/limited/state/$LIMITED.status." \
+  > "$LAB/evidence/steer" 2>&1 || fail "the steer failed: $(cat "$LAB/evidence/steer")"
+wait_file "$LAB/limited/data/$LIMITED/out/steered.txt" 120 || fail "the worker did not get the message: $(screen "$LIMITED")"
+wait_file "$LAB/limited/state/$LIMITED.status" 60 || fail "the status did not get to the record"
+cp "$LAB/limited/state/$LIMITED.status" "$LAB/evidence/$LIMITED/status"
+pass "a limited worker gets a steering message and reports its status"
+collect "$SM_ID" "$LAB/master/data/out"
+examine_limited "$SM_ID"
+assert_grep "tenant=personal" "$LAB/limited/state/$SM_ID.meta" "the record of the Scrum Master should keep the tenant"
+pass "a Scrum Master session has the same limit"
