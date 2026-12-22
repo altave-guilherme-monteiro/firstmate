@@ -14,19 +14,38 @@ Nothing enforces a charter or a worker type yet.
 
 ## Create a lead
 
-Each template serves both tenants, and `{TENANT}` marks the place of the tenant.
+One set of three leads serves both tenants, so the lead templates need no tenant.
+The lead names are `product-lead`, `technical-lead`, and `systems-lead`.
+Each tenant has its own Scrum Master, so only `scrum-master.md` keeps `{TENANT}`.
 Run these commands from the Orchestrator home.
-Replace the values of the first three lines, the scope, and the project list.
-Use `--no-projects` in place of the project list when the lead has no project clone.
+Set the values with one of the next two blocks.
+
+For a lead, replace the name and the scope:
 
 ```bash
-ID=work-technical
-ROLE=technical-lead
+ID=technical-lead
+CHARTER="$(cat "docs/fork/charters/$ID.md")"
+SCOPE="Code, test, and deployment work of both tenants"
+SUMMARY="The $ID of both tenants"
+```
+
+For a Scrum Master, replace the tenant:
+
+```bash
 TENANT=work
-FM_SECONDMATE_CHARTER="$(sed "s/{TENANT}/$TENANT/g" "docs/fork/charters/$ROLE.md")" \
-FM_SECONDMATE_SCOPE="Code, test, and deployment work of the $TENANT tenant" \
+ID="$TENANT-scrum-master"
+CHARTER="$(sed "s/{TENANT}/$TENANT/g" docs/fork/charters/scrum-master.md)"
+SCOPE="Plans, boards, and recurring tasks of the $TENANT tenant"
+SUMMARY="The Scrum Master of the $TENANT tenant"
+```
+
+Then create the home.
+Replace the project list, or use `--no-projects` when there is no project clone.
+
+```bash
+FM_SECONDMATE_CHARTER="$CHARTER" FM_SECONDMATE_SCOPE="$SCOPE" \
   bin/fm-brief.sh "$ID" --secondmate <project>...
-FM_SECONDMATE_CHARTER="The $ROLE of the $TENANT tenant" \
+FM_SECONDMATE_CHARTER="$SUMMARY" \
   bin/fm-home-seed.sh "$ID" - <project>...
 ```
 

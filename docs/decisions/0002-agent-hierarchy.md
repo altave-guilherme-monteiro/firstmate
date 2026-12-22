@@ -19,7 +19,7 @@ This record owns only the reasons.
 |---|---|---|---|
 | 1 | Two Scrum Masters own context, and three leads split work by discipline. | Context stays when a programme ends. | One lead for each programme |
 | 2 | The Scrum Master accepts the final proof. | It wrote the success criteria, and the lead does not judge its own work. | The lead accepts the work |
-| 3 | Each lead has one session for each tenant. | The contexts of two tenants cannot mix. | One permanent lead for both tenants |
+| 3 | One set of three leads serves both tenants. | A second set of leads adds sessions and names without a different function. | One set of leads for each tenant |
 | 4 | Each worker starts from one contract and one type. | A script can check a contract. | One long text for each task |
 | 5 | The context store is a separate Git folder of keyed notes. | It has history, one writer for each tenant, and small reads. | The personal notes of the user, or a database |
 | 6 | An internal item is mandatory, and an external card is optional. | Personal and company work need the same control. | A card for all company work |
@@ -32,6 +32,8 @@ This record owns only the reasons.
 
 ## Consequences
 
+- One lead session can see the contexts of both tenants. This cost is accepted.
+- The tenant rules of the lead charters replace the separation of leads by session.
 - The old programme leads close only after their open work and context have a new owner.
 - The no-mistakes pipeline stops being the default delivery path when the new checks work.
 - The rule that all company work needs a card stays active until a later change removes it.

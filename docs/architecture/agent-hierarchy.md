@@ -39,8 +39,9 @@ flowchart TD
 | Technical lead | Splits code, test, and deployment work. | opus, medium | Only while it has work |
 | Systems lead | Splits requirements and architecture work, finds conflicts with existing repositories, and orders studies of the state of the art. | opus, medium | Only while it has work |
 
-- A lead has one session for each tenant.
-- A session of a Scrum Master, lead, or worker never contains the context of two tenants.
+- One lead session serves both tenants, and each item names its tenant.
+- A lead keeps the notes, documents, and credentials of each tenant separate.
+- A session of a Scrum Master or worker never contains the context of two tenants.
 - The Orchestrator receives only the item key, the state, and the text of a decision from each tenant.
 - The text for the Orchestrator contains no data from the office connector.
 - The user reads the work digest in the session of the professional Scrum Master.
@@ -78,7 +79,7 @@ Today a lead reports only to the Orchestrator, and the fork does not have a prov
 The first build step for the leads must prove one of these two mechanisms:
 
 1. The Orchestrator supervises all leads, and the Scrum Master gives and receives work through items in the context store.
-2. A Scrum Master directly supervises the leads of its tenant.
+2. A Scrum Master directly supervises the leads for the work of its tenant.
 
 Mechanism 1 is preferred, because it changes less supervision code.
 The charter templates use mechanism 1, and a Scrum Master gives its plan to the Orchestrator until the context store exists.
@@ -336,7 +337,7 @@ Depends on [[schemas-package]].
 - The states are `next`, `doing`, `waiting`, `proof`, `done`, and `dropped`.
 - The Scrum Master of a tenant is the only writer of that tenant.
 - The Orchestrator is the only writer of `kpi/`.
-- A lead sends each change to its Scrum Master.
+- A lead sends each change to the Scrum Master of the tenant of the item.
 - A new value replaces the old value, and Git keeps the history.
 - One fact has one place, and other notes link to it.
 - A script gives one value to an agent, so the agent does not read the full note.
@@ -485,9 +486,9 @@ An expired login becomes a decision for the user, and the Scrum Master does not 
 
 | Isolation layer | Rule |
 |---|---|
-| Context | The session sees only the folder of its tenant. |
-| Lead | One session for each tenant. |
-| Credentials | The session receives only the credentials of its tenant. |
+| Context | A Scrum Master or worker session sees only the folder of its tenant. |
+| Lead | One session serves both tenants. It keeps the notes, documents, and credentials of each tenant separate. |
+| Credentials | A Scrum Master or worker session receives only the credentials of its tenant. |
 | Machine | Each tenant has a list of permitted machines. |
 | Screen | Herdr has one space for each tenant. |
 
