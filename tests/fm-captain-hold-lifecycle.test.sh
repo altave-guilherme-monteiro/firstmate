@@ -613,6 +613,10 @@ test_answer_words_are_opt_in() {
       touch "$home/config/hold-pr-settle" "$home/config/park-on-review" "$home/config/auto-land"
     fi
     for path in direct bare labelled blank free-text release; do
+      if [ "$path" = release ]; then
+        tasks_in "$home" add "sample-$path" "Choose the start state" --kind ship --repo sample >/dev/null \
+          || fail "could not create the work row that the hold gates"
+      fi
       run_captain "$home" hold "sample-$path" --title "Choose the start state" \
         --reason "A: Off until checks pass. B: On now." --repo sample >/dev/null \
         || fail "could not register $settings $path call"
