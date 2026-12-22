@@ -136,6 +136,12 @@ test_selection_uses_the_record_and_the_scrum_master() {
   pass "the selection uses the task record, the Scrum Master name, and a proven terminal backend"
 }
 
+test_the_launcher_is_recognized_as_an_agent() {
+  [ "$(bash -c '. "$1/bin/fm-backend.sh"; fm_agent_process_classify python3 claude "claude -I fm-tenant-limit.py run"' _ "$ROOT")" = agent ] ||
+    fail "the launcher should count as a running agent"
+  pass "the launcher counts as a running agent"
+}
+
 assert_bad_config() {
   local needle=$1 out
   printf '%s\n' "$2" > "$HOME_DIR/config/tenants"
@@ -311,6 +317,7 @@ if [ "$#" -gt 0 ]; then
   for selected in "$@"; do "$selected"; done
   exit 0
 fi
+test_the_launcher_is_recognized_as_an_agent
 test_no_configuration_changes_nothing
 test_starts_are_refused
 test_the_record_keeps_the_tenant

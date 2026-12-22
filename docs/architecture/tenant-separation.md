@@ -109,8 +109,9 @@ Git must use HTTPS in the limit, because SSH does not pass.
 
 - The profile folder, the debug port, and the local sockets of the browser are not visible.
 - The relay refuses the hosts of the remote browser bridge.
-- A managed settings file, which the session cannot change, refuses the browser tools.
-- The same file permits only the connectors that the list names with `mcp=`. A new connector is thus refused.
+- A managed settings file, which the session cannot change, refuses the browser tools and the tools for artifacts and remote sessions.
+- The same file permits only the connectors that the list names with `mcp=`, by address. A new connector is thus refused.
+- The office mail connector is therefore not available, and the listed personal mail and calendar connectors stay.
 
 A child `claude` process reads the same managed file.
 
@@ -130,6 +131,11 @@ It writes only the files of its own task.
 | Terminal backend | `tmux`, `hc` | `t3code`, because its server starts the agent. All others, because the detection of a running agent has no proof there. |
 | Host | Linux with `bwrap` and user namespaces | A host without them, and a host with its own managed settings of Claude |
 | Lead on another machine | - | A Scrum Master on a remote route |
+
+A real session proves `tmux`.
+For `hc`, a test proves only that the launcher counts as a running agent, because a real `hc` start needs a separate lab.
+`hc` starts the same launch command in a pane shell, as `tmux` does.
+Do the live proof on `hc` before the feature is set in a home.
 
 The account of the session must be a configuration folder of its own on the `write=` list.
 The default folder is refused, because it contains the sessions of all agents.

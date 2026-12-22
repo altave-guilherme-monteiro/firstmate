@@ -30,6 +30,6 @@ This record owns only the reasons.
 | 2 | Use a list of permitted paths. | A forgotten path is refused and not visible by accident. | Each necessary tool folder needs a line. |
 | 3 | Give the session its own network with a relay to public addresses. | A file limit does not stop a debug port or SSH to another machine. | Git needs HTTPS, and local servers are not available. |
 | 4 | Name the tenant of a Scrum Master in the private file. | The automatic recovery of a lead passes no tenant option. | A lead without a name in the file has no limit. |
-| 5 | Permit only `claude`, `tmux`, and `hc`. | Only a combination with a proof is safe to permit. | A new combination needs a proof first. |
+| 5 | Permit only `claude`, `tmux`, and `hc`. | All three use one launch command in a pane shell, and the login and tools of `claude` have a proof. | A new combination needs a proof first, and `hc` needs a live proof before use. |
 | 6 | Recommend one store repository for each tenant. | One history contains both folders. | The user decides before the store is made. |
 | 7 | Give no terminal tool to the session. | It can start a process outside the limit. | A Scrum Master in the limit cannot start a worker. |
