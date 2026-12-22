@@ -317,6 +317,32 @@ test_create_task_refuses_an_unresolved_git_bash() {
   pass "hc: create_task refuses when Git Bash cannot be resolved on Windows"
 }
 
+test_relaunch_adopts_the_surviving_terminal() {
+  local tag out rc=0 id=hcre1 wt
+  setup_case relaunch
+  tag=$(hometag_of)
+  wt="$D/wt"
+  fm_git_worktree "$D/project" "$wt" "task-$id"
+  wt=$(cd "$wt" && pwd -P)
+  jq -n --arg t "fm-$id" --arg h "$tag" --arg w "$wt" '
+    {address: "t2", state: "live", labels: {"firstmate.task": $t, "firstmate.home": $h},
+     cwd: $w, foreground: {name: "bash", argv: ["bash"], cwd: $w, pid: 1}}' > "$D/t2.json"
+  printf '#!/bin/sh\nexit 0\n' > "$FB/claude"
+  chmod +x "$FB/claude"
+  mkdir -p "$HOMEDIR/state" "$HOMEDIR/data/$id" "$D/user-home"
+  printf '# Task\n## Captain%ss intent\nStart again.\n\n## Firstmate spec\nKeep the copy.\n' "'" > "$HOMEDIR/data/$id/brief.md"
+  printf 'window=fmtest:t2\nendpoint_task_id=%s\nworktree=%s\nproject=%s\nharness=claude\nkind=scout\nbackend=hc\nhc_session=fmtest\nhc_terminal=t2\n' \
+    "$id" "$wt" "$D/project" > "$HOMEDIR/state/$id.meta"
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
+    HOME="$D/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
+    "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch 2>&1) || rc=$?
+  expect_code 0 "$rc" "a relaunch into a surviving hc terminal should succeed"$'\n'"$out"
+  assert_grep "hc_session=fmtest" "$HOMEDIR/state/$id.meta" "the record keeps the session"
+  assert_grep "hc_terminal=t2" "$HOMEDIR/state/$id.meta" "the record keeps the terminal"
+  assert_not_contains "$(cat "$D/log")" $'\x1frun\x1f' "no new terminal may start"
+  pass "hc: fm-spawn --relaunch starts the replacement in the surviving terminal"
+}
+
 test_control_interrupt_delivers_the_harness_keys() {
   local tag out rc=0 id=hcint1
   setup_case interrupt
@@ -619,6 +645,7 @@ fm_test_run \
   test_create_task_space_follows_hc_spaces \
   test_create_task_shell_follows_the_host_platform \
   test_create_task_refuses_an_unresolved_git_bash \
+  test_relaunch_adopts_the_surviving_terminal \
   test_control_interrupt_delivers_the_harness_keys \
   test_foreign_or_unlabeled_terminal_gets_no_input_and_no_close \
   test_invalid_session_never_reaches_hc \
