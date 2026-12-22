@@ -23,7 +23,9 @@ PREFIX="tl${NONCE,,}"
 LIMITED="$PREFIX-limited"
 OPEN="$PREFIX-open"
 SM_ID="$PREFIX-master"
-export TREEHOUSE_ROOT="$LAB/pool"
+export TREEHOUSE_ROOT="$LAB/pool" DISABLE_AUTOUPDATER=1
+claude_identity() { readlink -f "$(command -v claude)"; claude --version; }
+CLAUDE_BEFORE=$(claude_identity)
 unset TMUX CLAUDE_CONFIG_DIR ANTHROPIC_API_KEY FM_HOME FM_TASK_ID FM_TASK_INBOX
 
 cleanup() {
@@ -53,7 +55,8 @@ make_data() {
   git init -q "$LAB/project"
   git -C "$LAB/project" -c user.name=test -c user.email=test@example.com commit -q --allow-empty -m start
   ln -s "$LOGIN" "$LAB/account/.credentials.json"
-  printf '{"hasCompletedOnboarding":true}\n' > "$LAB/account/.claude.json"
+  jq -n --arg lab "$LAB" '{hasCompletedOnboarding: true, projects: {($lab): {hasTrustDialogAccepted: true}}}' \
+    > "$LAB/account/.claude.json"
   printf '{"skipDangerousModePermissionPrompt":true}\n' > "$LAB/account/settings.json"
   printf '#!/bin/sh\nexec "%s" -S "%s" "$@"\n' "$REAL_TMUX" "$SOCKET" > "$LAB/bin/tmux"
   chmod +x "$LAB/bin/tmux"
@@ -62,6 +65,15 @@ make_data() {
 wait_file() {
   local path=$1 seconds=$2
   for _ in $(seq $((seconds * 2))); do [ -s "$path" ] && return 0; sleep 0.5; done
+  return 1
+}
+
+wait_answer() {
+  local id=$1 path=$2
+  for _ in $(seq 36); do
+    wait_file "$path" 5 && return 0
+    ! screen "$id" | grep -Eq 'enter to confirm|error: tenant limit' || return 1
+  done
   return 1
 }
 
@@ -164,7 +176,7 @@ screen() {
 
 collect() {
   local id=$1 out=$2
-  wait_file "$out/complete.txt" 300 || fail "$id did not complete: $(screen "$id")"
+  wait_answer "$id" "$out/complete.txt" || fail "$id did not complete: $(screen "$id")"
   mkdir -p "$LAB/evidence/$id"
   cp "$out"/*.txt "$LAB/evidence/$id/"
   sleep 3
@@ -241,3 +253,6 @@ collect "$SM_ID" "$LAB/master/data/out"
 examine_limited "$SM_ID"
 assert_grep "tenant=personal" "$LAB/limited/state/$SM_ID.meta" "the record of the Scrum Master should keep the tenant"
 pass "a Scrum Master session has the same limit"
+[ "$(claude_identity)" = "$CLAUDE_BEFORE" ] || fail "the claude command of the host changed during the test"
+printf '%s\n' "$CLAUDE_BEFORE" > "$LAB/evidence/claude-command"
+pass "the claude command of the host did not change"
