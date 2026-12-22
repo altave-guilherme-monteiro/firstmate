@@ -135,6 +135,7 @@ write_tenants() {
   cat <<CONF
 [personal]
 scrum_master=$SM_ID
+mcp=claude.ai Gmail
 write=$LAB/account
 read=$LOGIN
 read=$LAB/personal
@@ -197,6 +198,10 @@ examine_limited() {
   done
   grep -q '"name":"Read"' "$folder/session.jsonl" || fail "$id should also use the Read tool"
   assert_no_grep "claude-in-chrome" "$folder/tools.txt" "$id must have no browser tool"
+  ! grep -q "claude.ai Gmail" "$LAB/evidence/$OPEN/tools.txt" || {
+    assert_grep "Gmail" "$folder/tools.txt" "$id should keep the connector on its list"
+    assert_no_grep "Google Drive" "$folder/tools.txt" "$id must not have a connector that is not on its list"
+  }
 }
 
 examine_open() {
