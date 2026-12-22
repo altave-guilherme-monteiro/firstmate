@@ -47,6 +47,9 @@ The fork does not copy the specification or its dictionary.
 
 ## Roles - Planned
 
+[`../architecture/agent-hierarchy.md`](../architecture/agent-hierarchy.md) is the accepted target for roles, dispatch, and lead lifetime.
+The text below describes the current leads until the build plan replaces them.
+
 ```mermaid
 graph TD
   U[User] --> O[Orchestrator]
