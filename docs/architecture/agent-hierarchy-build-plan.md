@@ -28,6 +28,24 @@ flowchart TD
 The letters give the main order.
 D1 and D2 start immediately after A, because more permanent agents need memory protection first.
 
+## Short version
+
+The user approved a short version on 2026-12-22.
+The leads and the worker types exist as instruction files.
+Two Scrum Masters and the product, technical, and systems leads start with the existing lead tool, without the context store.
+Workers get the correct skills and rules in their instructions, and nothing blocks a worker that ignores them.
+
+| Tasks | State in the short version |
+|---|---|
+| C2 | Now. The [charter templates](../fork/charters/README.md) exist. |
+| D4, D7, D10 | Now, only as instruction text in the [worker types](../fork/worker-types/shared.md). The enforcement comes later. |
+| B3, C3, C5, C7 | Now, only the start of each Scrum Master and lead. Their proofs come later. |
+| D1, D2 | Separate tasks. The short version does not change them. |
+| B2, B4, B5, C1, C4, C6, C8, C9 | Later |
+| D3, D5, D6, D8, D9, D11 to D17 | Later. This includes automatic enforcement, KPIs, and machine placement. |
+| E, including the quality review surface | Later |
+| F and G | Later |
+
 ## A. Update the fork from upstream
 
 On 2026-12-22 the fork was 251 commits behind upstream, and a test merge had 20 conflicted files.
