@@ -433,7 +433,7 @@ The permanent agents therefore need a protected allowance that is separate from 
 With `config/machine-guard`, the measurement and the start refusal at the warning level are active.
 The refusal after a lost measurement is also active.
 `resource-guard` covers the claude harness on a protected machine only.
-It refuses the configured commands at each memory level.
+It refuses lint, full suites, containers, and the configured commands at each memory level.
 The refusal of heavy tests at the warning level on another machine is not active.
 The protected allowance and the early stop are new.
 [`../configuration.md`](../configuration.md) owns the format of the machine setting.

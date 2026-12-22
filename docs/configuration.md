@@ -1280,7 +1280,6 @@ On a protected machine, `resource-guard` always refuses these commands:
 - `bin/fm-test-run.sh --all`.
 - `docker` and `podman` with `build`, `run`, or `compose`.
 
-
 An invalid line makes `bin/fm-spawn.sh` refuse, and makes the hook refuse each command on that machine.
 
 `bin/fm-capacity.sh --monitor` writes the available memory, processor load, and free disk to `state/.machine-sample` each ten seconds, with a time stamp.
