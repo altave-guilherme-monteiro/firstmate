@@ -9,6 +9,7 @@ import os
 import pwd
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -608,12 +609,8 @@ def prepare_private(task: Task, tenant: Tenant) -> Path:
         folder.mkdir(mode=0o700)
     (task.state / f"{task.identifier}.inbox/handled").mkdir(parents=True, exist_ok=True)
     write_private(private / "policy.json", tool_policy(tenant), 0o400)
-    write_private(private / "busy-shim", BUSY_SHIM.format(target=quote(task.state / BUSY_EVENTS)), 0o500)
+    write_private(private / "busy-shim", BUSY_SHIM.format(target=shlex.quote(str(task.state / BUSY_EVENTS))), 0o500)
     return private
-
-
-def quote(path: Path) -> str:
-    return "'" + str(path).replace("'", "'\\''") + "'"
 
 
 def copy_size(source: int, target: int) -> None:

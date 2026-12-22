@@ -156,7 +156,7 @@ The default folder is refused, because it contains the sessions of all agents.
 | Browser profile, debug port, and local sockets | Closed | See "Browser and connectors". |
 | SSH to another machine | Closed | The relay refuses private addresses and port 22. |
 | Hard link in a permitted folder | **Open** | A process outside can link a private file into a permitted folder. |
-| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The Git configuration and hooks are read-only, which decreases this risk. |
+| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The Git configuration and hooks that exist at the start are read-only, which decreases this risk. In a copy with its own `.git` folder, the session can still add a `commondir` file, and Git outside then reads a configuration that the session made. |
 | The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
 | A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
 | Public servers | **Open** | A service of the other tenant with a public address and no login is available. |
