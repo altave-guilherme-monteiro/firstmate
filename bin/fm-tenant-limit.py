@@ -794,7 +794,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> int:
     options = build_parser().parse_args()
     try:
-        return options.run(options)
+        code: int = options.run(options)
+        return code
     except (TenantError, OSError, subprocess.SubprocessError) as error:
         report(str(error))
         return 1
