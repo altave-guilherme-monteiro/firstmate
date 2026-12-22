@@ -15,7 +15,9 @@ Each part has a state: **Active**, **Partial**, or **Planned**.
 - A person or an agent that did not do the work proves the result.
 - Scripts enforce the rules that a machine can decide.
 
-## Roles - Planned
+## Roles - Partial
+
+[`../fork/charters/`](../fork/charters/README.md) holds a charter template for each Scrum Master and lead.
 
 ```mermaid
 flowchart TD
@@ -69,7 +71,7 @@ flowchart TD
 | Keep the contract format of each worker type | - | I | A R | C | - | - |
 | Keep the KPIs and the uptime record | I | A R | C | I | - | - |
 
-### Work chain and supervision - Planned
+### Work chain and supervision - Partial
 
 The chain of work is user, Orchestrator, Scrum Master, lead, and worker.
 Today a lead reports only to the Orchestrator, and the fork does not have a proven chain of leads.
@@ -79,6 +81,8 @@ The first build step for the leads must prove one of these two mechanisms:
 2. A Scrum Master directly supervises the leads of its tenant.
 
 Mechanism 1 is preferred, because it changes less supervision code.
+The charter templates use mechanism 1, and a Scrum Master gives its plan to the Orchestrator until the context store exists.
+The proof of the chain is not complete.
 The responsibilities in the RACI table are the same for both mechanisms.
 
 ### Recurring tasks - Partial
@@ -168,7 +172,10 @@ delivery: PR and result.json
 A session with limited skills does not load the global rules of the user.
 Each type must therefore contain the global rules that it needs.
 
-## Worker types - Planned
+## Worker types - Partial
+
+[`../fork/worker-types/`](../fork/worker-types/shared.md) holds one instruction file for each type, and one file of global rules.
+A lead copies them into the worker instructions, and nothing blocks a worker that ignores them.
 
 | Lead | Type | Work | Model and effort | Skills | Hooks of the type |
 |---|---|---|---|---|---|

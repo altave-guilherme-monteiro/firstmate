@@ -1,0 +1,30 @@
+### Worker type: devops
+
+Work: continuous integration, images, and hosts.
+Model and effort: sonnet, medium.
+
+#### Skills
+
+Open first: `ponytail` (external), engineering standard (external), programme knowledge (external).
+Open last: `ponytail-review` (external).
+
+#### Rules
+
+- Read the current state of a host before you change it.
+- Write the return to the previous version before the change.
+- Run the check commands of the project before each commit.
+
+#### Limits
+
+- Use only the host that the task names.
+- Do not delete data or a resource without the approval of the user.
+- Do not change a shared service.
+
+#### Proof
+
+- The host answers, and the version is correct.
+- The return to the previous version works.
+
+#### Result
+
+- `delivery` is the PR or the record of the host change.
