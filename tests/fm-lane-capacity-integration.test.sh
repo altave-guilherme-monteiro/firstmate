@@ -26,8 +26,8 @@
 # and after the load with timestamps in FM_TEST_LANE_LIVE_LOG when set.
 #
 # FM_LANE_CAPACITY_BASELINE_REF names the git revision whose bin/ the fixed-cap
-# comparison runs against (default: 5c935cfb, the last fixed-cap-only
-# revision); when the history lacks it that one comparison reports a skip line
+# comparison runs against (default: ba025ae9, the last fork revision with
+# only the fixed cap; upstream output has no slice fields); when the history lacks it that one comparison reports a skip line
 # and the rest runs.
 # shellcheck disable=SC2016 # fake commands are written as single-quoted scripts.
 set -u
@@ -420,7 +420,7 @@ test_idle_reclaim_from_real_workers() {
 
 # --- E: the fixed-cap path is byte-identical to the baseline ------------------
 
-BASELINE_REF_DEFAULT=5c935cfbaf8a649ccc3656c1cdabd23fe1fcc0b9
+BASELINE_REF_DEFAULT=ba025ae99ed266ee389a54485beb19c848dcaa28
 
 baseline_bin() {  # -> a directory holding the baseline revision's bin/
   local ref=${FM_LANE_CAPACITY_BASELINE_REF:-$BASELINE_REF_DEFAULT} dir="$TMP_ROOT/baseline"
