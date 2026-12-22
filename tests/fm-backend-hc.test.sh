@@ -320,7 +320,7 @@ test_create_task_refuses_an_unresolved_git_bash() {
 test_relaunch_adopts_the_surviving_terminal() {
   local tag out rc=0 id=hcre1 wt
   setup_case relaunch
-  tag=$(hometag_of)
+  tag=$(FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT bash -c '. "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"; fm_backend_source hc; fm_backend_hometag')
   wt="$D/wt"
   fm_git_worktree "$D/project" "$wt" "task-$id"
   wt=$(cd "$wt" && pwd -P)
@@ -333,7 +333,7 @@ test_relaunch_adopts_the_surviving_terminal() {
   printf '# Task\n## Captain%ss intent\nStart again.\n\n## Firstmate spec\nKeep the copy.\n' "'" > "$HOMEDIR/data/$id/brief.md"
   printf 'window=fmtest:t2\nendpoint_task_id=%s\nworktree=%s\nproject=%s\nharness=claude\nkind=scout\nbackend=hc\nhc_session=fmtest\nhc_terminal=t2\n' \
     "$id" "$wt" "$D/project" > "$HOMEDIR/state/$id.meta"
-  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
     HOME="$D/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
     "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch 2>&1) || rc=$?
   expect_code 0 "$rc" "a relaunch into a surviving hc terminal should succeed"$'\n'"$out"
