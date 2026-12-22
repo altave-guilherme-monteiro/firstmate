@@ -132,10 +132,9 @@ It writes only the files of its own task.
 | Host | Linux with `bwrap` and user namespaces | A host without them, and a host with its own managed settings of Claude |
 | Lead on another machine | - | A Scrum Master on a remote route |
 
-A real session proves `tmux`.
-For `hc`, a test proves only that the launcher counts as a running agent, because a real `hc` start needs a separate lab.
-`hc` starts the same launch command in a pane shell, as `tmux` does.
-Do the live proof on `hc` before the feature is set in a home.
+Real sessions prove `tmux` and `hc`.
+The proof of a new start of an existing task is from `tmux` only.
+On `hc`, that case has no proof yet.
 
 The account of the session must be a configuration folder of its own on the `write=` list.
 The default folder is refused, because it contains the sessions of all agents.

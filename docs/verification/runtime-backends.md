@@ -707,11 +707,15 @@ ok - pi 1.6.0: a real rejected first prompt never records a session or reads bus
 `tests/fm-tenant-live-e2e.test.sh` starts real sessions with test data, in the limit and without it, and needs a Chromium program.
 The connector list accepts a name without spaces or an address, so a claude.ai connector is named by its address.
 
-Verified 2026-12-22 on Claude Code 2.1.356, bubblewrap 0.9.0, and tmux 3.4 on Linux 5.15 (WSL).
+Verified 2026-12-22 on Claude Code 2.1.356, bubblewrap 0.9.0, tmux 3.4, and hc 0.1.21 on Linux 5.15 (WSL).
 
 ```sh
 FM_TENANT_LIVE=1 FM_TENANT_LIVE_BROWSER=<chromium program> bash tests/fm-tenant-live-e2e.test.sh
+FM_TENANT_LIVE=1 FM_TENANT_LIVE_BACKEND=hc FM_TENANT_LIVE_BROWSER=<chromium program> bash tests/fm-tenant-live-e2e.test.sh
 ```
+
+The second command uses a session of `bin/fm-hc-lab.sh`.
+It gives the same lines, but it does not do the new start.
 
 ```
 ok - a real start with an unknown tenant is refused
