@@ -16,7 +16,8 @@ usage() {
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 [ "$#" -eq 1 ] || { usage >&2; exit 2; }
 
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-resource-limits-lib.sh"
+code_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$code_root/bin/fm-resource-limits-lib.sh"
 
 deny() {
   printf 'resource-guard: %s\n' "$1" >&2
@@ -26,7 +27,7 @@ deny() {
 rc=0
 fm_machine_guard_read "$1" || rc=$?
 [ "$rc" -ne 1 ] || exit 0
-[ "$rc" -eq 0 ] || deny "$FM_MG_ERROR"
+[ "$rc" -eq 0 ] || deny "the settings of this machine are invalid, so each command is refused"
 [ "$FM_MG_PROTECTED" = 1 ] || exit 0
 
 command_text=$(jq -r '.tool_input.command // empty' 2>/dev/null) || deny "the command cannot be read"

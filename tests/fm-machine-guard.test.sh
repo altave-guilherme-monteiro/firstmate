@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$REPO/tests/fixtures.sh"
 
 unset TASKS_AXI_BACKEND || :
 

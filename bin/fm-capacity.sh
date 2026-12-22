@@ -310,9 +310,9 @@ file_mtime() {
 }
 
 machine_paths() {
-  local root home_real
-  . "$SCRIPT_DIR/fm-wake-lib.sh"
-  . "$SCRIPT_DIR/fm-project-capacity-lib.sh"
+  local root home_real code_root="$SCRIPT_DIR/.."
+  . "$code_root/bin/fm-wake-lib.sh"
+  . "$code_root/bin/fm-project-capacity-lib.sh"
   root=$(fm_firstmate_root_home "$FM_HOME") || return 1
   home_real=$(CDPATH='' cd -- "$FM_HOME" 2>/dev/null && pwd -P) || return 1
   machine_config=$(fm_project_capacity_config_dir "$FM_HOME" "$CONFIG") || return 1
@@ -349,7 +349,7 @@ machine_gate() {
   local rc=0 sample="$machine_state/.machine-sample" tries=50
   fm_machine_guard_read "$machine_config" || rc=$?
   [ "$rc" -ne 1 ] || return 0
-  [ "$rc" -eq 0 ] || { echo "error: $FM_MG_ERROR" >&2; return 1; }
+  [ "$rc" -eq 0 ] || return 1
   if ! machine_sample_is_current "$sample"; then
     start_machine_monitor
     while [ "$tries" -gt 0 ] && ! machine_sample_is_current "$sample"; do

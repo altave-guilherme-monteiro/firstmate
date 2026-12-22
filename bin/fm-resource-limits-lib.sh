@@ -38,7 +38,7 @@
 #   fm_machine_guard_read <config-dir>  parse config/machine-guard into
 #                               FM_MG_PROTECTED, FM_MG_WARN_AVAIL_MB,
 #                               FM_MG_WARN_DISK_MB and FM_MG_HEAVY; returns 0
-#                               parsed, 1 absent, 2 invalid with FM_MG_ERROR.
+#                               parsed, 1 absent, 2 invalid after an error.
 #   fm_machine_sample_age <sample-file>  print the age in seconds of a readable
 #                               measurement; returns 1 when it cannot be read.
 #   fm_machine_admit <sample-file>  after a read: 0 admits, 75 refuses with one
@@ -194,10 +194,10 @@ fm_machine_guard_pattern_valid() {
 
 fm_machine_guard_read() {
   local file="$1/machine-guard" key value avail='' disk=$FM_MACHINE_WARN_DISK_GB
-  FM_MG_PROTECTED=0 FM_MG_WARN_AVAIL_MB='' FM_MG_WARN_DISK_MB='' FM_MG_HEAVY=() FM_MG_ERROR=
+  FM_MG_PROTECTED=0 FM_MG_WARN_AVAIL_MB='' FM_MG_WARN_DISK_MB='' FM_MG_HEAVY=()
   [ -e "$file" ] || [ -L "$file" ] || return 1
   if [ ! -f "$file" ] || [ ! -r "$file" ]; then
-    FM_MG_ERROR="$file is not a readable regular file"
+    echo "error: $file is not a readable regular file" >&2
     return 2
   fi
   while read -r key value || [ -n "$key" ]; do
@@ -208,11 +208,11 @@ fm_machine_guard_read() {
       warn-disk-gb) fm_machine_guard_gb_valid "$value" && disk=$value && continue ;;
       heavy) fm_machine_guard_pattern_valid "$value" && FM_MG_HEAVY+=("$value") && continue ;;
     esac
-    FM_MG_ERROR="$file: invalid line '$key${value:+ $value}'"
+    echo "error: $file: invalid line '$key${value:+ $value}'" >&2
     return 2
   done < "$file"
   if [ "$FM_MG_PROTECTED" = 1 ] && [ "${#FM_MG_HEAVY[@]}" -eq 0 ]; then
-    FM_MG_ERROR="$file: a protected machine needs at least one heavy <pattern> line"
+    echo "error: $file: a protected machine needs at least one heavy <pattern> line" >&2
     return 2
   fi
   if [ -z "$avail" ]; then
