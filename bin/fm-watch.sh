@@ -4878,6 +4878,10 @@ while :; do
   if [ -e "$CONFIG/lane-capacity" ] && [ "$(age_of "$STATE/lane-capacity.json")" -ge 30 ]; then
     lane_capacity_publish_detached
   fi
+  if [ -e "$CONFIG/machine-guard" ] && [ "$(age_of "$STATE/.machine-sample")" -ge 30 ]; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+      "$SCRIPT_DIR/fm-capacity.sh" --machine-gate </dev/null >/dev/null 2>&1 &
+  fi
 
   # Bearings publishes reconcile asks as local one-shot request files and
   # returns before any mate delivery. Supervision owns their later delivery;

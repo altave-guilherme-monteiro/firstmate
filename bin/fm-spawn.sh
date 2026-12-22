@@ -4573,6 +4573,23 @@ if [ "$BACKEND" = hc ] && [ "$RELAUNCH" -eq 0 ]; then
     *) exit 1 ;;
   esac
 fi
+if [ "$RELAUNCH" -eq 0 ]; then
+  SPAWN_MACHINE_RC=0
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+    "$SCRIPT_DIR/fm-capacity.sh" --machine-gate </dev/null || SPAWN_MACHINE_RC=$?
+  case "$SPAWN_MACHINE_RC" in
+    0) ;;
+    75) echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once this machine is above its warning levels" >&2; exit 75 ;;
+    *) exit 1 ;;
+  esac
+fi
+SPAWN_MACHINE_CONFIG=$(fm_project_capacity_config_dir "$FM_HOME" "$CONFIG") || {
+  echo "error: could not resolve the root Firstmate home that declares the machine guard for $FM_HOME" >&2
+  exit 1
+}
+if [ "$HARNESS" != claude ] && fm_machine_guard_read "$SPAWN_MACHINE_CONFIG" && [ "$FM_MG_PROTECTED" = 1 ]; then
+  echo "warning: resource-guard covers only claude; the $HARNESS agent of $ID can start heavy work on this protected machine" >&2
+fi
 # Lane capacity admission (opt-in; bin/fm-capacity.sh owns the verdict and
 # --spawn-gate exits 0 unless config/lane-capacity declares admit-spawns). A
 # fresh ship or scout asks it under one machine-wide lane-admission lock in the
@@ -6967,7 +6984,12 @@ BUSY_GEN=
       j_stop=$(json_escape "${stop_turnend}$busy_cmd_prefix idle $busy_suffix --event stop 2>/dev/null || true")
       stop_entry="\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stop\"}]}],"
     fi
-    hooks_json="\"hooks\":{\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_submit\"}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
+    guard_entry=
+    if [ -e "$SPAWN_MACHINE_CONFIG/machine-guard" ]; then
+      j_guard=$(json_escape "$(shell_quote "$FM_ROOT/bin/fm-resource-guard.sh") $(shell_quote "$SPAWN_MACHINE_CONFIG")")
+      guard_entry="\"PreToolUse\":[{\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"$j_guard\"}]}],"
+    fi
+    hooks_json="\"hooks\":{${guard_entry}\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_submit\"}]}],${stop_entry}\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_stopfail\"}]}],\"SessionEnd\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"$j_sessionend\"}]}]}"
     if [ "$KIND" = secondmate ]; then
       session_keys='"feedbackDrafts":"off",'
       if [ "$KEEP_AI_TRAILERS" != 1 ]; then

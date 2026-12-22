@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # bin/fm-resource-limits-lib.sh - per-home memory and CPU allowances through
-# systemd user slices. Sourced by bin/backends/hc.sh, bin/fm-spawn.sh, and
-# bin/fm-capacity.sh. docs/configuration.md "Resource limits" owns the
-# config/resource-limits format; this header owns the mechanics.
+# systemd user slices, and the machine warning levels. Sourced by
+# bin/backends/hc.sh, bin/fm-spawn.sh, bin/fm-capacity.sh, and
+# bin/fm-resource-guard.sh. docs/configuration.md "Resource limits" owns the
+# config/resource-limits format and "Machine guard" owns config/machine-guard;
+# this header owns the mechanics.
 #
 # A home with config/resource-limits runs each hc terminal it starts inside a
 # transient scope (`systemd-run --user --scope`) under its own slice. The slice
@@ -31,6 +33,17 @@
 #                               on stderr when under
 #                               FM_RESOURCE_LIMITS_MIN_FREE_BYTES is free, 2 on
 #                               an invalid file. An unreadable slice admits.
+#
+# Machine functions:
+#   fm_machine_guard_read <config-dir>  parse config/machine-guard into
+#                               FM_MG_PROTECTED, FM_MG_WARN_AVAIL_MB,
+#                               FM_MG_WARN_DISK_MB and FM_MG_HEAVY; returns 0
+#                               parsed, 1 absent, 2 invalid after an error.
+#   fm_machine_sample_age <sample-file>  print the age in seconds of a readable
+#                               measurement; returns 1 when it cannot be read.
+#   fm_machine_admit <sample-file>  after a read: 0 admits, 75 refuses with one
+#                               `deferred:` line on stderr. A measurement that is
+#                               unreadable or over 60 s old refuses.
 
 FM_RESOURCE_LIMITS_TOTAL_SLICE=fm.slice
 FM_RESOURCE_LIMITS_MIN_FREE_BYTES=1073741824
@@ -159,4 +172,94 @@ fm_resource_limits_admit() {
   [ "$FM_RL_FREE_BYTES" -lt "$FM_RESOURCE_LIMITS_MIN_FREE_BYTES" ] || return 0
   echo "deferred: slice $FM_RL_SLICE has $FM_RL_CURRENT_BYTES of $FM_RL_LIMIT_BYTES bytes of memory in use, under the $FM_RESOURCE_LIMITS_MIN_FREE_BYTES bytes a new agent needs" >&2
   return 75
+}
+
+FM_MACHINE_SAMPLE_INTERVAL=${FM_MACHINE_SAMPLE_INTERVAL:-10}
+FM_MACHINE_SAMPLE_MAX_AGE=60
+FM_MACHINE_WARN_AVAIL_GB_PROTECTED=4
+FM_MACHINE_WARN_AVAIL_GB=2
+FM_MACHINE_WARN_DISK_GB=10
+FM_MACHINE_COMMAND_PREFIX='(^|[;&|(])[[:space:]]*(([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|env|nice|nohup|time|exec|bash|sh|setsid|xargs|timeout[[:space:]]+[0-9]+[smh]?|rtk( proxy)?)[[:space:]]+)*([^[:space:];&|()=]*/)?'
+FM_MACHINE_COMMAND_END='([[:space:];&|)]|$)'
+FM_MACHINE_HEAVY_DEFAULTS=(
+  "$FM_MACHINE_COMMAND_PREFIX(fm-lint\.sh|shellcheck)$FM_MACHINE_COMMAND_END"
+  "${FM_MACHINE_COMMAND_PREFIX}fm-test-run\.sh([^;&|]*[[:space:]])?--all$FM_MACHINE_COMMAND_END"
+  "$FM_MACHINE_COMMAND_PREFIX(docker|podman)[[:space:]]+(build|run|compose)$FM_MACHINE_COMMAND_END"
+)
+
+fm_machine_guard_gb_valid() {
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "${#1}" -le 6 ]
+}
+
+fm_machine_guard_pattern_valid() {
+  local rc=0
+  [ -n "$1" ] || return 1
+  printf '' | grep -Eq -- "$1" 2>/dev/null || rc=$?
+  [ "$rc" -le 1 ]
+}
+
+fm_machine_guard_read() {
+  local file="$1/machine-guard" key value avail='' disk=$FM_MACHINE_WARN_DISK_GB
+  FM_MG_PROTECTED=0 FM_MG_WARN_AVAIL_MB='' FM_MG_WARN_DISK_MB=''
+  FM_MG_HEAVY=("${FM_MACHINE_HEAVY_DEFAULTS[@]}")
+  [ -e "$file" ] || [ -L "$file" ] || return 1
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+    echo "error: $file is not a readable regular file" >&2
+    return 2
+  fi
+  while read -r key value || [ -n "$key" ]; do
+    case "$key" in
+      ''|'#'*) continue ;;
+      protected) [ -z "$value" ] && FM_MG_PROTECTED=1 && continue ;;
+      warn-avail-gb) fm_machine_guard_gb_valid "$value" && avail=$value && continue ;;
+      warn-disk-gb) fm_machine_guard_gb_valid "$value" && disk=$value && continue ;;
+      heavy) fm_machine_guard_pattern_valid "$value" && FM_MG_HEAVY+=("$value") && continue ;;
+    esac
+    echo "error: $file: invalid line '$key${value:+ $value}'" >&2
+    return 2
+  done < "$file"
+  if [ -z "$avail" ]; then
+    avail=$FM_MACHINE_WARN_AVAIL_GB
+    [ "$FM_MG_PROTECTED" = 0 ] || avail=$FM_MACHINE_WARN_AVAIL_GB_PROTECTED
+  fi
+  FM_MG_WARN_AVAIL_MB=$((10#$avail * 1024))
+  FM_MG_WARN_DISK_MB=$((10#$disk * 1024))
+  return 0
+}
+
+fm_machine_sample_read() {
+  local line='' pattern='^epoch=([0-9]+) mem_avail_mb=([0-9]+) load1=[^ ]+ cores=[^ ]+ disk_free_mb=([0-9]+)$'
+  { IFS= read -r line < "$1"; } 2>/dev/null || return 1
+  [[ $line =~ $pattern ]] || return 1
+  FM_MS_EPOCH=${BASH_REMATCH[1]} FM_MS_AVAIL_MB=${BASH_REMATCH[2]} FM_MS_DISK_MB=${BASH_REMATCH[3]}
+}
+
+fm_machine_sample_age() {
+  fm_machine_sample_read "$1" || return 1
+  printf '%s\n' "$(($(date +%s) - FM_MS_EPOCH))"
+}
+
+fm_machine_defer() {
+  echo "deferred: $1 (config/machine-guard)" >&2
+  return 75
+}
+
+fm_machine_admit() {
+  local age
+  fm_machine_sample_read "$1" || { fm_machine_defer "the machine measurement cannot be read from $1"; return; }
+  age=$(($(date +%s) - FM_MS_EPOCH))
+  if [ "$age" -gt "$FM_MACHINE_SAMPLE_MAX_AGE" ]; then
+    fm_machine_defer "the machine measurement is $age s old, over the $FM_MACHINE_SAMPLE_MAX_AGE s limit"
+    return
+  fi
+  if [ "$FM_MS_AVAIL_MB" -lt "$FM_MG_WARN_AVAIL_MB" ]; then
+    fm_machine_defer "this machine has $FM_MS_AVAIL_MB MB of available memory, under the warning level of $FM_MG_WARN_AVAIL_MB MB"
+    return
+  fi
+  if [ "$FM_MS_DISK_MB" -lt "$FM_MG_WARN_DISK_MB" ]; then
+    fm_machine_defer "this machine has $FM_MS_DISK_MB MB of free disk, under the warning level of $FM_MG_WARN_DISK_MB MB"
+    return
+  fi
+  return 0
 }
