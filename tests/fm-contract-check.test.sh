@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC1090,SC1091,SC2016
+# shellcheck disable=SC1090,SC1091,SC2016,SC2153
 set -u
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
