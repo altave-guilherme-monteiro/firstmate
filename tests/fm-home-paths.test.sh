@@ -83,8 +83,23 @@ test_an_absolute_record_still_operates() {
   pass "an absolute record still operates"
 }
 
+test_a_lead_whose_code_reads_only_absolute_records_keeps_that_form() {
+  cat >"$SEEDED/lead/bin/fm-secondmate-parent-lib.sh" <<'SH'
+fm_secondmate_parent_record_parse() {
+  grep -q "^parent_home=/" "$1"
+}
+SH
+  FM_HOME="$SEEDED/main" FM_SECONDMATE_CHARTER='work for alpha' FM_SECONDMATE_SCOPE='work for alpha' \
+    "$ROOT/bin/fm-home-seed.sh" mate "$SEEDED/lead" alpha >/dev/null ||
+    fail "the second seed of the lead failed"
+  assert_equals "parent_home=$SEEDED/main" "$(grep '^parent_home=' "$SEEDED/lead/.fm-secondmate-parent")" \
+    "the parent record of a lead with an old reader"
+  pass "a lead whose code reads only absolute records keeps that form"
+}
+
 seed_homes
 test_the_seed_writes_a_relative_parent_record
 test_a_copied_lead_reports_to_the_copied_parent
 test_a_report_without_the_parent_home_fails_and_makes_no_folder
 test_an_absolute_record_still_operates
+test_a_lead_whose_code_reads_only_absolute_records_keeps_that_form

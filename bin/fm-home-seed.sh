@@ -309,6 +309,19 @@ validate_seed_leaf_files() {
   done
 }
 
+write_parent_record_draft() {
+  {
+    printf 'schema=fm-secondmate-parent.v1\n'
+    printf 'route=local\n'
+    printf 'parent_home=%s\n' "$2"
+  } > "$1/$SUB_HOME_PARENT_MARKER.tmp.$$"
+}
+
+lead_reads_parent_record_draft() {
+  bash -c '. "$1/bin/fm-secondmate-parent-lib.sh" && fm_secondmate_parent_record_parse "$2"' \
+    reader "$1" "$1/$SUB_HOME_PARENT_MARKER.tmp.$$" >/dev/null 2>&1
+}
+
 validate_existing_parent_binding() {
   local home=$1 record recorded_parent requested_parent
   record="$home/$SUB_HOME_PARENT_MARKER"
@@ -990,11 +1003,9 @@ seed_home() {
   # restart that drops the launch-time FM_PUBLIC_FOLLOWUP_PRIMARY_HOME prefix
   # can still resolve the real parent instead of silently treating its relay
   # as inactive.
-  {
-    printf 'schema=fm-secondmate-parent.v1\n'
-    printf 'route=local\n'
-    printf 'parent_home=%s\n' "$(fm_secondmate_parent_relative "$(resolved_path "$home")" "$(resolved_path "$FM_HOME")")"
-  } > "$home/$SUB_HOME_PARENT_MARKER.tmp.$$"
+  write_parent_record_draft "$home" "$(fm_secondmate_parent_relative "$(resolved_path "$home")" "$(resolved_path "$FM_HOME")")"
+  lead_reads_parent_record_draft "$home" ||
+    write_parent_record_draft "$home" "$(resolved_path "$FM_HOME")"
   mv -f -- "$home/$SUB_HOME_PARENT_MARKER.tmp.$$" "$home/$SUB_HOME_PARENT_MARKER"
   printf '%s\n' "$id" > "$home/$SUB_HOME_MARKER.tmp.$$"
   mv -f -- "$home/$SUB_HOME_MARKER.tmp.$$" "$home/$SUB_HOME_MARKER"
