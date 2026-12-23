@@ -89,7 +89,7 @@ The start script puts the contract into the launch instructions, so the worker s
 | `skills` | No | A list with three names at most | Type |
 | `tools`, `hooks` | No | A list of texts | Type |
 | `helper` | No | A text | Type |
-| `limits` | No | `write`, `hidden`, and `forbidden`, each a list of texts | Type |
+| `limits` | No | `write`, `hidden`, and `forbidden`, each a list of texts. Optional: `hosts`, a list of host names or addresses. | Type |
 | `quality` | No | `commit`, `pr`, and `proof`, each a text | Type |
 | `budget` | No | `minutes` and `tokens`, each a positive integer | Type |
 | `record` | No | Names with a text, a number, or a boolean | Start check |
@@ -97,7 +97,8 @@ The start script puts the contract into the launch instructions, so the worker s
 
 - A field without a source today is not necessary. The task that supplies its source makes it necessary.
 - An unknown field is refused, so a typing error does not disappear. The exception is a name in `record`.
-- When `limits`, `quality`, `budget`, or `examines` exists, each of its members is necessary.
+- When `limits`, `quality`, `budget`, or `examines` exists, each of its members is necessary. `limits.hosts` is the exception.
+- A host has no pattern, user, or port. [`named-host`](named-host-and-card-shape.md) permits only these hosts.
 - `examines` names the task, the commit, and the kind of work that the reviewer examines.
   `task` is a task identifier that is different from `worker`.
   `head` is a full commit, or `null` for work without a commit.
