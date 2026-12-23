@@ -302,8 +302,6 @@ stage() {  # <stage-name>: breadcrumb for the parent's truncation banner
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-session-lock-lib.sh
 . "$SCRIPT_DIR/fm-session-lock-lib.sh"
-# shellcheck source=bin/fm-resource-limits-lib.sh
-. "$SCRIPT_DIR/fm-resource-limits-lib.sh"
 
 if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
   SESSION_START_BUDGET=${FM_SESSION_START_TIMEOUT:-120}
@@ -375,14 +373,15 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
   exit 0
 fi
 
+SESSION_MEMORY_SECONDS=5
+
 protect_session_process() {
   local line rc=0
-  line=$(fm_run_timed "$FM_RESOURCE_LIMITS_PROTECT_SECONDS" \
-    bash -c '. "$1"; fm_resource_limits_protect "$2" "$3" "$4"' _ \
-    "$SCRIPT_DIR/fm-resource-limits-lib.sh" "$FM_HOME" "$CONFIG" \
+  line=$(fm_run_timed "$SESSION_MEMORY_SECONDS" \
+    bash "$SCRIPT_DIR/fm-resource-limits-lib.sh" fm_resource_limits_protect "$FM_HOME" "$CONFIG" \
     "$(head -n 1 "$STATE/.lock")" 2>/dev/null) || rc=$?
   if fm_timed_out "$rc"; then
-    line="session memory: not moved, systemd did not answer in $FM_RESOURCE_LIMITS_PROTECT_SECONDS s"
+    line="session memory: not moved, systemd did not answer in $SESSION_MEMORY_SECONDS s"
   elif [ "$rc" -ne 0 ] && [ -z "$line" ]; then
     line="session memory: not moved, the step stopped with status $rc"
   fi

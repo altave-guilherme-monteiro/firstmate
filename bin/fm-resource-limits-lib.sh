@@ -5,6 +5,8 @@
 # bin/fm-session-start.sh, and bin/fm-resource-guard.sh. docs/configuration.md
 # "Resource limits" owns the config/resource-limits format and "Machine guard"
 # owns config/machine-guard; this header owns the mechanics.
+# Run as a program, it calls the function that its arguments name, so that a
+# caller can put a time limit on that function.
 #
 # A home with config/resource-limits runs each hc terminal it starts inside a
 # transient scope (`systemd-run --user --scope`) under its own slice. The slice
@@ -455,3 +457,5 @@ fm_machine_admit() {
   fi
   return 0
 }
+
+[ "${BASH_SOURCE[0]}" != "$0" ] || "$@"
