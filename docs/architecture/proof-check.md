@@ -208,7 +208,8 @@ Valid `proof`:
   "success": {
     "TEST_Price": { "state": "fail", "proof": "price-1", "why": "The program gives 60, and 75 is correct" },
     "TEST_Browser": { "state": "not-run", "why": "This computer has no browser" }
-  }
+  },
+  "lesson": "none"
 }
 ```
 
@@ -229,7 +230,8 @@ Invalid `proof`: the evidence is an opinion about the code and not a run.
   "success": {
     "TEST_Price": { "state": "pass", "proof": "I read the code and it looks correct" },
     "TEST_Browser": { "state": "pass", "proof": "I read the page and it looks correct" }
-  }
+  },
+  "lesson": "none"
 }
 ```
 
