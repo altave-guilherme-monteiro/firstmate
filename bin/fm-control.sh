@@ -1468,6 +1468,9 @@ do_relaunch() {
 ! fm_backend_agent_foreign "$BACKEND" "$META" \
   || die "task $ID's terminal holds an agent without this record's launch mark: a person started it, or it started before this mark existed. '$VERB' stops and starts nothing. Stop that agent in its terminal, then retry"
 
+! suspended=$(fm_backend_agent_suspended "$BACKEND" "$META") \
+  || die "task $ID: $suspended. '$VERB' stops and starts nothing"
+
 case "$VERB" in
   interrupt)
     state=$(agent_state)

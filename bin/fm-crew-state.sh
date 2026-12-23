@@ -1619,6 +1619,7 @@ if ! pane_readable "$BACKEND_TARGET"; then
       emit unknown none "backend target gone: $BACKEND_TARGET"
       ;;
     dead)
+      ! suspended=$(fm_backend_agent_suspended "$TASK_BACKEND" "$META") || emit unknown none "$suspended"
       emit unknown none "backend target gone: $BACKEND_TARGET (agent gone, pane shell remains)"
       ;;
     *)

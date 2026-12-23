@@ -2696,7 +2696,12 @@ if [ "$RELAUNCH" -eq 1 ]; then
     esac
   fi
   case "$RELAUNCH_STATE" in
-    dead) ;;
+    dead)
+      ! suspended=$(fm_backend_agent_suspended "$BACKEND" "$RELAUNCH_META") || {
+        echo "error: task $ID: $suspended. Nothing is started" >&2
+        exit 1
+      }
+      ;;
     missing) RELAUNCH_REBIND=1 ;;
     *)
       echo "error: task $ID's endpoint reads '$RELAUNCH_STATE'; a relaunch requires a positively agent-free endpoint (stop the agent first with bin/fm-control.sh $ID exit)" >&2
@@ -8196,7 +8201,7 @@ if [ "$BACKEND" = hc ]; then
     LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH"
   else
     case "$RAW_COMMAND" in
-      *[\;\&\|]* | *$'\n'*) ;;
+      *[\;\&\|]* | *$'\n'* | \(*) ;;
       *) LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH" ;;
     esac
   fi
