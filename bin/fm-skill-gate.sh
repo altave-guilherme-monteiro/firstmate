@@ -274,7 +274,7 @@ gate_edit() {
 
 waiting() {
   local changed=$1 file
-  case "$(tail -n 1 "$STATUS" 2>/dev/null)" in
+  case "$(grep -vF '[key=contract-check]' "$STATUS" 2>/dev/null | tail -n 1)" in
   blocked* | needs-decision* | failed* | "${FM_CLASSIFY_PAUSED_VERB:-paused}"*) ;;
   *) return 1 ;;
   esac
@@ -297,8 +297,11 @@ gate_end() {
     rm -f "$SESSION/refusals"
     return 0
   fi
-  refusals=$(($(cat "$SESSION/refusals" 2>/dev/null || printf 0) + 1))
-  printf '%s\n' "$refusals" >"$SESSION/refusals"
+  refusals=0
+  if [ -z "${FM_SKILL_GATE_COUNTED_BY_CALLER:-}" ]; then
+    refusals=$(($(cat "$SESSION/refusals" 2>/dev/null || printf 0) + 1))
+    printf '%s\n' "$refusals" >"$SESSION/refusals"
+  fi
   if [ "$refusals" -gt "$END_REFUSAL_LIMIT" ]; then
     [ "$refusals" -gt $((END_REFUSAL_LIMIT + 1)) ] ||
       append_status 'blocked [key=skill-gate]' \
