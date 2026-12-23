@@ -49,6 +49,9 @@ A hash would not show a reader of the file what is dropped.
 The same rule applies to the local settings of the main checkout and to plugins outside the settings.
 A test showed that their hooks are also lost.
 
+The home file keeps a plugin hook with the name of the plugin and the variable for its folder.
+A fixed folder would contain a version, and the hook would stop without a report some time after an update.
+
 ## Decision 4 - The runtime refuses a write first, and the system refuses it later
 
 | Option | Advantages | Disadvantages |

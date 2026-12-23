@@ -222,6 +222,13 @@ Valid `config/worker-types.json`:
         { "matcher": "Write|Edit|Bash", "hooks": [{ "type": "command", "command": "/home/me/hooks/secret-scan.sh" }] }
       ]
     },
+    "pluginHooks": {
+      "guard@example-plugins": {
+        "PreToolUse": [
+          { "matcher": "Write", "hooks": [{ "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh" }] }
+        ]
+      }
+    },
     "permissions": { "deny": ["Bash(git push --force *)"] }
   },
   "dropped": {
@@ -231,7 +238,7 @@ Valid `config/worker-types.json`:
       ]
     },
     "deny": ["Bash(rm *)"],
-    "plugins": ["notes@example-plugins", "status@skills-dir"]
+    "plugins": ["guard@example-plugins", "notes@example-plugins", "status@skills-dir"]
   }
 }
 ```
@@ -246,7 +253,7 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 }
 ```
 
-- `claude` permits only `hooks` and `permissions.deny`. These can add a refusal, and they cannot remove one.
+- `claude` permits only `hooks`, `pluginHooks`, and `permissions.deny`. These can add a refusal, and they cannot remove one.
 - `dropped` contains each hook, deny rule, or plugin of the user that a worker does not get.
   A dropped hook has its event and its complete content, so a reader of the file sees what is dropped.
 - The file contains no secret. The login stays in the account folder, and the present account settings select it.
@@ -284,14 +291,44 @@ error: config/worker-types.json has no decision for 1 entry of the user settings
   To continue this task without a type: bin/fm-control.sh <task> relaunch --worker-type none
 ```
 
-- For a plugin, the line to include gives each hook of its `hooks/hooks.json`.
-  The folder of the plugin replaces its variable in that line.
-  The line to drop gives its name. The home always needs the second line, because the session does not load the plugin.
 - For a first start, the last line says to start without `--worker-type`.
-- A new hook of the user refuses the next start until the home decides. A plugin update does not, because the name has no version.
+- A new hook of the user refuses the next start until the home decides. A plugin update alone does not, because the name has no version.
 - An included hook runs for each project of the home, also when it comes from the local settings of one project.
 - A source that is damaged or not readable also refuses the start. An absent source has no entries.
 - The start reads only these entries. It never writes one of these sources.
+
+#### Hooks of a plugin
+
+A session with a type loads no plugin of the user, so each plugin needs its name in `dropped.plugins`.
+The home keeps one of its hooks with an entry in `claude.pluginHooks`, below the name of the plugin with its source.
+The error prints both lines:
+
+```text
+error: config/worker-types.json has no decision for the plugin guard@example-plugins
+  drop, in dropped.plugins:  "guard@example-plugins"
+  To keep its hook, add this line also
+    include, in claude.pluginHooks["guard@example-plugins"].PreToolUse:  {"hooks":[{"command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh","type":"command"}],"matcher":"Write"}
+```
+
+- The start reads the hooks from `hooks/hooks.json` and from `plugin.json`, where they are inline or in a named file.
+- The home file keeps the variable `${CLAUDE_PLUGIN_ROOT}`, because the folder of a plugin contains its version and changes with an update.
+- At each start, `claude plugin list --json` gives the present folder of the plugin (X28).
+  The start writes that folder in the place of the variable, only into `settings.json` of the session.
+  It also gives the variable to the process of the hook, because Claude Code does not do so for a hook from the settings (X29).
+- An entry in `claude.hooks` with the variable or with a folder of the plugin cache is refused, because it would name one version.
+- An entry with a different plugin variable, for example `${CLAUDE_PLUGIN_DATA}`, is refused, because the session has no value for it.
+
+The start is **refused** when the plugin is absent or off, or when its folder is absent.
+It is also refused when a file that the entry names is absent.
+The error names the hook and the line to change:
+
+```text
+error: the hook PreToolUse of guard@example-plugins cannot run: hooks/scan.sh is absent in version 2.0.0
+  Change this line of config/worker-types.json, in claude.pluginHooks["guard@example-plugins"].PreToolUse:
+    {"hooks":[{"command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh","type":"command"}],"matcher":"Write"}
+  The home decides. A worker does not change this file.
+  To continue this task without a type: bin/fm-control.sh <task> relaunch --worker-type none
+```
 
 ## Start of a worker with a type
 
@@ -569,7 +606,7 @@ A running session keeps its limits until its next start.
 |---|---|---|---|---|
 | T1 | - | `bin/fm-worker-type.jq`, `tests/fm-worker-type.test.sh`, `bin/fm-test-run.sh`, `docs/scripts.md` | The form of `type.json` and of `config/worker-types.json` | The valid examples of this document pass, and the invalid ones are refused with each reason |
 | T2 | T1, PR 36 | `docs/fork/worker-types/back-end/`, `docs/fork/worker-types/reviewer/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Add the folders of two types. Change no old file. | Each folder passes the form check, and it agrees with its old file |
-| T3 | T2 | `bin/fm-worker-type.sh`, `tests/fm-worker-type.test.sh`, `docs/scripts.md` | Build the session folder, compare the [sources of the user](#hooks-and-deny-rules-of-the-user), do the check before the terminal, and print a type as text. No script calls it yet. | A missing skill, an additional skill, an absent user hook, and a damaged settings file each give the correct result |
+| T3 | T2 | `bin/fm-worker-type.sh`, `tests/fm-worker-type.test.sh`, `docs/scripts.md` | Build the session folder, compare the [sources of the user](#hooks-and-deny-rules-of-the-user), do the check before the terminal, and print a type as text. No script calls it yet. | A missing skill, an additional skill, an absent user hook, and a damaged settings file each give the correct result. After a plugin update, a kept hook runs from the new folder, and the start is refused when its file is absent. |
 | T4 | T3 | **`bin/fm-spawn.sh`**, `bin/fm-control.sh`, `bin/fm-teardown.sh`, `docs/configuration.md`, `tests/fm-spawn-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `bin/fm-test-run.sh` | Add `--worker-type` to the start and to `relaunch`, with the record and the cleanup. In `relaunch`, do the build and the check before the old agent stops. Refuse a type with a tenant, with `backend=t3code`, and with a raw launch command. | A start without a type gives the same launch command as before |
 | T5 | T4, PR 36 | **`bin/fm-spawn.sh`**, `bin/fm-brief.sh`, `bin/fm-skill-gate.sh`, `bin/fm-worker-type.sh`, `tests/fm-skill-gate.test.sh` | Take over `skill-gate` | A worker with a type is refused before the skill opens, without a line in the brief |
 | T6 | T4 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Use only the tools that are in both lists, and show the session folder | A type with an additional tool does not open that tool in the limit |
@@ -646,6 +683,8 @@ Most sessions used `claude -p`. The rows with "interactive" used a terminal sess
 | X25 | X16 with hooks for the start and the end of a session, without and with `disableAllHooks: true` and `--no-session-persistence` | Without: three hooks ran, one of them from the project, and one conversation was saved. With: no hook, no conversation, and the same lists. |
 | X26 | A deny rule on `operational-inbox` and `launch-brief.md` | Both writes were refused. The worker could read the launch messages and write `result.json`. |
 | X27 | A linked copy. The local settings of the main checkout had a hook and a deny rule. A plugin below `skills/` of the user had a hook. Without options, and then with the options of X5. | Without: both hooks ran, and the deny rule refused the command. With: neither hook ran, and the command passed. |
+| X28 | `claude plugin list --json`, before and after an update of a plugin, and for a plugin below `skills/` of the user | The list gave the present folder in each case. The old version folder was still on the disk after the update. |
+| X29 | A plugin hook in the `--settings` file, in four forms. They are the variable, the folder, the folder with the variable for the process, and an absent folder | With the variable alone or an absent folder, the hook did not refuse the write, and the worker saw no error. With the folder, it refused the write, but its process had no variable. With both, the process also had the variable. |
 
 - `--tools Bash,Read start` reads the instructions as a tool name. The start must use the form `--tools=<list>`.
 - X23 used `unshare`, because `bwrap` is not installed on the test host. The mode with `bwrap` is **not tested**.
@@ -682,6 +721,7 @@ Most sessions used `claude -p`. The rows with "interactive" used a terminal sess
 
 - The proof of a skill list is from the start of the session. A later change by the worker is possible (X13).
 - A private rule file or skill that the home does not name is absent without a report, when no type names it. A hook, a deny rule, or a plugin gives a refusal.
+- An update can change or add a hook of a plugin in `dropped.plugins`, and no report says so.
 - Managed settings are not in the comparison, because Claude Code loads them in each session.
 - The comparison does not include the sandbox settings and the `ask` rules of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
