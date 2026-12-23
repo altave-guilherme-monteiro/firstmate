@@ -93,6 +93,7 @@ The start script puts the contract into the launch instructions, so the worker s
 
 - A field without a source today is not necessary. The task that supplies its source makes it necessary.
 - An unknown field is refused, so a typing error does not disappear. The exception is a name in `record`.
+- When `limits`, `quality`, or `budget` exists, each of its members is necessary.
 - `record` carries the later fields of D11. This design gives those names no meaning.
 - `success` has a text for each name. The list of names in the first design did not tell the worker what to check.
 - `delivery` must agree with the delivery mode. `local-only` needs `branch`, and the other change modes need `pr`.
@@ -161,6 +162,7 @@ Each other message has these fields:
 
 The sender owns each field that a section below adds.
 The worker writes a draft with its own fields, and the script adds the others.
+When the contract is not readable, K2 writes 1 in `contract`, and the form check accepts each integer from 1.
 
 ### Transport
 
@@ -408,9 +410,12 @@ Invalid `result`: one criterion of the contract is absent, and the other one has
 ### Proof
 
 It is the final message of a `reviewer` type, in the place of a result.
+Only the type `reviewer` sends a proof, so `flow-reviewer` sends a result.
 It adds `of`, `head`, `verdict`, and `success` with the form of a result.
+The names in `success` are those of the contract of the reviewer task.
 `of` is the task that did the work, and `head` is the commit that the reviewer ran, or `null`.
 `verdict` is `pass` only when each criterion passes.
+A verdict `fail` with all criteria `pass` is refused.
 The later check `proof-check` (D10) decides if the evidence is sufficient.
 
 Valid `proof`:
@@ -716,8 +721,8 @@ A full return is the revert of the PR, because a task without a contract uses no
 | K3 | `bin/fm-contract-check.sh`, `bin/fm-classify-lib.sh`, `tests/fm-contract-check.test.sh` | The decision and the count of refusals | One test for each row of the decision table and for each sequence below | Yes, after K2 |
 | K4 | `bin/fm-message.sh`, `tests/fm-message.test.sh` | Send answer, change, fix list, and stop through `bin/fm-send.sh` | An answer closes its question, and a fix list makes the old result insufficient. In `local-only`, a fix list and a change are refused after an accepted result. | Yes, after K3 |
 | K5 | `bin/fm-worker-stop.sh`, `bin/fm-spawn.sh`, `tests/fm-busy-adapter-wiring.test.sh` | One end command, only for a task with a contract | A refused end records busy and does not wake the lead | No |
-| K6 | `bin/fm-brief.sh`, `bin/fm-dod-lib.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh`, `tests/fm-dod-lib.test.sh` | Write the contract, and add `config/worker-contract`. Tell the worker to use the message script, and in `local-only` to ask for the review before the result. | With the setting, the written contract is valid. Without it, no contract exists. | No |
-| K7 | `bin/fm-spawn.sh`, `tests/fm-spawn-contract.test.sh` | Examine the contract at the start, and show it in the launch instructions | A start with an invalid contract is refused, and a start without a contract is unchanged | No, after K6 |
+| K6 | `bin/fm-brief.sh`, `bin/fm-dod-lib.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh`, `tests/fm-dod-lib.test.sh` | Write the contract, with `delivery` from the delivery mode, and add `config/worker-contract`. Tell the worker to use the message script, and in `local-only` to ask for the review before the result. | With the setting, the written contract is valid. Without it, no contract exists. | No |
+| K7 | `bin/fm-spawn.sh`, `tests/fm-spawn-contract.test.sh` | Examine the contract at the start, also `delivery` against the delivery mode, and show it in the launch instructions | A start with an invalid contract is refused, and a start without a contract is unchanged | No, after K6 |
 | K8 | `bin/fm-crew-state.sh`, `tests/fm-crew-state.test.sh` | The lead check | A `done` line without a valid result gives the state `blocked` | No, after K6 |
 | K9 | `tests/fm-contract-check-live-e2e.test.sh`, `docs/verification/runtime-backends.md` | Prove D3 with a real Claude worker, and turn on the first home | The worker cannot stop without a valid message, and it is free after three refusals | No, last |
 
