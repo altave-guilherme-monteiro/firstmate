@@ -756,7 +756,7 @@ test_a_hook_of_the_user_before_a_tool_stays() {
   printf '%s\n' '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"python3 local-example.py"}]}]}}' \
     > "$PROJECT/.claude/settings.local.json"
   mkdir -p "$H/plugin/hooks"
-  printf '#!/bin/sh\n' > "$H/plugin/hooks/plug-example.sh"
+  cp "$ROOT/tests/fixtures/fm-plug-example.sh" "$H/plugin/hooks/plug-example.sh"
   printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"sh ${CLAUDE_PLUGIN_ROOT}/hooks/plug-example.sh"}]}]}}' \
     > "$H/plugin/hooks/hooks.json"
   jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
