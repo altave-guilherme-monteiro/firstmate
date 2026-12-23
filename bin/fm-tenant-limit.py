@@ -391,19 +391,25 @@ def git_path(worktree: Path, name: str) -> Path:
 
 def git_mounts(worktree: Path) -> tuple[Mount, ...]:
     own, common = git_path(worktree, "--git-dir"), git_path(worktree, "--git-common-dir")
-    writable = (common, own) if own != common else (common,)
-    protected = (
-        common / "config",
-        common / "hooks",
-        common / "worktrees",
-        own / "commondir",
-        own / "gitdir",
-        own / "config.worktree",
-    )
+    writable = tuple(common / name for name in ("objects", "refs", "logs"))
+    protected = (common,)
+    if own != common:
+        writable += (own,)
+        protected += tuple(own / name for name in ("commondir", "gitdir", "config.worktree", "modules"))
     pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
     return tuple(Mount(path, path, Access.WRITE) for path in writable) + tuple(
-        Mount(path, path, Access.READ) for path in (*protected, *pointer) if os.path.lexists(path)
+        Mount(path, path, Access.READ) for path in (*protected, *pointer)
     )
+
+
+def make_git_places(git: Sequence[Mount]) -> None:
+    for path in (mount.source for mount in git):
+        if os.path.lexists(path):
+            continue
+        if path.name == "config.worktree":
+            path.touch(exist_ok=False)
+        else:
+            path.mkdir()
 
 
 def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
@@ -985,6 +991,7 @@ def command_run(options: argparse.Namespace) -> int:
     typed = os.path.lexists(session_folder(task))
     copied = type_sources(Path(options.config).with_name("worker-types.json")) if typed else ()
     validate_task(tenants, tenant, task, git, copied)
+    make_git_places(git)
     if typed:
         refuse_hidden_hooks(tenant, task, git)
     return run_limited(tenant, task, git, options.command, options.harness)

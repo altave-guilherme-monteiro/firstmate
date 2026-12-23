@@ -68,6 +68,22 @@ The launcher adds only these paths:
 - The task folder, the steering inbox, the launch message, and the scripts of the Orchestrator, which are read-only.
 - For a Scrum Master, its home.
 
+The common Git folder is read-only in the limit, so a session cannot write a Git hook or configuration that Git outside runs, also not for a submodule.
+Only `objects`, `refs`, `logs`, and the record of the task copy are writable.
+In that record, `commondir`, `gitdir`, `config.worktree`, and `modules` are read-only, and the launcher makes an empty place for one that is absent.
+A commit, a new branch, a fetch, a rebase without a conflict, and a push use only the writable parts.
+A Git command that needs a new file in the common folder fails.
+Git locks `packed-refs` there for each removal of a reference, so these effects are known:
+
+- A branch or a tag cannot be deleted, and `git fetch --prune` fails.
+- `git rebase`, `git stash`, and `git reset` print an error about the lock and complete.
+- After a conflict in `git cherry-pick` or `git rebase`, the file `CHERRY_PICK_HEAD` remains, and `git merge` refuses until the session removes it from the record of the copy.
+- `git push -u` and `git config` cannot write the configuration.
+- A submodule cannot be added or initialized.
+- A copy that has its own `.git` folder cannot commit, because that folder is the common folder.
+
+These effects come from a run with read-only folder permissions. The live cases prove the normal work in the limit.
+
 A tenant start does not support symbolic links in the paths that the launcher gives to the session.
 These are the home path, the code folder, the account folder, the paths on the list, the copy, its `.git` entry, the protected Git files, the task folder, and each start file, such as `machine-guard`.
 Git reports the path of its data folder with each link resolved, and the launcher uses that path.
@@ -183,7 +199,7 @@ The default folder is refused, because it contains the sessions of all agents.
 | Browser profile, debug port, and local sockets | Closed | See "Browser and connectors". |
 | SSH to another machine | Closed | The relay refuses private addresses and port 22. |
 | Hard link in a permitted folder | **Open** | A process outside can link a private file into a permitted folder. |
-| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The Git configuration and hooks that exist at the start are read-only, which decreases this risk. In a copy with its own `.git` folder, the session can still add a `commondir` file, and Git outside then reads a configuration that the session made. |
+| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The common Git folder is read-only, so the session cannot write a Git hook or configuration there, which decreases this risk. The files of the copy stay a route, and so does the record of the copy, for example a rebase list that contains commands. |
 | The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
 | A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
 | Public servers | **Open** | The network access stays: the relay permits each public address on port 443, so a service of the other tenant with a public address and no login is available, and a session can send data to a public server. |

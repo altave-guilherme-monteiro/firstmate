@@ -546,14 +546,93 @@ test_a_linked_credential_path_is_refused() {
   pass "a start with a linked account folder is refused"
 }
 
-test_a_link_that_a_session_made_is_refused() {
-  local out
+test_a_session_cannot_make_a_link_on_a_git_start_path() {
+  local out own
   prepare_limited session-link
-  run_limited "ln -s $CASE/work/credential \"\$(git rev-parse --path-format=absolute --git-dir)/config.worktree\"" > /dev/null
-  out=$(run_limited "cat $CASE/work/credential \"\$(git rev-parse --path-format=absolute --git-dir)/config.worktree\"")
-  assert_contains "$out" "config.worktree is a symbolic link" "the next start must be refused: $out"
-  assert_not_contains "$out" "$WORK_MARKER" "the other tenant must stay closed"
-  pass "a link that a session made on a start path refuses the next start"
+  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
+  out=$(run_limited "ln -sfn $CASE/work/credential $own/config.worktree || echo link-refused")
+  assert_contains "$out" link-refused "the session must not replace a Git start path: $out"
+  [ -f "$own/config.worktree" ] && [ ! -L "$own/config.worktree" ] || fail "config.worktree must stay a file"
+  pass "a session cannot make a link on a Git start path"
+}
+
+git_access() {
+  limit_module 'git = limit.git_mounts(Path(sys.argv[3]))
+for name in sys.argv[4:]:
+    mounts = [mount for mount in limit.ordered(git) if Path(name).is_relative_to(mount.target)]
+    print(mounts[-1].access.name if mounts else "NONE", name)' "$@"
+}
+
+test_the_git_folder_is_read_only_except_the_commit_parts() {
+  local common own out path closed open
+  new_case git-parts
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
+  mkdir -p "$common/modules/sub/hooks" "$common/modules/sub/modules/inner/hooks"
+  printf '[core]\n' > "$common/modules/sub/config"
+  rm -r "$common/hooks" "$common/logs"
+  closed=("$common/modules/sub/hooks/post-checkout" "$common/modules/sub/config"
+    "$common/modules/sub/modules/inner/hooks/post-checkout" "$common/modules/new/config" "$common/hooks/pre-commit"
+    "$common/config" "$common/info/attributes" "$common/packed-refs" "$own/config.worktree"
+    "$own/modules/sub/hooks/post-checkout" "$own/commondir" "$own/gitdir")
+  open=("$common/objects/aa" "$common/refs/heads/x" "$common/logs/HEAD" "$own/index" "$own/HEAD")
+  out=$(git_access "$WT" "${closed[@]}" "${open[@]}") || fail "the Git parts cannot be listed: $out"
+  for path in "${closed[@]}"; do assert_contains "$out" "READ $path" "this part must be read-only: $out"; done
+  for path in "${open[@]}"; do assert_contains "$out" "WRITE $path" "a commit needs this part: $out"; done
+  limit_module 'limit.make_git_places(limit.git_mounts(Path(sys.argv[3])))' "$WT" || fail "the absent parts were not made"
+  [ -f "$own/config.worktree" ] && [ ! -s "$own/config.worktree" ] || fail "an absent config.worktree needs an empty file"
+  [ -d "$own/modules" ] && [ -d "$common/logs" ] || fail "an absent part needs an empty folder"
+  assert_absent "$common/hooks" "a part of a read-only folder needs no place"
+  pass "only the parts of a commit are writable in the Git folder, and an absent part cannot be made"
+}
+
+test_the_limit_keeps_the_git_programs_closed() {
+  local out common own
+  prepare_limited git-closed
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
+  mkdir -p "$common/modules/sub/hooks"
+  printf '[core]\n' > "$common/modules/sub/config"
+  rm -r "$common/hooks"
+  out=$(run_limited "for path in $common/modules/sub/hooks/post-checkout $common/modules/sub/config \
+    $common/hooks/pre-commit $common/config $own/config.worktree $own/modules/sub; do
+    echo x >> \$path || echo kept:\$path
+  done
+  mkdir $common/modules/new $common/hooks || echo no-new-folder")
+  assert_contains "$out" "kept:$common/modules/sub/hooks/post-checkout" "a submodule hook must stay closed: $out"
+  assert_contains "$out" "kept:$common/modules/sub/config" "a submodule config must stay closed: $out"
+  assert_contains "$out" "kept:$common/config" "the config must stay closed: $out"
+  assert_contains "$out" no-new-folder "a new submodule folder or hooks folder must not be possible: $out"
+  assert_absent "$common/modules/new" "a session made a submodule folder"
+  assert_absent "$common/hooks" "a session made the hooks folder"
+  [ ! -s "$own/config.worktree" ] || fail "a session wrote config.worktree"
+  assert_absent "$own/modules/sub" "a session made a submodule in its own record"
+  pass "a session cannot write a Git hook or a Git configuration"
+}
+
+test_normal_git_work_runs_in_the_limit() {
+  local out remote head
+  prepare_limited git-work
+  remote="$CASE/scratch/origin.git"
+  git init -q --bare "$remote"
+  git -C "$WT" remote add origin "$remote"
+  git -C "$WT" push -q origin HEAD:refs/heads/base
+  git clone -q -b base "$remote" "$CASE/upstream"
+  git -C "$CASE/upstream" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m upstream
+  git -C "$CASE/upstream" push -q origin HEAD:refs/heads/base
+  git -C "$WT" pack-refs --all
+  out=$(run_limited "set -e
+    cd $WT
+    echo one > one; git add one; git commit -qm one; echo committed
+    git checkout -qb fm/new; echo branched
+    git fetch -q origin; echo fetched
+    git rebase -q origin/base; echo rebased
+    git push -q origin HEAD:refs/heads/fm/new; echo pushed") || fail "normal Git work must run in the limit: $out"
+  assert_contains "$out" pushed "normal Git work must run in the limit: $out"
+  head=$(git -C "$WT" rev-parse HEAD)
+  [ "$(git -C "$remote" rev-parse refs/heads/fm/new)" = "$head" ] || fail "the push did not arrive"
+  git -C "$WT" merge-base --is-ancestor origin/base HEAD || fail "the rebase did not put the work on the new base"
+  pass "a commit, a new branch, a fetch, a rebase, and a push run in the limit with packed refs"
 }
 
 test_a_swap_after_the_check_keeps_the_checked_file() {
@@ -892,6 +971,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_an_accepted_hook_form_starts_in_the_limit
   test_each_other_hook_form_refuses_the_start
   test_the_limit_mounts_the_record_of_its_task_only
+  test_the_git_folder_is_read_only_except_the_commit_parts
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
@@ -909,7 +989,9 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_a_dangling_start_link_is_refused
   test_a_link_in_a_parent_folder_is_refused
   test_linked_code_is_refused
-  test_a_link_that_a_session_made_is_refused
+  test_a_session_cannot_make_a_link_on_a_git_start_path
+  test_the_limit_keeps_the_git_programs_closed
+  test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start
   test_the_git_paths_are_read_one_time
