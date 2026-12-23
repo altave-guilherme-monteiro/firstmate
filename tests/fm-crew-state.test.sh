@@ -7243,7 +7243,7 @@ contract_case() {
 }
 
 contract_result() {
-  jq -n --arg worker "$2" --arg head "${3:-}" '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1,
+  jq -n --arg worker "$2" --arg head "${3:-}" '{schema: "fm-message.v1", type: "result", lesson: "none", worker: $worker, contract: 1,
     summary: "report written", at: 1, seen: 0, delivery: "report.md", head: (if $head == "" then null else $head end),
     success: {TEST_A: {state: "pass", proof: "report.md"}}, skills_used: [], open: []}' > "$1/data/$2/result.json"
 }
@@ -7298,7 +7298,7 @@ test_a_refused_local_only_done_records_no_head() {
     assert_contains "$out" 'state: blocked' "$harness: a plain done without a result must be blocked"
     assert_no_grep 'local_done_head=' "$d/state/$id.meta" "$harness: a refused done recorded its commit"
     git -C "$d/wt" commit -q --allow-empty -m correction
-    jq -n --arg head "$(git -C "$d/wt" rev-parse HEAD)" '{type: "result", summary: "ready in the branch", delivery: "main",
+    jq -n --arg head "$(git -C "$d/wt" rev-parse HEAD)" '{type: "result", lesson: "none", summary: "ready in the branch", delivery: "main",
       head: $head, success: {TEST_A: {state: "pass", proof: "report.md"}}, skills_used: [], open: []}' > "$d/draft.json"
     out=$(FM_HOME="$d" FM_STATE_OVERRIDE="$d/state" FM_CONFIG_OVERRIDE="$d/config" bash "$ROOT/bin/fm-message.sh" "$id" "$d/draft.json" 2>&1)
     assert_contains "$out" 'sent: done' "$harness: a corrected commit must be accepted"
