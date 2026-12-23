@@ -20,7 +20,7 @@ def one_of($values): . as $value | any($values[]; . == $value);
 def matches($pattern): type == "string" and test($pattern);
 def text: matches("\\S");
 def texts: type == "array" and all(.[]; text);
-def one_line: text and (test("[\\n\\r]") | not);
+def one_line: text and (test("[[:cntrl:]\\x{2028}\\x{2029}]") | not);
 def integer_from($least): type == "number" and . == floor and . >= $least;
 def record_values: type == "object" and all(.[]; type | one_of(["string", "number", "boolean"]));
 def task_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*\\z");
@@ -42,7 +42,7 @@ def may($at; $name; check; $reason):
   select(has($name)) | need($at; $name; check; $reason);
 
 def only($at; $names):
-  (keys_unsorted - $names)[] | "\($at).\(shown): is not a field";
+  (keys_unsorted - $names)[] | "\($at).\(tojson): is not a field";
 
 def members($at; $names; check; $reason):
   objects | only($at; $names), need($at; $names[]; check; $reason);
@@ -137,10 +137,7 @@ def body_problems($kind; $contract):
     need("message"; "options"; texts and length >= 2; "needs two or more texts"),
     need("message"; "recommendation"; text; "must be a text"),
     ((.options | arrays) as $options
-      | .recommendation
-      | strings
-      | select(one_of($options) | not)
-      | "message.recommendation: is not one of the options")
+      | may("message"; "recommendation"; one_of($options); "is not one of the options"))
   elif $kind == "blocked" then
     key_problems,
     need("message"; "needs"; text; "must be a text"),
@@ -190,7 +187,7 @@ def message_problems($contract):
         if $contract then . == $contract.version else integer_from(1) end;
         if $contract then "must be the version of the contract" else "must be an integer from 1" end),
       (select($type | from_lead | not)
-        | need("message"; "summary"; one_line and length <= 200; "must be one line with 200 characters at most"),
+        | need("message"; "summary"; one_line and length <= 200; "must be one line of 200 characters at most, without control characters"),
           need("message"; "at"; integer_from(0); "must be a Unix time in seconds"),
           need("message"; "seen"; integer_from(0); "must be an integer from 0")),
       (select($contract) | sender_problems($type; $contract)),

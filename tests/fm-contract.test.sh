@@ -181,6 +181,8 @@ test_refused_keys() {
   for value in contract-check early-stop pending-reply-1; do
     assert_name key question message.key '.key = $v' bad "$value"$'\n'
   done
+  assert_change question '.key = "contract-check\n"' \
+    'message.key: must have 64 characters at most from letters, digits, dot, hyphen, and underscore'
   pass "each key of a script is refused"
 }
 
@@ -194,14 +196,114 @@ assert_change() {
   fi
 }
 
+assert_each() {
+  local name=$1 value=$2 reason=$3 prefix=message path
+  shift 3
+  [ "$name" != contract ] || prefix=contract
+  for path in "$@"; do
+    assert_change "$name" ".$path = $value" "$prefix.$path: $reason"
+  done
+}
+
+test_each_necessary_field() {
+  local name prefix field
+  for name in $EXAMPLE_NAMES; do
+    prefix=message
+    [ "$name" != contract ] || prefix=contract
+    for field in $(jq -r 'del(.item, .priority, .memory, .skills, .record, .type) | keys[]' "$EXAMPLES/valid-$name.json"); do
+      assert_change "$name" "del(.$field)" "$prefix.$field: is necessary"
+    done
+  done
+  assert_change contract 'del(.type)' 'contract.type: is necessary'
+  assert_change stop 'del(.type)' 'message.type: is not a message name'
+  assert_change contract '.task = {}' 'contract.task.goal: is necessary
+contract.task.source: is necessary
+contract.task.not_this: is necessary'
+  assert_change contract '.limits = {}' 'contract.limits.write: is necessary
+contract.limits.hidden: is necessary
+contract.limits.forbidden: is necessary'
+  assert_change contract '.quality = {}' 'contract.quality.commit: is necessary
+contract.quality.pr: is necessary
+contract.quality.proof: is necessary'
+  assert_change contract '.budget = {}' 'contract.budget.minutes: is necessary
+contract.budget.tokens: is necessary'
+  assert_change result 'del(.success.TEST_LockBehind.state)' \
+    'message.success.TEST_LockBehind.state: is necessary'
+  assert_change result 'del(.success.TEST_LockBehind.proof)' \
+    'message.success.TEST_LockBehind.proof: is necessary'
+  assert_change fix-list 'del(.failures[0].criterion)' 'message.failures[0].criterion: is necessary'
+  assert_change fix-list 'del(.failures[0].see)' 'message.failures[0].see: is necessary'
+  pass "each necessary field is refused when it is absent"
+}
+
+test_each_field_type() {
+  assert_each contract 1 'must be a text' item machine model effort helper task.goal task.source task.not_this
+  assert_each contract 1 'must be a list of texts' references tools hooks
+  assert_each contract 1 'must be an object' limits quality budget
+  assert_change contract '.quality = {"commit": 1, "pr": 1, "proof": 1}' 'contract.quality.commit: must be a text
+contract.quality.pr: must be a text
+contract.quality.proof: must be a text'
+  assert_change contract '.limits = {"write": 1, "hidden": [1], "forbidden": [" "]}' \
+    'contract.limits.write: must be a list of texts
+contract.limits.hidden: must be a list of texts
+contract.limits.forbidden: must be a list of texts'
+  assert_change contract '.quality = {"commit": "c", "pr": "p", "proof": "p", "x": "x"}' \
+    'contract.quality."x": is not a field'
+  assert_change contract '.budget = {"minutes": 1, "tokens": 1, "x": 1}' 'contract.budget."x": is not a field'
+  assert_each question 1 'must be a text' question waits
+  assert_change question '.recommendation = 1' 'message.recommendation: must be a text
+message.recommendation: is not one of the options'
+  assert_each blocked 1 'must be a text' needs
+  assert_each wait 1 'must be a text' clears
+  assert_each result 1 'must be a text' delivery
+  assert_each result 1 'must be a list of texts' skills_used open
+  assert_change result '.record = {"a": []}' 'message.record: each value must be a text, a number, or a boolean'
+  assert_each result 1 'must be an object' success
+  assert_each proof 1 'must be an object' success
+  assert_change result '.success.TEST_LockBehind.state = "maybe"' \
+    'message.success.TEST_LockBehind.state: must be pass or fail'
+  assert_change proof '.verdict = "maybe"' 'message.verdict: must be pass or fail'
+  assert_change proof '.head = "x"' 'message.head: must be a full commit or null'
+  assert_each answer 1 'must be a text' choice
+  assert_each change 1 'must be a text' reason
+  assert_change fix-list '.failures[0].see = 1' 'message.failures[0].see: must be a text'
+  assert_change fix-list '.failures[0].x = 1' 'message.failures[0]."x": is not a field'
+  pass "each field with an incorrect type is refused"
+}
+
+test_each_value_and_pattern_end() {
+  local value
+  for value in pr branch document page; do
+    assert_change contract ".delivery = \"$value\"" ''
+  done
+  for value in high normal low; do
+    assert_change contract ".priority = \"$value\"" ''
+  done
+  assert_change wait '.on = "external"' ''
+  for value in '"x" + .head' '.head + "0"' '.head + "\n"'; do
+    assert_change result ".head = $value" 'message.head: must be a full commit'
+    assert_change proof ".head = $value" 'message.head: must be a full commit or null'
+  done
+  assert_change wait '.until = "x" + .until' 'message.until: must be a UTC time such as 2026-12-23T05:00Z'
+  for value in '\n' '\r' '\t' '\u0000' '\u000b' '\u001b' '\u007f' '\u0085' '\u2028' '\u2029'; do
+    assert_change question ".summary = \"a${value}b\"" \
+      'message.summary: must be one line of 200 characters at most, without control characters'
+  done
+  assert_change question '.summary = "a é b"' ''
+  assert_change contract '.task["a\nb"] = 1' 'contract.task."a\nb": is not a field'
+  assert_change question '.["key: is a key of a script"] = 1' \
+    'message."key: is a key of a script": is not a field'
+  pass "each listed value passes, and each pattern holds at its two ends"
+}
+
 test_contract_form() {
   assert_change contract '.references = ["a"] | .machine = "m" | .model = "m" | .effort = "low"
     | .tools = ["t"] | .hooks = [] | .helper = "h" | .skills = ["a", "b", "c"]
     | .limits = {"write": ["a"], "hidden": [], "forbidden": []}
     | .quality = {"commit": "c", "pr": "p", "proof": "p"}
     | .budget = {"minutes": 1, "tokens": 2} | .record = {"any name": 1, "b": true, "c": "d"}' ''
-  assert_change contract '.sucess = {}' 'contract.sucess: is not a field'
-  assert_change contract '.task.why = "w"' 'contract.task.why: is not a field'
+  assert_change contract '.sucess = {}' 'contract."sucess": is not a field'
+  assert_change contract '.task.why = "w"' 'contract.task."why": is not a field'
   assert_change contract 'del(.task.not_this)' 'contract.task.not_this: is necessary'
   assert_change contract '.task = "t"' 'contract.task: must be an object'
   assert_change contract 'del(.schema)' 'contract.schema: is necessary'
@@ -213,7 +315,7 @@ test_contract_form() {
   assert_change contract '.memory.a = "yes"' 'contract.memory: each value must be used or not related'
   assert_change contract '.skills = ["a", "b", "c", "d"]' 'contract.skills: must be a list of three texts at most'
   assert_change contract '.tools = "t"' 'contract.tools: must be a list of texts'
-  assert_change contract '.limits = {"write": [], "hidden": [], "forbidden": [], "read": []}' 'contract.limits.read: is not a field'
+  assert_change contract '.limits = {"write": [], "hidden": [], "forbidden": [], "read": []}' 'contract.limits."read": is not a field'
   assert_change contract '.budget = {"minutes": 0, "tokens": 1}' 'contract.budget.minutes: must be a positive integer'
   assert_change contract '.record.a = []' 'contract.record: each value must be a text, a number, or a boolean'
   assert_refused "a contract that is not an object" 'contract: must be an object' \
@@ -222,12 +324,12 @@ test_contract_form() {
 }
 
 test_message_form() {
-  assert_change question '.answer = "a"' 'message.answer: is not a field'
-  assert_change answer '.summary = "s"' 'message.summary: is not a field'
+  assert_change question '.answer = "a"' 'message."answer": is not a field'
+  assert_change answer '.summary = "s"' 'message."summary": is not a field'
   assert_change question '.type = "note"' 'message.type: is not a message name'
   assert_change question '.schema = "fm-message.v2"' 'message.schema: must be fm-message.v1'
-  assert_change question '.summary = "a\nb"' 'message.summary: must be one line with 200 characters at most'
-  assert_change question '.summary = ("s" * 201)' 'message.summary: must be one line with 200 characters at most'
+  assert_change question '.summary = "a\nb"' 'message.summary: must be one line of 200 characters at most, without control characters'
+  assert_change question '.summary = ("s" * 201)' 'message.summary: must be one line of 200 characters at most, without control characters'
   assert_change question '.summary = ("s" * 200)' ''
   assert_change question '.seen = -1' 'message.seen: must be an integer from 0'
   assert_change question '.at = "now"' 'message.at: must be a Unix time in seconds'
@@ -238,7 +340,7 @@ test_message_form() {
   assert_change change '.changed = []' 'message.changed: needs one or more field names of the contract'
   assert_change fix-list '.failures = []' 'message.failures: needs one or more failures'
   assert_change fix-list '.failures = ["x"]' 'message.failures[0]: must be an object'
-  assert_change result '.success.TEST_LockBehind.why = "w"' 'message.success.TEST_LockBehind.why: is not a field'
+  assert_change result '.success.TEST_LockBehind.why = "w"' 'message.success.TEST_LockBehind."why": is not a field'
   assert_change result 'del(.success.TEST_PackageAccess.why)' 'message.success.TEST_PackageAccess.why: is necessary'
   assert_change result '.success.TEST_LockBehind = "pass"' 'message.success.TEST_LockBehind: must be an object'
   assert_change result '.success.TEST_Speed = .success.TEST_LockBehind' \
@@ -250,16 +352,18 @@ test_message_form() {
 }
 
 test_message_against_contract() {
-  local investigation reviewer
+  local delivery investigation reviewer
   assert_change stop '.worker = "other"' 'message.worker: must be the worker of the contract'
   assert_change stop '.contract = 2' 'message.contract: must be the version of the contract'
   assert_change result '.head = null' 'message.head: must be a full commit'
   assert_change result '.head = "0123456"' 'message.head: must be a full commit'
-  investigation=$(variant "$EXAMPLES/valid-contract.json" investigation '.delivery = "document"')
-  assert_refused "an investigation with a commit" 'message.head: must be null for an investigation' \
-    check_message "$investigation" "$EXAMPLES/valid-result.json"
-  assert_valid "an investigation without a commit" \
-    check_message "$investigation" "$(variant "$EXAMPLES/valid-result.json" no-head '.head = null')"
+  for delivery in document page; do
+    investigation=$(variant "$EXAMPLES/valid-contract.json" investigation ".delivery = \"$delivery\"")
+    assert_refused "a $delivery with a commit" 'message.head: must be null for an investigation' \
+      check_message "$investigation" "$EXAMPLES/valid-result.json"
+    assert_valid "a $delivery without a commit" \
+      check_message "$investigation" "$(variant "$EXAMPLES/valid-result.json" no-head '.head = null')"
+  done
   reviewer=$(contract_for proof)
   assert_refused "a result of a reviewer" 'message.type: a reviewer sends a proof, not a result' \
     check_message "$reviewer" "$(variant "$EXAMPLES/valid-result.json" reviewer-result '.worker = "service-schemas-review"')"
@@ -302,6 +406,9 @@ fm_test_run \
   test_invalid_examples_are_refused_for_their_reason \
   test_name_patterns \
   test_refused_keys \
+  test_each_necessary_field \
+  test_each_field_type \
+  test_each_value_and_pattern_end \
   test_contract_form \
   test_message_form \
   test_message_against_contract \

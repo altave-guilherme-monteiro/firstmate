@@ -94,6 +94,7 @@ The start script puts the contract into the launch instructions, so the worker s
 - A field without a source today is not necessary. The task that supplies its source makes it necessary.
 - An unknown field is refused, so a typing error does not disappear. The exception is a name in `record`.
 - When `limits`, `quality`, or `budget` exists, each of its members is necessary.
+- A text has one or more characters that are not spaces.
 - `record` carries the later fields of D11. This design gives those names no meaning.
 - `success` has a text for each name. The list of names in the first design did not tell the worker what to check.
 - `delivery` must agree with the delivery mode. `local-only` needs `branch`, and the other change modes need `pr`.
@@ -163,6 +164,7 @@ Each other message has these fields:
 The sender owns each field that a section below adds.
 The worker writes a draft with its own fields, and the script adds the others.
 When the contract is not readable, K2 writes 1 in `contract`, and the form check accepts each integer from 1.
+`summary` has no control character and no line separator, because a supervisor reads it in a terminal.
 
 ### Transport
 
@@ -320,6 +322,7 @@ Invalid `blocked`: it does not say what the worker tried.
 It adds `key`, `on`, `until`, and `clears`.
 `on` is `session-job` for a job of the worker session, or `external` for each other wait.
 `until` is a UTC time, and the script also puts it in the status line for the present recheck.
+`until` can have seconds.
 
 Valid `wait`:
 
@@ -361,7 +364,9 @@ Invalid `wait`: it has no end time.
 It adds `delivery`, `head`, `success`, `skills_used`, `open`, and optionally `record`.
 `success` has exactly the names of the contract.
 Each criterion has a `state` and a `proof`, and a failure also has `why`.
+A criterion that passes has no `why`.
 `head` is the full commit of the copy, or `null` for an investigation.
+`head` is a commit when `delivery` of the contract is `pr` or `branch`, and `null` when it is `document` or `page`.
 A result with a failure is permitted, because the lead must know it. Its event is `failed`, so no merge starts from it.
 
 Valid `result`:
