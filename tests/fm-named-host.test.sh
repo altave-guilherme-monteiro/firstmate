@@ -238,7 +238,9 @@ new_case() {
 
 start() {
   fm_test_spawn_brief "$HOME_DIR" "$1"
-  [ -z "$2" ] || printf '%s\n' "$2" > "$HOME_DIR/data/$1/contract.json"
+  [ -z "$2" ] || jq --arg worker "$1" '{schema: "fm-contract.v1", version: 1, worker: $worker,
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"} + .' \
+    <<<"$2" > "$HOME_DIR/data/$1/contract.json"
   FM_FAKE_LAUNCH_LOG="$CASE/launch.log" fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$1" "$CASE/project" \
     --mode no-mistakes --yolo off
 }
