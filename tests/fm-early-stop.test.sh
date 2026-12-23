@@ -203,7 +203,7 @@ measure_times() {
 }
 
 wake_count() {
-  grep -c -- "$1" "$H/state/.wake-queue" 2>/dev/null || true
+  cat "$H/state/.wake-queue" 2>/dev/null | grep -c -- "$1" || true
 }
 
 test_without_the_line_nothing_happens() {
