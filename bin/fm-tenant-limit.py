@@ -76,7 +76,27 @@ PASSED_VARIABLES = (
     "USER",
 )
 PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
-DENIED_TOOLS = ("mcp__claude-in-chrome", "mcp__claude-code-remote", "mcp__claude-artifacts", "RemoteTrigger")
+ALLOWED_TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Write")
+RUNTIME_TOOLS = ("EndConversation",)
+DENIED_TOOLS = (
+    "mcp__claude-in-chrome",
+    "mcp__claude-code-remote",
+    "mcp__claude-artifacts",
+    "Artifact",
+    "ArtifactCheck",
+    "ArtifactComments",
+    "ArtifactData",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "PushNotification",
+    "RemoteTrigger",
+    "SendMessage",
+    "SendToProject",
+    "SendToProjectContext",
+)
+SHIM_DIR = "bin"
+SHIM_TEXT = "#!/bin/sh\nexec {real} --tools={tools} \"$@\"\n"
 DENIED_HOSTS = ("bridge.claudeusercontent.com",)
 PERMITTED_PORT = 443
 INNER_PORT = 3128
@@ -363,7 +383,8 @@ def limited_environment(environment: Mapping[str, str], scratch: Path, tenant: T
     passed = {name: environment[name] for name in PASSED_VARIABLES if name in environment}
     proxy = {name: f"http://{INNER_HOST}:{INNER_PORT}" for name in PROXY_VARIABLES}
     extra = {"TMPDIR": str(scratch), LIMITED_VARIABLE: tenant.name, "GIT_CONFIG_GLOBAL": str(INNER_GIT_CONFIG)}
-    return {**passed, **proxy, **extra}
+    shim_path = f"{INNER_SOCKET.parent / SHIM_DIR}:{passed.get('PATH', '/usr/bin:/bin')}"
+    return {**passed, **proxy, **extra, "PATH": shim_path}
 
 
 def server_entry(server: str) -> dict[str, str]:
@@ -599,13 +620,23 @@ def write_git_identity(target: Path) -> None:
             subprocess.run(["git", "config", "--file", str(target), key, value], capture_output=True, check=False)
 
 
-def prepare_private(task: Task, tenant: Tenant) -> Path:
+def write_tool_shim(folder: Path, harness: str) -> None:
+    real = shutil.which(harness)
+    if not real:
+        raise TenantError(f"the program {harness} is not found")
+    folder.mkdir(mode=0o700)
+    text = SHIM_TEXT.format(real=shlex.quote(real), tools=shlex.quote(",".join(ALLOWED_TOOLS)))
+    write_private(folder / harness, text, 0o500)
+
+
+def prepare_private(task: Task, tenant: Tenant, harness: str) -> Path:
     private = task.launch_dir / f"tenant.{os.getpid()}"
     for folder in (private, private / "net", private / "state", private / "state/operational-inbox"):
         folder.mkdir(mode=0o700)
     (task.state / f"{task.identifier}.inbox/handled").mkdir(parents=True, exist_ok=True)
     write_private(private / "policy.json", tool_policy(tenant), 0o400)
     write_git_identity(private / "net" / INNER_GIT_CONFIG.name)
+    write_tool_shim(private / "net" / SHIM_DIR, harness)
     write_private(private / "busy-shim", BUSY_SHIM.format(target=shlex.quote(str(task.state / BUSY_EVENTS))), 0o500)
     return private
 
@@ -684,8 +715,8 @@ def bind_in(server: socket.socket, folder: Path) -> None:
         os.close(descriptor)
 
 
-def run_limited(tenant: Tenant, task: Task, command: str) -> int:
-    private = prepare_private(task, tenant)
+def run_limited(tenant: Tenant, task: Task, command: str, harness: str) -> int:
+    private = prepare_private(task, tenant, harness)
     relay = StatusRelay(task, private)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         try:
@@ -762,7 +793,7 @@ def command_run(options: argparse.Namespace) -> int:
     probe_host()
     tenant, task = tenants[options.tenant], task_from(options)
     validate_task(tenants, tenant, task)
-    return run_limited(tenant, task, options.command)
+    return run_limited(tenant, task, options.command, options.harness)
 
 
 def command_inner(options: argparse.Namespace) -> int:

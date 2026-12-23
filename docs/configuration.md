@@ -594,6 +594,7 @@ The task record keeps the name as `tenant=`, and a relaunch uses the recorded na
 A Scrum Master gets its tenant from `scrum_master=`, also in an automatic recovery.
 Other leads have no limit.
 A session in the limit has `FM_TENANT_LIMITED` in its environment, and `bin/fm-spawn.sh` refuses to start a worker there.
+In the limit, `claude` has only the built-in tools of an allow list in `bin/fm-tenant-limit.py`, so a tool that publishes, shares, schedules, or sends to the cloud is refused.
 
 Each limited session needs its own Claude account folder on a `write=` line, selected with a [worker account pin](#worker-account-pin-configclaude-account-configpi-account) or `--account`.
 The host needs `bwrap` (package `bubblewrap`) and `/usr/bin/python3`.

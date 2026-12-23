@@ -279,8 +279,36 @@ test_the_tool_policy_has_only_listed_servers() {
   assert_contains "$policy" '"allowedMcpServers": [{"serverName": "local-server"}, {"serverUrl": "https://mail.example.com/*"}]' \
     "the policy should name only the listed servers"
   assert_contains "$policy" "mcp__claude-in-chrome" "the policy should refuse the browser tools"
+  for name in Artifact ArtifactComments ArtifactData ArtifactCheck RemoteTrigger PushNotification SendToProject SendToProjectContext SendMessage CronCreate; do
+    assert_contains "$policy" "\"$name\"" "the policy should refuse the tool $name"
+  done
   assert_contains "$policy" policy-kept "the session must not change the policy: $policy"
   pass "the tool policy has only the listed servers, and the session cannot change it"
+}
+
+ALLOWED_TOOLS="Agent Bash Edit Glob Grep NotebookEdit Read Skill ToolSearch WebFetch WebSearch Write"
+
+declared_tools() {
+  python3 -I -c 'import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("limit", sys.argv[1])
+spec = importlib.util.spec_from_loader("limit", loader)
+module = importlib.util.module_from_spec(spec)
+sys.modules["limit"] = module
+loader.exec_module(module)
+print(" ".join(sorted(module.ALLOWED_TOOLS)))' "$LIMIT"
+}
+
+test_the_session_gets_only_listed_tools() {
+  local out
+  [ "$(declared_tools)" = "$ALLOWED_TOOLS" ] || fail "the allow list of tools changed: $(declared_tools)"
+  prepare_limited tools
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@"\n' > "$FAKEBIN/claude"
+  out=$(run_limited 'command -v claude; claude --model x "a prompt"; claude --tools=Artifact "other prompt"')
+  assert_contains "$out" "/run/fm-tenant/bin/claude" "the claude command in the limit should be the launcher shim: $out"
+  assert_contains "$out" "--tools=$(declared_tools | tr ' ' ',')" "the shim should pass the allow list: $out"
+  assert_contains "$out" "a prompt" "the shim should pass the arguments"
+  assert_contains "$(run_limited 'cat /etc/claude-code/managed-settings.json')" '"Artifact"' "the second layer should deny the cloud tools"
+  pass "the session gets only the built-in tools on the allow list"
 }
 
 test_the_network_refuses_local_services() {
@@ -361,6 +389,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
   test_the_tool_policy_has_only_listed_servers
+  test_the_session_gets_only_listed_tools
   test_the_network_refuses_local_services
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record

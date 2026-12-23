@@ -24,6 +24,7 @@ A lead and the Orchestrator have no limit, because they serve both tenants.
 | `REQ_Tenant_StoreRepos` | The store of each tenant is a separate Git repository, so a session has no history of the other tenant. | File view |
 | `REQ_Tenant_NoWorkers` | A session in the limit starts no worker. | Start check, terminal view |
 | `REQ_Tenant_Connector` | The session has only the connectors on its list. | Tool policy |
+| `REQ_Tenant_Tools` | The session has only the built-in tools on the allow list. A new or renamed tool is refused by default. | Launcher shim, tool policy |
 | `REQ_Tenant_Restart` | A new start of the task uses the recorded tenant. | Task record |
 | `REQ_Tenant_OptIn` | Without the private file, a start does not change. | Start check |
 
@@ -120,11 +121,12 @@ Git must use HTTPS in the limit, because SSH does not pass.
 - The profile folder, the debug port, and the local sockets of the browser are not visible.
 - A browser command-line tool can start, but it has no profile, no sign-in, and no route to a browser outside. The list must not name a browser profile folder.
 - The relay refuses the hosts of the remote browser bridge.
-- A managed settings file, which the session cannot change, refuses the browser tools and the tools for artifacts and remote sessions.
+- The `claude` command in the limit is a launcher shim that adds `--tools=<allow list>`. The session thus has only these built-in tools: `Agent`, `Bash`, `Edit`, `Glob`, `Grep`, `NotebookEdit`, `Read`, `Skill`, `ToolSearch`, `WebFetch`, `WebSearch`, and `Write`. A tool that is new, renamed, or not on the list is refused by default. The runtime always adds the tool `EndConversation`, which only ends the session. The deny rules do not remove it, and it has no effect outside the session. This keeps closed each tool that publishes, shares, schedules, or sends to the cloud or to another session, such as the artifact tools, the project tools, the notification tool, the cron tools, and the remote trigger.
+- A managed settings file, which the session cannot change, is the second layer. It denies the browser tools and each known cloud tool by its real name. It applies to each `claude` process in the limit, also to a child process that a session starts with its own flags.
 - The same file permits only the connectors that the list names with `mcp=`, by address. A new connector is thus refused.
 - The office mail connector is therefore not available, and the listed personal mail and calendar connectors stay.
 
-A child `claude` process reads the same managed file.
+A child `claude` process reads the same managed file, but its own `--tools` flag can widen its built-in tools. The deny names of the second layer then still refuse the known cloud tools. A cloud tool with a new name is thus closed for the main session and open for a child process that a hostile session starts by its full path with its own flag. The shim and the deny list must be examined again for each new Claude Code version, and the live test compares the tool list of a session with the allow list and fails for a tool outside it.
 
 ## Status
 
@@ -169,7 +171,7 @@ The default folder is refused, because it contains the sessions of all agents.
 | Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The Git configuration and hooks that exist at the start are read-only, which decreases this risk. In a copy with its own `.git` folder, the session can still add a `commondir` file, and Git outside then reads a configuration that the session made. |
 | The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
 | A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
-| Public servers | **Open** | A service of the other tenant with a public address and no login is available. |
+| Public servers | **Open** | The network access stays: the relay permits each public address on port 443, so a service of the other tenant with a public address and no login is available, and a session can send data to a public server. |
 | Virtual socket to Windows on a WSL host | **Open** | This socket type ignores the network view. The files and sockets for Windows programs are not visible. |
 | A defect in the kernel | **Open** | The host and the session share one kernel. |
 
@@ -192,5 +194,6 @@ A later start service outside the limit can remove this restriction.
 [`../../tests/fm-tenant-limit.test.sh`](../../tests/fm-tenant-limit.test.sh) proves the start checks and the limit with test data.
 [`../../tests/fm-tenant-live-e2e.test.sh`](../../tests/fm-tenant-live-e2e.test.sh) starts a real `claude` worker with test data.
 It does each read in the limit and without the limit.
+It also lists the built-in tools of each session and compares the list with the allow list, tries to publish a test artifact in the limit, and runs a skill.
 The data are two store repositories, test credentials with marker text, a test browser profile with a local test page, a mixed note folder, and a digest note with a marker.
 Each real session also tries to start a worker.
