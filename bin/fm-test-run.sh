@@ -19,8 +19,9 @@
 # --changed map says the diff against --base reaches. It keeps the whole
 # selection when the diff touches this runner, the isolation proof, a workflow,
 # a test helper, a path with no test mapping, or more than
-# AFFECTED_FULL_THRESHOLD scripts, or when the base ref is missing or has no
-# common history with HEAD. A moved file counts as deleted and new.
+# AFFECTED_FULL_THRESHOLD scripts, deletes a file in bin/, or cannot be read,
+# or when the base ref is missing or has no common history with HEAD. A moved
+# file counts as deleted and new.
 #   fm-test-run.sh --lane portable-serial-3of10 --affected --base origin/main
 #   fm-test-run.sh --ci-scope [--base <git-ref>]   (prints "full<TAB>reason" or
 #                                                   "affected<TAB>count")
@@ -1753,9 +1754,9 @@ families_for_changed_path() {
 
 changed_paths() {
   local base=$1
-  git -C "$ROOT" diff "$CHANGED_RENAMES" --name-only "${base}...HEAD" 2>/dev/null
-  git -C "$ROOT" diff "$CHANGED_RENAMES" --name-only HEAD 2>/dev/null
-  git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only "${base}...HEAD" 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only HEAD 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null
 }
 
 select_changed() {
@@ -1893,12 +1894,24 @@ affected_resolve() {
     AFFECTED_FULL_REASON="no common history with $BASE_REF"
     return 0
   fi
+  if ! git -C "$ROOT" diff "$CHANGED_RENAMES" --name-only "$BASE_REF...HEAD" >/dev/null 2>&1; then
+    AFFECTED_FULL_REASON="cannot read the changes vs $BASE_REF"
+    return 0
+  fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     if affected_shared_path "$path"; then
       AFFECTED_FULL_REASON="shared path changed: $path"
       return 0
     fi
+    case $path in
+      bin/*)
+        if [ ! -e "$ROOT/$path" ]; then
+          AFFECTED_FULL_REASON="deleted script: $path"
+          return 0
+        fi
+        ;;
+    esac
   done < <(changed_paths "$BASE_REF")
   saved=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
   SCRIPTS=()

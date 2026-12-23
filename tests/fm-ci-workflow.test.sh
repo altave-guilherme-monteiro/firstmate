@@ -923,6 +923,7 @@ make_selection_repo() {  # <dir>
   printf 'notes\n' >"$1/docs/notes.md"
   printf 'helper one\nhelper two\nhelper three\n' >"$1/tests/demo-test-safety.sh"
   printf 'code one\ncode two\ncode three\n' >"$1/bin/fm-brief.sh"
+  printf 'unread\n' >"$1/bin/demo-unread.sh"
   : >"$1/tests/lib.sh"
   printf '#!/usr/bin/env bash\n# demo-test-safety.sh\n' >"$1/tests/fm-brief.test.sh"
   chmod +x "$1/tests/fm-brief.test.sh"
@@ -953,6 +954,8 @@ common test helper|echo >>tests/lib.sh|true
 other test helper|echo more >>tests/demo-test-safety.sh|true
 test helper moved into the documents|git mv tests/demo-test-safety.sh docs/moved.md|true
 code moved into the documents|git mv bin/fm-brief.sh docs/moved.md|true
+deleted script that no test names|git rm -q bin/demo-unread.sh|true
+script with an accent in its name|echo more >bin/é.sh|true
 no common history|git checkout -q --orphan other && echo more >>bin/fm-brief.sh|true
 TABLE
   git -C "$repo" checkout -q -f -B work refs/remotes/origin/main
@@ -966,6 +969,29 @@ TABLE
     git -C "$repo" checkout -q -- "$change"
   done
   pass "a document change skips the tests, and a workflow, selection, helper, moved or unreadable change does not"
+}
+
+test_an_unreadable_diff_starts_the_full_run() {
+  local tmp repo real_git got
+  tmp=$(fm_test_tmproot fm-ci-scope-diff)
+  repo="$tmp/repo"
+  make_selection_repo "$repo"
+  echo more >>"$repo/bin/fm-brief.sh"
+  git -C "$repo" commit -q -a -m code
+  real_git=$(command -v git)
+  mkdir "$tmp/fakebin"
+  cat >"$tmp/fakebin/git" <<STUB
+#!/usr/bin/env bash
+for word in "\$@"; do
+  [ "\$word" != diff ] || exit 128
+done
+exec "$real_git" "\$@"
+STUB
+  chmod +x "$tmp/fakebin/git"
+  got=$(PATH="$tmp/fakebin:$PATH" scope_output "$repo") || fail "the scope job must succeed when it cannot read the diff"
+  [ "$got" = true ] \
+    || fail "a diff that git cannot read must start the full run, got '$got': $(cat "$repo/.git/scope-log")"
+  pass "a diff that git cannot read starts the full run"
 }
 
 test_invariants_run_the_document_check() {
@@ -1075,6 +1101,7 @@ test_scope_answers_select_the_run
 test_scope_output_starts_or_skips_the_lanes
 test_a_scope_job_without_success_fails_the_verdict
 test_changed_files_select_the_run
+test_an_unreadable_diff_starts_the_full_run
 test_invariants_run_the_document_check
 test_every_lane_step_follows_the_selection
 test_a_failed_lane_selection_stays_red

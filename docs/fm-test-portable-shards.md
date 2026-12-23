@@ -116,6 +116,8 @@ The selection stays full in these cases:
 - The diff touches `bin/fm-test-run.sh`, `bin/fm-test-isolation-proof.sh`, a file under `.github/workflows/`, or a test helper.
   A test helper is a `.sh`, `.mjs`, or `.py` file under `tests/` that is not itself a test.
 - The diff touches a path that has no test mapping.
+- The diff deletes a file in `bin/`.
+- Git cannot read the diff.
 - The diff reaches more than `AFFECTED_FULL_THRESHOLD` scripts, which covers the shared libraries that many suites source.
 - The base ref does not exist, or it has no common history with the head.
 
