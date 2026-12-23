@@ -274,15 +274,15 @@ test_hook_form() {
   assert_change home '.claude.pluginHooks.notes = {}' 'home.claude.pluginHooks["notes"]: is not a name@source'
   assert_change home '.claude.pluginHooks["guard@example-plugins"] = []' \
     'home.claude.pluginHooks["guard@example-plugins"]: must be an object'
-  for at in '.claude.hooks' '.claude.pluginHooks["guard@example-plugins"]' '.dropped.hooks'; do
-    assert_change home "$at.PreToolUse = {}" "home$at.PreToolUse: must be a list"
-    assert_change home "$at.PreToolUse = [1]" "home$at.PreToolUse[0]: must be an object"
-    assert_change home "$at.PreToolUse = [{}]" "home$at.PreToolUse[0].hooks: is necessary"
-    assert_change home "$at.PreToolUse = [{hooks: []}]" "home$at.PreToolUse[0].hooks: needs one or more hooks"
-    assert_change home "$at.PreToolUse = [{hooks: [1]}]" "home$at.PreToolUse[0].hooks[0]: must be an object"
-    assert_change home "$at.PreToolUse = [{hooks: [{command: \"c\"}]}]" "home$at.PreToolUse[0].hooks[0].type: is necessary"
-    assert_change home "$at.PreToolUse = [{matcher: 1, hooks: [{type: \"command\"}]}]" \
-      "home$at.PreToolUse[0].matcher: must be one line, without control or direction characters"
+  for at in '.claude.hooks.PreToolUse' '.claude.pluginHooks["guard@example-plugins"].PreToolUse' '.dropped.hooks.Stop'; do
+    assert_change home "$at = {}" "home$at: must be a list"
+    assert_change home "$at = [1]" "home$at[0]: must be an object"
+    assert_change home "$at = [{}]" "home$at[0].hooks: is necessary"
+    assert_change home "$at = [{hooks: []}]" "home$at[0].hooks: needs one or more hooks"
+    assert_change home "$at = [{hooks: [1]}]" "home$at[0].hooks[0]: must be an object"
+    assert_change home "$at = [{hooks: [{command: \"c\"}]}]" "home$at[0].hooks[0].type: is necessary"
+    assert_change home "$at = [{matcher: 1, hooks: [{type: \"command\"}]}]" \
+      "home$at[0].matcher: must be one line, without control or direction characters"
   done
   assert_change home '.dropped.hooks["a b"] = []' 'home.dropped.hooks.a b: is not an event name'
   assert_change home '.claude.hooks.Stop = [{matcher: "", hooks: [{type: "a new type", newKey: {n: 1}}]}]' ''
@@ -301,7 +301,7 @@ test_line_control_and_direction_characters_are_refused() {
   local -a fields=(
     'type .model a' 'type .skills[0].name a' 'type .tools[0] A' 'type .limits.forbidden[0] a'
     'home .skills.ponytail /a' 'home .rules[0] /a' 'home .claude.permissions.deny[0] a'
-    'home .dropped.deny[0] a' 'home .dropped.plugins[3] p@s' 'home .claude.hooks.PreToolUse[0].matcher a'
+    'home .dropped.preToolUse[0] a' 'home .dropped.plugins[3] p@s' 'home .claude.hooks.PreToolUse[0].matcher a'
     'home .claude.hooks.PreToolUse[0].hooks[0].type a'
   )
   local -a keys=(
@@ -1068,7 +1068,8 @@ test_a_plugin_of_the_user_needs_a_decision() {
 guard_plugin() {
   local dir="$H/cache/guard/$1"
   mkdir -p "$dir/hooks"
-  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}]}]}}' \
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}]}],
+    "PostToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/log.sh"}]}]}}' \
     > "$dir/hooks/hooks.json"
   [ -z "${2:-}" ] || printf 'true\n' > "$dir/hooks/scan.sh"
   jq -n --arg dir "$dir" --arg version "$1" \
@@ -1082,10 +1083,15 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   local unit='{"hooks":[{"command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh","type":"command"}],"matcher":"Write"}'
   assert_no_build 'drop, in dropped.plugins:  "guard@example"'
   local shown='{"matcher":"Write","type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}'
-  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PreToolUse:  $shown" "the line that keeps the hook"
-  home_set --argjson unit "$unit" \
-    '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}} | .dropped = {plugins: ["guard@example"]}'
+  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PostToolUse:  ${shown/scan.sh/log.sh}" \
+    "the line that keeps the hook"
+  assert_not_contains "$OUTPUT" "].PreToolUse:" "a hook before a tool needs no decision"
+  home_set '.dropped = {plugins: ["guard@example"]}'
   assert_built
+  assert_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/1.0.0" "a hook of a plugin before a tool stays"
+  home_set --argjson unit "$unit" '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}}'
+  assert_built
+  [ "$(setting '.hooks.PreToolUse | length')" = 1 ] || fail "a hook that the home also keeps runs two times"
   local command
   command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SESSION/settings.json")
   [ "$command" = "export CLAUDE_PLUGIN_ROOT='$H/cache/guard/1.0.0'; \"$H/cache/guard/1.0.0\"/hooks/scan.sh" ] \

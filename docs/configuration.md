@@ -2583,6 +2583,9 @@ The optional local, gitignored `config/worker-types.json` turns on worker types.
 A worker type gives a ship or scout its own skills, tools, rules, and write limit.
 Without the file, each start is unchanged, and `--worker-type` is refused.
 A lead home does not inherit it.
+Only the user turns worker types on, in each home, when they write this file.
+A type is no protection for the shell before task T8 of the design.
+A typed session keeps each deny rule of the user, and each hook of the user that runs before a tool, unless the file names that hook.
 [`architecture/worker-types.md`](architecture/worker-types.md) owns the design and the form of the file.
 
 `bin/fm-spawn.sh` and `bin/fm-control.sh <task> relaunch` take the type from these sources, in this order:
