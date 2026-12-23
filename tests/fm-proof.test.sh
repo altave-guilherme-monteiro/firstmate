@@ -223,7 +223,25 @@ test_run_gives_the_command_the_environment_of_the_reviewer() {
   unset NAME ID DATA WORK TOP RUN_DIR EXAMINED_HEAD
   expect run 0
   assert_equals $'mine|i|d|w|t|r|e|unset\nprice-1' "$(cat "$PROOFS/price-1/output.log")" 'the environment'
+  say() { echo mine; }
+  stop() { echo also mine; }
+  export -f say stop
+  record price-2 bash -c 'say; stop'
+  unset -f say stop
+  assert_equals $'mine\nalso mine' "$(cat "$PROOFS/price-2/output.log")" 'the exported functions'
   pass 'a run gives the command the environment of the reviewer'
+}
+
+test_many_names_that_are_not_ascii_are_recorded_and_accepted() {
+  local stem
+  new_case many-names
+  stem=$(printf '\342\202\254%.0s' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30)
+  record price-1 sh -c 'i=0; while [ "$i" -lt 200 ]; do : > "$FM_PROOF_DIR/$1$i.png"; i=$((i + 1)); done' save "$stem"
+  expect run 0
+  assert_equals 201 "$(jq '.files | length' "$PROOFS/price-1/run.json")" 'the recorded files'
+  check
+  expect check 0
+  pass 'many names that are not ASCII are recorded and accepted'
 }
 
 test_run_fails_when_it_cannot_record_the_files() {
@@ -658,6 +676,7 @@ fm_test_run \
   test_run_refuses_a_folder_that_became_a_link \
   test_run_refuses_bad_input \
   test_run_gives_the_command_the_environment_of_the_reviewer \
+  test_many_names_that_are_not_ascii_are_recorded_and_accepted \
   test_run_fails_when_it_cannot_record_the_files \
   test_an_internal_failure_never_accepts \
   test_a_failed_jq_call_of_a_run_is_not_a_refusal \
