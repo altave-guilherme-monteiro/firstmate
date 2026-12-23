@@ -138,7 +138,7 @@ The type fills the fields that are always the same, and the lead fills the task.
 | Skills and helper | The session loads only the type folder and the plugins that the contract names. | Planned |
 | File limits | A system wrapper makes all folders read-only, except the copy and the result folder. | Planned |
 | Hooks | The start command passes hooks from a folder that the worker cannot change. | Planned |
-| End of the task | `contract-check` refuses a stop without a valid question, blocker, or result. | Planned |
+| End of the task | `contract-check` refuses a stop without a valid question, blocker, wait, result, or proof. | Planned |
 | Protected actions | A deny rule refuses a merge and a push to the default branch. Branch protection repeats the rule at the forge. | Partial |
 | Credentials | The start command gives only the credentials of the tenant that the contract names. | Planned |
 

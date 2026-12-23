@@ -55,6 +55,17 @@ A `done` line can start the watch for a merge.
 A worker must still be able to report a criterion that does not pass.
 The event `failed` stops the worker and tells the lead, and it starts no merge.
 
+## Decision 7 - In `local-only`, the review comes before the result
+
+The first accepted `done` records one commit, and the approval and the local merge use that commit.
+
+| Option | Result |
+|---|---|
+| **Review during a wait, and no fix list after the record, selected** | The recorded commit stays the approved one. No present script changes, and corrections before the record stay in one task. |
+| Each fix list needs a new task | It also keeps the record, but each small correction costs a new start. |
+| A fix list deletes the record | Corrections stay in one task, but an approval can then exist for a commit that is not the final one. |
+| The message script does not call the present check | It does not help, because the state report calls the same check and writes the same record. |
+
 ## Consequences
 
 - The `yaml` example of the first design is replaced, and `success` has a text for each name.
