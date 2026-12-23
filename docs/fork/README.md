@@ -148,6 +148,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | YouTrack issue gate on change spawns (`--issue`, `--no-issue`) | `bin/fm-spawn.sh` |
 | YouTrack board report at session start | `bin/fm-startup-network.sh`, `bin/fm-youtrack.sh` |
 | Evidence posted to the issue | `bin/fm-evidence.sh` |
+| Card template check before a new card (`card-shape`) | `bin/fm-card-shape.sh`, `bin/fm-youtrack.sh` |
 | Team routing of new issues | `bin/fm-team-routing.sh` |
 | Architecture and decision documents mirrored to issues | `bin/fm-architecture-sync.sh` |
 | Code graph | `bin/fm-graphify-setup.sh`, `.agents/skills/codebase-graph/` |

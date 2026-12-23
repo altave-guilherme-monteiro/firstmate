@@ -193,6 +193,17 @@ A home connects them to its types in private configuration.
 
 `secret-scan`, `activity`, `contract-check`, and `resource-guard` are the common hooks.
 
+### Card shape
+
+`bin/fm-youtrack.sh` runs `bin/fm-card-shape.sh` before it sends a new card, and the header of that script owns the checks.
+It is not a session hook, so it applies to each caller of the tracker client.
+
+It does not see these routes:
+
+- A request with the token through another program, a tracker tool of the session, or the web page.
+- A card that gets its text in a second request. A later change of a card is not examined.
+- The meaning of the text. It examines the parts and their form only.
+
 ### Ponytail
 
 Ponytail applies to front-end, back-end, and DevOps work.
