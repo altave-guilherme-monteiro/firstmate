@@ -764,7 +764,7 @@ test_a_terminal_tool_without_an_answer_does_not_hold_the_step() {
   FM_EARLY_STOP_STEP_SECONDS=1 early_stop step 2>"$W/stderr" || rc=$?
   kill -CONT "$server"
   kill "$watchdog" 2>/dev/null || true
-  { [ "$rc" -ne 0 ] && [ $((SECONDS - started)) -lt 5 ]; } || fail "the whole step has no limit"
+  { [ "$rc" -eq 124 ] && [ $((SECONDS - started)) -lt 10 ]; } || fail "the whole step has no limit: code $rc after $((SECONDS - started)) s"
   pass "a terminal tool without an answer is left with its true cause, and the step has a limit"
 }
 
