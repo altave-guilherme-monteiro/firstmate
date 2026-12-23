@@ -96,10 +96,10 @@ C3 and the personal test path do not wait for that consent.
 | D5 | Tracked | D4 | Add `skill-gate`, and use it for Ponytail and `product-design`. | A real session is refused before the skill opens and at the end without a review |
 | D6 | Private | D5 | Write the `presentation` skill with the reference decks from the user. | The user selects the new result in a blind comparison on two real decks |
 | D7 | Tracked | D6 | Add `slide-check`, the images-only review, and the `presentation` skill to `skill-gate`. | The check finds each defect in a prepared deck, and a start without the skill is refused |
-| D8 | Tracked | D1, D4 | Add the start check for tenant, login, tools, memory search, and capacity. | One test for each refusal, and one permitted start |
+| D8 | Tracked | D1, D4 | Add the start check for tenant, login, tools, memory search, and capacity. [`start-check.md`](start-check.md) owns the design and the split, and [`0008`](../decisions/0008-start-check.md) owns the reasons. | One test for each refusal, and one permitted start |
 | D9 | Tracked | D8 | Start one worker on another machine, with the ordered list. | The same task runs on two machines, and the record gives the reason for each choice |
 | D10 | Tracked | D4 | Add the reviewer type and `proof-check`. [`proof-check.md`](proof-check.md) owns the design and the split. | A review without evidence is refused, and a prepared defect is found by a run |
-| D11 | Tracked | D10 | Add type, tenant, item, effort, machine, account, tokens, and result to the event record. | One completed task has all fields |
+| D11 | Tracked | D10 | Add type, tenant, item, effort, machine, account, tokens, and result to the event record. Each finished task saves one short lesson with a link to its evidence, or states that there is none. A lesson never changes a rule by itself; a rule changes only through a PR. [`event-record.md`](event-record.md) owns the design and the split. | One completed task has all fields |
 | D12 | Tracked | D4 | Add `commit-check`, `named-host`, and `card-shape`. | One test for each refusal, and one permitted case |
 | D13 | Tracked | C2, D11 | Add the uptime signal and the daily KPI note. | A stopped permanent agent shows as down in two minutes, and the note has all available KPIs |
 
@@ -120,7 +120,7 @@ These changes are not part of the PR that adds this plan.
 |---|---|---|---|---|
 | E1 | Tracked | D4, D11 | Add a read-only inventory of skills, hooks, and rules. | The inventory agrees with the files, and it finds duplicates and unused skills |
 | E2 | Tracked | E1 | Add the use count for each type and the date of the last quality review. | The count agrees with ten manually examined sessions |
-| E3 | Private | E2 | Do the first review with the user. | Each entry has a decision: keep, improve, force, or remove |
+| E3 | Private | E2 | Do the first review with the user. A rule or a skill whose value is in doubt is kept only when the same task gives a better result with it than without it (small number of real, finished tasks; safety rules are not removed). | Each entry has a decision: keep, improve, force, or remove |
 
 E1 gives a text report first.
 Task F gives it a panel in Herdr.

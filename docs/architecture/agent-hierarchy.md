@@ -378,6 +378,7 @@ On the `hc` backend, it also refuses a start when the memory slice of the home i
 With `config/machine-guard`, it also refuses a start below the warning levels of the machine.
 [`../configuration.md`](../configuration.md) owns the format of both settings.
 The number of open lanes in `bin/fm-capacity.sh` is only a report, and it does not refuse a start.
+[`start-check.md`](start-check.md) owns the planned design of the check, and [`../decisions/0008-start-check.md`](../decisions/0008-start-check.md) owns its reasons.
 
 ### Memory fail-safes and early stops
 
@@ -501,7 +502,8 @@ The Orchestrator owns the KPIs and tells the user only what is not correct.
 | Skills opened for each worker type | Results | Planned |
 | Corrections from the user | Item | Planned |
 
-The event record needs the tenant, item, type, effort, machine, account, token count, and result.
+The event record needs the tenant, item, type, effort, machine, account, token count, result, and lesson.
+[`event-record.md`](event-record.md) owns the design of these fields.
 Each day, the Orchestrator writes the values to one note in `kpi/`.
 
 ## Herdr - Planned
