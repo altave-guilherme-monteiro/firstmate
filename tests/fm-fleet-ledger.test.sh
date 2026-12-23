@@ -296,6 +296,19 @@ test_a_result_from_before_the_last_start_is_not_used() {
   pass "task.finished gives not-run for a message from before the last start of the task"
 }
 
+test_zero_bytes_in_the_record_do_not_hide_the_last_start() {
+  finished_case zeros
+  result_file '.lesson = "none"'
+  touch -t 202001010000 "$HOME_DIR/data/$TASK/result.json"
+  dispatch_task
+  printf '\0\0' >> "$HOME_DIR/state/fleet-ledger.jsonl"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" cleaned_up "$TASK" || fail "cleaned_up failed"
+  assert_equals '["task.finished","not-run"]
+["task.cleaned_up",null]' \
+    "$(tail -n 2 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c '[.event, .result]')" "the events after zero bytes"
+  pass "zero bytes in the record do not hide the last start, and the next event starts on its own line"
+}
+
 test_an_event_after_a_torn_line_starts_on_its_own_line() {
   finished_case torn
   printf '{"v":1,"torn' > "$HOME_DIR/state/fleet-ledger.jsonl"
@@ -530,6 +543,7 @@ test_a_damaged_source_does_not_stop_the_cleanup
 test_a_pipe_or_a_link_is_not_read
 test_a_read_that_does_not_end_stops_at_the_limit
 test_a_result_from_before_the_last_start_is_not_used
+test_zero_bytes_in_the_record_do_not_hide_the_last_start
 test_an_event_after_a_torn_line_starts_on_its_own_line
 test_a_lead_gets_no_task_finished
 test_a_failed_finished_event_does_not_stop_the_cleanup

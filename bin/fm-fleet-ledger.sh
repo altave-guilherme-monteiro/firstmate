@@ -157,7 +157,7 @@ append() {
   line=$(jq -cn --arg event "$event" --arg task "$task" "$@" \
     "def n: if . == \"\" then null else . end; {v: 1, ts: (now | floor), event: \$event, task: \$task} + ($extra)") \
     || return 1
-  [ ! -s "$LEDGER" ] || [ -z "$(tail -c 1 "$LEDGER")" ] || printf '\n' >> "$LEDGER" || return 1
+  [ ! -s "$LEDGER" ] || [ "$(tail -c 1 "$LEDGER" | wc -l)" -eq 1 ] || printf '\n' >> "$LEDGER" || return 1
   printf '%s\n' "$line" >> "$LEDGER"
 }
 
@@ -274,7 +274,7 @@ JQ
 from_an_earlier_start() {
   local line written
   [ -f "$LEDGER" ] || return 1
-  line=$(grep -F -- "\"event\":\"task.dispatched\",\"task\":\"$1\"," "$LEDGER" | tail -n 1)
+  line=$(grep -aF -- "\"event\":\"task.dispatched\",\"task\":\"$1\"," "$LEDGER" | tail -n 1)
   line=${line##*'"ts":'}
   line=${line%%,*}
   case "$line" in ''|*[!0-9]*) return 1 ;; esac
