@@ -947,6 +947,31 @@ test_an_agent_on_another_terminal_without_a_tenant_stays() {
   pass "an agent on its own terminal stays when the task has no tenant"
 }
 
+test_an_interrupted_stop_of_a_limited_worker_is_completed() {
+  local limiter before
+  command -v python3 >/dev/null 2>&1 || { pass "skipped: the own terminal needs python3"; return; }
+  make_world limited-cut
+  fm_git_init_commit "$W/wt"
+  echo work >"$W/wt/uncommitted"
+  before=$(git -C "$W/wt" rev-parse HEAD; git -C "$W/wt" status --porcelain)
+  launch_on_own_terminal fix-a1
+  fm_write_meta "$H/state/fix-a1.meta" kind=ship "spawn_gen=gen-fix-a1" "worktree=$W/wt" "window=fm:$PANE_NAME" tenant=personal
+  limiter=$(ps -o ppid= -p "$AGENT" | tr -d ' ')
+  AGENT_PIDS+=("$limiter")
+  interrupt_stop "$AGENT"
+  measure 9000
+  ! process_running "$AGENT" || fail "the interrupted stop of a limited worker was not completed"
+  wait_until no_process "$W/agent.sh" || fail "a process of the limited worker is left: $(pgrep -af "$W/agent.sh")"
+  ! process_running "$limiter" || fail "the limit process is left"
+  assert_equals "$before" "$(git -C "$W/wt" rev-parse HEAD; git -C "$W/wt" status --porcelain)" "the copy is unchanged"
+  assert_grep "stopped=1" "$H/state/fix-a1.early-stop" "the record stays for the new start"
+  pass "an interrupted stop of a limited worker is completed, with its limit process and an unchanged copy"
+}
+
+no_process() {
+  ! pgrep -f "$1" >/dev/null
+}
+
 fm_test_run \
   test_without_the_line_nothing_happens \
   test_short_measurements_stop_nothing \
@@ -982,4 +1007,5 @@ fm_test_run \
   test_a_step_that_reaches_its_limit_is_told_once_in_each_period \
   test_an_interrupted_stop_is_completed_when_memory_is_low \
   test_a_limited_worker_on_its_own_terminal_stops \
-  test_an_agent_on_another_terminal_without_a_tenant_stays
+  test_an_agent_on_another_terminal_without_a_tenant_stays \
+  test_an_interrupted_stop_of_a_limited_worker_is_completed
