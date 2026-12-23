@@ -322,8 +322,8 @@ context/
   work/
     items/        one note for each piece of work
     projects/     repository, state, and how to prove a change
-    facts/        verified facts with a source
-    decisions/    one note for each decision of the user
+    subjects/     one note for each permitted subject of a claim
+    claims/       one note for each fact, decision, lesson, or question
     recurring/    schedule, owner, and last run
   personal/       the same folders
   kpi/            one note for each day
@@ -345,12 +345,13 @@ Depends on [[schemas-package]].
 
 - Only one script writes to the store. `bin/fm-context.sh` is that script, and its `--help` owns the commands and the rules.
 - The script refuses a value without a source and a state that is not in the list.
-- The store itself and its notes do not exist yet.
+- [`knowledge-base.md`](knowledge-base.md) owns the planned form of a claim, its level, and its commands. [`../decisions/0009-knowledge-base.md`](../decisions/0009-knowledge-base.md) owns the reasons.
+- Until task B10, facts are in `facts/` and decisions are in `decisions/`, in the form of the other notes.
 - The states are `next`, `doing`, `waiting`, `proof`, `done`, and `dropped`.
 - The Scrum Master of a tenant is the only writer of that tenant.
 - The Orchestrator is the only writer of `kpi/`.
 - A lead sends each change to the Scrum Master of the tenant of the item.
-- A new value replaces the old value, and Git keeps the history.
+- In an item, a new value replaces the old value, and Git keeps the history.
 - One fact has one place, and other notes link to it.
 - A script gives one value to an agent, so the agent does not read the full note.
 
@@ -359,7 +360,8 @@ Depends on [[schemas-package]].
 | Knowledge today | Location in this design |
 |---|---|
 | User preference files | No change. Only the user changes them. |
-| Learnings | `facts/`, separated by tenant |
+| Learnings of a lead | No change, for technical notes of that lead only. A fact that others need goes to the Scrum Master. |
+| Learnings of a Scrum Master | `claims/` of its tenant |
 | Project registry notes | `projects/`. The registry stays the owner of delivery settings. |
 | Backlog | Work of the user goes to `items/`. Small tasks stay in the backlog of each home. |
 | Reports | No change. An item links to its reports. |
@@ -426,6 +428,7 @@ On the `hc` backend, it also refuses a start when the memory slice of the home i
 With `config/machine-guard`, it also refuses a start below the warning levels of the machine.
 [`../configuration.md`](../configuration.md) owns the format of both settings.
 The number of open lanes in `bin/fm-capacity.sh` is only a report, and it does not refuse a start.
+[`start-check.md`](start-check.md) owns the planned design of the check, and [`../decisions/0008-start-check.md`](../decisions/0008-start-check.md) owns its reasons.
 
 ### Memory fail-safes and early stops
 
@@ -549,7 +552,8 @@ The Orchestrator owns the KPIs and tells the user only what is not correct.
 | Skills opened for each worker type | Results | Planned |
 | Corrections from the user | Item | Planned |
 
-The event record needs the tenant, item, type, effort, machine, account, token count, and result.
+The event record needs the tenant, item, type, effort, machine, account, token count, result, and lesson.
+[`event-record.md`](event-record.md) owns the design of these fields.
 Each day, the Orchestrator writes the values to one note in `kpi/`.
 
 ## Herdr - Planned

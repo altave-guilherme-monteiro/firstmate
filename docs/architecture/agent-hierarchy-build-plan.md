@@ -42,6 +42,7 @@ Workers get the correct skills and rules in their instructions, and nothing bloc
 | B3, C3, C5, C7 | Now, only the start of each Scrum Master and lead. Their proofs come later. |
 | D1, D2 | Separate tasks. The short version does not change them. |
 | D5 | Now, for a ship task of a Claude worker that carries the gate value. It does not wait for D4. |
+| B6 to B12 | Now, by the order of the user of 2026-12-23 |
 | B2, B4, B5, C1, C4, C6, C8, C9 | Later |
 | D3, D6, D8, D9, D11 to D17 | Later. This includes automatic enforcement, KPIs, and machine placement. |
 | E, including the quality review surface | Later |
@@ -63,7 +64,14 @@ On 2026-12-22 the fork was 251 commits behind upstream, and a test merge had 20 
 |---|---|---|---|---|
 | B2 | Private | - | Create the private store repository with both tenant folders. | A check of all notes passes, and Obsidian opens the folder |
 | B3 | Private | B2 | Change the assistant lead into the personal Scrum Master with a new charter. Remove its access to work mail and work messages. | One real request becomes an item and returns with a result. The session cannot read work mail. |
-| B4 | Private | B3 | Move the personal context into keyed notes. | Ten selected facts are found by key, and each has a source |
+| B6 | Tracked | - | Add checked claims to `bin/fm-context.sh`: `add`, `brief`, `get`, and the level. [`knowledge-base.md`](knowledge-base.md#build-tasks) owns the design and the files of B6 to B12. | Each refusal leaves the store unchanged, and each row of the level table is correct |
+| B7 | Tracked | B6 | Refuse similar claims, and add `find`. | The invented pairs give no more errors than the design states |
+| B9 | Tracked | B7 | Add `import` with the mapping of subject names. | The report adds up to the lines of the list, and a second run makes no commit |
+| B8 | Tracked | B9 | Add `confirm`, `contradict`, and `replace`. | No output shows a replaced value as current |
+| B11 | Tracked | B8 | Add `review`. | One planted case for each line type is listed |
+| B10 | Tracked | B9 | Add `move` for the present facts and decisions. | The counts before and after agree for each form of a note |
+| B12 | Tracked | B8 | Tell the Scrum Masters and the leads in their charter templates how to use the claims. | A new home from each template has the text |
+| B4 | Private | B3, B8, B9 | Move the personal context into keyed notes. | Ten selected facts are found by key, and each has a source |
 | B5 | Private | B3 | Start the daily and weekly recurring tasks. | Five daily digests in sequence arrive on time |
 
 ## C. New leads and old leads
@@ -75,7 +83,7 @@ On 2026-12-22 the fork was 251 commits behind upstream, and a test merge had 20 
 | C3 | Private | C2, D2 | Start the technical, product, and systems leads, and use them for the personal tenant. | Each lead completes one real task |
 | C4 | Tracked | - | Give a Scrum Master or worker session only the credentials and the store folder of its tenant. | A real worker session fails to read the store folder and each credential of the other tenant |
 | C5 | Private | C2, C4, D2 | The user logs in to the work account. Start the professional Scrum Master with that account. | The task record shows the work account, and a test message is sent only after approval |
-| C6 | Private | C5 | Move the work context into keyed notes. | Each open item of the old leads has one key and one owner |
+| C6 | Private | C5, B8, B9 | Move the work context into keyed notes. | Each open item of the old leads has one key and one owner |
 | C7 | Private | C3, C6 | Use the same three leads for the work tenant. | Each lead completes one real work task |
 | C8 | Private | C7 | Copy the reports, learnings, complete backlog, and open decisions of each old lead to their new location. | A comparison of the lists before and after shows no missing entry |
 | C9 | Private | C8 | Close each old lead after the user approves it. | The guarded retirement passes, and the comparison from C8 is still correct |
@@ -97,10 +105,10 @@ C3 and the personal test path do not wait for that consent.
 | D5 | Tracked | D4 | Add `skill-gate`, and use it for Ponytail and `product-design`. | A real session is refused before the skill opens and at the end without a review |
 | D6 | Private | D5 | Write the `presentation` skill with the reference decks from the user. | The user selects the new result in a blind comparison on two real decks |
 | D7 | Tracked | D6 | Add `slide-check`, the images-only review, and the `presentation` skill to `skill-gate`. | The check finds each defect in a prepared deck, and a start without the skill is refused |
-| D8 | Tracked | D1, D4 | Add the start check for tenant, login, tools, memory search, and capacity. | One test for each refusal, and one permitted start |
+| D8 | Tracked | D1, D4 | Add the start check for tenant, login, tools, memory search, and capacity. [`start-check.md`](start-check.md) owns the design and the split, and [`0008`](../decisions/0008-start-check.md) owns the reasons. | One test for each refusal, and one permitted start |
 | D9 | Tracked | D8 | Start one worker on another machine, with the ordered list. | The same task runs on two machines, and the record gives the reason for each choice |
 | D10 | Tracked | D4 | Add the reviewer type and `proof-check`. [`proof-check.md`](proof-check.md) owns the design and the split. | A review without evidence is refused, and a prepared defect is found by a run |
-| D11 | Tracked | D10 | Add type, tenant, item, effort, machine, account, tokens, and result to the event record. | One completed task has all fields |
+| D11 | Tracked | D10 | Add type, tenant, item, effort, machine, account, tokens, and result to the event record. Each finished task saves one short lesson with a link to its evidence, or states that there is none. A lesson never changes a rule by itself; a rule changes only through a PR. [`event-record.md`](event-record.md) owns the design and the split. | One completed task has all fields |
 | D12 | Tracked | D4 | Add `commit-check`, `named-host`, and `card-shape`. | One test for each refusal, and one permitted case |
 | D13 | Tracked | C2, D11 | Add the uptime signal and the daily KPI note. | A stopped permanent agent shows as down in two minutes, and the note has all available KPIs |
 
@@ -121,7 +129,7 @@ These changes are not part of the PR that adds this plan.
 |---|---|---|---|---|
 | E1 | Tracked | D4, D11 | Add a read-only inventory of skills, hooks, and rules. | The inventory agrees with the files, and it finds duplicates and unused skills |
 | E2 | Tracked | E1 | Add the use count for each type and the date of the last quality review. | The count agrees with ten manually examined sessions |
-| E3 | Private | E2 | Do the first review with the user. | Each entry has a decision: keep, improve, force, or remove |
+| E3 | Private | E2 | Do the first review with the user. A rule or a skill whose value is in doubt is kept only when the same task gives a better result with it than without it (small number of real, finished tasks; safety rules are not removed). | Each entry has a decision: keep, improve, force, or remove |
 
 E1 gives a text report first.
 Task F gives it a panel in Herdr.
