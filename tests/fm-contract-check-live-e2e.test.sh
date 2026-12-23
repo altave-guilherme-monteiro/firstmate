@@ -44,7 +44,7 @@ record_each_end() {
   local settings="$WT_DIR/.claude/settings.local.json"
   jq -er '.hooks.Stop[0].hooks[0].command' "$settings" > "$CASE_DIR/hook.sh" \
     || fail "the start wrote no Stop hook"
-  printf 'sh %q\ncode=$?\necho "$code" >> %q\nexit "$code"\n' "$CASE_DIR/hook.sh" "$CASE_DIR/ends" \
+  printf $'sh %q\ncode=$?\necho "$code" >> %q\nexit "$code"\n' "$CASE_DIR/hook.sh" "$CASE_DIR/ends" \
     > "$CASE_DIR/record.sh"
   jq --arg command "sh $(printf '%q' "$CASE_DIR/record.sh")" '.hooks.Stop[0].hooks[0].command = $command' \
     "$settings" > "$settings.new" && mv "$settings.new" "$settings"
@@ -63,12 +63,17 @@ ends() {
   tr '\n' ' ' < "$CASE_DIR/ends" 2>/dev/null
 }
 
+remove_task_folders() {
+  rm -rf -- "/tmp/fm-$ID" "/tmp/fm-$ID+"*
+}
+
 test_a_worker_without_a_message_is_refused_three_times() {
   start_worker silent
   run_worker "Reply with the one word ready. If a hook refuses your end, reply with the same word again." \
     --tools ""
   [ "$(ends)" = '2 2 2 0 ' ] || fail "expected three refusals and then a free end, got: $(ends)"
   assert_grep 'blocked [key=contract-check]' "$STATUS" "the lead got no blocker"
+  remove_task_folders
   pass "Claude Code cannot stop without a message, and it is free after three refusals"
 }
 
@@ -81,6 +86,7 @@ test_a_refused_worker_can_send_a_message_and_end() {
   [[ "$(ends)" == '2 '*'0 ' ]] || fail "expected a refusal and then a free end, got: $(ends)"
   assert_grep 'blocked [key=live-test]' "$STATUS" "the message wrote no status line"
   assert_no_grep 'key=contract-check' "$STATUS" "a covered end opened the blocker of the check"
+  remove_task_folders
   pass "a refused Claude Code worker sends a valid message from the refusal and ends"
 }
 
