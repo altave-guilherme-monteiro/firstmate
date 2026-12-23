@@ -1463,6 +1463,7 @@ With the file absent nothing changes.
   The check at the start of a session does not read the mark.
 - When a lead on another computer cannot be reached for two minutes, the watcher gives one `check: uptime` wake.
   The next wake for that lead comes only after it was `up` again.
+  The two minutes start again after each time of more than two minutes without a watcher, so long turns can delay this wake.
   The lead can still work there, so examine the other computer and the network, and do not start the lead on this computer.
 - A stopped lead on `cursor` or `agy` shows as `down`, but no wake comes, because the watcher cannot start it again.
 - No script removes old files of `state/uptime/` now. One lead adds about 50 KB each day, and the reader uses the newest eight files.
