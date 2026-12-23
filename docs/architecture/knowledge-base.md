@@ -295,9 +295,15 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 A claim that names only the place of a secret is correct: "The password of the demo registry is in the secret manager."
 The refusal of a secret never prints the text. `import` prints only the line number.
 The script applies the secret rule to the claim, the origin, the note, and each reason.
+The rule also finds a value in a table row, in a table column below its name, in JSON with quotation marks, and in an `Authorization` header.
+It finds a value after a bold name, a camel case name such as `dbPassword`, or a short name such as `pwd` or `pass`.
+It finds a value on the line after a name or a heading.
+A word for no value such as `none` is not a value when the line ends after it.
+The same is true for a `GPIO` pin name after `pin`, and for a number per unit of time after `token`.
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
-The secret rule does not find a password that is a usual word. See [Measurements](#measurements).
+The secret rule does not find each secret.
+It does not find a password that is a usual word. See [Measurements](#measurements).
 The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
 It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.
@@ -398,6 +404,8 @@ The new claim passes all rules of `add`, and it can have a different kind.
 - `replace` of a disputed claim needs a closing line, as in rule 2 of [Level](#level): `seen` or `told user`, not older than the contradiction.
 - When the new text is the text of a different current claim, that claim becomes the successor.
   Its note gets the evidence line, and no new note is written. Two duplicates in the store thus become one.
+  The note also gets the line when an older line has the same source.
+- The end date is not before the `valid_from` of the old claim. `replace` refuses such a date.
 - `add` and `import` look first for a current claim with the same normal form, in all notes of the subject.
   A value that is current again thus accepts new evidence.
 
@@ -426,7 +434,10 @@ Claims with the same number are in the order of the level, and then of the key.
 The limit of `find` is 500 tokens without a value.
 `brief` and `find` count one token for each three bytes of a line, as `bin/fm-startup-memory-budget.sh` does, and one token more for each line.
 In `brief`, all lines of the output count.
-`get` of a claim prints its level and its note. `get` of all other keys stays as it is.
+In `find`, the claim lines and the `N more` line count.
+`get` of a claim prints its level and its note.
+`get` of a note below `facts/` or `decisions/` shows a line with a possible secret as a notice, without its text.
+`get` of all other keys stays as it is.
 
 ```console
 $ fm-context.sh brief personal/build-tools
@@ -440,12 +451,12 @@ exit 0
 $ fm-context.sh brief work/build-tools
 fm-context: the tenant is outside the scope 'personal' of this home: work
 exit 1
-$ fm-context.sh find personal packer version limit=60
+$ fm-context.sh find personal packer version limit=70
 193810ec confirmed: The packer version of the demo project is 5.0. [build-tools]
 60e3fea3 open: Does the packer support two targets? [build-tools]
 1 more; use other words or a higher limit
 exit 0
-$ fm-context.sh find personal packer version limit=60 replaced=yes
+$ fm-context.sh find personal packer version limit=70 replaced=yes
 193810ec confirmed: The packer version of the demo project is 5.0. [build-tools]
 c7d03b16 replaced: The packer version of the demo project is 4.2. [build-tools]
 2 more; use other words or a higher limit
@@ -636,6 +647,10 @@ A script cannot split an old text into claims, but it can prove that a person or
 - Each line of the file names its pieces. It gives a claim in the form of the list file, or `leave_out` with a reason of three words or more.
 - When one piece has no line, or one claim is refused, nothing changes.
 - One commit writes the claims with `replaces: <old key>` and removes the old note. The old note stays in the Git history.
+- The message of that commit keeps the piece numbers and the reason of each `leave_out` line. The secret rule applies to each reason.
+- `move` without a file and `get` check each line of the old note with the secret rule.
+  A line with a possible secret is a notice without its text, and so is each line of a private key.
+  The rule does not find each secret, so `get` and `move` can print one.
 - `get` of the old key prints the new keys, so a link from an item still leads to the knowledge.
 
 | Form that the present script accepts | Result |
