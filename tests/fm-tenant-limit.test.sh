@@ -380,6 +380,95 @@ test_the_busy_event_goes_to_the_record() {
   pass "a busy event of the task gets to its record"
 }
 
+prepare_open_session() {
+  prepare_limited "$1"
+  printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" --die-with-parent "*) ;; *) exit 0 ;; esac' \
+    'while [ "$1" != inner ]; do shift; done' 'while [ "$1" != -- ]; do shift; done' 'exec bash -c "$2"' > "$FAKEBIN/bwrap"
+  chmod +x "$FAKEBIN/bwrap"
+  : > "$HOME_DIR/config/fleet-ledger"
+  ln -s "$(command -v bash)" "$CASE/claude"
+  ACCOUNT_DIR="$CASE/personal/account"
+  mkdir -p "$ACCOUNT_DIR/projects/-work"
+  : > "$ACCOUNT_DIR/projects/-work/one.jsonl"
+  GEN=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" limited) || fail "arm failed"
+}
+
+hook_call() {
+  printf "printf '{\"session_id\":\"s\",\\\\n \"transcript_path\":\"%%s\",\"prompt\":\"p\"}' '%s' | \"\$shim\" apply '%s' limited idle --gen '%s' --source claude-hook --event %s\n" \
+    "$2" "$HOME_DIR/state" "${3:-$GEN}" "$1"
+}
+
+run_open_session() {
+  {
+    printf 'shim=$(echo "%s"/tenant.*/busy-shim)\n' "$CASE/launch-$LONG_NAME"
+    cat
+    printf 'mv "%s/tenant-busy-events" "${shim%%/*}/state/"\n' "$HOME_DIR/state"
+  } > "$CASE/session.sh"
+  run_limited "'$CASE/claude' '$CASE/session.sh'"
+}
+
+listed_sessions() {
+  cat "$HOME_DIR/state/limited.sessions" 2>/dev/null || true
+}
+
+test_a_limited_session_gives_its_sessions() {
+  local out path list
+  prepare_open_session sessions
+  path="$ACCOUNT_DIR/projects/-work/one.jsonl"
+  out=$({ hook_call user-prompt-submit "$path"; hook_call session-end "$path"
+    hook_call session-end "$ACCOUNT_DIR/projects/-work/never.jsonl"; } | run_open_session) || fail "the session failed: $out"
+  list=$(listed_sessions)
+  assert_equals "$path" "${list#*$'\t'}" "one pair for one process: $out"
+  case "${list%%$'\t'*}" in ''|*[!0-9]*) fail "the process is not a checksum: $list" ;; esac
+  assert_contains "$(cat "$HOME_DIR"/state/limited.busy*)" session-end "the event should still get to the record"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the second session failed: $out"
+  assert_equals 2 "$(listed_sessions | cut -f1 | sort -u | wc -l | tr -d ' ')" "a second process is a new pair"
+  pass "a limited session gives the process and the path of its sessions"
+}
+
+test_a_session_path_outside_the_account_folder_is_refused() {
+  local out path outside
+  prepare_open_session refused-paths
+  path="$ACCOUNT_DIR/projects/-work/one.jsonl"
+  ln -s "$CASE/work/account" "$ACCOUNT_DIR/projects/-linked"
+  out=$({
+    for outside in "$CASE/work/account/projects/-w/a.jsonl" "$CASE/elsewhere/projects/-w/a.jsonl" \
+      "$ACCOUNT_DIR/projects/../a.jsonl" "$ACCOUNT_DIR/projects/-linked/a.jsonl" \
+      "$ACCOUNT_DIR/projects/-work/a.txt" "$ACCOUNT_DIR/a.jsonl" "projects/-w/a.jsonl"; do
+      hook_call user-prompt-submit "$outside"
+    done
+    hook_call user-prompt-submit "$ACCOUNT_DIR/projects/-work/stale.jsonl" gen-of-another-start
+    printf "printf 'apply %%s limited idle --gen %%s --source claude-hook --event user-prompt-submit\\\\tnot-a-process\\\\t%%s\\\\n' '%s' '%s' '%s' >> '%s'\n" \
+      "$HOME_DIR/state" "$GEN" "$path" "$HOME_DIR/state/tenant-busy-events"
+  } | run_open_session) || fail "the session failed: $out"
+  assert_equals '' "$(listed_sessions)" "no path outside the account folder is recorded: $out"
+  assert_contains "$out" "is on no write= line" "the refusal should give its reason"
+  : > "$HOME_DIR/elsewhere"
+  ln -s "$HOME_DIR/elsewhere" "$HOME_DIR/state/limited.sessions"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_equals '' "$(cat "$HOME_DIR/elsewhere")" "a linked list is not written"
+  rm "$HOME_DIR/state/limited.sessions" "$HOME_DIR/config/fleet-ledger"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_absent "$HOME_DIR/state/limited.sessions" "no list while the record is off"
+  pass "a session path outside the account folder of the tenant is refused"
+}
+
+test_the_limit_gives_the_session_to_the_record() {
+  local out path list
+  prepare_limited live-session
+  : > "$HOME_DIR/config/fleet-ledger"
+  ln -s "$(command -v bash)" "$WT/claude"
+  path="$CASE/personal/account/projects/-work/one.jsonl"
+  GEN=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" limited) || fail "arm failed"
+  out=$(run_limited "$WT/claude -c 'mkdir -p ${path%/*} && : > $path
+    printf %s \"{\\\"transcript_path\\\":\\\"$path\\\"}\" |
+    $ROOT/bin/fm-busy-event.sh apply $HOME_DIR/state limited busy --gen $GEN --source claude-hook --event user-prompt-submit; :'")
+  list=$(listed_sessions)
+  assert_equals "$path" "${list#*$'\t'}" "the session in the limit should get to the record: $out"
+  case "${list%%$'\t'*}" in ''|*[!0-9]*) fail "the process is not a checksum: $list" ;; esac
+  pass "a session in the limit gives its process and path to the record"
+}
+
 test_the_terminal_is_separate() {
   local out
   prepare_limited terminal
@@ -627,6 +716,8 @@ test_selection_uses_the_record_and_the_scrum_master
 test_unsafe_configurations_are_refused
 test_a_linked_home_is_refused
 test_a_linked_credential_path_is_refused
+test_a_limited_session_gives_its_sessions
+test_a_session_path_outside_the_account_folder_is_refused
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
@@ -636,6 +727,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_network_refuses_local_services
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record
+  test_the_limit_gives_the_session_to_the_record
   test_the_terminal_is_separate
   test_the_guard_refuses_with_a_regular_file
   test_a_linked_guard_file_is_refused
