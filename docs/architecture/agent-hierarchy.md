@@ -143,6 +143,7 @@ The type fills the fields that are always the same, and the lead fills the task.
 | Credentials | The start command gives only the credentials of the tenant that the contract names. | Planned |
 
 [`worker-types.md`](worker-types.md) owns the planned form of a type folder, the start that loads it, and the refusal of a write.
+[`proof-check.md`](proof-check.md) owns the planned evidence of a review and the rules of `proof-check`.
 
 A session with limited skills does not load the global rules of the user.
 Each type must therefore contain the global rules that it needs.

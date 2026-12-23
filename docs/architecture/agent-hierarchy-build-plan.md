@@ -98,7 +98,7 @@ C3 and the personal test path do not wait for that consent.
 | D7 | Tracked | D6 | Add `slide-check`, the images-only review, and the `presentation` skill to `skill-gate`. | The check finds each defect in a prepared deck, and a start without the skill is refused |
 | D8 | Tracked | D1, D4 | Add the start check for tenant, login, tools, memory search, and capacity. | One test for each refusal, and one permitted start |
 | D9 | Tracked | D8 | Start one worker on another machine, with the ordered list. | The same task runs on two machines, and the record gives the reason for each choice |
-| D10 | Tracked | D4 | Add the reviewer type and `proof-check`. | A review without evidence is refused, and a prepared defect is found by a run |
+| D10 | Tracked | D4 | Add the reviewer type and `proof-check`. [`proof-check.md`](proof-check.md) owns the design and the split. | A review without evidence is refused, and a prepared defect is found by a run |
 | D11 | Tracked | D10 | Add type, tenant, item, effort, machine, account, tokens, and result to the event record. | One completed task has all fields |
 | D12 | Tracked | D4 | Add `commit-check`, `named-host`, and `card-shape`. | One test for each refusal, and one permitted case |
 | D13 | Tracked | C2, D11 | Add the uptime signal and the daily KPI note. | A stopped permanent agent shows as down in two minutes, and the note has all available KPIs |

@@ -430,6 +430,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/proof-check.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/tenant-separation.md",
       "audience": "maintainer-architecture"
     },
@@ -459,6 +463,10 @@
     },
     {
       "path": "docs/decisions/0005-worker-types.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0006-proof-check.md",
       "audience": "maintainer-architecture"
     },
     {
@@ -775,10 +783,6 @@
     },
     {
       "path": ".agents/skills/codebase-graph/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/nabors-programme/SKILL.md",
       "audience": "agent-runtime"
     },
     {
