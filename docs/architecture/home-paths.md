@@ -10,9 +10,9 @@ It owns the list of records that hold the absolute path of a home, and the corre
 - A home at `/srv/one/home` that is copied to `/srv/two/home` still holds the old path in its records.
 - The worst effect is silent. When the old home still exists, the copy writes to the old home, and each command reports success.
 - When the old home is gone, a lead makes its old folder again and writes its report there. Nobody reads that report.
-- Two records connect the homes: the registry of the leads and the parent record of a lead. They become relative paths.
-- The check files find their home from their own folder.
-- All other records of a home are corrected by one step at the start of a session.
+- Two records connect the homes: the registry of the leads and the parent record of a lead. Only the parent record becomes a relative path.
+- The generated check files find their home from their own folder.
+- All other records are corrected by one step at the start of a session. The step of the Orchestrator home also corrects its local lead homes.
 - Paths outside the home stay absolute.
 
 ```mermaid
@@ -50,7 +50,7 @@ A line number is a line in `bin/` at the commit above.
 
 | Record | Written by | Read by | What fails in a copy | Smallest correction |
 |---|---|---|---|---|
-| `data/secondmates.md`, the field `home:` of a local lead | `fm-home-seed.sh:773` | `fm-secondmate-registry-lib.sh`, and through it the start, update, send, snapshot, cleanup, and public reply scripts. `fm-wake-lib.sh:2014` walks the leads. | The copied Orchestrator uses the leads of the old home. | Write the path relative to the Orchestrator home, for example `../lead-a`. The registry library gives the absolute path to its readers. |
+| `data/secondmates.md`, the field `home:` of a local lead | `fm-home-seed.sh:773` | `fm-secondmate-registry-lib.sh`, and through it the start, update, send, snapshot, cleanup, and public reply scripts. `fm-wake-lib.sh:2014` walks the leads. `fm-captain-hold.sh:2869` and `fm-fleet-snapshot.sh:1366` read the field themselves. | The copied Orchestrator uses the leads of the old home. | The path stays absolute, so no reader changes. The start step of the Orchestrator home corrects it. |
 | `.fm-secondmate-parent`, the field `parent_home=` | `fm-home-seed.sh:996` | `fm-secondmate-parent-lib.sh:41-60`, and through it `fm-parent-channel-lib.sh`, `fm-wake-lib.sh`, `fm-captain-hold.sh`, `fm-inactive-reconcile.sh`, `fm-teardown.sh`, `fm-pr-merge.sh`, and `fm-promote.sh` | Reports go to the old home without an error. | Write the path relative to the lead home. The library accepts a relative path and gives the absolute one. The report is refused when the parent home does not exist. |
 
 - A relative path is correct only when the homes move together.
@@ -76,6 +76,10 @@ A line number is a line in `bin/` at the commit above.
   The watcher runs a snapshot of the file, and it makes that snapshot in the same `state/` folder, so the folder is correct.
 - The path of the code is written relative to the home when the code is in the home. Other code roots stay absolute.
 - A home that has an old file needs one new `arm`. The start step does it.
+- `fm-check-register.sh` also accepts a check file that an agent wrote, with each name of the form `state/<name>.check.sh`.
+  Its text is not known, and in a copy it can read and write the old home while its hash stays correct.
+  The start step reports such a file by name when it has an old path, and it never changes the file.
+  A person or an agent corrects the file and registers it again.
 
 ### Task records and instructions
 
@@ -83,7 +87,9 @@ A line number is a line in `bin/` at the commit above.
 |---|---|---|---|---|
 | `state/<id>.meta`: `project=`, and for a lead `worktree=`, `project=`, and `home=` | `fm-spawn.sh:7901-8015`; recovery at `2008-2025` | About 29 scripts, for example `fm-teardown.sh`, `fm-control.sh`, `fm-watch.sh`, `fm-park.sh`, and `fm-spawn.sh` for a new start | A new start uses the old project clone, or it is refused because the folder is missing. | Start step. A relative path needs a change in each reader. |
 | `data/<id>/brief.md`, `data/<id>/launch-brief.md` | `fm-brief.sh:538-546`, `812-856`, `889-939`; `fm-dod-lib.sh:227-233`; `fm-spawn.sh:4783`; `fm-promote.sh:343` | The worker | The worker writes its status to the old home and reads the old inbox. | Start step |
-| `data/charter.md` of a lead | `fm-home-seed.sh:985`, a copy of the brief | The lead | The same. Its text has the path of the parent home. | Start step, with the path of the parent home |
+| `data/charter.md` of a lead | `fm-home-seed.sh:985`, a copy of the brief | `fm-spawn.sh:4562`, as the first message of the lead | The lead reports to the old home. The text has the path of the parent home, and the lead has it before its own start step. | Start step of the Orchestrator home, before the lead starts |
+| `state/parent-route/` and `data/.parent-route/` in the home of a lead on a different computer: the task record, the settings, and the files of a new start | `fm-remote-secondmate-control.sh:63-64`, through `fm-spawn.sh` | The same script and `fm-control.sh` | A new start uses the old folder of that computer. | Start step, which `fm-remote-secondmate-control.sh` runs before `launch` and `relaunch` |
+| `state/<id>.inbox/`, messages that are not handled | `fm-task-inbox-lib.sh` | The worker | An order can name the old home. | Start step. A signed message is only reported, because a change makes its signature incorrect. |
 | `state/pending-replies/<id>`: `parent_home=`, `parent_status=` | `fm-pending-reply-lib.sh:386-414` | The same library, lines 773, 1074-1110, 1299, and 1406 | The reply in the new status file is not seen, and the request is escalated. | Start step, also for the signature that contains the path |
 | Public reply registration, `work_home_path=` | `fm-public-followup.sh:341` | Lines 406-410 and 1045-1060 | The link is refused, because the path is not equal to the registry. | Start step |
 | Pending close of a backlog item, `data=` | `fm-backlog-transition-lib.sh:1095` | Lines 959-980 | Refused: `foreign data directory`, or `cannot be resolved` when the old home is gone | Start step |
@@ -136,17 +142,47 @@ G2 must refuse to start the copy while the session of the old home is present.
 One new script, `bin/fm-home-paths.sh`, corrects the records of its own home.
 
 - `state/.home-path` holds the path that the records use. The first run writes it and changes nothing else.
+  Each home must thus run the step one time before it is copied. Without that run, the step cannot know the old path.
 - The start of a session runs the script after it holds the session lock, and before bootstrap.
-  No other step can thus read an old path first.
 - When the recorded path is the present path, the script ends. This is the usual case, and it costs one file read.
-- When it is different, the script replaces the old path only in the records of the tables above.
-  The old path must be followed by `/`, a quotation mark, a space, or the end of the line, so `/srv/one/home2` does not change.
-- It writes each file through a temporary file in the same folder, and it writes `state/.home-path` last.
-  An interrupted run thus starts again, and a second run changes nothing.
+- When it is different, the script replaces the old paths only in the records of the tables above.
 - In a lead home, it also replaces the path of the parent home. That old path is in `state/.home-path` as a second line.
-- A record that it cannot read or write is reported by name.
+- A record that it cannot read, write, or correct is reported by name.
   The script then does not write `state/.home-path`, so the next start tries again.
 - It does not change history: finished status lines, reports, and logs keep the old path.
+
+### The lead homes
+
+`fm-spawn.sh` gives `data/charter.md` to a lead as its first message, before the lead can run its own start step.
+The step of the Orchestrator home thus corrects the lead homes first:
+
+1. For each local lead in the registry, it calculates the folder at the same relative position from the new Orchestrator home.
+2. When `.fm-secondmate-home` in that folder has the name of the lead, the old and the new folder become one pair.
+3. When the name is different or the folder is absent, the step reports the lead by name and does not change its registry line.
+4. It writes all pairs to `state/.home-path-pairs`. An interrupted run uses this file again and does not calculate the pairs again.
+5. It corrects each lead home of a pair, and then the records and the registry of the Orchestrator home.
+6. It writes `state/.home-path` in each corrected home, and it removes the file with the pairs last.
+
+Bootstrap must not start a lead that the step reported.
+
+### The replacement
+
+- The step replaces only a complete path. No path character is directly before or after it.
+  A path character is a letter, a digit, or one of `.`, `_`, `-`, `~`, `+`, `@`, and `%`.
+  Before the path, `/` is also a path character. After it, a `.` at the end of a sentence is permitted.
+- It replaces all pairs in one pass, with the longest old path first, so it does not change a new path again.
+- It changes a JSON record as JSON values, and not as text.
+- It refuses the run with a clear text when an old path of a pair is the same as, above, or below a new path of a pair.
+- It also refuses a home whose path has a character that is not a path character or `/`, because some records hold such a path in a quoted form.
+- It writes each file through a temporary file in the same folder. A second run changes nothing.
+
+| Old path | New path | Text | Result |
+|---|---|---|---|
+| `/srv/one/home` | `/srv/two/home` | `/srv/one/home2` | No change |
+| `/srv/home` | `/new` | `/mnt/srv/home/copy` | No change |
+| `/srv/home` | `/backup/srv/home` | `/srv/home/a`, two runs | `/backup/srv/home/a` |
+| `/srv/home` | `/srv/home/main` | `/srv/home/a` | The run is refused |
+| `/srv/home/main` | `/srv/home` | `/srv/home/main/main/a` | The run is refused |
 
 ## Build rows
 
@@ -154,11 +190,13 @@ All rows are planned.
 
 | Row | Needs | Files | Work | Test |
 |---|---|---|---|---|
-| H1 | - | `bin/fm-home-seed.sh`, `bin/fm-secondmate-registry-lib.sh`, `bin/fm-secondmate-parent-lib.sh`, `bin/fm-wake-lib.sh`, `bin/fm-parent-channel-lib.sh`, `tests/fm-home-paths.test.sh`, `bin/fm-test-run.sh` | Write the two links between homes as relative paths, and read both forms. Refuse a report when the parent home does not exist. | Copy an Orchestrator home and a lead home below a different path, and keep the old ones. A report of the copied lead is in the new status file, and the old home has no changed file. With no parent home, the report fails, and no folder is made. An absolute record still operates. |
+| H1 | - | `bin/fm-home-seed.sh`, `bin/fm-secondmate-parent-lib.sh`, `bin/fm-wake-lib.sh`, `bin/fm-parent-channel-lib.sh`, `tests/fm-home-paths.test.sh`, `bin/fm-test-run.sh` | Write the parent record of a lead as a relative path, and read both forms. Refuse a report when the parent home does not exist. | Copy an Orchestrator home and a lead home below a different path, and keep the old ones. A report of the copied lead is in the new status file, and the old home has no changed file. With no parent home, the report fails, and no folder is made. An absolute record still operates. |
 | H2 | - | `bin/fm-mail-check.sh`, `bin/fm-startup-growth-check.sh`, `bin/fm-tool-update-check.sh`, `bin/fm-usage-warner.sh`, `bin/fm-contributions.sh`, `bin/fm-pr-health.sh`, `bin/fm-pr-follow.sh`, `bin/fm-x-lib.sh`, `bin/fm-watch.sh`, `bin/fm-wake-lib.sh`, and the present test file of each check | The check files find the home from their own folder. The wake key is the file name. | In a copied home, the watcher runs each check, and a stand-in script receives the new `FM_HOME`. The test runs with and without the old home. |
-| H3 | H1, H2 | `bin/fm-home-paths.sh`, `bin/fm-session-start.sh`, `bin/fm-spawn.sh` for the relative link, `tests/fm-home-paths.test.sh`, `docs/scripts.md`, `docs/configuration.md`, `.agents/skills/operational-home-layout/SKILL.md` | The start step for all records of the table of tasks and instructions, with a new `arm` for each old check file | For each record, the test makes it with its real script, copies the home, and runs the start step. No listed record has the old path. A second run changes no byte. An interrupted run is completed. `/srv/one/home2` stays. |
+| H3 | H1, H2 | `bin/fm-home-paths.sh`, `bin/fm-session-start.sh`, `bin/fm-bootstrap.sh`, `bin/fm-remote-secondmate-control.sh`, `bin/fm-spawn.sh` for the relative link, `tests/fm-home-paths.test.sh`, `docs/scripts.md`, `docs/configuration.md`, `.agents/skills/operational-home-layout/SKILL.md` | The start step for the registry, the local lead homes, and all records of the table of tasks and instructions, with a new `arm` for each old generated check file | For each record, the test makes it with its real script, copies the home, and runs the start step. No listed record has the old path. The text that `fm-spawn.sh` gives to a lead has no old path. A lead home with `state/parent-route/` is also corrected. A lead that is absent, and a check file that an agent wrote, are reported by name and stay unchanged. Each row of the table of replacements is a case. A second run changes no byte, and an interrupted run is completed. |
 | H4 | H3 | `docs/verification/supervision.md`, `docs/architecture/agent-hierarchy-build-plan.md` | Prove the row G1 in a laboratory home | A copied home with one lead and one worker starts below a different path. An order to the lead gets its reply in the copy, and the old home has no changed file. |
 
+- H4 proves a local lead. G3 proves a lead on a different computer.
+- G2 must name the old folder in the pool of worker copies. The pool uses the path of the project clone as its key, so a copy gets a new folder and does not use the old one.
 - H1 and H2 both change `bin/fm-wake-lib.sh`, but in different functions, so they can be built at the same time.
 - One test must guard against a new fixed path: it makes the records with the real scripts and searches the complete home for its own path.
   Each found file must be in one of the tables of this document.
