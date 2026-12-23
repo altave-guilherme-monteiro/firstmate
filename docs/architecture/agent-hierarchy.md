@@ -142,6 +142,8 @@ The type fills the fields that are always the same, and the lead fills the task.
 | Protected actions | A deny rule refuses a merge and a push to the default branch. Branch protection repeats the rule at the forge. | Partial |
 | Credentials | The start command gives only the credentials of the tenant that the contract names. | Planned |
 
+[`worker-types.md`](worker-types.md) owns the planned form of a type folder, the start that loads it, and the refusal of a write.
+
 A session with limited skills does not load the global rules of the user.
 Each type must therefore contain the global rules that it needs.
 
