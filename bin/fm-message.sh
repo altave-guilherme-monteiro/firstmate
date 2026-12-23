@@ -145,6 +145,20 @@ field() {
   jq -r "$1" "$WORK/message.json"
 }
 
+message_target() {
+  [ -z "$KEY" ] || { printf '%s/%s/messages/%s.json' "$DATA" "$ID" "$KEY"; return 0; }
+  printf '%s/%s/result.json' "$DATA" "$ID"
+}
+
+check_targets() {
+  local correction='remove the link or the folder, or tell the lead in the status file'
+  [ -z "$KEY" ] || [ ! -L "$DATA/$ID/messages" ] || refuse "$correction" 'message folder: is a link'
+  [ ! -d "$(message_target)" ] || refuse "$correction" 'message file: is a folder'
+  [ ! -L "$STATUS" ] || refuse 'tell the lead' 'status file: is a link'
+  [ ! -e "$STATUS" ] || { [ -f "$STATUS" ] && [ -r "$STATUS" ]; } \
+    || refuse 'tell the lead' 'status file: is not a readable file'
+}
+
 check_key() {
   local open
   open=$(status_open_decisions "$STATUS")
@@ -173,36 +187,71 @@ status_line() {
   printf '%s%s [at=%s]: %s' "$verb" "$tags" "$AT" "$note"
 }
 
+check_readings() {
+  local key job=external until_read until_drafted
+  key=$(_fm_decision_key "$LINE" '') && [ "$key" = "$KEY" ] \
+    || refuse 'remove the tag from the summary, and run the same command again' \
+      'message.summary: the status readers read a key from it'
+  [ "$TYPE" = wait ] || return 0
+  until_read=$(status_paused_until "$LINE")
+  until_drafted=$(fm_utc_iso_to_epoch "$(field '.until')")
+  ! status_is_job_wait "$LINE" || job=session-job
+  [ "$until_read" = "$until_drafted" ] && [ "$job" = "$(field '.on')" ] \
+    || refuse 'remove the time and the tag from the summary, and run the same command again' \
+      'message.summary: the status readers read a different time or wait type from it'
+}
+
+recorded_local_head() {
+  [ "$(fm_dod_meta_value "$META" mode)" = local-only ] && grep -q '^local_done_head=' "$META"
+}
+
+check_head() {
+  local head worktree copy correction='set head to the commit of your copy'
+  [ "$TYPE" = result ] || return 0
+  head=$(field '.head // empty')
+  [ -n "$head" ] || return 0
+  worktree=$(fm_dod_meta_value "$META" worktree)
+  copy=''
+  [ -z "$worktree" ] || copy=$(git -C "$worktree" rev-parse --verify HEAD 2>/dev/null)
+  [ -n "$copy" ] || refuse 'tell the lead in a blocked message' \
+    'message.head: the commit of the copy is not readable'
+  [ "$head" != "$copy" ] || return 0
+  if [ "$(status_line_verb "$LINE")" = 'done' ] && recorded_local_head; then
+    correction='send a blocked message that names the commit of your copy'
+  fi
+  refuse "$correction" "message.head: is not the commit of the copy, which is $copy"
+}
+
 check_done() {
-  local kind mode worktree project head copy reason correction='correct the cause, and run the same command again'
+  local kind mode worktree project reason correction='correct the cause, and run the same command again'
   [ "$(status_line_verb "$LINE")" = 'done' ] || return 0
   kind=$(fm_dod_meta_value "$META" kind)
   kind=${kind:-ship}
   mode=$(fm_dod_meta_value "$META" mode)
   worktree=$(fm_dod_meta_value "$META" worktree)
   project=$(fm_dod_meta_value "$META" project)
-  head=$(field '.head // empty')
-  if [ "$TYPE" = result ] && [ "$kind" = ship ] && [ -n "$head" ]; then
-    copy=$(git -C "$worktree" rev-parse --verify HEAD 2>/dev/null)
-    [ "$head" = "$copy" ] || refuse 'set head to the commit of your copy' \
-      "message.head: is not the commit of the copy, which is ${copy:-not readable}"
-  fi
   reason=$(fm_dod_accept_ship_done "$kind" "$mode" "$worktree" "$project" "$LINE" "$STATE" "$ID" "$META" 2>/dev/null) \
     && return 0
-  if [ "$mode" = local-only ] && grep -q '^local_done_head=' "$META"; then
+  if recorded_local_head; then
     correction='send a blocked message that names the commit of your copy'
   fi
   refuse "$correction" "done: $reason"
 }
 
 write_message() {
-  local target="$DATA/$ID/result.json" staged
-  [ -z "$KEY" ] || target="$DATA/$ID/messages/$KEY.json"
-  mkdir -p "${target%/*}" \
-    && staged=$(mktemp "${target%/*}/.staging.XXXXXX") \
-    && cat "$WORK/message.json" > "$staged" \
-    && mv -f "$staged" "$target" \
-    || stop_incomplete 'the message file is not written.'
+  local target
+  target=$(message_target)
+  {
+    mkdir -p "${target%/*}" \
+      && STAGED=$(mktemp "${target%/*}/.staging.XXXXXX") \
+      && cat "$WORK/message.json" > "$STAGED" \
+      && mv -f "$STAGED" "$target"
+  } 2>/dev/null || stop_incomplete 'the message file is not written.'
+}
+
+remove_temporary_files() {
+  [ -z "$STAGED" ] || rm -f -- "$STAGED"
+  rm -rf -- "$WORK"
 }
 
 write_status_line() {
@@ -224,15 +273,19 @@ main() {
   require_task
   # shellcheck source=bin/fm-task-inbox-lib.sh
   . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
-  WORK=$(mktemp -d) || stop_incomplete 'no temporary folder is available.'
-  trap 'rm -rf -- "$WORK"' EXIT
+  WORK=$(mktemp -d 2>/dev/null) || stop_incomplete 'no temporary folder is available.'
+  STAGED=''
+  trap remove_temporary_files EXIT
   load_draft "$2"
   load_contract
   build_message
   check_form
   KEY=$(field '.key // empty')
+  check_targets
   [ -z "$KEY" ] || check_key
   LINE=$(status_line)
+  check_readings
+  check_head
   check_done
   write_message
   write_status_line

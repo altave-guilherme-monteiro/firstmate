@@ -191,14 +191,18 @@ When the contract is not readable, the script writes 1 in `contract`, and the fo
 - A new question or blocker with an open key replaces the old one, and the script writes a new status line.
   The worker thus confirms that the question is still open, also after a change of the contract.
 - For a question and a blocker, the script accepts a used key only while `status_open_decisions` in `bin/fm-classify-lib.sh` gives it as open.
-  A key is used when a status line opened or closed it.
+  A key is used when a status line opened it.
   The script refuses it after an answer, a transfer to the user, or a result, and the worker takes a new key.
   Thus each accepted question writes a line that the lead sees.
 - A transfer to the user is complete at the next inbox record.
   Until then, the stored question covers the end, and the worker sends nothing.
   After that record, the worker continues, or it sends a question with a new key or an external wait.
 - A wait cannot use the key of an open question or blocker. It can use each other key again.
-- For a passing result of a change, `head` must be the commit of the copy.
+- For each result of a change, `head` must be the commit of the copy.
+  The script refuses the result when it cannot read that commit.
+- The script refuses a `summary` in which the present readers read a key, a different time, or a different wait type.
+- It refuses a link at the `messages` folder or at the status file, and a folder at the path of a message file.
+  It also refuses a status file that it cannot read.
 - Before the script writes a `done` line, it calls `fm_dod_accept_ship_done`.
 - A new result replaces the old one, because a new result answers a fix list or a change.
   The mode `local-only` has [a different rule](#corrections-in-the-local-only-mode).

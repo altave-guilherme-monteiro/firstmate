@@ -79,6 +79,21 @@ proof_draft() {
     verdict: "fail", success: {TEST_A: {state: "fail", proof: "p", why: "w"}}}'
 }
 
+document_home() {
+  local home
+  home=$(new_home)
+  write_contract "$home" document back-end@v1
+  printf '%s' "$home"
+}
+
+report_draft() {
+  result_draft "${1:-pass}" null
+}
+
+with_summary() {
+  draft --arg summary "$2" --slurpfile base "$1" '$base[0] + {summary: $summary}'
+}
+
 send() {
   local home=$1 file=$2
   FM_HOME="$home" bash "$SCRIPT" "$ID" "$file" 2>&1
@@ -155,12 +170,12 @@ test_each_type_gives_one_file_and_one_line() {
     'The test run continues until 2030-01-02T03:04:05Z'
   ! status_is_job_wait "$(status_lines "$home")" || fail "an external wait is not a job wait"
 
-  home=$(new_home)
-  assert_sent "$home" "$(result_draft)" 'done' 'PR https://example.com/pull/1'
+  home=$(document_home)
+  assert_sent "$home" "$(report_draft)" 'done' 'PR https://example.com/pull/1'
   assert_message "$home" "$home/data/$ID/result.json" '.type == "result"'
 
-  home=$(new_home)
-  assert_sent "$home" "$(result_draft fail)" 'failed' 'PR https://example.com/pull/1'
+  home=$(document_home)
+  assert_sent "$home" "$(report_draft fail)" 'failed' 'PR https://example.com/pull/1'
   assert_message "$home" "$home/data/$ID/result.json" '.success.TEST_A.state == "fail"'
 
   home=$(new_home)
@@ -179,6 +194,115 @@ test_status_line_uses_the_append_command() {
   assert_present "$home/state/.watch-doorbell" "the watcher gets no doorbell"
   assert_present "$home/state/.$ID.fleet-ledger-offset" "the fleet ledger gets no record"
   pass "the status line has its fleet record and its notification"
+}
+
+test_status_line_rings_without_the_fleet_ledger() {
+  local home
+  home=$(new_home)
+  : > "$home/config/watch-fast-wake"
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  assert_present "$home/state/.watch-doorbell" "the watcher gets no doorbell"
+  pass "the status line has its notification without the fleet ledger"
+}
+
+test_summary_cannot_change_the_reading() {
+  local home summary
+  home=$(document_home)
+  assert_refused "a job tag in an external wait" "$home" \
+    "$(with_summary "$(wait_draft ci external)" '[wait=job] CI')" 'message.summary: '
+  assert_refused "a second time in a wait" "$home" \
+    "$(with_summary "$(wait_draft ci external 2030-01-01T00:00:00Z)" 'CI until 2099-01-01T00:00Z ok')" \
+    'message.summary: '
+  for summary in '[key=x] report' '[key=a b] report'; do
+    assert_refused "a key in a result: $summary" "$home" "$(with_summary "$(report_draft)" "$summary")" \
+      'message.summary: '
+    assert_refused "a key in a failed result: $summary" "$home" \
+      "$(with_summary "$(report_draft fail)" "$summary")" 'message.summary: '
+  done
+  assert_sent "$home" "$(with_summary "$(blocked_draft)" '[key=x] refused')" 'blocked \[key=access\]' \
+    '\[key=x\] refused'
+  pass "a summary that the present readers read as a tag or a time is refused"
+}
+
+test_unsafe_target_writes_nothing() {
+  local home
+  home=$(new_home)
+  mkdir -p "$home/other" "$home/data/$ID/messages"
+  ln -s "$home/other" "$home/data/$ID/messages/branch.json"
+  assert_refused "a message link to a folder" "$home" "$(question_draft)" 'is a folder'
+
+  home=$(document_home)
+  mkdir "$home/data/$ID/result.json"
+  assert_refused "a result folder" "$home" "$(report_draft)" 'is a folder'
+
+  home=$(new_home)
+  mkdir "$home/other"
+  ln -s "$home/other" "$home/data/$ID/messages"
+  assert_refused "a link at the messages folder" "$home" "$(question_draft)" 'is a link'
+
+  home=$(new_home)
+  printf '%s\n' 'needs-decision [key=branch]: q' 'resolved [key=branch]: a' > "$home/other.status"
+  ln -s "$home/other.status" "$home/state/$ID.status"
+  assert_refused "a link at the status file" "$home" "$(question_draft)" 'is a link'
+
+  home=$(new_home)
+  mkdir "$home/state/$ID.status"
+  assert_refused "a status folder" "$home" "$(question_draft)" 'is not a readable file'
+
+  home=$(new_home)
+  printf '%s\n' 'needs-decision [key=branch]: q' 'resolved [key=branch]: a' > "$home/state/$ID.status"
+  chmod 200 "$home/state/$ID.status"
+  assert_refused "a status file that is not readable" "$home" "$(question_draft)" 'is not a readable file'
+  chmod 600 "$home/state/$ID.status"
+  [ "$(status_lines "$home" | wc -l)" -eq 2 ] || fail "a line was added to an unreadable status file"
+  pass "an unsafe target is refused before the first write"
+}
+
+test_failed_write_shows_the_result_first() {
+  local home output status
+  home=$(new_home)
+  chmod 500 "$home/data/$ID"
+  output=$(send "$home" "$(question_draft)")
+  status=$?
+  chmod 700 "$home/data/$ID"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  printf '%s\n' "$output" | head -1 | grep -q '^failed: the message file is not written' \
+    || fail "first line: $output"
+  assert_not_contains "$output" "$home" "the failure shows a path"
+  [ ! -e "$home/state/$ID.status" ] || fail "a status line was written"
+  pass "a failed message write shows the result on the first line"
+}
+
+test_staging_file_is_removed() {
+  local home fake step output
+  for step in 'exit 1' 'kill -TERM "$PPID"; exit 1'; do
+    home=$(new_home)
+    fake=$(mktemp -d "$TMP_ROOT/fake.XXXXXX")
+    printf '#!/usr/bin/env bash\n%s\n' "$step" > "$fake/mv"
+    chmod +x "$fake/mv"
+    output=$(PATH="$fake:$PATH" send "$home" "$(question_draft)") && fail "$step: sent: $output"
+    [ -d "$home/data/$ID/messages" ] || fail "$step: the send stopped before the write: $output"
+    [ -z "$(find "$home/data/$ID" -name '.staging.*')" ] || fail "$step: a staging file stays"
+  done
+  pass "a failed rename and a stop signal leave no staging file"
+}
+
+test_head_is_the_commit_of_the_copy() {
+  local home first
+  home=$(ship_home no-mistakes)
+  commit_in_copy "$home" work
+  assert_refused "a failing result with a different commit" "$home" "$(result_draft fail)" \
+    'message.head: is not the commit of the copy'
+  first=$(copy_head "$home")
+  assert_sent "$home" "$(result_draft fail "$first")" 'failed' 'PR https://example.com/pull/1'
+
+  home=$(ship_home no-mistakes)
+  fm_write_meta "$home/state/$ID.meta" kind=ship mode=no-mistakes
+  assert_refused "no copy in the record" "$home" \
+    "$(result_draft pass "$(git -C "$ROOT" rev-parse HEAD)")" 'the commit of the copy is not readable'
+  fm_write_meta "$home/state/$ID.meta" kind=ship mode=no-mistakes "worktree=$home/absent"
+  assert_refused "a copy that is absent" "$home" "$(result_draft fail)" 'the commit of the copy is not readable'
+  pass "each result of a change names the commit of its copy"
 }
 
 test_invalid_draft_writes_nothing() {
@@ -214,7 +338,7 @@ test_unknown_task_writes_nothing() {
   output=$(FM_HOME="$home" bash "$SCRIPT" '../x' "$(blocked_draft)" 2>&1)
   status=$?
   [ "$status" -eq 1 ] || fail "a path as task id: status $status: $output"
-  assert_contains "$output" 'task: ' "the refusal names the task"
+  assert_contains "$output" 'task: ../x is not a task identifier' "the refusal names the reason"
   output=$(FM_HOME="$home" bash "$SCRIPT" "$ID" 2>&1)
   status=$?
   [ "$status" -eq 2 ] || fail "usage error: status $status: $output"
@@ -309,13 +433,14 @@ test_same_command_after_a_stop_between_the_writes() {
   assert_sent "$home" "$file" 'needs-decision \[key=branch\]' 'Which branch\?'
   : > "$home/state/$ID.status"
   assert_sent "$home" "$file" 'needs-decision \[key=branch\]' 'Which branch\?'
-  home=$(new_home)
-  file=$(result_draft)
-  mkdir "$home/state/$ID.status"
+  home=$(document_home)
+  file=$(report_draft)
+  : > "$home/state/$ID.status"
+  chmod 400 "$home/state/$ID.status"
   send "$home" "$file" > "$TMP_ROOT/stop.out" && fail "the send passed without a status line"
   head -1 "$TMP_ROOT/stop.out" | grep -q '^failed: ' || fail "no failed line: $(cat "$TMP_ROOT/stop.out")"
   assert_present "$home/data/$ID/result.json" "the file is written first"
-  rmdir "$home/state/$ID.status"
+  chmod 600 "$home/state/$ID.status"
   assert_sent "$home" "$file" 'done' 'PR https://example.com/pull/1'
   pass "the same command is safe after a stop between the two writes"
 }
@@ -349,6 +474,8 @@ test_local_only_records_one_commit() {
     "the refusal tells the worker to send blocked"
   assert_refused "the recorded commit with a new copy commit" "$home" "$(result_draft pass "$first")" \
     'message.head: is not the commit of the copy'
+  assert_contains "$(send "$home" "$(result_draft pass "$first")")" 'correct: send a blocked message' \
+    "the old commit gets the advice to send blocked"
   assert_sent "$home" "$(blocked_draft)" 'blocked \[key=access\]' 'Access is refused'
   pass "a passing local-only result for a different commit is refused, and blocked is accepted"
 }
@@ -356,6 +483,12 @@ test_local_only_records_one_commit() {
 fm_test_run \
   test_each_type_gives_one_file_and_one_line \
   test_status_line_uses_the_append_command \
+  test_status_line_rings_without_the_fleet_ledger \
+  test_summary_cannot_change_the_reading \
+  test_unsafe_target_writes_nothing \
+  test_failed_write_shows_the_result_first \
+  test_staging_file_is_removed \
+  test_head_is_the_commit_of_the_copy \
   test_invalid_draft_writes_nothing \
   test_unknown_task_writes_nothing \
   test_refusal_lines_are_short_and_printable \
