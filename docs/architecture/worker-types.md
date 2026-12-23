@@ -562,8 +562,8 @@ A deny rule then closes a part of them:
 | The worker changes a script that a hook runs | **Open** | Closed |
 | The worker adds a skill to the project or to the session folder | **Open**. An interactive session loads it immediately. | Closed for the session folder, open for the project |
 | The worker starts a second `claude` process | **Open**. That process has its own options. | Closed for writes, open for skills |
-| Git data of the repository, which all copies share | **Open** | **Open**, because a commit needs it |
-| A shell command changes the settings, hooks, skills, plugins, agents, commands, rules, output styles, or `CLAUDE.md` of the account folder | **Open** | Closed |
+| Git data of the repository, which all copies share | **Open** | **Open** for the objects, the refs, and the logs, because a commit needs them. Closed for the settings and the hooks. |
+| A shell command changes a part of the account folder that is not in the writable list | **Open** | Closed |
 | A process asks a local service or a socket to write for it | **Open** | **Open**. See [Open routes of the system limit](#open-routes-of-the-system-limit). |
 | A write to a service in the network | **Open** | **Open** |
 
@@ -587,6 +587,7 @@ This section comes from reading, and the mode with `bwrap` is **not tested**.
 - `/tmp` and `/run` are new and empty, so the sockets there are not visible.
   The target of `/etc/resolv.conf` is visible again, read-only, so that name resolution continues.
 - The network and the process list stay as they are.
+- The session gets a user namespace of its own.
 - The environment stays, with two changes: the terminal variables are removed, and the cache variables are set.
 - The start reads the path of the terminal socket from the terminal variables, and it mounts over that socket.
   It refuses the mode when it cannot find the socket.
@@ -594,15 +595,36 @@ This section comes from reading, and the mode with `bwrap` is **not tested**.
 
 | Path | Rule in the mode |
 |---|---|
-| The copy and its Git data | Writable only when `limits.write` has `copy`. The Git settings and hooks stay read-only. |
+| The copy | Writable only when `limits.write` has `copy` |
+| The Git data | Read-only, except the parts of [Git data](#git-data) |
 | The steering inbox of the task | Writable |
 | The data folder of the task | Writable. `brief.md`, `launch-brief.md`, and `contract.json` are read-only. |
-| The temporary folder of the task | Writable |
-| The account folder | Writable, with the read-only parts of [Account folder](#account-folder) |
+| The temporary folder of the task | Writable. It also holds the [state of the skill gate](#state-of-the-skill-gate). |
+| The account folder | Read-only, except the parts of [Account folder](#account-folder) |
 | Each folder of the field of the home | Writable |
-| The status file, the busy record, and the list of sessions | Written in the private state folder. The relay copies them to the home. |
+| The status file, the busy record, the `turn-ended` mark, and the list of sessions | Written in the private state folder. The relay copies them to the home. |
 | The task record, the session folder, the Git hooks of the task, and the launch messages | Visible and read-only |
 | Each other path | Read-only |
+
+#### Git data
+
+The mode uses the same Git rule as the tenant limit.
+The common Git folder is read-only, and only the parts that a commit needs are writable.
+
+| Part | Rule |
+|---|---|
+| `objects/`, `refs/`, and `logs/` | Writable |
+| `packed-refs` | Writable only if a test shows that a commit needs it |
+| The worktree record of the copy | Writable. `config.worktree`, `commondir`, and `gitdir` in it are read-only. |
+| `modules/`, in the common folder and in the worktree record | Read-only, with the hooks and the settings of each submodule |
+| Each other part, for example `config` and `hooks/` | Read-only |
+
+- An absent part cannot be made. An absent `modules/` in the worktree record gets an empty read-only place.
+- The mode needs a linked copy, which has its own worktree record. The start refuses a different copy.
+- Without `copy` in `limits.write`, each Git folder is read-only.
+- A commit in a submodule fails.
+- `git push -u` and a new branch from a remote branch print "could not write config file".
+  The exit is 0, but the branch has no upstream setting.
 
 #### State folder
 
@@ -621,18 +643,49 @@ The mode needs a separate account folder.
 The default account writes `~/.claude.json` with a rename in the home folder of the user, which is read-only.
 The start refuses the default account, as the tenant limit does.
 
-These parts of the account folder are read-only:
-`settings.json`, `settings.local.json`, `CLAUDE.md`, `skills/`, `plugins/`, `agents/`, `commands/`, `hooks/`, `rules/`, and `output-styles/`.
+The account folder is read-only, and only the parts of this list are writable.
 This rule is necessary and not optional.
 Without it, a worker changes the settings, hooks, skills, and rules of each later session.
-An absent part must not become writable.
-The start makes an empty read-only place for it, and a test proves it.
+A list of writable parts keeps each new part of Claude Code closed.
+
+| Writable part | Why | Form |
+|---|---|---|
+| `projects/` | The saved conversation and the project memory | The folder of the account |
+| `shell-snapshots/` | Each shell command first runs its snapshot | A private empty folder of the session |
+| `session-env/` | A shell command reads its environment from it | A private empty folder of the session |
+| `.claude.json` | Claude Code writes it | The file of the account |
+| `.credentials.json` | Claude Code renews the login | The file of the account |
+
+- Without a private folder, a worker puts a command into the snapshot of a different session, which runs outside the limit.
+- `settings.json`, `CLAUDE.md`, `skills/`, `plugins/`, `hooks/`, `rules/`, and `output-styles/` are thus read-only.
+- An absent part that is not in the list cannot be made, because the folder is read-only.
+- An absent writable part gets an empty place before the mount. A folder is empty, and a JSON file has the content `{}`.
+  The start makes the place, and it stays in the account folder.
+  A test does a second start with the same account folder, and that start must pass.
+- A part that is a link refuses the mode, as in the tenant limit.
+- The build task first proves with the real program how it writes the two files.
+  A file that it replaces with a rename cannot be a single writable part, and the design then needs a change.
+  A renewal of the login that is not saved can end the login for each session of the account.
+- A test with the real program proves that a session works and saves its conversation with this list.
+
+#### State of the skill gate
+
+Today the gate keeps its state in the session folder, which is read-only in the mode.
+A gate that cannot write its state then permits each edit, and no status line says it.
+
+- In the mode, the state of the gate is in the temporary folder of the task.
+- A gate that cannot write or read its state refuses, and it never permits.
+- A live case proves that, with the mode on, an edit before the skill is refused.
 
 #### Caches and delivery
 
 - The home folder of the user is read-only, so a build or a test cannot write its usual cache there.
   The mode sets `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, and `UV_CACHE_DIR` to folders in the temporary folder of the task.
+- `GOCACHE` does not hold the downloaded Go modules, and the mode sets no folder for Cargo.
 - A build that needs a different folder gets it from the field of the home.
+- The empty `/run` and `/tmp` hide the agents for SSH and for signatures, and the key store of the desktop.
+  A commit with a signature, a push with an SSH agent, or a `gh` login in the key store then fails.
+  The start examines these three, and it refuses the mode when the task needs one of them.
 - A `no-mistakes` push writes to a local repository outside the list.
   The first version refuses the mode for a `no-mistakes` task.
 
@@ -645,14 +698,17 @@ The start refuses a relative path, an unknown key, and a value that is not a lis
 
 The first version of the mode works only with Claude Code, because the account folder and the hooks depend on the runtime.
 A host without `bwrap` refuses the start, as the tenant limit does.
-A backend that is not `tmux` or `hc` also refuses it.
+The first version permits only the `tmux` backend.
+A `bwrap` with special rights (setuid) can make no user namespace, and `/proc/<pid>/root` of an outside process can then be open.
+The start refuses such a `bwrap`, and it refuses the mode when the session gets no user namespace of its own.
 These checks run before a terminal exists, and before `bin/fm-control.sh` stops the old agent for a relaunch.
 For a reviewer, the copy is read-only, so a build runs in a second copy in the temporary folder of the task.
 
 #### Open routes of the system limit
 
 The system limit does **not** stop these routes.
-Each row comes from reading, and no row was tested.
+A review test proved the connection to a socket on a read-only mount and the signal to an outside process.
+Each other row comes from reading.
 
 | Route | What a worker can still do through it |
 |---|---|
@@ -664,8 +720,20 @@ Each row comes from reading, and no row was tested.
 | A process of the same user, because the process list stays | Send a signal to it, for example to stop the monitor or a different worker |
 | A service in the network, with a login that the worker can read | Push, publish, or change a remote record with the rights of the user |
 | A message in the steering inbox of the task | Change or add a message in its own inbox |
-| The account file `.claude.json`, which Claude Code writes | Add a connector or a trust entry that a later session without a type loads |
-| The project memory, which is the memory files below `projects/` of the account folder | Put text there that a later session of that project loads |
+| The account file `.claude.json`, which is writable | Add a connector or a trust entry that a later session without a type loads |
+| The login file `.credentials.json`, which is writable | Damage or remove the login of the account |
+| The project memory and the saved conversations below `projects/` of the account folder | Put text there that a later session loads |
+| The refs and the logs that all copies share | Move or delete the branch of a different copy |
+| Files of the copy that a different process runs later outside the limit: build files, project settings with a hook, shell and editor files, and ignored files that stay when the copy is used again | Put a command there |
+| The state of the skill gate, which the session writes | Change it, so that the gate permits an edit |
+
+#### What the tests cannot cover
+
+| Point | Reason | Decision |
+|---|---|---|
+| A Windows program cannot start, because `/run` is empty | The CI has no WSL | Not tested. Examine it one time by hand before a home turns the mode on. |
+| The `hc` backend and its terminal socket | The CI has no `hc` | The first version permits only `tmux` |
+| A `bwrap` with special rights | It depends on the host | The start refuses it |
 
 ## Other worker runtimes
 
@@ -757,7 +825,7 @@ A running session keeps its limits until its next start.
 | T5 | T4, PR 36 | **`bin/fm-spawn.sh`**, `bin/fm-brief.sh`, `bin/fm-skill-gate.sh`, `bin/fm-worker-type.sh`, `tests/fm-skill-gate.test.sh` | Take over `skill-gate` | A worker with a type is refused before the skill opens, without a line in the brief |
 | T6 | T4 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Use only the tools that are in both lists, and show the session folder | A type with an additional tool does not open that tool in the limit |
 | T7 | T5 | `tests/fm-worker-type-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/fork/charters/`, `docs/fork/worker-types/`, `docs/documentation-audiences.json`, `docs/fork/README.md` | Prove D4 with a real worker, turn on the first home, and remove the two old files | A real session shows only the permitted skills and refuses a forbidden write |
-| T8 | T6 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-limit.py`, `bin/fm-worker-type.jq`, `bin/fm-worker-type.sh`, `bin/fm-control.sh`, `tests/fm-tenant-limit.test.sh`, `tests/fm-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `docs/configuration.md` | Add the system limit for writes | A shell command cannot write directly outside the list, and the worker can commit and report |
+| T8 | T6 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-limit.py`, `bin/fm-worker-type.jq`, `bin/fm-worker-type.sh`, `bin/fm-control.sh`, `bin/fm-skill-gate.sh`, `tests/fm-tenant-limit.test.sh`, `tests/fm-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `tests/fm-skill-gate.test.sh`, `docs/configuration.md` | Add the system limit for writes | A shell command cannot write directly outside the list, the worker can commit and report, and an edit before the skill is refused |
 
 ```mermaid
 flowchart LR
