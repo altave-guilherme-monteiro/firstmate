@@ -40,6 +40,7 @@ case "$cmd" in
   ls) cat "$D/ls.json" 2>/dev/null || printf '{"terminals":[]}\n' ;;
   run) cat "$D/run.json" ;;
   get)
+    [ ! -S "$D/core.sock" ] || exec python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(1)' "$D/core.sock"
     [ -f "$D/$last.exit" ] && exit "$(cat "$D/$last.exit")"
     [ -f "$D/$last.json" ] || { printf '{"error":{"kind":"not_found"}}\n' >&2; exit 3; }
     cat "$D/$last.json"
@@ -47,6 +48,7 @@ case "$cmd" in
   rm) [ -e "$D/rm-sticks" ] || rm -f "$D/$last.json"; printf '{}\n' ;;
   read) printf 'screen of %s\n' "$last" ;;
   send)
+    [ ! -f "$D/send.delay" ] || sleep "$(cat "$D/send.delay")"
     if [ -f "$D/send.exit" ]; then
       printf '{"error":{"kind":"%s"}}\n' "$(cat "$D/send.kind" 2>/dev/null || echo blocked)" >&2
       exit "$(cat "$D/send.exit")"
@@ -377,6 +379,15 @@ test_relaunch_adopts_the_surviving_terminal() {
   launch=$(grep -a $'\x1fsend\x1f' "$D/log" | sed -n "s/.*\. '\([^']*launch\.[^']*\.sh\)'.*/\1/p" | tail -1)
   assert_grep "FM_AGENT_LAUNCH=$(sed -n 's/^spawn_gen=//p' "$HOMEDIR/state/$id.meta") " "$launch" \
     "the replacement agent carries the launch mark of its record"
+  : > "$D/log"
+  rc=0
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
+    HOME="$D/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
+    "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" '(claude --version)' --relaunch 2>&1) || rc=$?
+  expect_code 0 "$rc" "a raw command in parentheses should start"$'\n'"$out"
+  launch=$(grep -a $'\x1fsend\x1f' "$D/log" | sed -n "s/.*\. '\([^']*launch\.[^']*\.sh\)'.*/\1/p" | tail -1)
+  assert_grep "(claude --version)" "$launch" "the launch file holds the raw command"
+  assert_no_grep "FM_AGENT_LAUNCH=" "$launch" "no mark may stand before a parenthesis"
   pass "hc: fm-spawn --relaunch starts the replacement in the surviving terminal"
 }
 
@@ -432,6 +443,148 @@ test_control_stops_and_starts_nothing_when_the_state_is_not_certain() {
   done
   assert_no_input
   pass "hc: a missing terminal or a silent core stops and starts nothing"
+}
+
+start_silent_core() {  # -> sets CORE_PID
+  python3 -c 'import signal, socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(64); signal.pause()' "$D/core.sock" &
+  CORE_PID=$!
+  local tries=50
+  while [ ! -S "$D/core.sock" ] && [ "$tries" -gt 0 ]; do sleep 0.1; tries=$((tries - 1)); done
+  kill -STOP "$CORE_PID"
+}
+
+stop_silent_core() {
+  kill -KILL "$CORE_PID" 2>/dev/null || true
+  wait "$CORE_PID" 2>/dev/null || true
+}
+
+bounded() {  # <cmd...>
+  . "$FM_TEST_ROOT/bin/fm-timeout-lib.sh"
+  fm_run_timed 30 "$@"
+}
+
+test_a_silent_core_ends_each_command_with_a_reason() {
+  local out rc id=hcsilent verb
+  command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (silent core case)"; return 0; }
+  setup_case silent
+  write_hc_meta "$id" scout
+  printf 'brief\n' > "$HOMEDIR/data/$id/brief.md"
+  start_silent_core
+  for verb in interrupt exit 'relaunch --note again'; do
+    rc=0
+    # shellcheck disable=SC2086
+    out=$(FM_HC_CALL_TIMEOUT=1 bounded env FAKE_HC_DIR="$D" PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME="$HOMEDIR" \
+      FM_ROOT_OVERRIDE="$HOMEDIR" FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" \
+      "$FM_TEST_ROOT/bin/fm-control.sh" "$id" $verb 2>&1) || rc=$?
+    expect_code 1 "$rc" "$verb must end when the core does not answer"$'\n'"$out"
+    assert_contains "$out" unreadable "$verb must name the state"
+  done
+  out=$(FM_HC_CALL_TIMEOUT=1 bounded env FAKE_HC_DIR="$D" PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME="$HOMEDIR" \
+    FM_ROOT_OVERRIDE="$HOMEDIR" FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" \
+    "$FM_TEST_ROOT/bin/fm-crew-state.sh" "$id" 2>&1) || true
+  stop_silent_core
+  assert_contains "$out" "backend unreachable" "crew state must say that hc does not answer"
+  assert_no_input
+  pass "hc: a core that accepts a connection and does not answer ends each command with a reason"
+}
+
+test_a_send_without_an_answer_is_unknown_and_is_not_repeated() {
+  local tag out
+  setup_case slowsend
+  tag=$(hometag_of)
+  write_terminal "$D" t2 live fm-a1 "$tag" zsh /bin/zsh
+  printf '4\n' > "$D/send.delay"
+  out=$(FM_HC_CALL_TIMEOUT=1 hc_shell 'fm_backend_hc_send_text_submit fmtest:t2 hello 1 0.4 0' 2>/dev/null)
+  assert_equals "$out" unknown "a send that got no answer in time may have been delivered"
+  assert_equals "$(grep -c $'\x1fsend\x1f' "$D/log")" 1 "the text must be sent only one time"
+  printf '2\n' > "$D/send.delay"
+  out=$(FM_HC_CALL_TIMEOUT=1 hc_shell 'fm_backend_hc_send_text_submit fmtest:t2 hello 5 0.4 0' 2>/dev/null)
+  assert_equals "$out" empty "a send that waits for a turn keeps its full wait"
+  pass "hc: the call limit keeps a requested wait and never sends again"
+}
+
+start_terminal_shell() {  # <suspended-agent:0|1> -> sets SHELL_PID, JOB_PIDS, PTY_PID
+  local standin tries=50
+  standin=$(fm_agent_standin "$D/standin") || return 1
+  mkdir -p "$D/bin"
+  ln -sf "$standin" "$D/bin/claude"
+  rm -f "$D/pids"
+  python3 -c 'import os, sys
+pid, fd = os.forkpty()
+if pid == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+while True:
+    try:
+        if not os.read(fd, 1024):
+            break
+    except OSError:
+        break' bash -c 'set -m
+    jobs=
+    FM_AGENT_LAUNCH=s1 sleep 60 & jobs="$jobs $!"
+    if command -v setsid >/dev/null 2>&1; then FM_AGENT_LAUNCH=s1 setsid "$2" 60 </dev/null >/dev/null 2>&1 & jobs="$jobs $!"; fi
+    if [ "$3" = 1 ]; then
+      FM_AGENT_LAUNCH=s1 "$2" 60 & jobs="$jobs $!"
+      sleep 0.2
+      kill -STOP "$!"
+    fi
+    sleep 0.2
+    printf "%s%s\n" "$$" "$jobs" > "$1"
+    sleep 60' _ "$D/pids" "$D/bin/claude" "$1" >/dev/null 2>&1 &
+  PTY_PID=$!
+  while [ ! -s "$D/pids" ] && [ "$tries" -gt 0 ]; do sleep 0.1; tries=$((tries - 1)); done
+  read -r SHELL_PID JOB_PIDS < "$D/pids"
+}
+
+stop_terminal_shell() {
+  # shellcheck disable=SC2086
+  kill -KILL $JOB_PIDS "$SHELL_PID" "$PTY_PID" 2>/dev/null || true
+  wait "$PTY_PID" 2>/dev/null || true
+}
+
+test_a_suspended_agent_is_neither_stopped_nor_replaced() {
+  local out rc id=hcsusp verb
+  command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (suspended agent case)"; return 0; }
+  setup_case suspended
+  start_terminal_shell 1 || { echo "skip: no agent stand-in (suspended agent case)"; return 0; }
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash "$SHELL_PID"
+  write_hc_meta "$id" scout
+  printf 'brief\n' > "$HOMEDIR/data/$id/brief.md"
+  for verb in interrupt exit 'relaunch --note again'; do
+    rc=0
+    # shellcheck disable=SC2086
+    out=$(hc_control "$id" $verb) || rc=$?
+    expect_code 1 "$rc" "$verb must refuse a suspended agent"$'\n'"$out"
+    assert_contains "$out" "suspended" "$verb must say why"
+    assert_contains "$out" "Type fg" "$verb must say what to do"
+  done
+  rc=0
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
+    FM_SPAWN_NO_GUARD=1 "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch 2>&1) || rc=$?
+  expect_code 1 "$rc" "fm-spawn --relaunch must refuse a suspended agent"$'\n'"$out"
+  assert_contains "$out" "suspended" "fm-spawn --relaunch must say why"
+  out=$(hc_shell 'STATE="'"$HOMEDIR/state"'"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-liveness-lib.sh"
+    fm_secondmate_liveness_probe "$STATE/'"$id"'.meta" '"$id"' poll; printf %s "$FM_SM_LIVE_STATUS"')
+  assert_equals "$out" alive "the lead recovery must count a suspended agent as alive"
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+    FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" "$FM_TEST_ROOT/bin/fm-crew-state.sh" "$id" 2>&1) || true
+  stop_terminal_shell
+  assert_not_contains "$out" "agent gone" "crew state must not say that a suspended agent is gone"
+  assert_no_input
+  pass "hc: a suspended agent is neither stopped nor replaced"
+}
+
+test_what_an_agent_left_behind_does_not_count_as_an_agent() {
+  local out rc=0 id=hcleft
+  command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (left process case)"; return 0; }
+  setup_case leftbehind
+  start_terminal_shell 0 || { echo "skip: no agent stand-in (left process case)"; return 0; }
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash "$SHELL_PID"
+  write_hc_meta "$id" scout
+  out=$(hc_control "$id" exit) || rc=$?
+  stop_terminal_shell
+  expect_code 0 "$rc" "a left child or server with the mark must not refuse"$'\n'"$out"
+  assert_contains "$out" "already-stopped" "the agent is gone"
+  pass "hc: a child or a server with the launch mark does not count as an agent"
 }
 
 test_control_interrupt_refuses_a_gone_agent() {
@@ -755,6 +908,10 @@ fm_test_run \
   test_control_interrupt_delivers_the_harness_keys \
   test_control_leaves_an_agent_without_the_launch_mark \
   test_control_stops_and_starts_nothing_when_the_state_is_not_certain \
+  test_a_silent_core_ends_each_command_with_a_reason \
+  test_a_send_without_an_answer_is_unknown_and_is_not_repeated \
+  test_a_suspended_agent_is_neither_stopped_nor_replaced \
+  test_what_an_agent_left_behind_does_not_count_as_an_agent \
   test_control_interrupt_refuses_a_gone_agent \
   test_restart_is_refused_for_a_lead_agent_without_the_launch_mark \
   test_foreign_or_unlabeled_terminal_gets_no_input_and_no_close \

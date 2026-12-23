@@ -51,6 +51,7 @@ HC_TEST_SES=$("$ROOT/bin/fm-hc-lab.sh" name smoke)
 cleanup_lab() {
   local rc=$?
   trap - EXIT
+  [ -z "${CORE_PID:-}" ] || kill -CONT "$CORE_PID" 2>/dev/null || true
   hc_test_safe_teardown "$ROOT" "$HC_TEST_SES" || rc=1
   fm_test_cleanup
   exit "$rc"
@@ -126,6 +127,30 @@ assert_equals "$(fm_backend_agent_state hc "$T")" dead "an idle shell is dead"
 STANDIN=$(fm_agent_standin "$TMP_ROOT/standin") || fail "no agent stand-in survives a foreign name here"
 mkdir -p "$TMP_ROOT/bin/claude"
 cp "$STANDIN" "$TMP_ROOT/bin/claude/claude"
+
+fm_backend_hc_send_text_line "$T" "FM_AGENT_LAUNCH=s1 sleep 600 &" "$LABEL" || fail "left process send failed"
+fm_backend_hc_send_text_line "$T" "FM_AGENT_LAUNCH=s1 $TMP_ROOT/bin/claude/claude 600" "$LABEL" || fail "marked agent send failed"
+is_alive() { [ "$(fm_backend_agent_state hc "$T")" = alive ]; }
+wait_for 10 is_alive || fail "the marked agent did not start"
+assert_equals "$(fm_backend_hc_terminal_agent "$T" FM_AGENT_LAUNCH=s2 || printf none)" none "another record's mark does not match"
+fm_backend_hc_cli "$SES" keys --json "$ADDR" -- ctrl+z >/dev/null || fail "ctrl+z send failed"
+is_dead() { [ "$(fm_backend_agent_state hc "$T")" = dead ]; }
+wait_for 10 is_dead || fail "a suspended agent leaves the shell in the foreground"
+fm_backend_hc_terminal_agent "$T" FM_AGENT_LAUNCH=s1 >/dev/null || fail "the suspended agent with the mark was not found"
+pass "hc smoke: a suspended agent with the launch mark is found"
+fm_backend_hc_send_text_line "$T" "kill -KILL %2; wait" "$LABEL" >/dev/null || fail "kill send failed"
+no_agent() { ! fm_backend_hc_terminal_agent "$T" FM_AGENT_LAUNCH=s1 >/dev/null; }
+wait_for 10 no_agent || fail "a left process with the mark counted as an agent"
+pass "hc smoke: a left process with the launch mark is not an agent"
+fm_backend_hc_send_key "$T" C-c "$LABEL" || fail "interrupt send failed"
+
+CORE_PID=$(fm_backend_hc_cli "$SES" server status --json | jq -r '.pid // empty')
+[ -n "$CORE_PID" ] || fail "the lab core reports no pid"
+kill -STOP "$CORE_PID" || fail "could not stop the lab core"
+silent=$(FM_BACKEND_HC_CALL_SECS=2 fm_backend_agent_state hc "$T")
+kill -CONT "$CORE_PID"
+assert_equals "$silent" unreadable "a stopped core reads unreadable within the call limit"
+pass "hc smoke: a stopped core ends the call"
 fm_backend_hc_send_text_line "$T" "exec $TMP_ROOT/bin/claude/claude 600" "$LABEL" || fail "agent launch send failed"
 is_alive() { [ "$(fm_backend_agent_state hc "$T")" = alive ]; }
 wait_for 10 is_alive || fail "agent_state did not report the agent-named foreground (got $(fm_backend_agent_state hc "$T"))"
