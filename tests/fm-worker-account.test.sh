@@ -28,6 +28,7 @@ make_account_fakes() {
 #!/usr/bin/env bash
 if [ "\${1:-}" = auth ] && [ "\${2:-}" = status ]; then
   printf '%s\n' "\${CLAUDE_CONFIG_DIR-unset}" >> '$dir/claude-checks'
+  [ ! -f '$dir/no-answer' ] || exec sleep 5
   [ -z "\${ANTHROPIC_API_KEY:-}\${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || exit 0
   [ -f "\${CLAUDE_CONFIG_DIR:-\$HOME/.claude}/.credentials.json" ]
   exit
@@ -47,6 +48,7 @@ case "\${1:-}" in
   auth)
     provider=\$4
     printf '%s %s\n' "\${PI_CODING_AGENT_DIR-unset}" "\$provider" >> '$dir/pi-checks'
+    [ ! -f '$dir/no-answer' ] || exec sleep 5
     if [ -f "\$root/old-pi" ]; then echo "Unknown command: auth" >&2; exit 1; fi
     if [ -n "\${OPENAI_API_KEY:-}" ] || grep -qx "\$provider" "\$root/signed-in" 2>/dev/null; then
       printf '{"status":"ready","provider":"%s","authType":"oauth"}\n' "\$provider"
@@ -60,6 +62,7 @@ case "\${1:-}" in
     exit 1
     ;;
   --list-models)
+    [ ! -f '$dir/no-answer' ] || exec sleep 5
     printf 'provider  model  context\n'
     [ ! -f "\$root/listed" ] || cat "\$root/listed"
     exit 0
@@ -74,6 +77,7 @@ SH
 #!/usr/bin/env bash
 if [ "\${1:-}" = login ] && [ "\${2:-}" = status ]; then
   printf '%s\n' "\${CODEX_HOME-unset}" >> '$dir/codex-checks'
+  [ ! -f '$dir/no-answer' ] || exec sleep 5
   [ -f "\${CODEX_HOME:-\$HOME/.codex}/auth.json" ]
   exit
 fi
@@ -144,6 +148,81 @@ assert_refused_before_launch() {
   assert_contains "$out" "$needle" "the refusal should say: $needle"
   assert_absent "$HOME_DIR/state/$id.meta" "a refused spawn must not publish a task record"
   [ ! -s "$CASE/launch.log" ] || fail "a refused spawn must not launch a worker: $(cat "$CASE/launch.log")"
+}
+
+test_a_sign_in_check_without_an_answer_refuses_without_saying_signed_out() {
+  local out rc id harness
+  for harness in claude codex pi; do
+    id="acct-no-answer-$harness"
+    new_case "no-answer-$harness" "$harness"
+    signed_in_claude_root "$CASE/work"
+    signed_in_codex_home "$CASE/work"
+    : > "$CASE/no-answer"
+    case "$harness" in
+    claude) printf '%s\n' "$CASE/work" > "$HOME_DIR/config/claude-account" ;;
+    codex) printf '%s\n' "$CASE/work" > "$HOME_DIR/config/codex-accounts" ;;
+    pi) printf '%s\nopenai-codex\n' "$CASE/work" > "$HOME_DIR/config/pi-account" ;;
+    esac
+    case "$harness" in
+    claude) out=$(FM_WORKER_ACCOUNT_CHECK_SECONDS=1 spawn_ship "$id"); rc=$? ;;
+    codex) out=$(FM_WORKER_ACCOUNT_CHECK_SECONDS=1 spawn_ship "$id" --account "$CASE/work"); rc=$? ;;
+    pi) out=$(FM_WORKER_ACCOUNT_CHECK_SECONDS=1 spawn_ship "$id" --model openai-codex/gpt-5); rc=$? ;;
+    esac
+    expect_code 1 "$rc" "a $harness account whose sign-in check gives no answer must refuse"
+    assert_refused_before_launch "$id" "$out" "gave no answer"
+    assert_not_contains "$out" "not signed in" "a $harness check without an answer must not say signed out"
+  done
+  pass "a named account whose sign-in check gives no answer refuses, and never says signed out"
+}
+
+# account_login <function> [args...]: one sign-in function of the library, with
+# the synthetic home as HOME and a one-second time limit.
+account_login() {
+  HOME="$HOME_DIR/user-home" FM_WORKER_ACCOUNT_CHECK_SECONDS=1 \
+    bash -c '. "$0" && "$@"' "$ROOT/bin/fm-worker-account-lib.sh" "$@"
+}
+
+test_the_sign_in_check_gives_three_results() {
+  local rc
+  new_case three-results claude
+  signed_in_claude_root "$CASE/work"
+  account_login fm_worker_account_login claude "$CASE/work" "$FAKEBIN/claude"; rc=$?
+  expect_code 0 "$rc" "a stored login is signed in"
+  account_login fm_worker_account_login claude "$CASE/empty" "$FAKEBIN/claude"; rc=$?
+  expect_code 1 "$rc" "a root without a login is not signed in"
+  account_login fm_worker_account_login claude "$CASE/work" "$CASE/absent-program"; rc=$?
+  expect_code 2 "$rc" "a program that does not run gives no answer"
+  : > "$CASE/no-answer"
+  account_login fm_worker_account_login claude "$CASE/work" "$FAKEBIN/claude"; rc=$?
+  expect_code 2 "$rc" "a check over its time limit gives no answer"
+  pass "the sign-in check tells signed in, not signed in, and no answer apart"
+}
+
+test_an_account_without_a_name_is_yes_or_unknown() {
+  local out
+  new_case unnamed claude
+  signed_in_claude_root "$HOME_DIR/user-home/.claude"
+  signed_in_codex_home "$CASE/codex-work"
+  mkdir -p "$HOME_DIR/user-home/.pi/agent"
+  printf 'openai-codex\n' > "$HOME_DIR/user-home/.pi/agent/signed-in"
+  out=$(account_login fm_worker_account_unnamed claude "" "$FAKEBIN/claude")
+  [ "$out" = yes ] || fail "the default Claude folder with a login should be yes, got $out"
+  out=$(account_login fm_worker_account_unnamed codex "$CASE/codex-work" "$FAKEBIN/codex")
+  [ "$out" = yes ] || fail "a forwarded Codex folder with a login should be yes, got $out"
+  out=$(account_login fm_worker_account_unnamed pi "" "$FAKEBIN/pi" openai-codex)
+  [ "$out" = yes ] || fail "the default Pi folder with a signed-in provider should be yes, got $out"
+  out=$(account_login fm_worker_account_unnamed claude "$CASE/empty" "$FAKEBIN/claude")
+  [ "$out" = unknown ] || fail "a folder without a login should be unknown, got $out"
+  : > "$CASE/pi-checks"
+  out=$(account_login fm_worker_account_unnamed pi "" "$FAKEBIN/pi")
+  [ "$out" = unknown ] || fail "Pi without a provider should be unknown, got $out"
+  out=$(account_login fm_worker_account_unnamed rovo "" "$CASE/absent-program")
+  [ "$out" = unknown ] || fail "a runtime without a tested command should be unknown, got $out"
+  [ ! -s "$CASE/pi-checks" ] || fail "an unknown account must not run a check without a provider"
+  : > "$CASE/no-answer"
+  out=$(account_login fm_worker_account_unnamed claude "" "$FAKEBIN/claude")
+  [ "$out" = unknown ] || fail "a check without an answer should be unknown, got $out"
+  pass "an account without a name is yes with a stored login, and unknown otherwise"
 }
 
 test_absent_pin_keeps_the_launch_unchanged() {
@@ -782,5 +861,8 @@ test_no_codex_account_list_keeps_today
 test_codex_account_list_launches_the_named_entry
 test_codex_account_list_refusals
 test_codex_account_list_leaves_secondmates_alone
+test_a_sign_in_check_without_an_answer_refuses_without_saying_signed_out
+test_the_sign_in_check_gives_three_results
+test_an_account_without_a_name_is_yes_or_unknown
 
 echo "# all fm-worker-account tests passed"
