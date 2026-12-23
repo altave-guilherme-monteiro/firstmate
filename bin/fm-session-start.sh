@@ -754,7 +754,6 @@ if [ "$LOCK_RC" -ne 0 ]; then
 fi
 [ "$READ_ONLY" -ne 0 ] || protect_session_process
 if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ]; then
-  stage home-paths
   HOME_PATHS_OUT=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-home-paths.sh" 2>&1) || true
   if [ -n "$HOME_PATHS_OUT" ]; then
     subsection "HOME PATHS"

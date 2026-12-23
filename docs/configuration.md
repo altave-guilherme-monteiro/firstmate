@@ -121,6 +121,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 - Task metadata, append-only status events, and endpoint signals.
 - Watcher and wake-queue coordination, away-mode state, and generated Relay artifacts.
+- The path that the records of the home use in `state/.home-path`, with `state/.home-path-pairs` and `state/.home-path-reported` for a home that moved (`bin/fm-home-paths.sh`, [design](architecture/home-paths.md)).
 - Inactive terminal-outcome receipts under `state/terminal-outcomes/`.
 - Enabled extension working namespaces under `state/extensions/`.
 - Parent-side remote ledger copies under `state/secondmate-summary-cache/`.
