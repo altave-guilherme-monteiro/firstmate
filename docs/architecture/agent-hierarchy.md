@@ -151,7 +151,7 @@ Each type must therefore contain the global rules that it needs.
 ## Worker types - Partial
 
 [`../fork/worker-types/`](../fork/worker-types/shared.md) holds one instruction file for each type, and one file of global rules.
-A lead copies them into the worker instructions, and nothing blocks a worker that ignores them.
+A lead copies them into the worker instructions, and only the skill gate blocks a worker that ignores them.
 
 | Lead | Type | Work | Model and effort | Skills | Hooks of the type |
 |---|---|---|---|---|---|
@@ -183,7 +183,7 @@ A home connects them to its types in private configuration.
 | `activity` | Records if the worker is busy or idle | Active |
 | `contract-check` | Refuses a stop without a valid message | Planned |
 | `resource-guard` | Refuses heavy local work on a protected machine | Partial |
-| `skill-gate` | Refuses the first code edit until the required skills are open, and refuses the end until the review skill runs on the last change | Planned, prototype passed |
+| `skill-gate` | Refuses the first code edit until the required skills are open, and refuses the end until the review skill runs on the last change | Partial |
 | `commit-check` | Runs the format, lint, and fast test commands of the project. A ship worker gets it from `config/commit-check`, and a type folder does not yet name it. `git commit --no-verify` skips it, so the PR check and the reviewer must find that. | Partial |
 | `product-design-gate` | Refuses a user interface write until the design skill is open | Active in the user configuration |
 | `slide-check` | Measures text size, overflow, contrast, and list length on each slide | Planned |
@@ -193,11 +193,59 @@ A home connects them to its types in private configuration.
 
 `secret-scan`, `activity`, `contract-check`, and `resource-guard` are the common hooks.
 
+### Skill gate - Partial
+
+The gate works for a Claude worker that does a ship task.
+The task instructions give its input in one line, and the type supplies this value after the type folders exist:
+
+```text
+Skill gate: first=ponytail ui=product-design end=ponytail-review
+```
+
+`bin/fm-brief.sh --skill-gate` writes the line, and `bin/fm-spawn.sh` reads it, checks it, and adds the hooks.
+[`bin/fm-skill-gate.sh`](../../bin/fm-skill-gate.sh) owns the format and the rules.
+
+- A `first` skill must be open before the first edit in the copy of the work.
+- A `ui` skill must also be open before an edit of a user interface file.
+- An `end` skill must open again after each change, before the worker can end.
+- The gate sees that a skill opened. It does not see the quality of the review.
+- A worker that asks or waits can end its turn, because its status line says so.
+- The gate reports a missing skill at the start of the worker, and does not require it.
+- After three refused ends, the gate reports `blocked` with the reason and permits the end.
+  Only an end with each required skill starts this count again.
+- The gate is off, with a report, when the skill list does not arrive in 30 seconds.
+- Each new start of a task begins with a clean state. Changes from before that start need no new review.
+- A lost state folder or a new session identifier, as after `/clear`, also begins a clean state.
+
+No task line means no gate.
+A scout, a lead, the Orchestrator, and a scout that became a ship task in the same session have no gate.
+Each harness other than Claude has no gate.
+The start script gives a warning when such a task carries the line.
+
+The edit refusal cannot see these routes:
+
+- A shell write without a literal target of `>`, `>>`, or `tee`, and without `sed -i`, `perl -i`, `git apply`, `git am`, or `patch`.
+  Examples are a script, an interpreter, a formatter, `mv`, `cp`, and a variable as the target.
+- A command of the list above that is not in its plain form at the start of a command.
+  Examples are `sudo sed -i`, `/usr/bin/tee`, `sed s/a/b/ -i`, `git -C <copy> apply`, `patch<file`, and the second target of `tee`.
+- An edit through a symbolic link that points into the copy.
+- A write by an MCP tool, by PowerShell, or by the `Monitor` tool.
+
+The end rule compares the content of the copy, so it also sees the result of these routes.
+No rule sees these changes:
+
+- A change in a file that Git ignores, in a submodule, or outside the copy.
+- A change of the hook settings by the worker. The settings are not in a protected folder yet.
+
+A skill that the model cannot open stays required, for example a skill with `disable-model-invocation`.
+The worker then reports `blocked`.
+The gate treats a skill with `user-invocable: false` as missing, because the start list does not contain it.
+
 ### Ponytail
 
 Ponytail applies to front-end, back-end, and DevOps work.
 The start command must load its plugin, because a session with limited skills does not load it.
-`skill-gate` forces `ponytail` before the first edit and `ponytail-review` after the last edit.
+The skill gate forces `ponytail` before the first edit and `ponytail-review` after the last edit, when the task carries its value.
 The reviewer reports each line that can go.
 The rule against code comments wins over the comment markers of Ponytail.
 
@@ -529,6 +577,6 @@ It uses the visual identity of the current Herdr application, and the user appro
 
 ## Limits of this design
 
-- The prototypes of the store, the start check, and `skill-gate` were small tests outside this repository.
+- The prototypes of the store and the start check were small tests outside this repository.
 - The remote start of one worker, the separation of credentials, and the early stop are not tested.
 - The first values for memory and account limits need measurements.
