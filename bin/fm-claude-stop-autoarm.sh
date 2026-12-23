@@ -784,7 +784,7 @@ if [ "$ACTIONABLE" -eq 1 ]; then
     [ ! -e "$FAILURE_NOTICE" ] \
       || autoarm_exit_suppressed 'firstmate watcher auto-arm hand-back still uncommitted - the supervision host returned an actionable wake, but its rewake could not be committed, and the failure episode notice was already consumed'
     printf 'firstmate watcher auto-arm FAILED - the supervision host returned an actionable wake, but its rewake could not be committed.\n' >&2
-    if autoarm_commit failed "$FAILURE_NOTICE"; then
+    if autoarm_commit failed "$FAILURE_NOTICE" "${SESSION_ID:+$SESSION_IDENTITY}"; then
       [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
       exit 2
     fi
@@ -807,7 +807,7 @@ if [ ! -e "$FAILURE_NOTICE" ]; then
     [ "$HOST_MODE" -eq 0 ] || printf 'The supervision host (docs/supervision-host.md) ran these cycles; its last one exited %s without a wake.\n' "$HOST_RC"
     printf 'Do not launch a manual background arm from this notice; investigate the automatic Stop hook and watcher startup before ending blind.\n'
   } >&2
-  if autoarm_commit failed "$FAILURE_NOTICE"; then
+  if autoarm_commit failed "$FAILURE_NOTICE" "${SESSION_ID:+$SESSION_IDENTITY}"; then
     [ -z "$OUT" ] || rm -f "$OUT" 2>/dev/null || true
     exit 2
   fi

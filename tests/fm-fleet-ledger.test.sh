@@ -103,6 +103,241 @@ ledger_rows() {  # <jq filter>: print one compact row per ledger record
   jq -c "$1" "$HOME_DIR/state/fleet-ledger.jsonl"
 }
 
+short_host() {
+  local name
+  name=$(hostname)
+  printf '%s' "${name%%.*}"
+}
+
+finished_case() {
+  local dir="$TMP_ROOT/finished-$1"
+  HOME_DIR="$dir/home"
+  WT_DIR="$dir/wt"
+  TASK="finished-$1"
+  mkdir -p "$HOME_DIR/state" "$HOME_DIR/config" "$HOME_DIR/data/$TASK" "$HOME_DIR/projects"
+  : > "$HOME_DIR/config/fleet-ledger"
+  FAKEBIN=$(fm_fakebin "$dir")
+  task_record kind=ship
+}
+
+task_record() {
+  printf '%s\n' "$@" > "$HOME_DIR/state/$TASK.meta"
+}
+
+account_labels() {
+  printf '%s\n' "$@" > "$HOME_DIR/config/account-labels"
+}
+
+contract_file() {
+  jq -cn --arg worker "$TASK" "{schema: \"fm-contract.v1\", version: 2, worker: \$worker, type: \"back-end@v1\",
+    item: \"work/items/a\", record: {tenant: \"work\"}} | ${1:-.}" > "$HOME_DIR/data/$TASK/contract.json"
+}
+
+result_file() {
+  jq -cn --arg worker "$TASK" "{type: \"result\", worker: \$worker, contract: 2,
+    success: {A: {state: \"pass\"}}} | ${1:-.}" > "$HOME_DIR/data/$TASK/result.json"
+}
+
+clean_up() {
+  local status=0
+  CLEANUP_OUT=$(in_home "$ROOT/bin/fm-fleet-ledger.sh" cleaned_up "$TASK" 2>&1) || status=$?
+  [ "$status" -eq "${1:-0}" ] || fail "cleaned_up exited $status: $CLEANUP_OUT"
+  assert_equals '"task.cleaned_up"' "$(ledger_rows 'select(.event == "task.cleaned_up") | .event')" \
+    "the cleanup was not recorded"
+}
+
+finished() {
+  ledger_rows "select(.event == \"task.finished\") | $1"
+}
+
+test_task_finished_records_each_field() {
+  finished_case fields
+  task_record kind=ship effort=high tenant=home account=/srv/claude-work
+  account_labels 'work /srv/claude-work' 'personal ordinary'
+  contract_file
+  result_file '.lesson = {text: "A login is necessary before the build", evidence: "https://example.com/runs/2"}'
+  clean_up
+  assert_equals "{\"v\":1,\"event\":\"task.finished\",\"task\":\"$TASK\",\"type\":\"back-end@v1\",\"tenant\":\"home\",\"item\":\"work/items/a\",\"effort\":\"high\",\"machine\":\"$(short_host)\",\"account\":\"work\",\"tokens\":null,\"result\":\"pass\",\"of\":null,\"lesson\":{\"text\":\"A login is necessary before the build\",\"evidence\":\"https://example.com/runs/2\"}}" \
+    "$(finished 'del(.ts)')" "the event"
+  assert_equals $'"task.finished"\n"task.cleaned_up"' "$(ledger_rows .event)" "the order of the events"
+  pass "task.finished records each field of a task with a contract"
+}
+
+test_task_finished_is_null_without_sources() {
+  finished_case bare
+  clean_up
+  assert_equals '[null,null,null,null,null,null,null,null,null]' \
+    "$(finished '[.type, .tenant, .item, .effort, .account, .tokens, .result, .of, .lesson]')" "a task without sources"
+  assert_equals "\"$(short_host)\"" "$(finished .machine)" "the machine"
+  pass "task.finished has null for each value that has no source"
+}
+
+test_task_finished_prefers_the_task_record() {
+  finished_case record
+  task_record kind=scout worker_type=reviewer@v2 effort=low effort=default account=ordinary
+  account_labels 'personal ordinary'
+  contract_file
+  result_file '.type = "proof" | del(.success) | .verdict = "fail" | .of = "service-a" | .lesson = "none"'
+  clean_up
+  assert_equals '["reviewer@v2","work",null,"personal","fail","service-a","none"]' \
+    "$(finished '[.type, .tenant, .effort, .account, .result, .of, .lesson]')" "a proof of a reviewer"
+  pass "task.finished takes the task record before the contract, and reads a proof"
+}
+
+test_task_finished_takes_a_result_only_from_a_current_message_of_the_task() {
+  local name filter expected
+  while IFS='~' read -r name filter expected; do
+    finished_case "$name"
+    contract_file
+    result_file "$filter | .lesson = \"none\""
+    clean_up
+    assert_equals "$expected" "$(finished '[.result, .lesson]')" "$name"
+  done <<'CASES'
+one-fail~.success.B = {state: "fail"}~["fail","none"]
+one-not-run~.success.B = {state: "not-run"}~["not-run","none"]
+damaged-text~.success.B = "fail"~["not-run","none"]
+damaged-null~.success.B = null~["not-run","none"]
+damaged-list~.success.B = []~["not-run","none"]
+no-criterion~.success = {}~[null,"none"]
+shared-form~del(.contract)~["pass","none"]
+old-contract~.contract = 1~[null,null]
+other-task~.worker = "other"~[null,null]
+question~.type = "question"~[null,null]
+CASES
+  pass "task.finished takes the result only from a current final message of the task"
+}
+
+test_task_finished_refuses_incorrect_values() {
+  finished_case incorrect
+  task_record kind=ship 'effort=two words' 'tenant=a b' account=/srv/claude-work
+  account_labels 'work /srv/claude-work' 'other /srv/claude-work'
+  contract_file '.item = "ask someone@example.com" | .type = "Back"'
+  result_file '.lesson = {text: "A lesson without evidence"}'
+  clean_up
+  assert_equals '[null,null,null,null,null,null,"pass"]' \
+    "$(finished '[.type, .tenant, .item, .effort, .account, .lesson, .result]')" "incorrect values"
+  finished_case other-contract
+  contract_file '.worker = "other"'
+  clean_up
+  assert_equals '[null,null,null]' "$(finished '[.type, .tenant, .item]')" "the contract of a different task"
+  finished_case incorrect-record
+  contract_file '.record = "work"'
+  clean_up
+  assert_equals '["back-end@v1",null]' "$(finished '[.type, .tenant]')" "a record that is not an object"
+  finished_case large
+  contract_file '.references = ["x" * 200000]'
+  result_file
+  clean_up
+  assert_equals '["back-end@v1","pass"]' "$(finished '[.type, .result]')" "a large contract"
+  pass "task.finished has null for an incorrect value and for the contract of a different task"
+}
+
+test_a_damaged_source_does_not_stop_the_cleanup() {
+  finished_case damaged
+  task_record kind=ship account=ordinary
+  account_labels 'broken' 'bad_name ordinary' 'here relative/path' 'personal ordinary'
+  printf '{\n' > "$HOME_DIR/data/$TASK/contract.json"
+  printf '[1\n' > "$HOME_DIR/data/$TASK/result.json"
+  clean_up
+  assert_equals '[null,null,null,"personal"]' "$(finished '[.type, .result, .lesson, .account]')" "damaged sources"
+  assert_contains "$CLEANUP_OUT" "config/account-labels line 1" "an incorrect label line gave no warning"
+  assert_contains "$CLEANUP_OUT" "config/account-labels line 3" "a relative account gave no warning"
+  pass "a damaged contract, message, or label line does not stop the cleanup"
+}
+
+test_a_pipe_or_a_link_is_not_read() {
+  local started
+  finished_case pipe
+  contract_file
+  mv "$HOME_DIR/data/$TASK/contract.json" "$HOME_DIR/contract-elsewhere.json"
+  ln -s "$HOME_DIR/contract-elsewhere.json" "$HOME_DIR/data/$TASK/contract.json"
+  mkfifo "$HOME_DIR/data/$TASK/result.json"
+  started=$SECONDS
+  clean_up
+  [ "$((SECONDS - started))" -lt 10 ] || fail "a named pipe held the cleanup"
+  assert_equals '[null,null,null]' "$(finished '[.type, .result, .lesson]')" "a link and a named pipe"
+  pass "a named pipe and a link are not read"
+}
+
+test_a_read_that_does_not_end_stops_at_the_limit() {
+  local started
+  finished_case slow
+  contract_file
+  result_file
+  printf '%s\n' '#!/usr/bin/env bash' 'exec sleep 60' > "$FAKEBIN/head"
+  chmod +x "$FAKEBIN/head"
+  started=$SECONDS
+  clean_up
+  [ "$((SECONDS - started))" -lt 30 ] || fail "the reads passed the limit"
+  assert_equals '[null,null,null]' "$(finished '[.type, .result, .lesson]')" "stopped reads"
+  pass "all reads of the sources together stop at the limit"
+}
+
+dispatch_task() {
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" dispatched "$TASK" ship sample claude '' || fail "dispatched failed"
+}
+
+test_a_result_from_before_the_last_start_is_not_used() {
+  local fields='[.result, .of, .lesson, .type]'
+  finished_case reused
+  contract_file
+  result_file '.lesson = "none"'
+  touch -t 202001010000 "$HOME_DIR/data/$TASK/result.json"
+  dispatch_task
+  clean_up
+  assert_equals '["not-run",null,null,"back-end@v1"]' "$(finished "$fields")" "a message of an earlier run"
+  finished_case current
+  contract_file
+  dispatch_task
+  result_file '.lesson = "none"'
+  touch -t 203001010000 "$HOME_DIR/data/$TASK/result.json"
+  clean_up
+  assert_equals '["pass",null,"none","back-end@v1"]' "$(finished "$fields")" "a message of this run"
+  pass "task.finished gives not-run for a message from before the last start of the task"
+}
+
+test_zero_bytes_in_the_record_do_not_hide_the_last_start() {
+  finished_case zeros
+  result_file '.lesson = "none"'
+  touch -t 202001010000 "$HOME_DIR/data/$TASK/result.json"
+  dispatch_task
+  printf '\0\0' >> "$HOME_DIR/state/fleet-ledger.jsonl"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" cleaned_up "$TASK" || fail "cleaned_up failed"
+  assert_equals '["task.finished","not-run"]
+["task.cleaned_up",null]' \
+    "$(tail -n 2 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -c '[.event, .result]')" "the events after zero bytes"
+  pass "zero bytes in the record do not hide the last start, and the next event starts on its own line"
+}
+
+test_an_event_after_a_torn_line_starts_on_its_own_line() {
+  finished_case torn
+  printf '{"v":1,"torn' > "$HOME_DIR/state/fleet-ledger.jsonl"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" cleaned_up "$TASK" || fail "cleaned_up failed"
+  assert_equals $'task.finished\ntask.cleaned_up' \
+    "$(tail -n +2 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -r .event)" "the events after a torn line"
+  pass "an event after a torn line starts on its own line"
+}
+
+test_a_lead_gets_no_task_finished() {
+  finished_case lead
+  task_record kind=secondmate
+  clean_up
+  assert_equals '"task.cleaned_up"' "$(ledger_rows .event)" "a lead"
+  pass "a lead gets no task.finished"
+}
+
+test_a_failed_finished_event_does_not_stop_the_cleanup() {
+  finished_case failed
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "case \"\$*\" in *'--arg event task.finished'*) exit 1 ;; esac" \
+    "exec '$(command -v jq)' \"\$@\"" > "$FAKEBIN/jq"
+  chmod +x "$FAKEBIN/jq"
+  clean_up 1
+  assert_contains "$CLEANUP_OUT" "could not record task.finished" "the failure gave no warning"
+  assert_equals '"task.cleaned_up"' "$(ledger_rows .event)" "the events"
+  pass "a task.finished that cannot be written does not stop task.cleaned_up"
+}
+
 test_flag_on_records_the_task_lifecycle() {
   local rows
   make_case on-lifecycle on
@@ -120,6 +355,7 @@ test_flag_on_records_the_task_lifecycle() {
 ["task.status","$TASK",null,null,"partial line without its newline finished"]
 ["task.status","$TASK","done",null," ready in branch"]
 ["task.merged","$TASK","local"]
+["task.finished","$TASK",null,null,null,null,"$(short_host)",null,null,null,null,null]
 ["task.cleaned_up","$TASK"]
 EOF
 )" "$rows" "ledger rows"
@@ -298,3 +534,16 @@ test_worker_status_command_fails_when_the_append_fails
 test_worker_status_line_lands_when_the_ledger_fails
 test_worker_status_line_with_the_flag_absent
 test_flag_off_writes_nothing
+test_task_finished_records_each_field
+test_task_finished_is_null_without_sources
+test_task_finished_prefers_the_task_record
+test_task_finished_takes_a_result_only_from_a_current_message_of_the_task
+test_task_finished_refuses_incorrect_values
+test_a_damaged_source_does_not_stop_the_cleanup
+test_a_pipe_or_a_link_is_not_read
+test_a_read_that_does_not_end_stops_at_the_limit
+test_a_result_from_before_the_last_start_is_not_used
+test_zero_bytes_in_the_record_do_not_hide_the_last_start
+test_an_event_after_a_torn_line_starts_on_its_own_line
+test_a_lead_gets_no_task_finished
+test_a_failed_finished_event_does_not_stop_the_cleanup
