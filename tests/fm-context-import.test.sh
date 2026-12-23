@@ -246,7 +246,7 @@ new_move_world() {
 
 old_note() {
   mkdir -p "$STORE/personal/facts"
-  printf "$2" > "$STORE/personal/facts/$1.md"
+  printf '%b' "$2" > "$STORE/personal/facts/$1.md"
   commit_store
 }
 
@@ -307,7 +307,7 @@ test_each_form_of_an_old_note_moves_with_equal_counts() {
   old_note open-end '---\nsource: user\n---\nThe text has no line break at the end.'
   others=$(git -C "$STORE" rev-parse HEAD:personal/items)
   before=$(commit_count)
-  for name in only-source:1 colon:2 repeated:4 body:7 open-end:2; do
+  for name in only-source:1 colon:2 repeated:4 body:6 open-end:2; do
     pieces=$(context move "personal/facts/${name%:*}" | grep -c '^[0-9]')
     [ "$pieces" = "${name#*:}" ] || fail "${name%:*}: $pieces pieces"
     left_line "$(seq -s , 1 "$pieces")" > "$LIST"

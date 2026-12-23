@@ -88,6 +88,7 @@ ORIGIN = re.compile(
 DATE = r"\d{4}-\d\d-\d\d"
 EVIDENCE_LINE = re.compile(rf"([+-]) ({DATE}) (seen|told|heard) (\S+)(?: (.+))?")
 DIFFERENT_LINE = re.compile(rf"~ {DATE} [0-9a-f]{{8}} .+")
+PIECE_FIELD = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?: (.*))?")
 LESSON_FORM = re.compile(r"(when|if) .+, .+ because .+")
 SEEN_RESULT = re.compile(r"\S => \S")
 CLAIM_KEY = re.compile(r"(work|personal)/claims/[A-Za-z0-9_][A-Za-z0-9._-]*/[0-9a-f]{8}")
@@ -668,14 +669,19 @@ def restore_pending_write(root: Path, git_dir: Path) -> None:
     marker.unlink()
 
 
-def write_claims(root: Path, git_dir: Path, claims: Sequence[Claim], message: str) -> None:
-    paths = [f"{claim.key}.md" for claim in claims]
+def write_claims(
+    root: Path, git_dir: Path, claims: Sequence[Claim], message: str, removed: Sequence[str] = ()
+) -> None:
+    written = [f"{claim.key}.md" for claim in claims]
+    paths = [*written, *removed]
     for relative in paths:
         refuse_links(root, relative)
     write_in_one_step(git_dir / PENDING_WRITE, "\n".join(paths))
     try:
-        for claim, relative in zip(claims, paths):
+        for claim, relative in zip(claims, written):
             write_in_one_step(root / relative, render(claim))
+        for relative in removed:
+            (root / relative).unlink()
         require_git(root, "add", "--", *paths)
         require_git(root, "commit", "-q", "-m", message, "--", *paths)
     except (OSError, Refusal) as error:
@@ -896,11 +902,14 @@ def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return dict(pairs)
 
 
-def parse_list_line(text: str) -> tuple[str, AddRequest]:
+def load_line(text: str) -> object:
     try:
-        data = json.loads(text, object_pairs_hook=unique_fields)
+        return json.loads(text, object_pairs_hook=unique_fields)
     except (ValueError, RecursionError) as error:
         raise Refusal("the line is not JSON") from error
+
+
+def claim_line(data: object) -> tuple[str, AddRequest]:
     known = ADD_FIELDS | {"subject"}
     if not isinstance(data, dict) or set(data) - known or not all(isinstance(value, str) for value in data.values()):
         raise Refusal("the line has an unknown field or a value that is not text")
@@ -908,6 +917,127 @@ def parse_list_line(text: str) -> tuple[str, AddRequest]:
     if missing:
         raise Refusal(f"the line has no {', '.join(missing)}")
     return data["subject"], AddRequest(**{name: value for name, value in data.items() if name != "subject"})
+
+
+def parse_list_line(text: str) -> tuple[str, AddRequest]:
+    return claim_line(load_line(text))
+
+
+def read_pieces(path: Path, key: str) -> tuple[list[tuple[str, str]], list[str]]:
+    try:
+        lines = path.read_text(encoding="utf-8").split("\n")
+    except UnicodeDecodeError as error:
+        raise Refusal(f"{key} is not UTF-8 text; correct the note first") from error
+    if lines[0] != "---" or "---" not in lines[1:]:
+        raise Refusal(f"no front matter in {key}; correct the note first")
+    close = lines.index("---", 1)
+    pieces: list[tuple[str, str]] = []
+    empty: list[str] = []
+    for line in filter(str.strip, lines[1:close]):
+        match = PIECE_FIELD.fullmatch(line)
+        if not match:
+            pieces.append(("line", line.strip()))
+        elif (match[2] or "").strip():
+            pieces.append((match[1], match[2].strip()))
+        else:
+            empty.append(match[1])
+    pieces += [("body", line.strip()) for line in lines[close + 1 :] if line.strip()]
+    return pieces, empty
+
+
+def command_pieces(arguments: Sequence[str]) -> None:
+    root, key = arguments
+    pieces, empty = read_pieces(Path(root) / f"{key}.md", key)
+    for number, (name, value) in enumerate(pieces, 1):
+        print(f"{number} {name}: {value}")
+    print(f"empty fields: {', '.join(empty) or 'none'}")
+
+
+def parse_move_line(text: str, key: str, piece_count: int) -> tuple[frozenset[int], Optional[tuple[str, AddRequest]]]:
+    data = load_line(text)
+    if not isinstance(data, dict):
+        raise Refusal("the line is not a JSON object")
+    numbers = data.get("pieces")
+    if not isinstance(numbers, list) or not numbers or not all(type(number) is int for number in numbers):
+        raise Refusal("pieces is a list of piece numbers")
+    absent = [number for number in numbers if not 1 <= number <= piece_count]
+    if absent:
+        raise Refusal(f"{key} has no piece {absent[0]}")
+    rest = {name: value for name, value in data.items() if name != "pieces"}
+    if "leave_out" not in rest:
+        return frozenset(numbers), claim_line(rest)
+    reason = rest["leave_out"]
+    if len(rest) > 1:
+        raise Refusal("a line with leave_out has no other field")
+    if not isinstance(reason, str) or len(reason.split()) < MIN_REASON_WORDS:
+        raise Refusal("leave_out needs a reason of three words or more")
+    return frozenset(numbers), None
+
+
+def moved_claim(tenant: Tenant, key: str, subject: str, request: AddRequest) -> tuple[Optional[Claim], bool]:
+    present = same_claim(tenant, subject, request.claim)
+    claim, is_new = imported_claim(tenant, subject, request)
+    linked = claim or present
+    if linked.replaces:
+        return claim, is_new
+    return replace(linked, replaces=key), is_new
+
+
+def require_committed_note(root: Path, key: str) -> None:
+    relative = f"{key}.md"
+    refuse_links(root, relative)
+    untracked = git(root, "ls-files", "--error-unmatch", "--", relative).returncode
+    if untracked or git(root, "status", "--porcelain", "--", relative).stdout:
+        raise Refusal(f"{key} has a change without a commit; commit it or remove the change first")
+
+
+def command_move(arguments: Sequence[str]) -> None:
+    root, git_dir, data_dir, name, key, list_path = arguments
+    require_committed_note(Path(root), key)
+    pieces, _ = read_pieces(Path(root) / f"{key}.md", key)
+    lines: list[tuple[int, frozenset[int], Optional[tuple[str, AddRequest]]]] = []
+    for number, line in enumerate(list_lines(Path(list_path)), 1):
+        if not line.strip():
+            continue
+        try:
+            lines.append((number, *parse_move_line(line, key, len(pieces))))
+        except Refusal as error:
+            raise Refusal(f"line {number}: {error}; nothing changed") from error
+    named = frozenset().union(*(numbers for _, numbers, _ in lines))
+    missing = [f"{number} ({piece[0]})" for number, piece in enumerate(pieces, 1) if number not in named]
+    if missing:
+        raise Refusal(f"{key}: pieces without a line: {', '.join(missing)}; nothing changed")
+    tenant = read_tenant(Path(root), name)
+    changed: dict[str, Claim] = {}
+    outcomes: Counter[str] = Counter()
+    for number, _, proposed in lines:
+        if proposed is None:
+            outcomes["left"] += 1
+            continue
+        subject, request = proposed
+        try:
+            claim, is_new = moved_claim(tenant, key, subject, request)
+        except Refusal as error:
+            raise Refusal(f"line {number}: {error}; nothing changed") from error
+        outcomes["new" if is_new else "joined"] += 1
+        if origin_is_absent(data_dir, request.origin):
+            print(f"the origin is not in this home: {request.origin}", file=sys.stderr)
+        if claim:
+            changed[claim.key] = claim
+            tenant = replace(tenant, claims=(*(c for c in tenant.claims if c.key != claim.key), claim))
+    counts = f"{outcomes['new']} new claims, {outcomes['joined']} joined, {outcomes['left']} left out"
+    message = f"move {key}: {len(pieces)} pieces, {counts}"
+    write_claims(tenant.root, Path(git_dir), list(changed.values()), message, removed=[f"{key}.md"])
+    print(f"moved {key}: {len(pieces)} pieces = all named; {counts}")
+
+
+def command_moved(arguments: Sequence[str]) -> None:
+    root, key = arguments
+    name = key.partition("/")[0]
+    tenant = read_tenant(Path(root), name)
+    identifiers = sorted(claim.id for claim in tenant.claims if claim.replaces == key)
+    moved = f"; moved to {' '.join(f'{name}/{identifier}' for identifier in identifiers)}" if identifiers else ""
+    raise Refusal(f"no note for the key: {key}{moved}")
 
 
 def read_mapping(tenant: Tenant, path: Path) -> dict[str, str]:
@@ -1073,6 +1203,9 @@ COMMANDS = {
     "brief": command_brief,
     "find": command_find,
     "import": command_import,
+    "pieces": command_pieces,
+    "move": command_move,
+    "moved": command_moved,
     "locate": command_locate,
     "defects": command_defects,
     "repair": command_repair,
