@@ -377,6 +377,21 @@ def ordered(mounts: Sequence[Mount]) -> list[Mount]:
     return sorted(unique.values(), key=lambda mount: len(mount.target.parts))
 
 
+def sandbox_target(path: Path, shown: Sequence[Path]) -> Path:
+    for step in (*reversed(path.parents), path):
+        if covered(step, shown) and step.is_symlink():
+            return sandbox_target(step.parent / os.readlink(step) / path.relative_to(step), shown)
+    return path
+
+
+def follow_shown_links(mounts: Sequence[Mount]) -> tuple[Mount, ...]:
+    shown = (*map(Path, SYSTEM_DIRS), *(mount.target for mount in mounts if mount.source == mount.target))
+    return tuple(
+        mount if mount.source == mount.target else replace(mount, target=sandbox_target(mount.target, shown))
+        for mount in mounts
+    )
+
+
 def system_arguments() -> Iterator[str]:
     for name in (*SYSTEM_DIRS, *SYSTEM_FILES):
         path = Path(name)
@@ -408,7 +423,8 @@ def tool_policy(tenant: Tenant) -> str:
 
 
 def limit_arguments(tenant: Tenant, task: Task, private: Path, command: str) -> list[str]:
-    mounts = ordered((*tenant_mounts(tenant), *git_mounts(task.worktree), *task_mounts(task, private)))
+    granted = (*tenant_mounts(tenant), *git_mounts(task.worktree), *task_mounts(task, private))
+    mounts = ordered(follow_shown_links(granted))
     arguments = [find_bwrap(), "--unshare-all", "--die-with-parent", *system_arguments()]
     arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]
     arguments += ["--dir", str(home_directory()), "--dir", str(task.launch_dir)]

@@ -472,6 +472,22 @@ test_a_link_cannot_show_a_different_file() {
   pass "a link that a session can change, or that goes to the other tenant, is refused"
 }
 
+test_a_link_in_a_visible_folder_still_starts() {
+  local out
+  prepare_limited visible-folder
+  printf 'file-marker\n' > "$CASE/target"
+  mkdir "$CASE/folder"
+  printf 'folder-marker\n' > "$CASE/folder/file"
+  ln -s "$CASE/target" "$FAKEBIN/file-link"
+  ln -s "$CASE/folder" "$FAKEBIN/folder-link"
+  ln -s "$FAKEBIN/file-link" "$CASE/outer-link"
+  for path in "$FAKEBIN/file-link" "$FAKEBIN/folder-link/file" "$CASE/outer-link"; do
+    out=$(run_limited "cat $path" "$path")
+    assert_contains "$out" -marker "a link in a visible folder should be readable: $out"
+  done
+  pass "a link in a folder that the session already sees stays readable"
+}
+
 test_the_busy_event_goes_to_the_record_with_linked_code() {
   local gen
   prepare_limited busy-code
@@ -509,6 +525,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_guard_refuses_with_a_linked_home
   test_the_guard_refuses_with_linked_code
   test_a_link_cannot_show_a_different_file
+  test_a_link_in_a_visible_folder_still_starts
   test_the_busy_event_goes_to_the_record_with_linked_code
 else
   echo "skip: this host cannot run bwrap, so the limit itself is not examined"
