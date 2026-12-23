@@ -516,7 +516,7 @@ Two layers refuse a write.
 | Layer | What it refuses | Mechanism | State |
 |---|---|---|---|
 | Tool limit | A write of a file tool outside the permitted folders | Settings of Claude Code | Always on with a type |
-| System limit | A write of each process outside the permitted folders | The program of the tenant limit, with `bwrap` | Later, and only on a host with `bwrap` |
+| System limit | A direct write of each process outside the permitted folders | The program of the tenant limit, with `bwrap` | Later, and only on a host with `bwrap` |
 
 ### Tool limit
 
@@ -550,7 +550,7 @@ A deny rule then closes a part of them:
 
 | Route | Tool limit | System limit |
 |---|---|---|
-| A shell command writes outside the working folders | **Open** | Closed |
+| A shell command writes outside the working folders | **Open** | Closed for a direct write |
 | A program or a script writes to a path with a deny rule | **Open**. Only simple commands, such as `>`, `tee`, `cp`, and `mv`, are refused there. | Closed for `.agents/skills`, the launch messages, the instructions, and the contract |
 | A file tool or a shell command changes a message in the steering inbox of the task | **Open** | **Open**, because the worker must confirm its messages |
 | A file tool changes a launch message of a different task | Closed | Closed |
@@ -564,26 +564,109 @@ A deny rule then closes a part of them:
 | The worker adds a skill to the project or to the session folder | **Open**. An interactive session loads it immediately. | Closed for the session folder, open for the project |
 | The worker starts a second `claude` process | **Open**. That process has its own options. | Closed for writes, open for skills |
 | Git data of the repository, which all copies share | **Open** | **Open**, because a commit needs it |
+| A shell command changes the settings, hooks, skills, plugins, agents, commands, or `CLAUDE.md` of the account folder | **Open** | Closed |
+| A process asks a local service or a socket to write for it | **Open** | **Open**. See [Open routes of the system limit](#open-routes-of-the-system-limit). |
 | A write to a service in the network | **Open** | **Open** |
 
 The tool limit thus stops an error, and not a worker that wants to go around it.
+The system limit stops a direct write, and a worker can still go around it through a service.
 The proof of D4 uses the tool limit.
 
 ### System limit
 
 The tenant limit already makes all files invisible or read-only, except a list.
 A session with a tenant thus has this layer, after the list also obeys `limits.write`.
-For a session without a tenant, the same program gets a mode that changes only the writes:
+For a session without a tenant, the same program gets a mode that changes only the writes.
+
+The limit stops a direct write of a process of the session.
+It does not stop a write that a different process does for the worker.
+This section comes from reading, and the mode with `bwrap` is **not tested**.
+
+#### File view
 
 - The complete file system is visible and read-only.
-- The permitted folders, the Git data of the copy, the status file, and the steering inbox of the task stay writable.
-- The temporary folder of the task and the account folder also stay writable.
-- The launch messages of the home are read-only.
-- The network, the environment, and the process list stay as they are.
+- `/tmp` and `/run` are new and empty, so the sockets there are not visible.
+  The target of `/etc/resolv.conf` is visible again, read-only, so that name resolution continues.
+- The network and the process list stay as they are.
+- The environment stays, with two changes: the terminal variables are removed, and the cache variables are set.
+- The start reads the path of the terminal socket from the terminal variables, and it mounts over that socket.
+  It refuses the mode when it cannot find the socket.
+- The terminal relay of the tenant limit stays, so the session cannot push input into the terminal.
 
-The mode is on when `config/worker-types.json` later gets a field for it. The build task owns that field.
-A host without `bwrap` then refuses the start, as the tenant limit does.
+| Path | Rule in the mode |
+|---|---|
+| The copy and its Git data | Writable only when `limits.write` has `copy`. The Git settings and hooks stay read-only. |
+| The steering inbox of the task | Writable |
+| The data folder of the task | Writable. `brief.md`, `launch-brief.md`, and `contract.json` are read-only. |
+| The temporary folder of the task | Writable |
+| The account folder | Writable, with the read-only parts of [Account folder](#account-folder) |
+| Each folder of the field of the home | Writable |
+| The status file, the busy record, and the list of sessions | Written in the private state folder. The relay copies them to the home. |
+| The task record, the session folder, the Git hooks of the task, and the launch messages | Visible and read-only |
+| Each other path | Read-only |
+
+#### State folder
+
+The mode uses the private state folder and the relay of the tenant limit.
+A writable `state/` folder of the home would let a worker change the records of each task.
+A writable status file is not sufficient, because the busy record and its lock need writes in their folder.
+The records of the other tasks are not visible.
+The task record is mounted read-only into the private state folder.
+The start can replace that record during a session, and the mounted copy then stays old.
+This is permitted, because a worker reads only fields that do not change.
+The list of sessions needs its relay of the [event record](event-record.md) on the base of the build.
+
+#### Account folder
+
+The mode needs a separate account folder.
+The default account writes `~/.claude.json` with a rename in the home folder of the user, which is read-only.
+The start refuses the default account, as the tenant limit does.
+
+These parts of the account folder are read-only:
+`settings.json`, `settings.local.json`, `CLAUDE.md`, `skills/`, `plugins/`, `agents/`, `commands/`, and `hooks/`.
+This rule is necessary and not optional.
+Without it, a worker changes the settings, hooks, and skills of each later session.
+A part that does not exist must not become writable.
+The build task selects the way, and a test proves it.
+
+#### Caches and delivery
+
+- The home folder of the user is read-only, so a build or a test cannot write its usual cache there.
+  The mode sets `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, and `UV_CACHE_DIR` to folders in the temporary folder of the task.
+- A build that needs a different folder gets it from the field of the home.
+- A `no-mistakes` push writes to a local repository outside the list.
+  The first version refuses the mode for a `no-mistakes` task.
+
+#### Field of the home and runtimes
+
+`config/worker-types.json` turns the mode on with `"systemLimit": {"write": []}`.
+`write` is a list of more writable folders, each with an absolute path.
+An absent key turns the mode off.
+The start refuses a relative path, an unknown key, and a value that is not a list.
+
+The first version of the mode works only with Claude Code, because the account folder and the hooks depend on the runtime.
+A host without `bwrap` refuses the start, as the tenant limit does.
+A backend that is not `tmux` or `hc` also refuses it.
+These checks run before a terminal exists, and before `bin/fm-control.sh` stops the old agent for a relaunch.
 For a reviewer, the copy is read-only, so a build runs in a second copy in the temporary folder of the task.
+
+#### Open routes of the system limit
+
+The system limit does **not** stop these routes.
+Each row comes from reading, and no row was tested.
+
+| Route | What a worker can still do through it |
+|---|---|
+| A service on this computer that listens on TCP, for example a database, a development server, or a container service | Send each request that the service permits. A container service or a remote shell service can start a process outside the limit, which writes each file of the user. |
+| A login service on this computer, for example SSH, with a key that the worker can read | Open a shell outside the limit |
+| A Unix socket outside `/tmp` and `/run`, for example below the home folder of the user. A read-only mount does not refuse a connection. | Ask that service to act outside the limit |
+| An abstract Unix socket, because the network stays | The same |
+| A terminal server that the terminal variables do not name, or that listens on TCP | Open a shell outside the limit |
+| A process of the same user, because the process list stays | Send a signal to it, for example to stop the monitor or a different worker |
+| A service in the network, with a login that the worker can read | Push, publish, or change a remote record with the rights of the user |
+| A message in the steering inbox of the task | Change or add a message in its own inbox |
+| The account file `.claude.json`, which Claude Code writes | Add a connector or a trust entry that a later session without a type loads |
+| The memory files below `projects/`, and the folders `rules/` and `output-styles/` of the account folder | Put text there that a later session loads |
 
 ## Other worker runtimes
 
@@ -610,8 +693,8 @@ What happens for each runtime that is not Claude Code:
 - The start puts `rules.md` at the end of the launch instructions, so the worker gets the rules of its type.
 - The start applies no skill list, no tool list, and no tool limit.
 - The start gives a warning, writes `worker_type_limits=text` to the task record, and names the runtime in a status line.
-- A type without `copy` in `limits.write` is refused there, until the system limit is on. A reviewer that can edit gives no independent proof.
-- The system limit does not depend on the runtime, so it is the first protection for all of them.
+- A type without `copy` in `limits.write` is refused there. A reviewer that can edit gives no independent proof.
+- The first version of the system limit does not cover these runtimes, because the account folder and the hooks depend on the runtime.
 - A runtime gets its own limits in its own later task, with a live test.
 
 ## Session without the settings of the user
@@ -651,6 +734,7 @@ Together, the session would thus have each tool of both lists, and the type coul
 - The home removes such a hook with `dropped.preToolUse`, or puts the folder of the path on a `tool=` line.
 - The limit does not examine a relative path, a path inside a script, or the interpreter in the first line of a script.
 - The limit does these four things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
+- T8 does not permit the pair. It only makes the mounts of the tenant limit obey `limits.write`.
 
 ## Present tasks and the step back
 
@@ -669,6 +753,7 @@ The option is also permitted when the contract has a type, and the status file r
 **Step back for a home:** delete `config/worker-types.json`.
 Each later start is as it was before, and a task with a recorded type starts without it and reports that.
 A running session keeps its limits until its next start.
+**Step back for the system limit:** delete the `systemLimit` key. The next start has no system limit.
 **Full return:** revert the PR of the start script. Before T7, the old files are still there. The type folders stay readable as normal text.
 
 ## Build tasks
@@ -682,7 +767,7 @@ A running session keeps its limits until its next start.
 | T5 | T4, PR 36 | **`bin/fm-spawn.sh`**, `bin/fm-brief.sh`, `bin/fm-skill-gate.sh`, `bin/fm-worker-type.sh`, `tests/fm-skill-gate.test.sh` | Take over `skill-gate` | A worker with a type is refused before the skill opens, without a line in the brief |
 | T6 | T4 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Use only the tools that are in both lists, and show the session folder | A type with an additional tool does not open that tool in the limit |
 | T7 | T5 | `tests/fm-worker-type-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/fork/charters/`, `docs/fork/worker-types/`, `docs/documentation-audiences.json`, `docs/fork/README.md` | Prove D4 with a real worker, turn on the first home, and remove the two old files | A real session shows only the permitted skills and refuses a forbidden write |
-| T8 | T6 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh`, `docs/configuration.md` | Add the system limit for writes | A shell command cannot write outside the list, and the worker can commit and report |
+| T8 | T6 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-limit.py`, `bin/fm-worker-type.jq`, `bin/fm-worker-type.sh`, `bin/fm-control.sh`, `tests/fm-tenant-limit.test.sh`, `tests/fm-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `docs/configuration.md` | Add the system limit for writes | A shell command cannot write directly outside the list, and the worker can commit and report |
 
 ```mermaid
 flowchart LR
@@ -796,6 +881,7 @@ They are decisions of the Orchestrator, and not the word of the user.
 
 - The proof of a skill list is from the start of the session. A later change by the worker is possible (X13).
 - A type is no protection for the shell before task T8. A shell command can write outside the folders and use the network.
+- With T8, the limit stops only a direct write. [Open routes of the system limit](#open-routes-of-the-system-limit) names each route that stays open.
 - A private rule file or skill that the home does not name is absent without a report, when no type names it.
 - An update can change or add a hook of a plugin, and only the names at the start show it. A hook of a different event than `PreToolUse` is not reported.
 - A hook of the user that needs a value of the `env` block does not get it. The home accepts this for each key in `dropped.env`.
