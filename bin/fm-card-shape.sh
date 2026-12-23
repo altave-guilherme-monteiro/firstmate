@@ -27,7 +27,7 @@
 # check does not see.
 set -u
 
-FM_CARD_SHAPE_PROGRAM='
+read -r -d '' FM_CARD_SHAPE_PROGRAM <<'JQ' || :
 def requirement_id: "REQ_[A-Za-z0-9]+_[A-Za-z0-9_-]+";
 def scenario_id: "VAL_[A-Za-z0-9]+_[A-Za-z0-9_-]+";
 
@@ -103,7 +103,7 @@ def scenario_problems($requirements):
   (select($scenarios == [])
     | "acceptance criteria: needs a Gherkin scenario with VAL_{Product}_{TestCase}, its Given, When, and Then lines, and the REQ_ that it traces to"),
   ($scenarios[] | scenario_problems($requirements))
-'
+JQ
 
 refuse() {
   {

@@ -26,7 +26,7 @@ fm_prepared_defect() {
     && printf 'small 10\nlarge 25\n' > "$repo/rates.txt" \
     && printf '%s\n' '#!/bin/sh' \
       "price=\$(gzip -dc rates.gz | awk -v item=\"\$1\" '\$1 == item { print \$2 }')" \
-      'echo "$((price * $2))"' > "$repo/price.sh" \
+      "echo \"\$((price * \$2))\"" > "$repo/price.sh" \
     && defect=$(fm_prepared_commit "$repo" 20) \
     && correct=$(fm_prepared_commit "$repo" 25) \
     && rm -f -- "$repo/.git/index" "$repo/rates.txt" "$repo/rates.gz" "$repo/price.sh" \

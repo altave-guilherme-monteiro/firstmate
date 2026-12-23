@@ -4,7 +4,7 @@
 # No endpoint, harness process, model call, or remote host is needed.
 set -eu
 
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-watch-decision-ttl)
 export FM_HOME="$TMP_ROOT" FM_STATE_OVERRIDE="$TMP_ROOT/state"

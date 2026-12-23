@@ -1784,7 +1784,7 @@ lead_manifest() {
     cd "$1" || exit 1
     find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' entry; do
       printf '%q ' "$entry"
-      ls -ld -- "$entry" | cut -c1-10
+      printf '%.10s\n' "$(ls -ld -- "$entry")"
       if [ -L "$entry" ]; then readlink "$entry"; elif [ -f "$entry" ]; then cksum < "$entry"; fi
     done
   )
@@ -2021,7 +2021,7 @@ test_forced_retirement_saves_the_data_of_a_child_lead_first() {
       [ "$LEAD_RC" -eq 0 ] || fail "forced retirement failed"$'\n'"$(cat "$LEAD_FAKE/out")"
       copy=$(lead_copies | grep '/nested-')
       [ "$(cat "$copy/data/report.md")" = 'nested report' ] || fail "the child lead data was not saved"
-      [ -n "$(lead_copies | grep '/domain-')" ] || fail "the lead data was not saved"
+      lead_copies | grep '/domain-' >/dev/null || fail "the lead data was not saved"
     fi
   done
   pass "a forced retirement saves each child lead in the parent home, or deletes nothing"
@@ -2459,7 +2459,7 @@ assert_retirement_refused() {  # <label> <expected line>...
 }
 
 test_retirement_refuses_unlanded_work_in_a_standalone_home() {
-  local alpha beta label
+  local alpha label
   for label in unpushed other-branch no-remote uncommitted untracked stash; do
     make_standalone_lead "$label"
     alpha="$LEAD_SUB/projects/alpha"
