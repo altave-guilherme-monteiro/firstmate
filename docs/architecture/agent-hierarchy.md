@@ -276,6 +276,9 @@ flowchart TD
   R -->|accepted| F([User accepts the deck])
 ```
 
+[`slide-check.md`](slide-check.md) owns the planned measures, the order of the images-only review, and the entry of the skill.
+[`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons.
+
 ### Quality of skills, hooks, and rules - Planned
 
 A list of skills does not prove their use.

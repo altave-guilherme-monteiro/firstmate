@@ -446,6 +446,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/slide-check.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/start-check.md",
       "audience": "maintainer-architecture"
     },
@@ -499,6 +503,10 @@
     },
     {
       "path": "docs/decisions/0010-delivery-path.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0011-slide-check.md",
       "audience": "maintainer-architecture"
     },
     {
