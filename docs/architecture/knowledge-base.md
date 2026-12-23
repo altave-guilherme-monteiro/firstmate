@@ -1,6 +1,6 @@
 # Knowledge base
 
-Status: proposed on 2026-12-23. Tasks B6, B7, B8, and B9 are built. Each other part of this design is planned.
+Status: proposed on 2026-12-23. Tasks B6 to B10 are built. Each other part of this design is planned.
 This document owns the form of a claim, its key, its level, the commands for claims, the import, and the move of the present notes.
 [`agent-hierarchy.md`](agent-hierarchy.md#context-store---partial) owns the place of the context store, its folders, and its other notes.
 [`tenant-separation.md`](tenant-separation.md#context-store) owns the separation of the two stores.
@@ -517,7 +517,7 @@ exit 0
 
 | Command | Decision |
 |---|---|
-| `set` | It stays for items, projects, recurring tasks, subjects, and `kpi/`. It refuses a key below `claims/`. After B10 it also refuses `facts/` and `decisions/`. |
+| `set` | It stays for items, projects, recurring tasks, subjects, and `kpi/`. It refuses a key below `claims/`. It also refuses `facts/` and `decisions/`. |
 | `get` | It stays, and it also accepts the short key of a claim. |
 | `list` | It stays. It does not print claims of a tenant that is not the scope of the home. Task B6 builds this. |
 | `check` | It stays, with the same output and exit status. For a claim, it examines the claim form in the place of `source`. |
@@ -788,7 +788,7 @@ The third paper is the reason why `replace` is an act of the caller, and why no 
 
 ## Build tasks
 
-Tasks B6, B7, B8, and B9 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
+Tasks B6 to B10 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
