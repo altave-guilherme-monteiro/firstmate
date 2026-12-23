@@ -1,7 +1,7 @@
 # Worker contract and `contract-check`
 
-Status: planned.
-No script does any part of this design yet.
+Status: the form check is active, and all other parts are planned.
+`bin/fm-contract.jq` checks the forms, and no script calls it yet.
 This document owns the exact form of the contract and of the messages, and the rules of `contract-check`.
 [`agent-hierarchy.md`](agent-hierarchy.md) owns the roles and the purpose of each field.
 [`../decisions/0003-worker-contract.md`](../decisions/0003-worker-contract.md) owns the reasons for the choices.
@@ -47,7 +47,22 @@ flowchart LR
 | Worker command at the end of a turn | `bin/fm-spawn.sh` | Replace, only for a task with a contract | Today it always permits the end. It also records idle, and a refused end must not record idle. |
 | Supervision check at the end of a turn | `bin/fm-turnend-guard.sh` | Keep | It protects a supervisor session, and it does nothing in a worker copy. |
 
-## Contract - Planned
+## Form check
+
+`bin/fm-contract.jq` checks the form of a contract, and of a message against its contract.
+It needs only `jq`.
+
+```sh
+jq -n --slurpfile contract <contract file> -f bin/fm-contract.jq
+jq -n --slurpfile contract <contract file> --slurpfile message <message file> -f bin/fm-contract.jq
+```
+
+A correct input gives the exit status 0 and no output.
+A refusal gives the exit status 1, and one line `<field>: <reason>` on standard error for each problem.
+An input that is not JSON gives a different exit status.
+When the contract is not readable, the caller gives a contract file that contains `null`, and only a `blocked` message can pass.
+
+## Contract
 
 The contract is `data/<id>/contract.json`.
 `task.source` names the instructions, so the long text has one owner.
@@ -78,6 +93,8 @@ The start script puts the contract into the launch instructions, so the worker s
 
 - A field without a source today is not necessary. The task that supplies its source makes it necessary.
 - An unknown field is refused, so a typing error does not disappear. The exception is a name in `record`.
+- When `limits`, `quality`, or `budget` exists, each of its members is necessary.
+- A text has one or more characters that are not spaces.
 - `record` carries the later fields of D11. This design gives those names no meaning.
 - `success` has a text for each name. The list of names in the first design did not tell the worker what to check.
 - `delivery` must agree with the delivery mode. `local-only` needs `branch`, and the other change modes need `pr`.
@@ -126,7 +143,10 @@ Invalid `contract`: it has no success criterion, and the type has no version.
 }
 ```
 
-## Messages - Planned
+## Messages
+
+The [form check](#form-check) is active.
+The transport, and each script that sends a message, are planned.
 
 The **order** is the contract, and it has no second form.
 Each other message has these fields:
@@ -143,6 +163,8 @@ Each other message has these fields:
 
 The sender owns each field that a section below adds.
 The worker writes a draft with its own fields, and the script adds the others.
+When the contract is not readable, K2 writes 1 in `contract`, and the form check accepts each integer from 1.
+`summary` has no control character and no line separator, because a supervisor reads it in a terminal.
 
 ### Transport
 
@@ -300,6 +322,7 @@ Invalid `blocked`: it does not say what the worker tried.
 It adds `key`, `on`, `until`, and `clears`.
 `on` is `session-job` for a job of the worker session, or `external` for each other wait.
 `until` is a UTC time, and the script also puts it in the status line for the present recheck.
+`until` can have seconds.
 
 Valid `wait`:
 
@@ -341,7 +364,9 @@ Invalid `wait`: it has no end time.
 It adds `delivery`, `head`, `success`, `skills_used`, `open`, and optionally `record`.
 `success` has exactly the names of the contract.
 Each criterion has a `state` and a `proof`, and a failure also has `why`.
+A criterion that passes has no `why`.
 `head` is the full commit of the copy, or `null` for an investigation.
+`head` is a commit when `delivery` of the contract is `pr` or `branch`, and `null` when it is `document` or `page`.
 A result with a failure is permitted, because the lead must know it. Its event is `failed`, so no merge starts from it.
 
 Valid `result`:
@@ -390,9 +415,12 @@ Invalid `result`: one criterion of the contract is absent, and the other one has
 ### Proof
 
 It is the final message of a `reviewer` type, in the place of a result.
+Only the type `reviewer` sends a proof, so `flow-reviewer` sends a result.
 It adds `of`, `head`, `verdict`, and `success` with the form of a result.
+The names in `success` are those of the contract of the reviewer task.
 `of` is the task that did the work, and `head` is the commit that the reviewer ran, or `null`.
 `verdict` is `pass` only when each criterion passes.
+A verdict `fail` with all criteria `pass` is refused.
 The later check `proof-check` (D10) decides if the evidence is sufficient.
 
 Valid `proof`:
@@ -698,8 +726,8 @@ A full return is the revert of the PR, because a task without a contract uses no
 | K3 | `bin/fm-contract-check.sh`, `bin/fm-classify-lib.sh`, `tests/fm-contract-check.test.sh` | The decision and the count of refusals | One test for each row of the decision table and for each sequence below | Yes, after K2 |
 | K4 | `bin/fm-message.sh`, `tests/fm-message.test.sh` | Send answer, change, fix list, and stop through `bin/fm-send.sh` | An answer closes its question, and a fix list makes the old result insufficient. In `local-only`, a fix list and a change are refused after an accepted result. | Yes, after K3 |
 | K5 | `bin/fm-worker-stop.sh`, `bin/fm-spawn.sh`, `tests/fm-busy-adapter-wiring.test.sh` | One end command, only for a task with a contract | A refused end records busy and does not wake the lead | No |
-| K6 | `bin/fm-brief.sh`, `bin/fm-dod-lib.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh`, `tests/fm-dod-lib.test.sh` | Write the contract, and add `config/worker-contract`. Tell the worker to use the message script, and in `local-only` to ask for the review before the result. | With the setting, the written contract is valid. Without it, no contract exists. | No |
-| K7 | `bin/fm-spawn.sh`, `tests/fm-spawn-contract.test.sh` | Examine the contract at the start, and show it in the launch instructions | A start with an invalid contract is refused, and a start without a contract is unchanged | No, after K6 |
+| K6 | `bin/fm-brief.sh`, `bin/fm-dod-lib.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh`, `tests/fm-dod-lib.test.sh` | Write the contract, with `delivery` from the delivery mode, and add `config/worker-contract`. Tell the worker to use the message script, and in `local-only` to ask for the review before the result. | With the setting, the written contract is valid. Without it, no contract exists. | No |
+| K7 | `bin/fm-spawn.sh`, `tests/fm-spawn-contract.test.sh` | Examine the contract at the start, also `delivery` against the delivery mode, and show it in the launch instructions | A start with an invalid contract is refused, and a start without a contract is unchanged | No, after K6 |
 | K8 | `bin/fm-crew-state.sh`, `tests/fm-crew-state.test.sh` | The lead check | A `done` line without a valid result gives the state `blocked` | No, after K6 |
 | K9 | `tests/fm-contract-check-live-e2e.test.sh`, `docs/verification/runtime-backends.md` | Prove D3 with a real Claude worker, and turn on the first home | The worker cannot stop without a valid message, and it is free after three refusals | No, last |
 
@@ -748,7 +776,7 @@ flowchart LR
 
 | # | Criterion | Proof in this document |
 |---|---|---|
-| 1 | Exact form, with a valid and an invalid example for each | [Contract](#contract---planned) and [Messages](#messages---planned) |
+| 1 | Exact form, with a valid and an invalid example for each | [Contract](#contract) and [Messages](#messages) |
 | 2 | Owner of each field, and the files of each part | The owner columns, and [Build tasks](#build-tasks---planned) |
 | 3 | Decision for each way to end | [Decision for each end](#decision-for-each-end) |
 | 4 | Present tasks and a step back | [Present tasks and the step back](#present-tasks-and-the-step-back---planned) |
