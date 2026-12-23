@@ -5945,7 +5945,7 @@ spawn_send_literal() { # <target> <text>
   # hc has no paste without submit, and its keys cannot type the launch line's
   # `+` or `_`, so the line is pasted and submitted here and the Enter that
   # follows it is consumed below (docs/hc-backend.md "Limits").
-  hc) fm_backend_hc_send_text_line "$1" "$2" "$W" && SPAWN_HC_LINE_SUBMITTED=1 ;;
+  hc) fm_backend_hc_send_launch_line "$1" "$2" "$W" && SPAWN_HC_LINE_SUBMITTED=1 ;;
   esac
 }
 SPAWN_HC_LINE_SUBMITTED=0
@@ -8683,10 +8683,12 @@ else
     # keep an errexit pane shell open in both cases.
     LAUNCH_SOURCE_TEXT="if [ -e $(shell_quote "$LAUNCH_FILE") ]; then $LAUNCH_SOURCE_TEXT || true; else echo 'error: private launch file was already removed; refusing worker launch' >&2; fi"
   fi
-  if ! spawn_send_literal "$T" "$SPAWN_SHELL_PREFIX$LAUNCH_SOURCE_TEXT"; then
+  spawn_send_literal "$T" "$SPAWN_SHELL_PREFIX$LAUNCH_SOURCE_TEXT" || {
+    launch_status=$?
     [ "$ORCA_LAUNCH_ENV_ENABLED" != 1 ] || spawn_orca_launch_send_fail
+    [ "$BACKEND" != hc ] || ! fm_timed_out "$launch_status" || exit "$launch_status"
     exit 1
-  fi
+  }
   sleep 0.3
   if [ "${HERDR_PROJECTED:-0}" -eq 1 ]; then
     HERDR_PROJECTION_ABORT_CLEANUP=0
