@@ -756,6 +756,54 @@ jobs:
           path: ${{ runner.temp }}/fm-test/fm-test-timing-aggregate.json
           if-no-files-found: warn
 
+  tests-tenant-limit:
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior tests (tenant limit)
+    needs: scope
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && needs.scope.outputs.tests != 'false' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Select affected tests
+        id: select
+        env:
+          FM_AFFECTED_BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          set -eu
+          run=true
+          if [ -n "$FM_AFFECTED_BASE" ]; then
+            bin/fm-test-run.sh --ci-scope --base "$FM_AFFECTED_BASE"
+            selected=$(bin/fm-test-run.sh --list tests/fm-tenant-limit.test.sh --affected --base "$FM_AFFECTED_BASE")
+            [ -n "$selected" ] || run=false
+          fi
+          [ "$run" = true ] || echo '::notice::skip: live limit cases: no changed file reaches tests/fm-tenant-limit.test.sh'
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - name: Install bubblewrap
+        if: steps.select.outputs.run == 'true'
+        run: |
+          set -eu
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          bwrap --version
+      - name: Permit user namespaces on this runner
+        if: steps.select.outputs.run == 'true'
+        run: |
+          set -eu
+          if ! bwrap --unshare-all --ro-bind / / true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            bwrap --unshare-all --ro-bind / / true
+          fi
+      - name: Run the live limit cases (required)
+        id: run-live-limit-cases
+        if: steps.select.outputs.run == 'true'
+        env:
+          FM_TENANT_LIMIT_CASES: live
+        run: |
+          set -eu
+          bin/fm-test-run.sh tests/fm-tenant-limit.test.sh --fail-on-gate-skip 'live limit case'
+
   macos-stock-bash:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Stock macOS Bash snapshot compatibility
     needs: scope
@@ -888,6 +936,7 @@ jobs:
       - tests-portable-parallel-1
       - tests-portable-parallel-2
       - tests-portable-serial
+      - tests-tenant-limit
       - tests-herdr
       - tests-hc
       - macos-stock-bash
