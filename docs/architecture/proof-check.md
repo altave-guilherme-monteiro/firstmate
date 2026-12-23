@@ -357,6 +357,62 @@ A reviewer installs no tool without approval.
 [`worker-contract.md`](worker-contract.md#one-end-command-for-all-checks) and [`worker-types.md`](worker-types.md#build-tasks) describe the same connection.
 The message script and the end check give the call of `proof-check` a time limit, and a check that reaches it did not run.
 
+## Examined head at the merge
+
+This part is planned.
+`proof-check` examines one commit, and it does not see a later commit of the examined branch.
+This rule makes `bin/fm-pr-merge.sh` compare the head of the PR with the examined commit.
+It is the first part of the [reviewer proof at the merge](delivery-path.md#reviewer-proof-at-the-merge).
+Task G2 of that design adds the verdict, the necessary criteria, `proof-check`, and the waiver.
+
+### Source of the examined head
+
+A review record of a task is a folder `data/<reviewer>/` of the home that merges, with one of these files:
+
+- a `contract.json` whose `examines.task` is the task;
+- a `result.json` with the type `proof` whose `of` is the task.
+
+The examined head is the field `head` of such a proof.
+The contract gives no examined head, because it holds the order and not the review.
+
+| Case | Result of this rule |
+|---|---|
+| The task has no review record | The merge is as it is today, and the script prints nothing about a review. |
+| One proof of the task names the live head | It permits the merge. |
+| Each proof names a different head, for example after a new commit or a merge of main | It refuses. |
+| A review is ordered, and no proof exists | It refuses. |
+| The proof or the order has `head: null` | It refuses, because no commit was examined. |
+
+- A `result.json` holds the latest message of its worker, so a later message of the reviewer replaces the proof.
+- A file that cannot be read or parsed gives no examined head.
+- When the script cannot do the search, it refuses.
+
+The refusal has one line for each review record, and each line names both heads:
+
+```text
+the live head is <live head>, not the examined head <head of the proof> of the review <reviewer>
+the live head is <live head>, and the review <reviewer> of <ordered head> has sent no proof
+```
+
+To continue, the lead sends the reviewer a `change` with the new head, or orders a new review.
+The reviewer then sends a proof for that head.
+
+### No present guard becomes weaker
+
+- The rule only adds a refusal. It is one more line in the present list of failed conditions, for GitHub, GitLab, and Forgejo.
+- No flag and no posture waives it: not `--attended-override`, `--allow-red`, `--allow-missing`, `--allow-no-pipeline`, or `yolo`.
+- The approval of the user, the holds, the away rules, the check of results, and `--expected-head` do not change.
+- The script adds no write to a forge.
+- For a task with a review record, the script also refuses `--update-branch` before the update, and it refuses `--auto`.
+  Each of them can merge a commit that no reviewer examined.
+
+### Limits of this rule
+
+- It does not read the verdict, so a proof with `fail` or `not-run` for the live head passes it.
+- It does not refuse a merge queue. Task G2 does that.
+- A session with the same user account can change or remove a review record.
+- A merge on the page of the forge does not use the script.
+
 ## Private data in evidence
 
 A log or an image can contain a secret, a private path, or data of a tenant.
