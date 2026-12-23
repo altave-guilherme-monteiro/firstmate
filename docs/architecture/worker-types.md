@@ -802,7 +802,8 @@ They are decisions of the Orchestrator, and not the word of the user.
 - A place changes when the order of the hooks changes. The start prints the name of the hook that it finds at a place.
 - A hook name comes from the first program. A second command in the same hook has no name of its own.
 - The session settings file has the commands of the kept hooks. Only the user of this computer can read it.
-- Managed settings are not in the comparison, because Claude Code loads them in each session.- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
+- Managed settings are not in the comparison, because Claude Code loads them in each session.
+- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
 - A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper`, `env`, and `autoMode`.
 - `limits.forbidden` is text for the worker. No machine enforces it.
