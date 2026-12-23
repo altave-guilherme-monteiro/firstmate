@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$REPO/tests/lib.sh"
 
 GATE="$ROOT/bin/fm-skill-gate.sh"
 TMP_ROOT=$(fm_test_tmproot fm-skill-gate)

@@ -50,8 +50,9 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]
 UI_FILE='\.(html?|css|scss|vue|tsx|jsx|svelte)$'
 EDIT_TOOLS='Edit|Write|MultiEdit|NotebookEdit|Bash'
 END_REFUSAL_LIMIT=3
+CODE_ROOT=${SELF%/bin/*}
 
-. "$(dirname "$SELF")/fm-timeout-lib.sh"
+. "$CODE_ROOT/bin/fm-timeout-lib.sh"
 
 usage() {
   sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$SELF"
