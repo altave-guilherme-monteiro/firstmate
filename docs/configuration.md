@@ -2555,6 +2555,28 @@ When the file is absent, routing falls back to registry entries that name the si
 A malformed line or an unregistered project is an error rather than a guess, and two projects sharing the deciding entry are reported as ambiguous.
 Snapshots and their metadata live under `<home>/.lavish/snapshots/`; `bin/fm-lavish-url.sh` owns the matching order, the snapshot record, and the routing output.
 
+## Worker contract (config/worker-contract)
+
+The optional local, gitignored `config/worker-contract` gives each new ship and scout task a worker contract.
+It is a presence flag, and its content has no meaning.
+A lead home does not inherit it.
+A present path that is not a readable regular file stops `bin/fm-brief.sh` before it writes anything.
+
+`bin/fm-brief.sh` then writes `data/<id>/contract.json` and adds the section `Worker contract and messages` to the instructions.
+`delivery` comes from the task: `pr` for `no-mistakes` and `direct-PR`, `branch` for `local-only`, and `document` for a scout.
+The other values are general, so edit them before the task starts when the task needs more:
+
+| Field | Value that the scaffold writes |
+| --- | --- |
+| `type` | `worker@v1` |
+| `task.goal` | `The intent in the instructions` |
+| `task.not_this` | `Work that the instructions do not ask for` |
+| `success` | One criterion, `intent` |
+
+The result example in the instructions names the criterion `intent`, and the worker takes the names from the contract.
+`bin/fm-promote.sh` writes the next version for a task that has a contract, also when the home no longer has the setting.
+[`docs/architecture/worker-contract.md`](architecture/worker-contract.md) owns the form of the contract and of each message.
+
 ## Home brief include (config/brief-include.md)
 
 The optional local, gitignored `config/brief-include.md` adds standing worker instructions to every ship and scout brief.

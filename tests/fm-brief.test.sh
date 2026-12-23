@@ -1971,3 +1971,183 @@ test_crewmate_scaffolds_open_with_status_then_work
 test_status_first_opening_is_off_by_default
 test_repository_positional_is_scout_optional_and_ship_required
 test_missing_task_id_is_refused
+contract_brief_home() {
+  local home
+  home=$(mktemp -d "$TMP_ROOT/contract-home.XXXXXX")
+  mkdir -p "$home/data" "$home/config" "$home/state"
+  : > "$home/config/worker-contract"
+  printf '%s' "$home"
+}
+
+contract_scaffold() {
+  local home=$1 id=$2 kind=$3 out rc
+  if [ "$kind" = scout ]; then
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" repo --scout 2>&1); rc=$?
+  else
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" repo --mode "$kind" 2>&1); rc=$?
+  fi
+  expect_code 0 "$rc" "a $kind brief with a worker contract must scaffold (got: $out)"
+}
+
+test_worker_contract_is_valid_for_each_kind() {
+  local home kind delivery contract
+  home=$(contract_brief_home)
+  for kind in no-mistakes:pr direct-PR:pr local-only:branch scout:document; do
+    delivery=${kind#*:}
+    kind=${kind%:*}
+    contract_scaffold "$home" "c-$kind" "$kind"
+    contract="$home/data/c-$kind/contract.json"
+    jq -n --slurpfile contract "$contract" -f "$ROOT/bin/fm-contract.jq" \
+      || fail "$kind: the written contract is not valid"
+    [ "$(jq -r '"\(.worker) \(.delivery) \(.version)"' "$contract")" = "c-$kind $delivery 1" ] \
+      || fail "$kind: wrong worker, delivery, or version: $(cat "$contract")"
+    assert_grep "$contract" "$home/data/c-$kind/brief.md" "$kind: the brief does not name the contract"
+    assert_grep 'bin/fm-message.sh' "$home/data/c-$kind/brief.md" "$kind: the brief does not name the message script"
+  done
+  pass "fm-brief.sh: the worker contract is valid for each delivery mode and for a scout"
+}
+
+test_no_worker_contract_without_the_setting() {
+  local home kind
+  home=$(contract_brief_home)
+  rm "$home/config/worker-contract"
+  for kind in no-mistakes direct-PR local-only scout; do
+    contract_scaffold "$home" "p-$kind" "$kind"
+    assert_absent "$home/data/p-$kind/contract.json" "$kind: a contract exists without the setting"
+    assert_no_grep 'fm-message.sh' "$home/data/p-$kind/brief.md" "$kind: the brief changed without the setting"
+  done
+  pass "fm-brief.sh: no setting, no worker contract"
+}
+
+brief_draft() {
+  local brief=$1 type=$2 head=$3 out
+  out=$(mktemp "$TMP_ROOT/draft.XXXXXX")
+  grep -m1 "^ *{\"type\":\"$type\"" "$brief" | sed "s/<full commit of your copy>/$head/" > "$out"
+  [ -s "$out" ] || fail "the brief has no $type example"
+  printf '%s' "$out"
+}
+
+brief_lead_record() {
+  local brief=$1 type=$2
+  grep -m1 "^ *{\"schema\":\"fm-message.v1\",\"type\":\"$type\"" "$brief"
+}
+
+send_draft() {
+  local home=$1 id=$2 type=$3 head=${4:-} want=${5:-0} out rc
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-message.sh" "$id" "$(brief_draft "$home/data/$id/brief.md" "$type" "$head")" 2>&1); rc=$?
+  expect_code "$want" "$rc" "$id: the $type example (got: $out)"
+}
+
+test_worker_contract_examples_are_accepted() {
+  local home id type brief record
+  home=$(contract_brief_home)
+  id=ex-scout
+  contract_scaffold "$home" "$id" scout
+  fm_write_meta "$home/state/$id.meta" kind=scout
+  brief="$home/data/$id/brief.md"
+  for type in question blocked wait result; do
+    send_draft "$home" "$id" "$type"
+  done
+  for type in answer change fix-list stop; do
+    record="$TMP_ROOT/record-$type.json"
+    brief_lead_record "$brief" "$type" > "$record"
+    [ -s "$record" ] || fail "the brief has no $type record"
+    jq -n --slurpfile contract "$home/data/$id/contract.json" --slurpfile message "$record" \
+      -f "$ROOT/bin/fm-contract.jq" || fail "the $type record of the brief is not valid"
+  done
+  jq '.type = "reviewer@v1"' "$home/data/$id/contract.json" > "$home/reviewer.json"
+  mv "$home/reviewer.json" "$home/data/$id/contract.json"
+  send_draft "$home" "$id" proof
+  pass "fm-brief.sh: each message example of the instructions is accepted"
+}
+
+test_worker_contract_local_only_reviews_before_the_result() {
+  local home id brief head status draft out
+  home=$(contract_brief_home)
+  id=lo-flow
+  contract_scaffold "$home" "$id" local-only
+  brief="$home/data/$id/brief.md"
+  status="$home/state/$id.status"
+  fm_git_worktree "$home/project" "$home/copy" "fm/$id"
+  git -C "$home/copy" commit -q --allow-empty -m work
+  head=$(git -C "$home/copy" rev-parse HEAD)
+  fm_write_meta "$home/state/$id.meta" kind=ship mode=local-only "worktree=$home/copy" "project=$home/project"
+  assert_no_grep "append \`done [at=<epoch>]: ready in branch" "$brief" "local-only still asks for a plain done line"
+  draft=$(grep -m1 '^ *{"type":"question".*"key":"review"' "$brief")
+  [ -n "$draft" ] || fail "local-only has no review question"
+  printf '%s\n' "$draft" > "$home/review.json"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-message.sh" "$id" "$home/review.json" 2>&1) || fail "the review question was refused: $out"
+  printf 'resolved [key=review]: answered\n' >> "$status"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-message.sh" "$id" "$home/review.json" 2>&1) \
+    && fail "a closed review key was accepted: $out"
+  sed 's/"key":"review"/"key":"review-2"/' "$home/review.json" > "$home/review-2.json"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-message.sh" "$id" "$home/review-2.json" 2>&1) || fail "the new review key was refused: $out"
+  send_draft "$home" "$id" result "$head"
+  assert_grep "ready in branch fm/$id" "$status" "the result wrote no ready line"
+  grep -qx "local_done_head=$head" "$home/state/$id.meta" || fail "the result did not record the reviewed commit"
+  pass "fm-brief.sh: local-only asks for the review before the result"
+}
+
+test_worker_contract_pr_result_example_is_accepted() {
+  local home id head
+  home=$(contract_brief_home)
+  id=pr-flow
+  contract_scaffold "$home" "$id" direct-PR
+  fm_git_worktree "$home/project" "$home/copy" "fm/$id"
+  git -C "$home/copy" commit -q --allow-empty -m work
+  head=$(git -C "$home/copy" rev-parse HEAD)
+  git -C "$home/copy" update-ref "refs/remotes/origin/fm/$id" "$head"
+  fm_write_meta "$home/state/$id.meta" kind=ship mode=direct-PR "worktree=$home/copy" "project=$home/project"
+  send_draft "$home" "$id" result "$head"
+  assert_grep 'PR https://example.com/pull/1' "$home/state/$id.status" "the result wrote no ready line"
+  pass "fm-brief.sh: the pull request result example is accepted"
+}
+
+test_worker_contract_examples_are_json_with_odd_names() {
+  local home id out
+  home=$(mktemp -d "$TMP_ROOT/odd \"quo\\te.XXXXXX")
+  mkdir -p "$home/data" "$home/config"
+  : > "$home/config/worker-contract"
+  contract_scaffold "$home" odd-scout scout
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" odd-branch repo --mode local-only --branch-prefix 'x"y/' 2>&1) \
+    || fail "a branch with a quotation mark did not scaffold: $out"
+  for id in odd-scout odd-branch; do
+    grep '^ *{"' "$home/data/$id/brief.md" | jq -e . >/dev/null || fail "$id: an example is not JSON"
+  done
+  out=$(grep -m1 '^ *{"type":"result"' "$home/data/odd-scout/brief.md" | jq -r .delivery)
+  [ "$out" = "$home/data/odd-scout/report.md" ] || fail "the scout example changed the path: $out"
+  out=$(grep -m1 '^ *{"type":"result"' "$home/data/odd-branch/brief.md" | jq -r .delivery)
+  [ "$out" = 'x"y/odd-branch' ] || fail "the result example changed the branch: $out"
+  pass "fm-brief.sh: the examples stay JSON with a quotation mark and a backslash"
+}
+
+test_worker_contract_refusals_leave_nothing() {
+  local home out rc
+  home=$(contract_brief_home)
+  rm "$home/config/worker-contract"
+  mkdir "$home/config/worker-contract"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" bad-setting repo --scout 2>&1); rc=$?
+  expect_code 1 "$rc" "a setting that is a folder must refuse (got: $out)"
+  assert_contains "$out" "must be a readable regular file" "the refusal does not give the reason"
+  assert_absent "$home/data/bad-setting" "a refused setting left files"
+  rmdir "$home/config/worker-contract"
+  : > "$home/config/worker-contract"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" _bad-id repo --scout 2>&1); rc=$?
+  expect_code 1 "$rc" "a contract that is not valid must refuse (got: $out)"
+  assert_contains "$out" "contract.worker: is not a task identifier" "the refusal does not give the reason"
+  assert_absent "$home/data/_bad-id" "a refused contract left files"
+  mkdir -p "$home/data/held/contract.json"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" held repo --scout 2>&1); rc=$?
+  expect_code 1 "$rc" "a folder at the contract path must refuse (got: $out)"
+  assert_absent "$home/data/held/brief.md" "a refused contract path left a brief"
+  [ -z "$(ls -A "$home/data/held/contract.json")" ] || fail "a refused contract path got a file"
+  pass "fm-brief.sh: a refused worker contract leaves nothing"
+}
+
+test_worker_contract_is_valid_for_each_kind
+test_no_worker_contract_without_the_setting
+test_worker_contract_examples_are_accepted
+test_worker_contract_local_only_reviews_before_the_result
+test_worker_contract_pr_result_example_is_accepted
+test_worker_contract_examples_are_json_with_odd_names
+test_worker_contract_refusals_leave_nothing

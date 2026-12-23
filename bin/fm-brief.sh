@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Scaffold a crewmate brief or persistent secondmate charter at
 # data/<task-id>/brief.md under the active firstmate home.
+# A home with config/worker-contract also gets data/<task-id>/contract.json for
+# each ship and scout scaffold, with its message instructions
+# (docs/configuration.md "Worker contract").
 # For ordinary tasks, the standard Setup/Rules/Definition-of-done contract is
 # filled in. Ship and scout `# Task` sections have two subsections Firstmate
 # fills before dispatch: `{TASK}` under `## Captain's intent` (the captain's
@@ -497,6 +500,21 @@ append_brief_include() {
 
 BRIEF="$DATA/$ID/brief.md"
 [ -e "$BRIEF" ] && { echo "error: $BRIEF already exists" >&2; exit 1; }
+CONTRACT_FILE="$DATA/$ID/contract.json"
+CONTRACT=
+CONTRACT_SECTION=
+if [ "$KIND" != secondmate ]; then
+  setting_rc=0
+  fm_contract_setting "$CONFIG" || setting_rc=$?
+  [ "$setting_rc" -ne 2 ] || exit 1
+  if [ "$setting_rc" -eq 0 ]; then
+    CONTRACT_DELIVERY=$(fm_contract_delivery "$KIND" "$MODE")
+    CONTRACT=$(fm_contract_new "$ID" "$CONTRACT_DELIVERY") || exit 1
+    fm_contract_target_ok "$CONTRACT_FILE" || exit 1
+    CONTRACT_COMMAND=$(fm_contract_message_command "$FM_ROOT" "$FM_HOME" "$STATE" "$DATA" "$CONFIG" "$ID")
+    CONTRACT_SECTION=$(fm_contract_section "$ID" "$DATA" "$CONTRACT_DELIVERY" "$BRANCH" "$CONTRACT_COMMAND")$'\n\n'
+  fi
+fi
 # A scout needs no repository; a ship brief names the one it delivers into.
 REPO=${POS[1]:-}
 if [ "$KIND" = ship ] && [ -z "$REPO" ]; then
@@ -504,6 +522,7 @@ if [ "$KIND" = ship ] && [ -z "$REPO" ]; then
   exit 1
 fi
 mkdir -p "$DATA/$ID"
+[ -z "$CONTRACT" ] || fm_contract_publish "$CONTRACT_FILE" "$CONTRACT" || exit 1
 
 ASK_USER_BLOCK=
 if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
@@ -829,7 +848,7 @@ $SHARED_NO_CD_RULE
 
 $WAIT_BLOCK$INBOX_SECTION
 
-# Definition of done
+${CONTRACT_SECTION}# Definition of done
 Write your findings to \`$DATA/$ID/report.md\`.
 The report must stand alone: what you did, what you found, the evidence (commands run, output, file:line references), and what you recommend.
 $LAVISH_LINE
@@ -865,7 +884,7 @@ case "$MODE" in
     ;;
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
-DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES") || exit 1
+DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES" "$CONTRACT") || exit 1
 
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.${STATUS_FIRST_SHIP}
@@ -919,7 +938,7 @@ $WAIT_BLOCK$INBOX_SECTION
 A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
 A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
 
-$SKILL_GATE_SECTION$DOD
+$CONTRACT_SECTION$SKILL_GATE_SECTION$DOD
 EOF
 append_brief_include
 if [ "$PR_TEXT" = manual ]; then
