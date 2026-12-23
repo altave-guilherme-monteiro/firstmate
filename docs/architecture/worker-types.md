@@ -1,6 +1,6 @@
 # Worker types
 
-Status: proposed on 2026-12-23. The form check in `bin/fm-worker-type.jq` is active, and all other parts are planned.
+Status: proposed on 2026-12-23. The parts of the tasks T1 to T4 are active, and the other parts are planned.
 This document is the design of task D4 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the form of a type folder, the start of a worker with a type, and the refusal of a write.
 [`agent-hierarchy.md`](agent-hierarchy.md#worker-types---partial) owns the list of the types.
@@ -344,6 +344,7 @@ error: the hook PreToolUse of guard@example-plugins cannot run: hooks/scan.sh is
 `bin/fm-spawn.sh --worker-type <type>` selects the type.
 The task record keeps `worker_type=<type>@v<number>`, and a new start of the task uses it.
 When the task has a contract, the type comes from its field `type`, and a different option is refused.
+Only the value `worker@v1` and an absent field give no type, and each other value needs a type folder.
 
 The start refuses `--worker-type` in these cases, because the limits would not reach the session:
 
@@ -415,7 +416,7 @@ This is necessary because an incorrect key name gives correct lists and no warni
 | No answer in 30 seconds | Refuse, and say that the runtime did not answer |
 
 - For a new start of a task, the build and the check are complete before the old agent stops. After a refusal, the old agent continues.
-  This is a new step in `bin/fm-control.sh`, because the old agent stops today before `bin/fm-spawn.sh` runs. T4 adds it.
+  `bin/fm-control.sh` does this step, because the old agent stops before `bin/fm-spawn.sh` runs.
 - This check is necessary. Claude Code ignored a damaged settings file and an absent plugin folder without an error.
 - The list does not contain a skill with `user-invocable: false`.
   The start thus reads that key from the selected skills, and it does not expect them in the list.
@@ -604,7 +605,7 @@ Together, the session would thus have each tool of both lists, and the type coul
 | A lead or the Orchestrator | No change. A type is only for a worker. |
 
 **Step back for one task:** `bin/fm-control.sh <task> relaunch --worker-type none`. The record loses the type.
-This option does not exist now, and T4 adds it.
+The option is also permitted when the contract has a type, and the status file reports it.
 **Step back for a home:** delete `config/worker-types.json`.
 Each later start is as it was before, and a task with a recorded type starts without it and reports that.
 A running session keeps its limits until its next start.

@@ -786,26 +786,35 @@ test_select_gives_the_type_of_a_task() {
   assert_selected ''
   assert_selected back-end@v1 back-end
   assert_selected '' none
+  assert_absent "$H/home/state/t1.status" "a status line without a lost type"
   assert_no_selection "unknown type: nothing" nothing
   printf 'worker_type=reviewer@v1\n' > "$H/home/state/t1.meta"
   assert_selected reviewer@v1
   assert_selected back-end@v1 back-end
   task_contract worker@v1
   assert_selected reviewer@v1
+  printf '{}\n' > "$H/home/data/t1/contract.json"
+  assert_selected reviewer@v1
   task_contract researcher@v1
-  assert_selected ''
+  assert_no_selection "the type researcher, which has no type folder"
   assert_no_selection "the contract of this task has the type researcher" back-end
+  task_contract worker@v2
+  assert_no_selection "the type worker, which has no type folder"
+  task_contract @v1
+  assert_no_selection "the type @v1, which has no type folder"
   task_contract back-end@v1
   assert_selected back-end@v1
   assert_selected back-end@v1 back-end
   assert_selected '' none
+  assert_contains "$(cat "$H/home/state/t1.status")" \
+    "starts without its worker type back-end, because of --worker-type none" "the report of the step back"
   assert_no_selection "the contract of this task has the type back-end" reviewer
   printf '{' > "$H/home/data/t1/contract.json"
   assert_no_selection "cannot read the contract of this task"
   task_contract back-end@v1
   mv "$H/home/config/worker-types.json" "$H/away.json"
   assert_no_selection "this home does not use worker types" back-end
-  assert_absent "$H/home/state/t1.status" "a status line without a lost type"
+  : > "$H/home/state/t1.status"
   assert_selected ''
   assert_contains "$(cat "$H/home/state/t1.status")" "starts without its worker type reviewer" "the report of the lost type"
   pass "the option, the contract, the record, and the home give the type of a task"

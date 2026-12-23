@@ -31,7 +31,7 @@ set -u
 . "$ROOT/bin/fm-tasks-axi-lib.sh"
 # shellcheck source=tests/rex-fake-fixture.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rex-fake-fixture.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/fixtures/fm-fake-claude-lists.sh"
+. "$ROOT/tests/fixtures/fm-fake-claude-lists.sh"
 
 CONTROL="$ROOT/bin/fm-control.sh"
 SPAWN="$ROOT/bin/fm-spawn.sh"
@@ -3669,6 +3669,8 @@ test_relaunch_keeps_and_removes_the_type() {
   expect_code 0 "$rc" "a relaunch that removes the type must succeed"$'\n'"$out"
   [ -z "$(meta_field "$dir" "$id" worker_type)" ] || fail "none did not remove the type"
   assert_absent "$dir/home/state/$id.worker-type" "none left the session folder"
+  [ "$(grep -c 'because of --worker-type none' "$dir/home/state/$id.status")" = 1 ] \
+    || fail "the step back is not reported one time"
   pass "fm-control relaunch: the recorded type stays, and none removes it"
 }
 

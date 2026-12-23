@@ -12,8 +12,10 @@
 #
 # select prints <type>@v<number>, or nothing for a task without a type. The order
 # is the option, the type of data/<task-id>/contract.json, and the task record.
-# The contract type "worker" means no type. A contract with a different type
-# refuses the option. "none" removes the type.
+# Only the contract type "worker@v1" and an absent contract type mean no type.
+# With config/worker-types.json, each other contract type needs a type folder,
+# and it refuses a different option. "none" removes the type and reports that in
+# the status file.
 #
 # check runs each refusal of build, or of rules for a runtime that is not Claude
 # Code, and also refuses a tenant and a 'Skill gate:' line. It changes nothing in
@@ -462,28 +464,33 @@ rules() {
   printf '%s\n' "$text"
 }
 
+report_lost() {
+  printf 'working [at=%s]: the task starts without its worker type %s, because %s\n' "$(date +%s)" "$1" "$2" \
+    >> "$STATE/$ID.status" || fail "cannot write the status line"
+}
+
 select_type() {
   local option=$1 recorded contract='' wanted file="$DATA/$ID/contract.json"
   recorded=$(sed -n 's/^worker_type=//p' "$STATE/$ID.meta" 2> /dev/null | tail -n 1)
   recorded=${recorded%@*}
   if [ -e "$file" ] || [ -L "$file" ]; then
-    contract=$(jq -r '.type // "" | sub("@[\\s\\S]*$"; "")' "$file" 2> /dev/null) \
-      || fail "cannot read the contract of this task: $file"
-    [ "$contract" != worker ] || contract=''
+    contract=$(jq -r '.type // "" | if . == "worker@v1" then "" else . end | sub("(?<=.)@[\\s\\S]*$"; "")' \
+      "$file" 2> /dev/null) || fail "cannot read the contract of this task: $file"
   fi
-  [ "$option" != none ] || return 0
+  if [ "$option" = none ]; then
+    [ -z "${contract:-$recorded}" ] || report_lost "${contract:-$recorded}" "of --worker-type none"
+    return 0
+  fi
   if [ ! -f "$HOME_FILE" ]; then
     [ -z "$option" ] || fail "config/worker-types.json is absent, so this home does not use worker types"
-    [ -z "$recorded" ] \
-      || printf 'working [at=%s]: the task starts without its worker type %s, because config/worker-types.json is absent\n' \
-        "$(date +%s)" "$recorded" >> "$STATE/$ID.status" \
-      || fail "cannot write the status line"
+    [ -z "$recorded" ] || report_lost "$recorded" "config/worker-types.json is absent"
     return 0
   fi
   if [ -n "$contract" ]; then
     [ -z "$option" ] || [ "$option" = "$contract" ] \
       || fail "the contract of this task has the type $contract, so --worker-type $option is refused"
-    [ -n "$option" ] || [ -f "$TYPES/$contract/type.json" ] || return 0
+    [ -n "$option" ] || [ -f "$TYPES/$contract/type.json" ] \
+      || fail "the contract of this task has the type $contract, which has no type folder"
   fi
   wanted=${option:-${contract:-$recorded}}
   [ -n "$wanted" ] || return 0

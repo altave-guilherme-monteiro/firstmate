@@ -5,6 +5,9 @@
 # form, the worker, and delivery against the delivery mode. It shows a valid
 # contract in the launch instructions, and it refuses any other one before it
 # writes them.
+# A ship or scout can have a worker type, from --worker-type <type>|none, the
+# contract, or the task record (bin/fm-worker-type.sh owns the selection and the
+# session folder; docs/configuration.md "Worker types" owns the behavior).
 # Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--issue <id>|--no-issue "<reason>"] [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
@@ -1123,6 +1126,8 @@ TRACEPARENT_SET=0
 ACCOUNT_ARG=
 ACCOUNT_SET=0
 TENANT_ARG=
+WORKER_TYPE_ARG=
+WORKER_TYPE_SET=0
 TENANT_RECORD=
 RELAUNCH=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
@@ -1201,6 +1206,10 @@ for a in "$@"; do
       ACCOUNT_SET=1
       ;;
     tenant) TENANT_ARG=$a ;;
+    worker-type)
+      WORKER_TYPE_ARG=$a
+      WORKER_TYPE_SET=1
+      ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
       exit 1
@@ -1291,6 +1300,11 @@ for a in "$@"; do
     ;;
   --tenant) want_value=tenant ;;
   --tenant=*) TENANT_ARG=${a#--tenant=} ;;
+  --worker-type) want_value=worker-type ;;
+  --worker-type=*)
+    WORKER_TYPE_ARG=${a#--worker-type=}
+    WORKER_TYPE_SET=1
+    ;;
   --account) want_value=account ;;
   --account=*)
     ACCOUNT_ARG=${a#--account=}
@@ -1358,6 +1372,14 @@ esac
 }
 [ "$ACCOUNT_SET" -eq 0 ] || [ -n "$ACCOUNT_ARG" ] || {
   echo "error: --account requires a non-empty value" >&2
+  exit 1
+}
+[ "$WORKER_TYPE_SET" -eq 0 ] || [ -n "$WORKER_TYPE_ARG" ] || {
+  echo "error: --worker-type requires a non-empty value" >&2
+  exit 1
+}
+[ "$WORKER_TYPE_SET" -eq 0 ] || [ "$KIND" != secondmate ] || {
+  echo "error: --worker-type is only for a worker, and a lead has no worker type" >&2
   exit 1
 }
 # A secondmate, local or remote, never launches on a declared account list, so
@@ -2371,6 +2393,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$NO_ISSUE_SET" -eq 0 ] || shared_args+=(--no-issue "$NO_ISSUE_ARG")
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
   [ -z "$TENANT_ARG" ] || shared_args+=(--tenant "$TENANT_ARG")
+  [ "$WORKER_TYPE_SET" -eq 0 ] || shared_args+=(--worker-type "$WORKER_TYPE_ARG")
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -5377,6 +5400,40 @@ if [ "$KIND" = ship ]; then
   esac
 fi
 
+worker_type_run() {
+  local flags=()
+  [ "$RELAUNCH" -eq 0 ] || flags=(--relaunch)
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/fm-worker-type.sh" "$@" ${flags[@]+"${flags[@]}"}
+}
+WORKER_TYPE=
+WORKER_TYPE_TEXT=
+WORKER_TYPE_OPTIONS=
+if [ "$KIND" != secondmate ]; then
+  WORKER_TYPE=$(worker_type_run select "$ID" "$WORKER_TYPE_ARG") || exit 1
+fi
+if [ -n "$WORKER_TYPE" ]; then
+  [ "$RAW_LAUNCH" = 0 ] || {
+    echo "error: a worker type cannot be used with a raw launch command, because the start options do not reach it" >&2
+    exit 1
+  }
+  [ "$BACKEND" != t3code ] || {
+    echo "error: a worker type cannot be used with backend=t3code, because its server starts the agent" >&2
+    exit 1
+  }
+  [ -z "$TENANT" ] || {
+    echo "error: a worker type cannot be used with a tenant" >&2
+    exit 1
+  }
+  worker_type_run check "${WORKER_TYPE%@*}" "$ID" "$PROJ_ABS" "$HARNESS" || exit 1
+  if [[ $HARNESS != claude* ]]; then
+    WORKER_TYPE_TEXT=$(worker_type_run rules "${WORKER_TYPE%@*}" "$ID") || exit 1
+    echo "warning: $HARNESS has no limit of skills, tools, or writes for the worker type $WORKER_TYPE, so its rules are text only" >&2
+    printf 'working [at=%s]: the worker type %s is text only, because %s has no limit of skills, tools, or writes\n' \
+      "$(date +%s)" "$WORKER_TYPE" "$HARNESS" >>"$STATE/$ID.status" || exit 1
+  fi
+fi
+
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   BRIEF="$DATA/$ID/launch-brief.md"
   BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
@@ -5390,6 +5447,9 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       if [ -n "$CONTRACT" ]; then
         printf $'\n%s\n%s\n\n```json\n%s\n```\n' '# Contract of this task' \
           "This is the file \`$CONTRACT_FILE\`. Read the file again after a change." "$CONTRACT"
+      fi &&
+      if [ -n "$WORKER_TYPE_TEXT" ]; then
+        printf '\n%s\n' "$WORKER_TYPE_TEXT"
       fi
   } >"$BRIEF_TMP" || {
     rm -f -- "$BRIEF_TMP"
@@ -7126,16 +7186,21 @@ BUSY_GEN=
       printf '{%s%s,%s}\n' "$session_keys" "$claude_grant" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
       mkdir -p "$WT/.claude"
-      printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
+      WORKER_HOOKS="$WT/.claude/settings.local.json"
+      [ -z "$WORKER_TYPE" ] || WORKER_HOOKS="$STATE_REAL/$ID.worker-type.hooks.json"
+      printf '{%s}\n' "$hooks_json" >"$WORKER_HOOKS"
       exclude_path '.claude/settings.local.json'
-      [ -z "$SKILL_GATE" ] || "$FM_ROOT/bin/fm-skill-gate.sh" install "$WT/.claude/settings.local.json" \
+      [ -z "$SKILL_GATE" ] || "$FM_ROOT/bin/fm-skill-gate.sh" install "$WORKER_HOOKS" \
         "$SKILL_GATE" "$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" || exit 1
       [ -z "$NAMED_HOSTS" ] ||
-        "$FM_ROOT/bin/fm-named-host.sh" install "$WT/.claude/settings.local.json" "$NAMED_HOSTS" || exit 1
+        "$FM_ROOT/bin/fm-named-host.sh" install "$WORKER_HOOKS" "$NAMED_HOSTS" || exit 1
       [ -z "${CONTRACT:-}" ] ||
         FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE_REAL" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
-          "$FM_ROOT/bin/fm-worker-stop.sh" install "$WT/.claude/settings.local.json" "$ID" "$BUSY_GEN" \
+          "$FM_ROOT/bin/fm-worker-stop.sh" install "$WORKER_HOOKS" "$ID" "$BUSY_GEN" \
           ${SKILL_GATE:+"$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" "$SKILL_GATE"} || exit 1
+      if [ -n "$WORKER_TYPE" ]; then
+        WORKER_TYPE_OPTIONS=$(worker_type_run build "${WORKER_TYPE%@*}" "$ID" "$WT" "$WORKER_HOOKS") || exit 1
+      fi
     fi
     ;;
   devin)
@@ -7899,7 +7964,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
   awk -F= '
     BEGIN {
-      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo issue issue_waived branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version abacusai_version account account_provider tenant omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential claude_session_id", keys, " ")
+      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo issue issue_waived branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version abacusai_version account account_provider tenant worker_type worker_type_limits omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential claude_session_id", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
     !($1 in owned)
@@ -7943,6 +8008,8 @@ preserve_relaunch_meta() {
   [ -z "$WORKER_ACCOUNT" ] || echo "account=$WORKER_ACCOUNT_DECLARED"
   [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
   [ -z "$TENANT" ] || echo "tenant=$TENANT"
+  [ -z "$WORKER_TYPE" ] || echo "worker_type=$WORKER_TYPE"
+  [ -z "$WORKER_TYPE_TEXT" ] || echo "worker_type_limits=text"
   # The per-secondmate omp profile pin, only when one applies, so every other
   # task record stays byte-identical.
   [ -z "$OMP_PROFILE_PIN" ] || echo "omp_profile=$OMP_PROFILE_PIN"
@@ -8023,6 +8090,7 @@ preserve_relaunch_meta() {
   echo "error: task record for $ID could not be prepared at $SPAWN_META_PATH" >&2
   exit 1
 }
+[ -n "$WORKER_TYPE_OPTIONS" ] || rm -rf "$STATE/$ID.worker-type" "$STATE/$ID.worker-type.hooks.json"
 if [ "$RELAUNCH" -eq 0 ]; then
   if ! fm_backlog_atomic_transition publish "$SPAWN_META_TMP" "$STATE/$ID.meta" "task record" "$STATE"; then
     echo "error: task record for $ID could not be published ($FM_BACKLOG_TRANSITION_ERROR)" >&2
@@ -8145,6 +8213,17 @@ LAUNCH=${LAUNCH//__CLAUDEPERMFLAG__/$CLAUDE_PERM_FLAG}
 CLAUDE_EXCLUDE=
 [ -z "$EXCLUDE_TOOLS" ] || [ "$HARNESS" != claude ] || CLAUDE_EXCLUDE="--disallowedTools $(shell_quote "$EXCLUDE_TOOLS") "
 LAUNCH=${LAUNCH//__CLAUDEEXCLUDE__/$CLAUDE_EXCLUDE}
+if [ -n "$WORKER_TYPE" ] && [[ $HARNESS == claude* ]]; then
+  [ -n "$WORKER_TYPE_OPTIONS" ] && [[ $LAUNCH == *'--settings __CLAUDESETTINGS__'* ]] || {
+    echo "error: the start options of the worker type $WORKER_TYPE cannot reach the launch command of $ID" >&2
+    exit 1
+  }
+  QUOTED_OPTIONS=
+  while IFS= read -r worker_type_option; do
+    QUOTED_OPTIONS+=" $(shell_quote "$worker_type_option")"
+  done <<<"$WORKER_TYPE_OPTIONS"
+  LAUNCH=${LAUNCH//'--settings __CLAUDESETTINGS__'/"${QUOTED_OPTIONS# }"}
+fi
 case "$LAUNCH" in
 *__CLAUDESETTINGS__*)
   if [ "$KIND" = secondmate ]; then

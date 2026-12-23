@@ -1394,6 +1394,7 @@ record_note() {
 check_worker_type() {
   local selected root config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
   [ -n "$NEW_WORKER_TYPE" ] || [ -f "$config/worker-types.json" ] || return 0
+  [ "$NEW_WORKER_TYPE" != none ] || return 0
   selected=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
     "$SCRIPT_DIR/fm-worker-type.sh" select "$ID" "$NEW_WORKER_TYPE" --relaunch) || return 1
   [ -n "$selected" ] || return 0
