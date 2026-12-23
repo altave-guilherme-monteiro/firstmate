@@ -3844,7 +3844,8 @@ if [ -n "$WORKER_ACCOUNT" ] && [ "$HARNESS" = claude ]; then
 fi
 TENANT_RECORDED=
 [ "$RELAUNCH" -eq 0 ] || TENANT_RECORDED=$(fm_meta_get "$RELAUNCH_META" tenant)
-TENANT=$(fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}" "$MODE") || exit 1
+TENANT=$(fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}") || exit 1
+fm_tenant_check_task "$TENANT" "$MODE" "${RELAUNCH_WT:-}" || exit 1
 
 secondmate_registry_value() {
   secondmate_registry_field "$DATA/secondmates.md" "$1" "$2"
@@ -4539,6 +4540,7 @@ if [ "$KIND" = secondmate ]; then
     SECONDMATE_PROJECTS=$SECONDMATE_REGISTRY_MATCH_PROJECTS
   fi
   WT="$PROJ_ABS"
+  fm_tenant_check_task "$TENANT" "$MODE" "$WT" || exit 1
   # Local-HEAD sync: before launch, fast-forward this secondmate's worktree to the
   # PRIMARY checkout's current default-branch commit, so a freshly spawned or
   # recovery-respawned secondmate always runs the primary's version (AGENTS.md

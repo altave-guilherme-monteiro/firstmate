@@ -389,13 +389,20 @@ def git_path(worktree: Path, name: str) -> Path:
     return Path(result.stdout.strip())
 
 
+def linked_git(copy: Path) -> tuple[Path, Path]:
+    own, common = git_path(copy, "--git-dir"), git_path(copy, "--git-common-dir")
+    if own == common:
+        raise TenantError(
+            f"{copy} has its own .git folder, so a session in the tenant limit cannot commit there. "
+            "Use a linked Git worktree as the copy (git worktree add), or no limit."
+        )
+    return own, common
+
+
 def git_mounts(worktree: Path) -> tuple[Mount, ...]:
-    own, common = git_path(worktree, "--git-dir"), git_path(worktree, "--git-common-dir")
-    writable = tuple(common / name for name in ("objects", "refs", "logs"))
-    protected = (common,)
-    if own != common:
-        writable += (own,)
-        protected += tuple(own / name for name in ("commondir", "gitdir", "config.worktree", "modules"))
+    own, common = linked_git(worktree)
+    writable = (*(common / name for name in ("objects", "refs", "logs")), own)
+    protected = (common, *(own / name for name in ("commondir", "gitdir", "config.worktree", "modules")))
     pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
     return tuple(Mount(path, path, Access.WRITE) for path in writable) + tuple(
         Mount(path, path, Access.READ) for path in (*protected, *pointer)
@@ -968,13 +975,19 @@ def command_select(options: argparse.Namespace) -> int:
     tenants = load_tenants(Path(options.config))
     name = select_tenant(tenants, options.kind, options.id, options.requested, options.recorded)
     if name:
-        if options.mode == "local-only":
-            raise TenantError(
-                f"tenant {name}: a local-only task cannot end in the tenant limit, because its done writes to the "
-                "task record, which is read-only there. Use a different delivery mode, or no limit."
-            )
         validate_launch(tenants[name], options.harness, options.backend, options.raw == "1", options.account)
         print(name)
+    return 0
+
+
+def command_check(options: argparse.Namespace) -> int:
+    if options.mode == "local-only":
+        raise TenantError(
+            f"tenant {options.tenant}: a local-only task cannot end in the tenant limit, because its done writes to "
+            "the task record, which is read-only there. Use a different delivery mode, or no limit."
+        )
+    if options.copy:
+        linked_git(Path(options.copy))
     return 0
 
 
@@ -1008,8 +1021,11 @@ def build_parser() -> argparse.ArgumentParser:
     select_parser = commands.add_parser("select", help="Print the tenant of a start, or refuse the start.")
     for name in ("config", "kind", "id", "requested", "recorded", "harness", "backend", "raw", "account"):
         select_parser.add_argument(f"--{name}", required=True)
-    select_parser.add_argument("--mode", default="")
     select_parser.set_defaults(run=command_select)
+    check_parser = commands.add_parser("check", help="Refuse a task that cannot end in the limit.")
+    for name in ("tenant", "mode", "copy"):
+        check_parser.add_argument(f"--{name}", required=True)
+    check_parser.set_defaults(run=command_check)
     run_parser = commands.add_parser("run", help="Run one shell command in the limit.")
     for name in ("config", "tenant", "harness", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"):
         run_parser.add_argument(f"--{name}", required=True)

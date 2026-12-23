@@ -80,9 +80,11 @@ Git locks `packed-refs` there for each removal of a reference, so these effects 
 - After a conflict in `git cherry-pick` or `git rebase`, the file `CHERRY_PICK_HEAD` remains, and `git merge` refuses until the session removes it from the record of the copy.
 - `git push -u` and `git config` cannot write the configuration.
 - A submodule cannot be added or initialized.
-- A copy that has its own `.git` folder cannot commit, because that folder is the common folder.
 
 These effects come from a run with read-only folder permissions. The live cases prove the normal work in the limit.
+
+A copy that has its own `.git` folder cannot commit in the limit, because that folder is the common folder.
+Such a copy is therefore refused, also a Scrum Master home: at a new start of the task, at a promotion, and at the launch in the terminal.
 
 A tenant start does not support symbolic links in the paths that the launcher gives to the session.
 These are the home path, the code folder, the account folder, the paths on the list, the copy, its `.git` entry, the protected Git files, the task folder, and each start file, such as `machine-guard`.

@@ -3667,7 +3667,17 @@ test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops(
   printf '[personal]\nwrite=%s\n' "$dir/personal" > "$dir/home/config/tenants"
   printf 'tenant=personal\nmode=local-only\n' >> "$dir/home/state/$id.meta"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "cannot end in the tenant limit"
-  pass "fm-control relaunch: a local-only task in the limit refuses before the old agent stops"
+  git init -q "$dir/own"
+  printf '%s' "$dir/own" > "$dir/fake/cwd"
+  grep -v '^worktree=\|^mode=' "$dir/home/state/$id.meta" > "$dir/meta-own"
+  printf 'mode=no-mistakes\nworktree=%s\n' "$dir/own" >> "$dir/meta-own"
+  cp "$dir/meta-own" "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
+  printf '%s\n' "$id" > "$dir/own/.fm-secondmate-home"
+  grep -v '^kind=\|^mode=' "$dir/meta-own" > "$dir/home/state/$id.meta"
+  printf 'kind=secondmate\nmode=secondmate\nhome=%s\n' "$dir/own" >> "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
+  pass "fm-control relaunch: a task that cannot end in the limit refuses before the old agent stops"
 }
 
 test_relaunch_keeps_and_removes_the_type() {

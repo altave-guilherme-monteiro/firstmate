@@ -1433,12 +1433,13 @@ do_relaunch() {
         || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
       check_worker_type \
         || die "task $ID was not started again; the running agent, if any, is untouched"
-      fm_tenant_check_mode "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "$ID" \
-        "$(fm_meta_get "$META" tenant)" "$(fm_meta_get "$META" mode)" \
+      fm_tenant_check_task "$(fm_meta_get "$META" tenant)" "$(fm_meta_get "$META" mode)" "$(fm_meta_get "$META" worktree)" \
         || die "task $ID was not started again; the running agent, if any, is untouched"
       ;;
     secondmate)
       [ "$WORKER_TYPE_SET" = 0 ] || die "--worker-type applies to a ship or scout; a lead has no worker type"
+      fm_tenant_check_task "$(fm_meta_get "$META" tenant)" "$(fm_meta_get "$META" mode)" "$(fm_meta_get "$META" worktree)" \
+        || die "task $ID was not started again; the running agent, if any, is untouched"
       # The charter in the secondmate's own home is its instruction source and
       # stays untouched.
       RELAUNCH_BRIEF=

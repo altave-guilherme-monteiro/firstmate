@@ -141,7 +141,48 @@ test_a_limited_session_starts_no_worker() {
 
 select_tenant() {
   PATH="$FAKEBIN:$PATH" "$LIMIT" select --config "$HOME_DIR/config/tenants" --kind "$1" --id "$2" --requested "$3" \
-    --recorded "$4" --harness claude --backend "${5:-tmux}" --raw 0 --account "$CASE/personal/account" --mode "${6:-}" 2>&1
+    --recorded "$4" --harness claude --backend "${5:-tmux}" --raw 0 --account "$CASE/personal/account" 2>&1
+}
+
+check_task() {
+  "$LIMIT" check --tenant personal --mode "$1" --copy "$2" 2>&1
+}
+
+test_a_copy_with_its_own_git_folder_is_refused_in_the_limit() {
+  local out copy linked home id=personal-scrum-master needle="has its own .git folder"
+  prepare_limited own-git
+  cp "$ROOT/tests/fixtures/fm-fake-bwrap-record.sh" "$FAKEBIN/bwrap"
+  chmod +x "$FAKEBIN/bwrap"
+  copy="$CASE/own-copy"
+  git init -q "$copy"
+  git -C "$copy" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
+  out=$(check_task direct-PR "$copy") && fail "a copy with its own .git folder must be refused"
+  assert_contains "$out" "$needle" "the refusal gives no reason"
+  check_task direct-PR "$WT" > /dev/null || fail "a linked worktree must be permitted"
+  linked=$WT
+  WT=$copy
+  out=$(run_limited true) && fail "a launch in a copy with its own .git folder must be refused"
+  WT=$linked
+  assert_contains "$out" "$needle" "the refusal of a launch gives no reason"
+  fm_write_meta "$HOME_DIR/state/promoted.meta" kind=scout tenant=personal "project=$PROJ" "worktree=$copy"
+  out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" promoted --mode direct-PR --yolo off 2>&1) \
+    && fail "a promotion in a copy with its own .git folder must be refused"
+  assert_contains "$out" "$needle" "the refusal of a promotion gives no reason"
+  assert_grep "kind=scout" "$HOME_DIR/state/promoted.meta" "a refused promotion must not change the record"
+  home="$CASE/mate-home"
+  git init -q "$home"
+  mkdir -p "$home/bin" "$home/data" "$home/state"
+  printf '%s\n' "$id" > "$home/.fm-secondmate-home"
+  printf 'agents\n' > "$home/AGENTS.md"
+  printf 'charter\n' > "$home/data/charter.md"
+  : > "$CASE/launch.log"
+  out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" FM_SKIP_SECONDMATE_SYNC=1 \
+    fm_test_run_spawn "$HOME_DIR" "$home" "$FAKEBIN" "$id" "$home" --secondmate 2>&1) \
+    && fail "a Scrum Master home with its own .git folder must be refused"
+  assert_contains "$out" "$needle" "the refusal of a Scrum Master start gives no reason: $out"
+  assert_absent "$HOME_DIR/state/$id.meta" "a refused start must not write a task record"
+  [ ! -s "$CASE/launch.log" ] || fail "a refused start must not start a session"
+  pass "a copy with its own .git folder is refused at the start, the launch, and a promotion"
 }
 
 test_a_local_only_task_is_refused_in_the_limit() {
@@ -149,10 +190,10 @@ test_a_local_only_task_is_refused_in_the_limit() {
   new_case local-only
   write_tenants
   assert_refused tenant-local "$needle" --tenant personal --mode local-only
-  out=$(select_tenant ship task '' personal tmux local-only) && fail "a relaunch of a local-only task must be refused"
+  out=$(check_task local-only "$WT") && fail "a relaunch of a local-only task must be refused"
   assert_contains "$out" "$needle" "the refusal of a relaunch gives no reason"
   assert_contains "$out" "Use a different delivery mode" "the refusal names no way out"
-  [ "$(select_tenant ship task '' personal tmux direct-PR)" = personal ] || fail "a different delivery mode must be permitted"
+  check_task direct-PR "$WT" > /dev/null || fail "a different delivery mode must be permitted"
   fm_write_meta "$HOME_DIR/state/promoted.meta" kind=scout tenant=personal "project=$PROJ"
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" promoted --mode local-only --yolo off 2>&1) \
     && fail "a promotion to local-only in the limit must be refused"
@@ -686,20 +727,18 @@ WRAP
 }
 
 test_the_git_paths_are_read_one_time() {
-  local out real WT
+  local out real own
   prepare_limited git-paths
-  WT="$CASE/own-copy"
-  git init -q "$WT"
-  git -C "$WT" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
+  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
   real=$(command -v git)
   cat > "$FAKEBIN/git" <<WRAP
 #!/usr/bin/env bash
-[ "\$1 \$2" != "config --get" ] || printf '%s\n' "$CASE/store-work/.git" > "$WT/.git/commondir"
+[ "\$1 \$2" != "config --get" ] || printf '%s\n' "$CASE/store-work/.git" > "$own/commondir"
 exec "$real" "\$@"
 WRAP
   chmod +x "$FAKEBIN/git"
   out=$(run_limited "/usr/bin/git --git-dir=$CASE/store-work/.git show HEAD:work/facts/note.md")
-  assert_present "$WT/.git/commondir" "the swap after the check did not occur: $out"
+  assert_grep store-work "$own/commondir" "the swap after the check did not occur: $out"
   assert_not_contains "$out" "$WORK_MARKER" "Git data that changed after the check must not be mounted: $out"
   pass "the Git paths that are checked are the paths that are mounted"
 }
@@ -962,6 +1001,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_a_limited_session_starts_no_worker
   test_selection_uses_the_record_and_the_scrum_master
   test_a_local_only_task_is_refused_in_the_limit
+  test_a_copy_with_its_own_git_folder_is_refused_in_the_limit
   test_unsafe_configurations_are_refused
   test_a_linked_home_is_refused
   test_a_linked_credential_path_is_refused
