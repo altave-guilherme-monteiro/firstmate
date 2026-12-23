@@ -269,6 +269,7 @@ The presenter follows these rules:
 2. The titles alone tell the story.
 3. Each slide has one message and one proof.
 4. Each number has a source, a period, and a sample.
+   They need no footnote on the slide: the notes of the slide, a last slide, or the result of the presenter can give them.
 5. The smallest text is 28 px on a slide that is 1920 px wide, and body text is 36 px or more.
 6. A list has four items at most.
 7. Text has sufficient contrast, and nothing overflows.
@@ -289,7 +290,7 @@ flowchart TD
 ```
 
 The product lead runs `bin/fm-slide-check.sh` before each review. It is not a hook.
-[`slide-check.md`](slide-check.md) owns its measures, the order of the images-only review, and the entry of the skill.
+[`slide-check.md`](slide-check.md) owns its measures, the order of the images-only review, and the gate value of the presenter.
 [`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons.
 
 ### Quality of skills, hooks, and rules - Planned

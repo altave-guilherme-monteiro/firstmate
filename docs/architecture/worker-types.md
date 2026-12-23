@@ -641,7 +641,7 @@ flowchart LR
 - PR 31 is not necessary for a task. Only the report about its missing section needs it.
 - T7 puts its test copy outside the temporary folder of Claude Code, because no `CLAUDE.md` loads there.
 - When K5 merges, its end command replaces the end entry in the settings file. When K7 merges, it supplies the type.
-- D7 uses `required: true`, and D8 uses the check before the terminal.
+- D8 uses the check before the terminal.
 - D10 adds no hook name, because [`proof-check`](proof-check.md#connection-with-the-other-mechanisms) is a part of `contract-check`.
 - D11 reads `worker_type=` from the record.
 
@@ -726,7 +726,7 @@ They are decisions of the Orchestrator, and not the word of the user.
 | # | Question | Options | Decision of the Orchestrator |
 |---|---|---|---|
 | 1 | Does D4 wait for the start of the contract (K7)? K5 to K9 wait for C1. | a) No. Use `--worker-type` now, and let the contract supply the type later. b) Yes. | a. D4 does not wait for K7. The option is one line in the record, and K7 then only compares it. |
-| 2 | Does a missing external skill refuse the start? | a) Only with `required: true`. b) Always. c) Never. | a. All present types start with `false`, because a home without the skill must still work. D7 needs `true` for `presentation`. |
+| 2 | Does a missing external skill refuse the start? | a) Only with `required: true`. b) Always. c) Never. | a. All present types start with `false`, because a home without the skill must still work. |
 | 3 | Can a type start on a runtime that has no limits? | a) Yes, with a warning and a record, but not a type that cannot write the copy. b) No. | a. The choice of runtimes stays, and the lead sees which limits are absent. |
 | 4 | Is D4 complete with the tool limit, or only with the system limit? | a) With the tool limit, and T8 comes later. b) Only with both. | a. The system limit needs a package on each host. The tool limit stops the usual error now. |
 | 5 | Which home turns it on first? | a) One lead home for one week, then the others. b) All homes together. | a. It is the lead home of the agentic workflow build, as for the contract. It turns it on only after the Orchestrator gives the word. |

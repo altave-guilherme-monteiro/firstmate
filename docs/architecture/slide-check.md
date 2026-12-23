@@ -12,7 +12,7 @@ This document is the design of task D7 in [`agent-hierarchy-build-plan.md`](agen
 - One script measures an HTML deck in a browser. It makes the images of the slides only when it finds no defect.
 - The lead runs it before each review. It is not a hook.
 - The reviewer is the present type `reviewer`, with the evidence rules of D10.
-- `skill-gate` refuses an edit before the skill opens. The refusal of a start needs one value in the type folder.
+- `skill-gate` refuses an edit of the deck before `dataviz` opens. No start is refused for a missing skill.
 
 ```mermaid
 flowchart TD
@@ -34,7 +34,7 @@ flowchart TD
 | 1 | The title is a sentence with the conclusion | One title exists | It is a sentence and a conclusion | - |
 | 2 | The titles tell the story | - | All | - |
 | 3 | One message and one proof | - | All | - |
-| 4 | Each number has a source, a period, and a sample | - | They are visible | [If they are true](#open-questions) |
+| 4 | Each number has a source, a period, and a sample | - | What an image shows of them agrees with the number | [If they exist and are true](#open-questions) |
 | 5 | Text sizes | All, except text in a picture | Text in a picture | - |
 | 6 | Four list items | Real lists | A list that is made from separate lines | - |
 | 7 | Contrast and overflow | All, except the [routes](#what-the-check-cannot-see) | Covered text, text on text, and text in a picture | - |
@@ -43,6 +43,10 @@ flowchart TD
 | 10 | No empty marketing words | - | All | - |
 
 The check has no list of forbidden words, because such a list depends on the language.
+
+Rule 4 needs no footnote on a slide.
+The source, the period, and the sample are correct in the notes of the slide, on a last slide, or in the result of the presenter.
+The script requires no source line, and the reviewer does not report an absent footnote.
 
 ## Measures
 
@@ -239,7 +243,7 @@ For a `fail`, `why` starts with the slide number.
 | `TEST_Titles` | Is each title a full sentence that gives the conclusion of its slide? | 1 |
 | `TEST_Story` | Do the titles alone, in sequence, tell the approved story and lead to the decision? | 2 |
 | `TEST_OneMessage` | Does each slide have one message, and one proof that supports it? | 3 |
-| `TEST_Numbers` | Does each number show its source, its period, and its sample? | 4 |
+| `TEST_Numbers` | Is each number free of a conflict with a source, a period, or a sample that an image shows? An absent footnote is not a failure. | 4 |
 | `TEST_Readable` | Is each text complete, uncovered, and easy to read, also in a picture? Does each list have four items at most? | 5, 6, 7 |
 | `TEST_Accent` | Does the accent mark only the main point? | 8 |
 | `TEST_Plain` | Are there no icon cards, badges, or gradients, also in a picture? | 9 |
@@ -291,13 +295,11 @@ After the verdict `pass`, the user still accepts the deck.
 
 | Need | Present mechanism | State |
 |---|---|---|
-| No edit of the deck before the skill opens | `first=presentation,dataviz` in `bin/fm-skill-gate.sh` | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), not merged. Its form check accepts this value. |
-| A start without the skill is refused | `required: true` in `type.json` | Missing. It needs the tasks T3 to T5 and T7 of [`worker-types.md`](worker-types.md#build-tasks) and a type folder for the presenter. |
+| No edit of the deck before `dataviz` opens | `first=dataviz` in `bin/fm-skill-gate.sh` | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), not merged. Its form check accepts this value. |
 | A check at the end | None | Not necessary. The run of the lead replaces it. |
 
 In PR 36, the gate only reports a missing skill at the start.
-Until S4, the lead reads that report and stops the worker.
-A new key in the gate is not necessary, because the type folder already owns the refusal.
+No start is refused for a missing skill, because no presentation skill is installed.
 The gate applies only to a Claude worker with a ship task.
 
 ## Build tasks
@@ -309,11 +311,11 @@ All tasks are planned.
 | S1 | - | `bin/fm-slide-check.sh`, `bin/fm-slide-measure.js`, `tests/fm-slide-check.test.sh`, `tests/fixtures/slide-deck/`, `bin/fm-test-run.sh`, `docs/scripts.md` | Measure one deck and give the four statuses | The deck has the 18 defects, and three more: small HTML text in an SVG `foreignObject`, a box that is too small for a child with a large font, and small text from CSS `content`. All 21 are found, and the correct deck has no report. A deck with a script before `<head>` that replaces `btoa` still gives its defect. Without a browser, the status is 3. |
 | S2 | S1 | `bin/fm-slide-check.sh`, `tests/fm-slide-check.test.sh` | Add `--images` | A deck with a defect gives no image. The correct deck gives one image of 1920 x 1080 for each slide. A failed image gives status 3. |
 | S3 | S2, PR 36, PR 54 | `docs/fork/worker-types/presenter.md`, `docs/fork/charters/product-lead.md`, `docs/architecture/agent-hierarchy.md` | Tell the presenter the deck form and the gate value. Tell the lead about the check, the review, and the count. Remove `slide-check` from the hooks of the type. | A brief for a presenter with the gate value passes the check of `bin/fm-spawn.sh` |
-| S4 | S3, T7, D6 | `docs/fork/worker-types/presenter/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Add the type folder with `required: true` for `presentation` | A start without the skill is refused before a terminal exists |
+| S4 | S3, T7 | `docs/fork/worker-types/presenter/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Add the type folder of the presenter with `dataviz`, and with no `required: true` | `bin/fm-worker-type.sh text presenter` prints the type, and its test passes |
 | S5 | S3, P3 | `tests/fm-slide-review-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md` | Prove the review with a real reviewer | The images of a deck with one defect for each question give `fail` for each one, and the correct deck gives `pass` |
 
-- S1 and S2 do not wait for D6 or for an open PR, but their main checks need a browser ([question 3](#open-questions)).
-- S1 and S4 together give the proof of D7.
+- S1 and S2 do not wait for an open PR, but their main checks need a browser ([question 3](#open-questions)).
+- S1 gives the proof of D7.
 - Without a browser, a test reports a skip through the present `fm_live_gate`.
 
 ## Open questions
@@ -321,9 +323,9 @@ All tasks are planned.
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | 1 | Rule 5 does not define body text. Which text can be between 28 and 36? | a) Only the elements in the row `body`. b) All text that the presenter marks as small. c) Only the source line. | a. The list is short and fixed. A presenter can still use `small` incorrectly, and no machine finds that. |
-| 2 | Who examines if a number is true (rule 4)? A session that sees only images cannot. | a) The lead opens each source before the user gets the deck. b) The user. c) Nobody. | a. The presenter already gives its sources in the result. |
+| 2 | Who examines if a number has its source, period, and sample, and if it is true (rule 4)? A session that sees only images cannot. | a) The lead opens each source before the user gets the deck. b) The user. c) Nobody. | a. The presenter already gives its sources in the result. |
 | 3 | Which browser does a computer with Linux in Windows use? | a) The user installs a Chromium in Linux. b) The script also supports the browser of Windows. c) The check runs only on other computers. | a. Option b worked in the prototype, but a time limit stopped only the Linux side, and the browser continued. |
-| 4 | Must the check read PPTX or PDF? | a) No. b) Yes, after a conversion with LibreOffice. | a, until the reference decks for D6 show a need. A conversion can change the layout. This is not tested. |
+| 4 | Must the check read PPTX or PDF? | a) No. b) Yes, after a conversion with LibreOffice. | a, until a real deck shows a need. A conversion can change the layout. This is not tested. |
 | 5 | Are the three sample slides also reviewed, as the diagram of the hierarchy can mean? | a) No, only the full deck. b) Yes, with a separate count of returns. | a. Three slides cannot prove the story. |
 | 6 | D14 plans to need a proof for the head of the PR, and this review has no commit. | a) D14 accepts `work: design` without a commit, when the lead made the images at that head. b) The reviewer gets a copy with the source. | a. Option b breaks the rule "only images". |
 
