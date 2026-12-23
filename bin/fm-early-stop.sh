@@ -255,6 +255,7 @@ fm_es_endpoint() {
   FM_ES_ENDPOINT_CAUSE="its recorded $backend terminal cannot be read"
   [ "$rc" -eq 0 ] && [[ $pid =~ ^[0-9]+$ ]] && fm_es_stat "$pid" && [ "$FM_ES_STAT_TTY" != 0 ] || return 1
   fm_es_marks "$pid"
+  FM_ES_ENDPOINT_PID=$pid
   FM_ES_ENDPOINT_TTY=$FM_ES_STAT_TTY
   FM_ES_ENDPOINT_TERMINAL=$FM_ES_ENV_TERMINAL
 }
@@ -306,7 +307,7 @@ fm_es_block() {
 }
 
 fm_es_identify_record() {
-  local state=$1 canonical=$2 meta=$3 id kind gen key tty='' terminal='' copy entry pid agents=' ' others='' top=0 count=0
+  local state=$1 canonical=$2 meta=$3 id kind gen key tty='' terminal='' copy entry pid agents=' ' others='' top=0 count=0 limit_root=
   id=${meta##*/}
   id=${id%.meta}
   kind=$(fm_meta_get "$meta" kind)
@@ -318,6 +319,7 @@ fm_es_identify_record() {
   if fm_es_endpoint "$meta"; then
     tty=$FM_ES_ENDPOINT_TTY
     terminal=$FM_ES_ENDPOINT_TERMINAL
+    [ -z "$(fm_meta_get "$meta" tenant)" ] || limit_root=$FM_ES_ENDPOINT_PID
   fi
   copy=$(fm_meta_get "$meta" worktree)
   { [ -n "$copy" ] && copy=$(CDPATH='' cd -- "$copy" 2>/dev/null && pwd -P); } || copy=''
@@ -325,7 +327,7 @@ fm_es_identify_record() {
     pid=${entry%%:*}
     [ "$kind" = secondmate ] || [ "${entry#*:}" = "$id" ] || continue
     fm_es_is_agent "$pid" || continue
-    if [ -n "$tty" ] && [ "${FM_ES_TTY[$pid]:-0}" = "$tty" ]; then
+    if [ -n "$tty" ] && { [ "${FM_ES_TTY[$pid]:-0}" = "$tty" ] || { [ -n "$limit_root" ] && fm_es_has_ancestor_in "$pid" "$limit_root"; }; }; then
       agents+="$pid "
     else
       others+=" $pid"

@@ -430,6 +430,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/tenant-separation.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/worker-contract.md",
       "audience": "maintainer-architecture"
     },
@@ -443,6 +447,10 @@
     },
     {
       "path": "docs/decisions/0003-worker-contract.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0004-tenant-separation.md",
       "audience": "maintainer-architecture"
     },
     {

@@ -914,6 +914,39 @@ test_the_recorded_terminal_of_hc_and_herdr() {
   pass "the recorded terminal of an hc and a herdr task is read from its backend"
 }
 
+launch_on_own_terminal() {
+  local id=$1
+  # shellcheck disable=SC2016
+  open_pane bash -c 'env FM_AGENT_LAUNCH="gen-$3" FM_TASK_ID="$3" FM_TASK_INBOX="$1/state/$3.inbox" \
+    python3 -c "import pty, sys; pty.spawn(sys.argv[1:])" "$2/bin/claude" "$2/agent.sh" "$2/$3.signals"; exec sleep 900' terminal "$H" "$W" "$id"
+  wait_until pgrep -f "^$W/bin/claude $W/agent.sh" >/dev/null || fail "the agent on its own terminal did not start"
+  AGENT=$(pgrep -f "^$W/bin/claude $W/agent.sh" | head -1)
+  AGENT_PIDS+=("$AGENT")
+  wait_until comm_is "$AGENT" claude || fail "the agent on its own terminal did not start"
+}
+
+test_a_limited_worker_on_its_own_terminal_stops() {
+  command -v python3 >/dev/null 2>&1 || { pass "skipped: the own terminal needs python3"; return; }
+  make_world limited
+  launch_on_own_terminal fix-a1
+  fm_write_meta "$H/state/fix-a1.meta" kind=ship spawn_gen=gen-fix-a1 "worktree=$W/wt" "window=fm:$PANE_NAME" tenant=personal
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "a limited worker on its own terminal did not stop"
+  assert_equals 0 "$(wake_count 'not in the recorded terminal')" "the limited worker has no record of a stray agent"
+  pass "the early stop stops a limited worker whose agent runs on its own terminal below the recorded terminal"
+}
+
+test_an_agent_on_another_terminal_without_a_tenant_stays() {
+  command -v python3 >/dev/null 2>&1 || { pass "skipped: the own terminal needs python3"; return; }
+  make_world unlimited
+  launch_on_own_terminal fix-a1
+  fm_write_meta "$H/state/fix-a1.meta" kind=ship spawn_gen=gen-fix-a1 "worktree=$W/wt" "window=fm:$PANE_NAME"
+  measure_times 3 1000
+  process_running "$AGENT" || fail "an agent on another terminal stopped, but the task has no tenant"
+  assert_equals 1 "$(wake_count 'not in the recorded terminal')" "the agent has one record"
+  pass "an agent on its own terminal stays when the task has no tenant"
+}
+
 fm_test_run \
   test_without_the_line_nothing_happens \
   test_short_measurements_stop_nothing \
@@ -947,4 +980,6 @@ fm_test_run \
   test_a_worker_that_started_again_is_not_reported_as_stopped \
   test_a_newer_agent_outside_its_recorded_terminal_protects_the_older_ones \
   test_a_step_that_reaches_its_limit_is_told_once_in_each_period \
-  test_an_interrupted_stop_is_completed_when_memory_is_low
+  test_an_interrupted_stop_is_completed_when_memory_is_low \
+  test_a_limited_worker_on_its_own_terminal_stops \
+  test_an_agent_on_another_terminal_without_a_tenant_stays

@@ -1,0 +1,833 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import fcntl
+import ipaddress
+import json
+import os
+import pwd
+import re
+import select
+import shlex
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import termios
+import threading
+import tty
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
+from enum import Enum
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve()
+TENANT_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
+ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+SERVER_PATTERN = re.compile(r"[A-Za-z0-9_-]+|https://[A-Za-z0-9.-]+/[A-Za-z0-9._/*-]*")
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:_-]*")
+CONNECT_PATTERN = re.compile(r"CONNECT (\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):(\d{1,5}) HTTP/1\.[01]")
+SUPPORTED_HARNESSES = ("claude",)
+SUPPORTED_BACKENDS = ("tmux", "hc")
+LIMITED_VARIABLE = "FM_TENANT_LIMITED"
+HOST_POLICY_DIR = Path("/etc/claude-code")
+POLICY_FILE = HOST_POLICY_DIR / "managed-settings.json"
+SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
+SYSTEM_FILES = (
+    "/etc/alternatives",
+    "/etc/bash.bashrc",
+    "/etc/ca-certificates",
+    "/etc/group",
+    "/etc/hosts",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/locale.alias",
+    "/etc/localtime",
+    "/etc/mime.types",
+    "/etc/nsswitch.conf",
+    "/etc/os-release",
+    "/etc/passwd",
+    "/etc/pki",
+    "/etc/profile",
+    "/etc/ssl",
+    "/etc/terminfo",
+)
+PASSED_VARIABLES = (
+    "COLORTERM",
+    "COMPACT_ADVISER_DISABLE",
+    "DISABLE_AUTOUPDATER",
+    "FM_TASK_ID",
+    "FM_TASK_INBOX",
+    "GOTMPDIR",
+    "HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "LOGNAME",
+    "PATH",
+    "SHELL",
+    "TERM",
+    "TRACEPARENT",
+    "TZ",
+    "USER",
+)
+PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
+ALLOWED_TOOLS = ("Agent", "Bash", "Edit", "Glob", "Grep", "NotebookEdit", "Read", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Write")
+RUNTIME_TOOLS = ("EndConversation",)
+DENIED_TOOLS = (
+    "mcp__claude-in-chrome",
+    "mcp__claude-code-remote",
+    "mcp__claude-artifacts",
+    "Artifact",
+    "ArtifactCheck",
+    "ArtifactComments",
+    "ArtifactData",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "PushNotification",
+    "RemoteTrigger",
+    "SendMessage",
+    "SendToProject",
+    "SendToProjectContext",
+)
+SHIM_DIR = "bin"
+SHIM_TEXT = "#!/bin/sh\nexec {real} --tools={tools} \"$@\"\n"
+DENIED_HOSTS = ("bridge.claudeusercontent.com",)
+PERMITTED_PORT = 443
+INNER_PORT = 3128
+INNER_PYTHON = "/usr/bin/python3"
+SETSID = "/usr/bin/setsid"
+INNER_SOCKET = Path("/run/fm-tenant/relay.sock")
+INNER_GIT_CONFIG = INNER_SOCKET.with_name("gitconfig")
+GIT_IDENTITY_KEYS = ("user.name", "user.email")
+INNER_HOST = "127.0.0.1"
+BUFFER_SIZE = 65536
+MAX_HEADER = 16384
+CONNECT_SECONDS = 20
+RELAY_SECONDS = 0.3
+EXIT_SECONDS = 5
+SIGNAL_CODE_BASE = 128
+BUSY_SECONDS = 30
+BUSY_EVENTS = "tenant-busy-events"
+BUSY_SHIM = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {target}\n"
+
+
+class TenantError(Exception):
+    pass
+
+
+class Access(Enum):
+    READ = "--ro-bind"
+    WRITE = "--bind"
+
+
+@dataclass(frozen=True)
+class Tenant:
+    name: str
+    read: tuple[Path, ...] = ()
+    write: tuple[Path, ...] = ()
+    tool: tuple[Path, ...] = ()
+    servers: tuple[str, ...] = ()
+    scrum_master: str = ""
+
+    @property
+    def private(self) -> tuple[Path, ...]:
+        return self.read + self.write
+
+
+@dataclass(frozen=True)
+class Mount:
+    source: Path
+    target: Path
+    access: Access
+
+
+@dataclass(frozen=True)
+class Task:
+    identifier: str
+    kind: str
+    state: Path
+    data: Path
+    worktree: Path
+    code: Path
+    scratch: Path
+    launch_dir: Path
+    visible: tuple[Path, ...]
+
+
+def parse_path(value: str, where: str) -> Path:
+    path = Path(value)
+    if not path.is_absolute() or os.path.normpath(value) != value:
+        raise TenantError(f"{where}: the path must be absolute and normal: {value}")
+    if not path.exists():
+        raise TenantError(f"{where}: the path does not exist: {value}")
+    if path.resolve() != path:
+        raise TenantError(f"{where}: the path has a symbolic link: {value}")
+    return path
+
+
+def add_setting(tenant: Tenant, key: str, value: str, where: str) -> Tenant:
+    if key == "read":
+        return replace(tenant, read=(*tenant.read, parse_path(value, where)))
+    if key == "write":
+        return replace(tenant, write=(*tenant.write, parse_path(value, where)))
+    if key == "tool":
+        return replace(tenant, tool=(*tenant.tool, parse_path(value, where)))
+    if key == "mcp" and SERVER_PATTERN.fullmatch(value):
+        return replace(tenant, servers=(*tenant.servers, value))
+    if key == "scrum_master" and not tenant.scrum_master and ID_PATTERN.fullmatch(value):
+        return replace(tenant, scrum_master=value)
+    raise TenantError(f"{where}: unknown or invalid setting: {key}={value}")
+
+
+def parse_tenants(text: str, source: str) -> dict[str, Tenant]:
+    tenants: dict[str, Tenant] = {}
+    current = ""
+    for number, raw in enumerate(text.splitlines(), start=1):
+        line, where = raw.strip(), f"{source}:{number}"
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1]
+            if not TENANT_PATTERN.fullmatch(current) or current in tenants:
+                raise TenantError(f"{where}: invalid or repeated tenant: {line}")
+            tenants = {**tenants, current: Tenant(current)}
+            continue
+        key, separator, value = line.partition("=")
+        if not current or not separator:
+            raise TenantError(f"{where}: expected [tenant] or key=value")
+        tenants = {**tenants, current: add_setting(tenants[current], key, value, where)}
+    if not tenants:
+        raise TenantError(f"{source}: no tenant is configured")
+    return tenants
+
+
+def related(first: Path, second: Path) -> bool:
+    return first.is_relative_to(second) or second.is_relative_to(first)
+
+
+def home_directory() -> Path:
+    return Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+
+
+def refuse_overlap(paths: Sequence[Path], other: Tenant, owner: str) -> None:
+    for path in paths:
+        for private in other.private:
+            if related(path, private):
+                raise TenantError(f"{owner}: {path} overlaps a private path of tenant {other.name}")
+
+
+def validate_tenants(tenants: Mapping[str, Tenant]) -> None:
+    home = home_directory()
+    masters = [tenant.scrum_master for tenant in tenants.values() if tenant.scrum_master]
+    if len(masters) != len(set(masters)):
+        raise TenantError("one scrum_master is configured for two tenants")
+    for tenant in tenants.values():
+        granted = tenant.private + tenant.tool
+        for path in granted:
+            if home.is_relative_to(path):
+                raise TenantError(f"tenant {tenant.name}: {path} contains the home folder")
+        for other in tenants.values():
+            if other.name != tenant.name:
+                refuse_overlap(granted, other, f"tenant {tenant.name}")
+
+
+def load_tenants(config: Path) -> dict[str, Tenant]:
+    try:
+        tenants = parse_tenants(config.read_text(encoding="utf-8"), str(config))
+    except (OSError, UnicodeDecodeError) as error:
+        raise TenantError(f"cannot read {config}: {error}") from error
+    validate_tenants(tenants)
+    return tenants
+
+
+def select_tenant(tenants: Mapping[str, Tenant], kind: str, identifier: str, requested: str, recorded: str) -> str:
+    known = ", ".join(sorted(tenants))
+    if kind == "secondmate":
+        owned = next((t.name for t in tenants.values() if t.scrum_master == identifier), "")
+        if recorded and recorded != owned:
+            raise TenantError(f"{identifier} is recorded with tenant {recorded}, but the configuration gives '{owned}'")
+        if requested and requested != owned:
+            raise TenantError(f"--tenant {requested} does not agree with scrum_master={identifier}")
+        return owned
+    if requested and recorded and requested != recorded:
+        raise TenantError(f"the task is recorded with tenant {recorded}; --tenant cannot change it")
+    selected = recorded or requested
+    if not selected:
+        raise TenantError(f"config/tenants is present, so --tenant is necessary ({known})")
+    if selected not in tenants:
+        raise TenantError(f"unknown tenant: {selected} (known: {known})")
+    return selected
+
+
+def find_bwrap() -> str:
+    found = shutil.which("bwrap")
+    if not found:
+        raise TenantError("this host has no bwrap program, so it cannot apply the tenant limit")
+    return found
+
+
+def probe_host() -> None:
+    command = [find_bwrap(), "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=CONNECT_SECONDS, check=False)
+    if result.returncode != 0:
+        raise TenantError(f"this host cannot apply the tenant limit: {result.stderr.strip()}")
+    for program in (INNER_PYTHON, SETSID):
+        if not Path(program).exists():
+            raise TenantError(f"this host has no {program}, so it cannot apply the tenant limit")
+    if HOST_POLICY_DIR.exists():
+        raise TenantError(f"{HOST_POLICY_DIR} exists; the limit cannot combine it with its own tool policy")
+
+
+def covered(path: Path, roots: Sequence[Path]) -> bool:
+    return any(path.is_relative_to(root) for root in roots)
+
+
+def validate_account(tenant: Tenant, account: str) -> None:
+    if not account:
+        raise TenantError(f"tenant {tenant.name}: the session needs an account folder of its own, not the default folder")
+    if not covered(Path(account).resolve(), tenant.write):
+        raise TenantError(f"tenant {tenant.name}: the account folder {account} is on no write= line")
+
+
+def validate_program(tenant: Tenant, name: str) -> None:
+    found = shutil.which(name)
+    if not found:
+        raise TenantError(f"the program {name} is not found")
+    visible = tuple(Path(entry) for entry in SYSTEM_DIRS) + tenant.tool + tenant.private
+    for path in (Path(found), Path(found).resolve()):
+        if not covered(path, visible):
+            raise TenantError(f"tenant {tenant.name}: {path} is on no tool= line")
+
+
+def validate_launch(tenant: Tenant, harness: str, backend: str, raw: bool, account: str) -> None:
+    if raw:
+        raise TenantError("a raw launch command cannot have a tenant limit")
+    if harness not in SUPPORTED_HARNESSES:
+        raise TenantError(f"the worker runtime {harness} has no proven tenant limit")
+    if backend not in SUPPORTED_BACKENDS:
+        raise TenantError(f"the terminal backend {backend} has no proven tenant limit")
+    validate_account(tenant, account)
+    validate_program(tenant, harness)
+    probe_host()
+
+
+def git_path(worktree: Path, name: str) -> Path:
+    command = ["git", "-C", str(worktree), "rev-parse", "--path-format=absolute", name]
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment)
+    if result.returncode != 0:
+        raise TenantError(f"cannot find the Git data of {worktree}: {result.stderr.strip()}")
+    return Path(result.stdout.strip()).resolve()
+
+
+def git_mounts(worktree: Path) -> tuple[Mount, ...]:
+    own, common = git_path(worktree, "--git-dir"), git_path(worktree, "--git-common-dir")
+    writable = (common, own) if own != common else (common,)
+    protected = (
+        common / "config",
+        common / "hooks",
+        common / "worktrees",
+        own / "commondir",
+        own / "gitdir",
+        own / "config.worktree",
+    )
+    pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
+    return tuple(Mount(path, path, Access.WRITE) for path in writable) + tuple(
+        Mount(path, path, Access.READ) for path in (*protected, *pointer) if path.exists()
+    )
+
+
+def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
+    readable = tuple(Mount(path, path, Access.READ) for path in tenant.read + tenant.tool)
+    return readable + tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
+
+
+def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
+    inbox = f"{task.identifier}.inbox"
+    code = tuple(task.code / name for name in ("bin", ".agents", "docs", "AGENTS.md"))
+    mounts = (
+        Mount(private / "state", task.state, Access.WRITE),
+        Mount(task.state / inbox, task.state / inbox, Access.WRITE),
+        Mount(task.scratch, task.scratch, Access.WRITE),
+        Mount(private / "busy-shim", task.code / "bin/fm-busy-event.sh", Access.READ),
+        Mount(task.worktree, task.worktree, Access.WRITE),
+        *(Mount(path, path, Access.READ) for path in (*code, *task.visible) if path.exists()),
+    )
+    if task.kind == "secondmate":
+        return mounts
+    own = task.data / task.identifier
+    return (*mounts, Mount(own, own, Access.WRITE))
+
+
+def ordered(mounts: Sequence[Mount]) -> list[Mount]:
+    unique = {mount.target: mount for mount in mounts}
+    return sorted(unique.values(), key=lambda mount: len(mount.target.parts))
+
+
+def system_arguments() -> Iterator[str]:
+    for name in (*SYSTEM_DIRS, *SYSTEM_FILES):
+        path = Path(name)
+        if path.is_symlink():
+            yield from ("--symlink", os.readlink(path), name)
+        elif path.exists():
+            yield from ("--ro-bind", name, name)
+
+
+def limited_environment(environment: Mapping[str, str], scratch: Path, tenant: Tenant) -> dict[str, str]:
+    passed = {name: environment[name] for name in PASSED_VARIABLES if name in environment}
+    proxy = {name: f"http://{INNER_HOST}:{INNER_PORT}" for name in PROXY_VARIABLES}
+    extra = {"TMPDIR": str(scratch), LIMITED_VARIABLE: tenant.name, "GIT_CONFIG_GLOBAL": str(INNER_GIT_CONFIG)}
+    shim_path = f"{INNER_SOCKET.parent / SHIM_DIR}:{passed.get('PATH', '/usr/bin:/bin')}"
+    return {**passed, **proxy, **extra, "PATH": shim_path}
+
+
+def server_entry(server: str) -> dict[str, str]:
+    return {"serverUrl" if server.startswith("https://") else "serverName": server}
+
+
+def tool_policy(tenant: Tenant) -> str:
+    return json.dumps(
+        {
+            "permissions": {"deny": list(DENIED_TOOLS)},
+            "allowedMcpServers": [server_entry(server) for server in tenant.servers],
+        }
+    )
+
+
+def limit_arguments(tenant: Tenant, task: Task, private: Path, command: str) -> list[str]:
+    mounts = ordered((*tenant_mounts(tenant), *git_mounts(task.worktree), *task_mounts(task, private)))
+    arguments = [find_bwrap(), "--unshare-all", "--die-with-parent", *system_arguments()]
+    arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]
+    arguments += ["--dir", str(home_directory()), "--dir", str(task.launch_dir)]
+    for mount in mounts:
+        arguments += [mount.access.value, str(mount.source), str(mount.target)]
+    arguments += ["--ro-bind", str(private / "policy.json"), str(POLICY_FILE)]
+    arguments += ["--ro-bind", str(private / "net"), str(INNER_SOCKET.parent)]
+    arguments += ["--chdir", str(task.worktree)]
+    return [*arguments, "--", INNER_PYTHON, "-I", str(SCRIPT), "inner", "--", command]
+
+
+def public_address(address: str) -> bool:
+    parsed = ipaddress.ip_address(address)
+    mapped = getattr(parsed, "ipv4_mapped", None)
+    checked = mapped or parsed
+    return checked.is_global and not checked.is_multicast
+
+
+def open_public(host: str, port: int) -> socket.socket:
+    name = host.strip("[]").rstrip(".").lower()
+    if port != PERMITTED_PORT or name in DENIED_HOSTS:
+        raise TenantError(f"refused destination: {name}:{port}")
+    failure: OSError | None = None
+    for family, _, _, _, target in socket.getaddrinfo(name, port, type=socket.SOCK_STREAM):
+        if not public_address(str(target[0])):
+            raise TenantError(f"refused address: {name} is not public")
+        upstream = socket.socket(family, socket.SOCK_STREAM)
+        upstream.settimeout(CONNECT_SECONDS)
+        try:
+            upstream.connect(target)
+        except OSError as error:
+            upstream.close()
+            failure = error
+            continue
+        if upstream.getsockname()[0] == upstream.getpeername()[0]:
+            upstream.close()
+            raise TenantError(f"refused address: {name} is this host")
+        upstream.settimeout(None)
+        return upstream
+    raise failure or TenantError(f"no address for {name}")
+
+
+def pump(source: socket.socket, target: socket.socket) -> None:
+    try:
+        while data := source.recv(BUFFER_SIZE):
+            target.sendall(data)
+        target.shutdown(socket.SHUT_WR)
+    except OSError:
+        for end in (source, target):
+            try:
+                end.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                continue
+
+
+def join_sockets(first: socket.socket, second: socket.socket) -> None:
+    back = threading.Thread(target=pump, args=(second, first), daemon=True)
+    back.start()
+    pump(first, second)
+    back.join()
+
+
+def read_header(client: socket.socket) -> tuple[str, bytes]:
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = client.recv(BUFFER_SIZE)
+        if not chunk or len(data) > MAX_HEADER:
+            raise TenantError("incomplete proxy request")
+        data += chunk
+    head, _, rest = data.partition(b"\r\n\r\n")
+    return head.split(b"\r\n")[0].decode("latin-1"), rest
+
+
+def serve_proxy(client: socket.socket) -> None:
+    with client:
+        try:
+            client.settimeout(CONNECT_SECONDS)
+            request, rest = read_header(client)
+            match = CONNECT_PATTERN.fullmatch(request)
+            if not match:
+                raise TenantError("only CONNECT is permitted")
+            upstream = open_public(match.group(1), int(match.group(2)))
+        except (TenantError, OSError, UnicodeError) as error:
+            client.sendall(f"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nfm-tenant: {error}\n".encode())
+            return
+        with upstream:
+            client.settimeout(None)
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            upstream.sendall(rest)
+            join_sockets(client, upstream)
+
+
+def serve_forward(client: socket.socket) -> None:
+    with client, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as upstream:
+        try:
+            upstream.connect(str(INNER_SOCKET))
+        except OSError:
+            return
+        join_sockets(client, upstream)
+
+
+def serve_safely(serve: Callable[[socket.socket], None], client: socket.socket) -> None:
+    try:
+        serve(client)
+    except OSError:
+        client.close()
+
+
+def accept_loop(server: socket.socket, serve: Callable[[socket.socket], None]) -> None:
+    while True:
+        try:
+            client, _ = server.accept()
+        except OSError:
+            return
+        threading.Thread(target=serve_safely, args=(serve, client), daemon=True).start()
+
+
+def start_server(server: socket.socket, serve: Callable[[socket.socket], None]) -> None:
+    server.listen()
+    threading.Thread(target=accept_loop, args=(server, serve), daemon=True).start()
+
+
+def read_new(path: Path, offset: int) -> tuple[list[str], int]:
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return [], offset
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            return [], offset
+        stream.seek(offset)
+        data = stream.read(BUFFER_SIZE)
+    complete = data.rfind(b"\n") + 1
+    if not complete and len(data) == BUFFER_SIZE:
+        return [], offset + len(data)
+    lines = data[:complete].decode("utf-8", "replace").split("\n")[:-1]
+    return lines, offset + complete
+
+
+def busy_arguments(line: str, task: Task) -> list[str]:
+    words = line.split(" ")
+    shape = ["apply", str(task.state), task.identifier]
+    if words[:3] != shape or len(words) != 10 or words[3] not in ("busy", "idle"):
+        return []
+    if (words[4], words[6], words[8]) != ("--gen", "--source", "--event"):
+        return []
+    return words if all(TOKEN_PATTERN.fullmatch(words[place]) for place in (5, 7, 9)) else []
+
+
+class StatusRelay:
+    def __init__(self, task: Task, private: Path) -> None:
+        self.task = task
+        self.inside = private / "state"
+        self.offsets = {name: 0 for name in (self.status_name, BUSY_EVENTS)}
+        self.turn = 0
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+
+    @property
+    def status_name(self) -> str:
+        return f"{self.task.identifier}.status"
+
+    def take(self, name: str) -> list[str]:
+        lines, self.offsets[name] = read_new(self.inside / name, self.offsets[name])
+        return lines
+
+    def copy_status(self) -> None:
+        lines = [line for line in self.take(self.status_name) if line]
+        if lines:
+            with open(self.task.state / self.status_name, "a", encoding="utf-8") as stream:
+                stream.write("".join(f"{line}\n" for line in lines))
+
+    def copy_busy(self) -> None:
+        for line in self.take(BUSY_EVENTS):
+            arguments = busy_arguments(line, self.task)
+            if arguments:
+                script = str(self.task.code / "bin/fm-busy-event.sh")
+                subprocess.run([script, *arguments], capture_output=True, timeout=BUSY_SECONDS, check=False)
+
+    def copy_turn(self) -> None:
+        name = f"{self.task.identifier}.turn-ended"
+        try:
+            changed = os.lstat(self.inside / name).st_mtime_ns
+        except OSError:
+            return
+        if changed != self.turn:
+            self.turn = changed
+            (self.task.state / name).touch()
+
+    def copy_all(self) -> None:
+        for step in (self.copy_status, self.copy_busy, self.copy_turn):
+            try:
+                step()
+            except (OSError, subprocess.SubprocessError) as error:
+                report(f"the status relay failed: {error}")
+
+    def run(self) -> None:
+        while not self.stopped.wait(RELAY_SECONDS):
+            self.copy_all()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self.thread.join()
+        self.copy_all()
+
+
+def write_private(path: Path, text: str, mode: int) -> None:
+    path.write_text(text, encoding="utf-8")
+    path.chmod(mode)
+
+
+def write_git_identity(target: Path) -> None:
+    for key in GIT_IDENTITY_KEYS:
+        value = subprocess.run(["git", "config", "--get", key], capture_output=True, text=True, check=False).stdout.strip()
+        if value:
+            subprocess.run(["git", "config", "--file", str(target), key, value], capture_output=True, check=False)
+
+
+def write_tool_shim(folder: Path, harness: str) -> None:
+    real = shutil.which(harness)
+    if not real:
+        raise TenantError(f"the program {harness} is not found")
+    folder.mkdir(mode=0o700)
+    text = SHIM_TEXT.format(real=shlex.quote(real), tools=shlex.quote(",".join(ALLOWED_TOOLS)))
+    write_private(folder / harness, text, 0o500)
+
+
+def prepare_private(task: Task, tenant: Tenant, harness: str) -> Path:
+    private = task.launch_dir / f"tenant.{os.getpid()}"
+    for folder in (private, private / "net", private / "state", private / "state/operational-inbox"):
+        folder.mkdir(mode=0o700)
+    (task.state / f"{task.identifier}.inbox/handled").mkdir(parents=True, exist_ok=True)
+    write_private(private / "policy.json", tool_policy(tenant), 0o400)
+    write_git_identity(private / "net" / INNER_GIT_CONFIG.name)
+    write_tool_shim(private / "net" / SHIM_DIR, harness)
+    write_private(private / "busy-shim", BUSY_SHIM.format(target=shlex.quote(str(task.state / BUSY_EVENTS))), 0o500)
+    return private
+
+
+def copy_size(source: int, target: int) -> None:
+    fcntl.ioctl(target, termios.TIOCSWINSZ, fcntl.ioctl(source, termios.TIOCGWINSZ, b"\0" * 8))
+
+
+def write_all(descriptor: int, data: bytes) -> None:
+    while data:
+        data = data[os.write(descriptor, data):]
+
+
+def relay_terminal(master: int) -> None:
+    sources = [sys.stdin.fileno(), master]
+    while True:
+        ready, _, _ = select.select(sources, [], [])
+        if master in ready:
+            try:
+                data = os.read(master, BUFFER_SIZE)
+            except OSError:
+                return
+            if not data:
+                return
+            write_all(sys.stdout.fileno(), data)
+        if sys.stdin.fileno() in ready:
+            typed = os.read(sys.stdin.fileno(), BUFFER_SIZE)
+            if not typed:
+                sources = [master]
+                continue
+            write_all(master, typed)
+
+
+def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str]) -> int:
+    outer = sys.stdin.fileno()
+    master, slave = os.openpty()
+    copy_size(outer, slave)
+    child = subprocess.Popen(
+        [SETSID, "--ctty", *arguments], stdin=slave, stdout=slave, stderr=slave, env=environment
+    )
+    os.close(slave)
+    signal.signal(signal.SIGWINCH, lambda *_: copy_size(outer, master))
+    for name in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(name, lambda *_: child.kill())
+    saved = termios.tcgetattr(outer)
+    try:
+        tty.setraw(outer)
+        relay_terminal(master)
+    finally:
+        code = finish(child)
+        termios.tcsetattr(outer, termios.TCSADRAIN, saved)
+        os.close(master)
+    return code
+
+
+def run_command(arguments: Sequence[str], environment: Mapping[str, str]) -> int:
+    if sys.stdin.isatty():
+        return run_in_terminal(arguments, environment)
+    return subprocess.run(arguments, env=environment, check=False).returncode
+
+
+def finish(child: subprocess.Popen[bytes]) -> int:
+    try:
+        code = child.wait(timeout=EXIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        code = child.wait()
+    return code if code >= 0 else SIGNAL_CODE_BASE - code
+
+
+def bind_in(server: socket.socket, folder: Path) -> None:
+    descriptor = os.open(folder, os.O_PATH | os.O_DIRECTORY)
+    try:
+        server.bind(f"/proc/self/fd/{descriptor}/{INNER_SOCKET.name}")
+    finally:
+        os.close(descriptor)
+
+
+def run_limited(tenant: Tenant, task: Task, command: str, harness: str) -> int:
+    private = prepare_private(task, tenant, harness)
+    relay = StatusRelay(task, private)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+        try:
+            bind_in(server, private / "net")
+            start_server(server, serve_proxy)
+            arguments = limit_arguments(tenant, task, private, command)
+            relay.thread.start()
+            code = run_command(arguments, limited_environment(os.environ, task.scratch, tenant))
+            relay.stop()
+            return code
+        finally:
+            shutil.rmtree(private, ignore_errors=True)
+
+
+def run_inner(command: str) -> int:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind((INNER_HOST, INNER_PORT))
+    if os.fork() == 0:
+        os.setpgid(0, 0)
+        start_server(server, serve_forward)
+        while True:
+            signal.pause()
+    server.close()
+    os.execv("/bin/bash", ["bash", "-c", command])
+
+
+def report(message: str) -> None:
+    print(f"error: tenant limit: {message}", file=sys.stderr)
+
+
+def real(value: str) -> Path:
+    return Path(value).resolve()
+
+
+def task_from(options: argparse.Namespace) -> Task:
+    return Task(
+        identifier=options.id,
+        kind=options.kind,
+        state=real(options.state),
+        data=real(options.data),
+        worktree=real(options.worktree),
+        code=real(options.code),
+        scratch=real(options.scratch),
+        launch_dir=real(options.launch_dir),
+        visible=tuple(real(path) for path in options.visible),
+    )
+
+
+def validate_task(tenants: Mapping[str, Tenant], tenant: Tenant, task: Task) -> None:
+    granted = tuple(mount.source for mount in git_mounts(task.worktree)) + (task.worktree, task.data / task.identifier)
+    for other in tenants.values():
+        if other.name != tenant.name:
+            refuse_overlap(granted, other, f"task {task.identifier}")
+    for path in tenant.private + tenant.tool:
+        if task.state.is_relative_to(path) or task.data.is_relative_to(path):
+            raise TenantError(f"tenant {tenant.name}: {path} contains the task records")
+
+
+def command_select(options: argparse.Namespace) -> int:
+    tenants = load_tenants(Path(options.config))
+    name = select_tenant(tenants, options.kind, options.id, options.requested, options.recorded)
+    if name:
+        validate_launch(tenants[name], options.harness, options.backend, options.raw == "1", options.account)
+        print(name)
+    return 0
+
+
+def command_run(options: argparse.Namespace) -> int:
+    if sys.orig_argv[0] != options.harness:
+        os.execv(sys.executable, [options.harness, "-I", str(SCRIPT), *sys.argv[1:]])
+    tenants = load_tenants(Path(options.config))
+    if options.tenant not in tenants:
+        raise TenantError(f"unknown tenant: {options.tenant}")
+    probe_host()
+    tenant, task = tenants[options.tenant], task_from(options)
+    validate_task(tenants, tenant, task)
+    return run_limited(tenant, task, options.command, options.harness)
+
+
+def command_inner(options: argparse.Namespace) -> int:
+    return run_inner(options.command)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Apply the file, process, tool, and network limit of one tenant.")
+    commands = parser.add_subparsers(required=True)
+    select_parser = commands.add_parser("select", help="Print the tenant of a start, or refuse the start.")
+    for name in ("config", "kind", "id", "requested", "recorded", "harness", "backend", "raw", "account"):
+        select_parser.add_argument(f"--{name}", required=True)
+    select_parser.set_defaults(run=command_select)
+    run_parser = commands.add_parser("run", help="Run one shell command in the limit.")
+    for name in ("config", "tenant", "harness", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"):
+        run_parser.add_argument(f"--{name}", required=True)
+    run_parser.add_argument("--visible", action="append", default=[], help="One more file that the session can read.")
+    run_parser.add_argument("command")
+    run_parser.set_defaults(run=command_run)
+    inner_parser = commands.add_parser("inner", help="Internal: the first process in the limit.")
+    inner_parser.add_argument("command")
+    inner_parser.set_defaults(run=command_inner)
+    return parser
+
+
+def main() -> int:
+    options = build_parser().parse_args()
+    try:
+        code: int = options.run(options)
+        return code
+    except (TenantError, OSError, subprocess.SubprocessError) as error:
+        report(str(error))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
