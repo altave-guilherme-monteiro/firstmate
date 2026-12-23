@@ -279,13 +279,39 @@ test_spawn_refuses_at_the_warning_level_and_installs_the_hook() {
   forget_sample "$m"
   set_memory_mb "$m" 8192
   rc=0
-  out=$(spawn_guarded "$m" "$fakebin" "$id") || rc=$?
+  out=$(FM_FAKE_LAUNCH_LOG="$m/launch.log" spawn_guarded "$m" "$fakebin" "$id") || rc=$?
   expect_code 0 "$rc" "a spawn with free memory: $out"
+  assert_no_grep "FM_AGENT_LAUNCH=" "$m/launch.log" "no launch mark without an early-stop line"
   hook_command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$m/wt/.claude/settings.local.json")
   rc=0
   out=$(printf '{"tool_input":{"command":"make all"}}' | sh -c "$hook_command" 2>&1) || rc=$?
   expect_code 2 "$rc" "the installed hook on a heavy command: $out"
   pass "a real spawn defers with exit 75, then starts and installs resource-guard"
+}
+
+test_spawn_marks_the_agent_command_with_an_early_stop_line() {
+  local m fakebin id=marked-a1 out rc=0
+  if [ "$(uname -s)" != Linux ]; then
+    pass "skipped: the spawn case reads the Linux probes"
+    return
+  fi
+  m=$(make_machine marked)
+  fakebin=$(fm_test_make_spawn_fakebin "$m/spawn" gh gh-axi no-mistakes)
+  cp "$m/fakebin/df" "$fakebin/df"
+  fm_git_worktree "$m/project" "$m/wt" wt-marked
+  fm_test_spawn_brief "$m/home" "$id"
+  if command -v tasks-axi >/dev/null 2>&1; then
+    printf '%s\n' '# Backlog' '' '## In flight' '' '## Queued' '' '## Done' > "$m/home/data/backlog.md"
+    printf 'backend = "markdown"\n\n[markdown]\npath = "data/backlog.md"\n' > "$m/home/.tasks.toml"
+    tasks-axi add "$id" "marked item" --kind ship --file "$m/home/data/backlog.md" >/dev/null
+  fi
+  configure "$m" early-stop
+  out=$(FM_FAKE_LAUNCH_LOG="$m/launch.log" spawn_guarded "$m" "$fakebin" "$id") || rc=$?
+  expect_code 0 "$rc" "a spawn with an early-stop line: $out"
+  assert_grep "FM_AGENT_LAUNCH=$(sed -n 's/^spawn_gen=//p' "$m/home/state/$id.meta") " "$m/launch.log" \
+    "the agent command must carry the spawn_gen of its record"
+  assert_no_grep "export FM_AGENT_LAUNCH" "$m/launch.log" "the pane shell must not keep the mark"
+  pass "with an early-stop line the launch marks only the agent command"
 }
 
 fm_test_run \
@@ -296,4 +322,5 @@ fm_test_run \
   test_a_lead_home_reads_the_setting_of_its_machine \
   test_the_monitor_repeats_the_measurement \
   test_resource_guard_refuses_heavy_work_on_the_protected_machine \
-  test_spawn_refuses_at_the_warning_level_and_installs_the_hook
+  test_spawn_refuses_at_the_warning_level_and_installs_the_hook \
+  test_spawn_marks_the_agent_command_with_an_early_stop_line

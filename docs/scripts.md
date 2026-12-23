@@ -36,6 +36,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-decision-hold.sh`    | One-release compatibility shim mapping the retired decision commands onto fm-captain-hold.sh |
 | `fm-ask-freshness.sh`    | Check, when the opt-in freshness gate is enabled, that every triage-report row's timestamp is within the allowed age before the row becomes a captain ask |
 | `fm-context.sh`          | Read, write, list, and check the context store; its `--help` owns the note format and the refusals |
+| `fm-tenant-lib.sh`       | Select the tenant of a spawn and put the tenant limit in front of its launch command |
+| `fm-tenant-limit.py`     | Check `config/tenants` and run one command with only the files, tools, and network of its tenant |
 | `fm-brief.sh`            | Scaffold ship (explicit `--mode`, plus the project's registered `--forge` and `--pr`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the named-head reachability gate on ship `done:` acceptance, and the no-mistakes `--intent` contract |
 | `fm-brief-heading-lib.sh` | Single owner of reading a brief's sections, shared by the `--intent` contract, spawn and promotion validation, and `fm-dispatch-resolve.sh` |
@@ -57,6 +59,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-ensure-agents-md.sh` | Manually initialize project agent-memory files (see the helper's header and help) |
 | `fm-capacity.sh`         | Report of open lanes against the optional `config/lane-capacity` target, or a measured `auto` budget, and host headroom for queued-work dispatch; `--publish` writes this home's `state/lane-capacity.json`, `--spawn-gate` is the opt-in spawn check, and `--machine-gate`, `--monitor`, and `--sample` measure the machine and judge its warning levels |
 | `fm-commit-check.sh`     | `commit-check` hook: validates `config/commit-check` and runs the format, lint, and fast test commands of a project on the staged files before a commit |
+| `fm-early-stop.sh`       | Memory early stop of one machine with an `early-stop` line in `config/machine-guard`: stops heavy tests, then the newest worker, and moves aside the git locks of a stopped worker before its relaunch |
 | `fm-resource-guard.sh`   | `resource-guard` hook: refuses the configured heavy commands on a protected machine |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |
@@ -147,6 +150,11 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-wake-grant.sh`       | Serialize Pi supervision-branch wake-row claim activation, publication, release, and deactivation |
 | `fm-wake-lib.sh`         | Shared durable wake queue, recovery generations, portable locks, and watcher identity/health helpers |
 | `fm-path-lib.sh`         | Fork-free `dirname`/`basename` equivalents with no source-time side effects             |
+| `fm-contract.jq`         | Check the form of a worker contract, and of a message against its contract ([architecture/worker-contract.md](architecture/worker-contract.md)) |
+| `fm-worker-type.jq`      | Check the form of a `type.json` (`--slurpfile type`, `--arg folder`) or of `config/worker-types.json` (`--slurpfile home`) ([architecture/worker-types.md](architecture/worker-types.md)) |
+| `fm-form.jq`             | Form rules that `fm-contract.jq` and `fm-worker-type.jq` include |
+| `fm-message.sh`          | Send one message of a task contract, from a worker to the lead or from the lead to a worker; its header owns the call form and the result lines |
+| `fm-contract-check.sh`   | Decide if a valid message covers the end of a worker turn, and count the refusals; its header owns the call form and the result lines |
 | `fm-classify-lib.sh`     | Shared wake classification, durable keyed-decision folds and scans, unread status selection, home-owned status-append ranges, and bounded latest-event snapshots |
 | `fm-send.sh`             | Steer a task via a durable inbox record plus doorbell, or send a supported key or typed harness invocation through the recorded backend |
 | `fm-branch-prompt.sh`    | Emit the shared supervision branch's byte-stable system prompt ([pi-supervision-branch.md](pi-supervision-branch.md), [supervision-host.md](supervision-host.md)) |

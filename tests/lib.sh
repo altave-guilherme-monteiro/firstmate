@@ -796,9 +796,11 @@ SH
 }
 
 # fm_fake_claude_outside_read_gate <fakebin>
-# Drops a claude stub that models the 2.1.257 outside-read gate instead of
-# answering like a generic exit-0 tool: it resolves its own cwd and every
-# --add-dir argument to real paths, then fails with "would prompt" unless each
+# Drops a claude stub that models two Claude Code gates instead of answering
+# like a generic exit-0 tool: the 2.1.326 dialog for an --add-dir folder that
+# workspace trust does not cover (exit 43), and the 2.1.257 outside-read gate.
+# It resolves its own cwd and every permissions.additionalDirectories entry of
+# the --settings value to real paths, then fails with "would prompt" unless each
 # required Firstmate channel path lies within one of them - the launch record
 # its own doorbell argument names, plus every path listed one per line in the
 # file FM_FAKE_CLAUDE_REQUIREMENTS names (absent file or unset var: doorbell
@@ -807,23 +809,36 @@ SH
 # captured launch command under this binary exercises the real spawn output
 # the way Claude Code's working-directory check would consume it.
 fm_fake_claude_outside_read_gate() {
-  local fakebin=$1
-  cat > "$fakebin/claude" <<'SH'
+  local fakebin=$1 node_bin
+  node_bin=$(command -v node) || fail "the claude gate stub needs node"
+  cat > "$fakebin/claude" <<SH
 #!/usr/bin/env bash
+node_bin='$node_bin'
+SH
+  cat >> "$fakebin/claude" <<'SH'
 set -u
 cwd=$(pwd -P) || exit 3
 allowed=$cwd
 argv=("$@")
 last=${argv[$((${#argv[@]} - 1))]:-}
 for ((i = 0; i < ${#argv[@]}; i++)); do
-  if [ "${argv[$i]}" = --add-dir ]; then
-    d=${argv[$((i + 1))]:-}
-    [ -n "$d" ] || { echo "fake-claude: --add-dir with no value" >&2; exit 3; }
-    r=$(cd "$d" 2>/dev/null && pwd -P) || r=$d
-    allowed="$allowed
+  case "${argv[$i]}" in
+    --add-dir)
+      echo "fake-claude: would show the 'Adding a new directory' dialog for ${argv[$((i + 1))]:-}" >&2
+      exit 43
+      ;;
+    --settings)
+      i=$((i + 1))
+      while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        r=$(cd "$d" 2>/dev/null && pwd -P) || r=$d
+        allowed="$allowed
 $r"
-    i=$((i + 1))
-  fi
+      done <<EOF1
+$("$node_bin" -e 'const v=process.argv[1];const s=JSON.parse(v.startsWith("{")?v:require("node:fs").readFileSync(v,"utf8"));for(const d of s.permissions?.additionalDirectories??[])console.log(d)' "${argv[$i]:-}")
+EOF1
+      ;;
+  esac
 done
 resolve_target() {  # <path> -> real path even when the leaf does not exist yet
   local p=$1
