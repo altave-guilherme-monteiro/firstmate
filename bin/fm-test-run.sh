@@ -18,8 +18,10 @@
 # --proven-isolated, or script paths keeps only the selected scripts that the
 # --changed map says the diff against --base reaches. It keeps the whole
 # selection when the diff touches this runner, the isolation proof, a workflow,
-# tests/lib.sh, a path with no test mapping, or more than
-# AFFECTED_FULL_THRESHOLD scripts, or when the base ref is missing.
+# a test helper, a path with no test mapping, or more than
+# AFFECTED_FULL_THRESHOLD scripts, deletes a file in bin/, or cannot be read,
+# or when the base ref is missing or has no common history with HEAD. A moved
+# file counts as deleted and new.
 #   fm-test-run.sh --lane portable-serial-3of10 --affected --base origin/main
 #   fm-test-run.sh --ci-scope [--base <git-ref>]   (prints "full<TAB>reason" or
 #                                                   "affected<TAB>count")
@@ -190,6 +192,7 @@ LANE=
 BASE_REF=origin/main
 AFFECTED=0
 CI_SCOPE=0
+CHANGED_RENAMES=--find-renames
 AFFECTED_SCRIPTS=()
 AFFECTED_FULL_REASON=
 CHANGED_UNMAPPED_FATAL=1
@@ -1751,9 +1754,9 @@ families_for_changed_path() {
 
 changed_paths() {
   local base=$1
-  git -C "$ROOT" diff --name-only "${base}...HEAD" 2>/dev/null
-  git -C "$ROOT" diff --name-only HEAD 2>/dev/null
-  git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only "${base}...HEAD" 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only HEAD 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null
 }
 
 select_changed() {
@@ -1866,7 +1869,11 @@ apply_exclude_families() {
 
 affected_shared_path() {
   case "$1" in
-    bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|.github/workflows/*|tests/lib.sh)
+    tests/*.test.*)
+      return 1
+      ;;
+    bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|.github/workflows/*|\
+    tests/*.sh|tests/*.mjs|tests/*.py)
       return 0
       ;;
   esac
@@ -1874,7 +1881,7 @@ affected_shared_path() {
 }
 
 affected_resolve() {
-  local path saved_count
+  local path saved_count CHANGED_RENAMES=--no-renames
   local -a saved=()
   AFFECTED_FULL_REASON=
   AFFECTED_SCRIPTS=()
@@ -1883,12 +1890,28 @@ affected_resolve() {
     AFFECTED_FULL_REASON="base ref not found: $BASE_REF"
     return 0
   fi
+  if ! git -C "$ROOT" merge-base "$BASE_REF" HEAD >/dev/null 2>&1; then
+    AFFECTED_FULL_REASON="no common history with $BASE_REF"
+    return 0
+  fi
+  if ! git -C "$ROOT" diff "$CHANGED_RENAMES" --name-only "$BASE_REF...HEAD" >/dev/null 2>&1; then
+    AFFECTED_FULL_REASON="cannot read the changes vs $BASE_REF"
+    return 0
+  fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     if affected_shared_path "$path"; then
       AFFECTED_FULL_REASON="shared path changed: $path"
       return 0
     fi
+    case $path in
+      bin/*)
+        if [ ! -e "$ROOT/$path" ]; then
+          AFFECTED_FULL_REASON="deleted script: $path"
+          return 0
+        fi
+        ;;
+    esac
   done < <(changed_paths "$BASE_REF")
   saved=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
   SCRIPTS=()
