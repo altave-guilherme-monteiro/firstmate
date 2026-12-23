@@ -274,7 +274,7 @@ gate_edit() {
 
 waiting() {
   local changed=$1 file
-  case "$(tail -n 1 "$STATUS" 2>/dev/null)" in
+  case "$(grep -vE '\[key=(contract-check|skill-gate)\]' "$STATUS" 2>/dev/null | tail -n 1)" in
   blocked* | needs-decision* | failed* | "${FM_CLASSIFY_PAUSED_VERB:-paused}"*) ;;
   *) return 1 ;;
   esac
@@ -297,13 +297,16 @@ gate_end() {
     rm -f "$SESSION/refusals"
     return 0
   fi
-  refusals=$(($(cat "$SESSION/refusals" 2>/dev/null || printf 0) + 1))
-  printf '%s\n' "$refusals" >"$SESSION/refusals"
+  refusals=0
+  if [ -z "${FM_SKILL_GATE_COUNTED_BY_CALLER:-}" ]; then
+    refusals=$(($(cat "$SESSION/refusals" 2>/dev/null || printf 0) + 1))
+    printf '%s\n' "$refusals" >"$SESSION/refusals"
+  fi
   if [ "$refusals" -gt "$END_REFUSAL_LIMIT" ]; then
     [ "$refusals" -gt $((END_REFUSAL_LIMIT + 1)) ] ||
       append_status 'blocked [key=skill-gate]' \
         "the end was refused $END_REFUSAL_LIMIT times and these skills did not open for the last change: $need"
-    return 0
+    return "${FM_SKILL_GATE_GIVE_UP_STATUS:-0}"
   fi
   printf 'skill-gate: the work changed and these skills did not open for the last change: %s. Open them with the Skill tool in the main session, act on their findings, then end. To ask or to wait, append a blocked, needs-decision, paused, or failed status line first.\n' "$need" >&2
   return 2

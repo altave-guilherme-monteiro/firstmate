@@ -6198,11 +6198,13 @@ test_record_export_config_absent_never_reads_the_exporter() {
   rm -f "$case_dir/test-root/bin/fm-record-export.sh"
   mkdir -p "$case_dir/state/task-x1.inbox/handled"
   printf 'pending\n' > "$case_dir/state/task-x1.inbox/001.msg"
+  printf '3 1\n' > "$case_dir/state/task-x1.contract-refusals"
   run_copied_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "config-absent teardown without exporter: $(cat "$case_dir/stderr")"
   assert_absent "$case_dir/state/task-x1.meta" "config-absent teardown retained metadata"
   assert_absent "$case_dir/state/task-x1.status" "config-absent teardown retained status"
   assert_absent "$case_dir/state/task-x1.inbox" "config-absent teardown retained inbox"
+  assert_absent "$case_dir/state/task-x1.contract-refusals" "teardown retained the count of refusals"
   pass "config-absent teardown does not read or invoke record export"
 }
 

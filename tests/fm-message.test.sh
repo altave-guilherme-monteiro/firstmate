@@ -390,6 +390,37 @@ test_refusal_lines_are_short_and_printable() {
   pass "a refusal line is short and has no unusual line character"
 }
 
+test_refusal_lines_escape_direction_characters() {
+  local home file output name label code
+  local marks=$'\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069'
+  home=$(new_home)
+  name="n$marks"
+  for label in field criterion task; do
+    case "$label" in
+      field)
+        file=$(draft --arg name "$name" '{type: "blocked", summary: "s", key: "k",
+          needs: "n", tried: ["t"]} + {($name): 1}')
+        output=$(send "$home" "$file")
+        ;;
+      criterion)
+        file=$(draft --arg name "$name" '{type: "result", summary: "s", delivery: "report.md", head: null,
+          success: ({TEST_A: {state: "pass", proof: "p"}} + {($name): {state: "pass", proof: "p"}}),
+          skills_used: [], open: []}')
+        output=$(send "$home" "$file")
+        ;;
+      task)
+        output=$(FM_HOME="$home" bash "$SCRIPT" "$name/b" "$file" 2>&1)
+        ;;
+    esac
+    [ $? -eq 1 ] || fail "$label: the draft passed: $output"
+    for code in 061c 200e 200f 202a 202b 202c 202d 202e 2066 2067 2068 2069; do
+      assert_contains "$output" "\\u$code" "$label: U+$code is not escaped"
+      assert_not_contains "$output" "$(printf '%b' "\\u$code")" "$label: a raw U+$code is in the refusal"
+    done
+  done
+  pass "a refusal line escapes each direction character"
+}
+
 test_contract_that_is_not_readable() {
   local home case_name output
   for case_name in absent broken form owner; do
@@ -968,6 +999,7 @@ fm_test_run \
   test_invalid_draft_writes_nothing \
   test_unknown_task_writes_nothing \
   test_refusal_lines_are_short_and_printable \
+  test_refusal_lines_escape_direction_characters \
   test_contract_that_is_not_readable \
   test_used_keys \
   test_question_after_transfer_and_answer \
