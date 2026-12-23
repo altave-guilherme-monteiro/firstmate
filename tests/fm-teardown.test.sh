@@ -3640,9 +3640,12 @@ test_teardown_and_the_end_refuse_when_the_contract_is_gone() {
   wt_commit "$case_dir" "merged work"
   wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
   git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+  set +e
   out=$(FM_HOME="$case_dir" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
     FM_CONFIG_OVERRIDE="$case_dir/config" "$ROOT/bin/fm-contract-check.sh" task-x1 2>&1)
-  expect_code 1 $? "the end of a task whose contract is gone must be refused: $out"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "the end of a task whose contract is gone must be refused: $out"
   set +e
   run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
