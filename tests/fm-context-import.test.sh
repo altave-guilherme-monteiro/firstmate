@@ -170,18 +170,21 @@ test_import_refuses_bad_lines_and_mappings() {
     printf '[%.0s' $(seq 1 100000)
     printf '\n'
     printf '{"subject":"a\\u001bb","kind":"fact","claim":"The linter is small.","how":"told","origin":"user","date":"2026-01-01"}\n'
+    printf '{"subject":"build-tools","kind":"fact","claim":"The linter is lost.",%s\n' \
+      '"claim":"The linter is kept.","how":"told","origin":"user","date":"2026-01-01"}'
     line_of 'The linter is slow today.' told user 2099-01-01
     line_of 'The linter is old today.' told task:absent-study/a.log
   } > "$LIST"
   out=$(context import personal "$LIST")
   rc=$?
   expect_code 1 "$rc" "refused lines"
-  assert_contains "$out" "lines 6 = accepted 1 + joined 0 + refused 5" "the sum"
+  assert_contains "$out" "lines 7 = accepted 1 + joined 0 + refused 6" "the sum"
+  assert_contains "$out" "line 5: the line gives a field two times" "a repeated field"
   assert_contains "$out" "line 1: the line has no origin" "no origin"
   assert_contains "$out" "line 2: the line has an unknown field or a value that is not text" "a number"
   assert_contains "$out" "line 3: the line is not JSON" "deep JSON"
   assert_contains "$out" "line 4: subject has a control or direction character" "a control character in a name"
-  assert_contains "$out" "line 5: date is in the future" "a future date"
+  assert_contains "$out" "line 6: date is in the future" "a future date"
   assert_contains "$out" "origins not in this home: 1" "an absent origin"
   pass "import refuses each bad line and a bad mapping"
 }
