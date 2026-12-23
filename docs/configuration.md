@@ -1262,7 +1262,7 @@ Auto mode needs `jq`, and it never reaches the network.
 While the file exists, the watcher runs `bin/fm-capacity.sh --publish` detached at most every 30 seconds, writing this home's lane facts to `state/lane-capacity.json`: its lanes, its cap and limits, its machine's pressure and boots, its watcher's freshness, and its own admission verdict.
 Publishing is best-effort and never changes what the watcher does.
 `bin/fm-capacity.sh --admit` checks the same verdict: it exits 0 when the verdict admits or the file is absent, and reports the reasons on stderr with exit 75 when it does not.
-With `config/resource-limits` present, a home slice with no free memory also makes it exit 75, with or without this file.
+With `config/resource-limits` present, a worker slice with no free memory also makes it exit 75, with or without this file.
 Only with `admit-spawns` does `bin/fm-spawn.sh` ask it, as `--spawn-gate`, before a fresh ship or scout: a refusal defers the spawn with exit 75 and leaves the task queued, and a malformed file that names `admit-spawns`, or a file that exists but cannot be read, refuses spawns rather than guessing; without that key no spawn reads the verdict, and nothing in the environment skips it.
 The script's header owns the report line, the published document's fields, the verdict, the auto budget's rules and thresholds, the beat freshness rules, the host-constraint thresholds, and the probe fallbacks; `bin/fm-lane-vitals-lib.sh` owns how each vital is measured.
 
@@ -1301,6 +1301,7 @@ cpu_quota=400%          # this home's slice: 100% is one core
 total_memory_high=8G    # fm.slice, the shared total; set it in the main home
 total_memory_max=9G
 total_cpu_quota=1200%
+permanent_memory=2G     # main home only: the protected part of total_memory_max
 ```
 
 Every key is optional.
@@ -1308,7 +1309,33 @@ A size is bytes with an optional `K`, `M`, `G`, or `T` suffix, or `infinity`; a 
 An unknown key or a malformed value makes the file invalid: the spawn refuses and `bin/fm-capacity.sh` exits 1 naming the line.
 The limits are applied with `systemctl --user set-property --runtime` at each hc spawn, so they last until the next reboot or the next spawn.
 When systemd user is not available, the spawn warns and launches unchanged.
+
+`permanent_memory` gives the permanent agents a protected part of the total limit.
+It is valid only in the file of the local root home, only with a `total_memory_max`, and only when it is smaller than that limit.
+Without the key, nothing changes.
+With the key, the slices are these:
+
+```mermaid
+graph TD
+  F[fm.slice: total_memory_max] --> P[fm-permanent.slice: MemoryMin = permanent_memory]
+  F --> W[fm-workers.slice: MemoryMax = total - permanent]
+  W --> M[fm-workers-main slice: limits of the main home]
+  W --> L[fm-workers-lead slice: limits of one lead home]
+```
+
+- Each local home reads the `total_` keys and `permanent_memory` from the root home, also when it has no file of its own.
+- A lead starts in `fm-permanent.slice`, and its home limits apply to its workers only.
+- A ship or scout worker starts in the worker slice of its home, with `choom -n 1000`, so the system selects a worker first at the total limit.
+  The system can still select a permanent process first when that process holds about 80% of the total limit more than each worker.
+- The workers reach their own limit before the total limit, so the permanent agents always have at least `permanent_memory` below the total.
+- `MemoryMin` also goes on each permanent scope, because without the `memory_recursiveprot` mount option the slice value alone protects no process.
+- An Orchestrator that you start by hand is in this slice only with this command: `systemd-run --user --scope --slice=fm-permanent.slice -p MemoryMin=2G -- claude`, with your value and your agent command.
+- A terminal keeps its slice, so a running agent, and a relaunch into the same terminal, stay in the old slice.
+  An agent moves at its next start in a new terminal.
+- Another backend gets no hard limit.
+
 A fresh hc spawn whose slice has under 1 GB free below `memory_high`, else `memory_max`, prints `deferred:` and exits 75, and the backlog item stays queued.
+With `permanent_memory`, a worker start also counts the free memory of `fm-workers.slice`, and a lead start counts `fm.slice`.
 `bin/fm-capacity.sh` reports the slice and its free memory, and `bin/fm-resource-limits-lib.sh` owns the slice names and the mechanics.
 
 ## Machine guard (config/machine-guard)
@@ -1322,6 +1349,8 @@ Each machine has one file, in its local root home, and every lead home on that m
 protected
 warn-avail-gb 4
 warn-disk-gb 10
+early-stop
+stop-avail-gb 2
 heavy (^|[;&|][[:space:]]*)(npm|pnpm)[[:space:]]+(test|run[[:space:]]+build)
 ```
 
@@ -1330,7 +1359,9 @@ heavy (^|[;&|][[:space:]]*)(npm|pnpm)[[:space:]]+(test|run[[:space:]]+build)
 | `protected` | This is the machine in use. | Another machine |
 | `warn-avail-gb <N>` | Warning level of available memory, in whole GB | 4 on a protected machine, else 2 |
 | `warn-disk-gb <N>` | Warning level of free disk, in whole GB, on the file system of the root home | 10 |
-| `heavy <extended regex>` | One more command that `resource-guard` refuses on a protected machine. It can repeat. | Only the default commands |
+| `heavy <extended regex>` | One more command that `resource-guard` refuses on a protected machine, and that the early stop stops. It can repeat. | Only the default commands |
+| `early-stop` | Turns on the early stop. It is the only switch. | No early stop |
+| `stop-avail-gb <N>` | Early stop level of available memory, in whole GB. It cannot be above the warning level. It has an effect only with `early-stop`. | 2 on a protected machine, else 1 |
 
 On a protected machine, `resource-guard` always refuses these commands:
 
@@ -1345,10 +1376,49 @@ The start check and a live watcher start the monitor again when the measurement 
 A fresh ship, scout, or lead spawn prints `deferred:` with the measured value and the limit, and exits 75, when a value is below its warning level.
 It does the same when the measurement cannot be read, or is over one minute old.
 The backlog item stays queued.
-`--relaunch` replaces an agent that already holds a place, so it does not read the levels.
+`--relaunch` replaces an agent that already holds a place, so it does not read the levels without an `early-stop` line.
+With the line, a ship or scout relaunch below a warning level is refused, and `bin/fm-control.sh relaunch` refuses before it touches the running agent.
+A lead start by relaunch is not refused.
 
 `bin/fm-spawn.sh` adds `resource-guard` to the hooks of each claude worker and lead that it starts while the file exists.
 The hook matches each line of a shell command, so anchor a pattern to the command position.
+
+### Early stop
+
+With `early-stop`, the machine stops agent work when its memory is almost full.
+The condition is true when the available memory is below the stop level, or when it is below the warning level while the system reads 100 or more swap pages each second.
+The amount of swap in use never starts a stop.
+The condition must be true in three measurements in sequence, and after each action three new measurements are necessary.
+
+- The first action stops all running heavy tests of the tasks that the machine identifies.
+  It reads the program of each process, so a heavy name in a text argument does not count.
+- If the condition continues, the next action stops the newest worker, one at a time.
+  The stop starts no commit, test, or hook, so the copy, the branch, the index, the uncommitted files, and the task record stay the same.
+  It freezes the processes of the worker, then it kills them, so no shell trap runs.
+  Only `git` gets `SIGTERM`, so that it removes its own locks.
+- The Orchestrator, the leads, and the programs of the user are never stopped.
+  When the machine cannot identify a process for certain, it does not stop it, and it wakes the Orchestrator one time.
+  Such a task does not protect the other tasks.
+- Each stop wakes the Orchestrator of the root home with the worker, the reason, and the measured values.
+  When no identified worker remains, the user must be told.
+- Nothing starts again automatically.
+  Start the task again with `bin/fm-control.sh <task-id> relaunch --note "<progress>"`, which is refused below a warning level.
+  The record of the stop stays until the new agent starts a turn, because a dialog in its terminal can wait for a person.
+
+A process belongs to a task only with two facts.
+It has the launch marker and the task environment of the last start of the task.
+It is also on the terminal of the recorded endpoint, or it has no terminal and its directory is in the copy of the task.
+A process with no terminal must also have the terminal variables of that endpoint, such as `TMUX_PANE` or `HC_TERMINAL_ID`.
+A heavy test with other terminal variables continues, and the machine writes one record.
+An agent must be on the recorded terminal, and the machine can read that terminal for the `tmux`, `herdr`, and `hc` backends only.
+A program of the user can inherit the marker from a terminal server that a worker started, and the second fact keeps it safe.
+Thus these heavy tests are not found: a detached test outside the copy, and a test in a terminal server that the worker started.
+
+The machine identifies a worker only when its agent started after the `early-stop` line was added, so restart or finish older workers.
+A raw launch command with `;`, `&`, `|`, or a line break is not identified.
+The early stop needs the Linux `/proc`, and it reports another system as not supported.
+An older Orchestrator code refuses a file with these lines, so update all homes of the machine first.
+`bin/fm-early-stop.sh` owns the mechanics.
 It does not cover another harness, and `bin/fm-spawn.sh` gives a warning for such a start on a protected machine.
 It does not cover a session that `bin/fm-spawn.sh` did not start, such as the Orchestrator session.
 It is a guard against accidents, and not a security limit: a command inside a script file does not match.
@@ -2136,11 +2206,12 @@ An absent file defaults to bypass, preserving `--dangerously-skip-permissions` f
 Auto uses a model reviewer and avoids managed policies that block bypass-permission sessions.
 It is selected by an explicit setting or the firstmate-invoked failover below.
 Only the permission flag changes between the two modes.
-The environment prefix, session settings, model, effort flags, and the task-channel `--add-dir` grant below stay the same in both.
+The environment prefix, session settings, model, effort flags, and the task-channel directory grant below stay the same in both.
 
-Every Firstmate-built Claude command line, in both modes, also passes `--add-dir` for exactly this task's Firstmate channel directories, resolved to real paths: a secondmate gets the parent home's `state/<id>.inbox` it reads its steers from; a ship or scout worker gets this home's `state/operational-inbox` (its launch record), `state/<id>.inbox` (its steers), `data/<id>` (its brief and report), and the code root's `.agents/skills`.
-The grant exists because Claude Code path-checks the Read/Glob/Grep file tools against cwd plus `--add-dir`, and since 2.1.257 the first outside read in `auto` mode parks the pane on a one-time interactive question, while a "Block" answer there writes `permissions.blockReadsOutsideWorkingDirectories` into user settings and then refuses the same reads under bypass too.
+Every Firstmate-built Claude command line, in both modes, also names exactly this task's Firstmate channel directories in `permissions.additionalDirectories` of its `--settings` value, resolved to real paths: a secondmate gets the parent home's `state/<id>.inbox` it reads its steers from; a ship or scout worker gets this home's `state/operational-inbox` (its launch record), `state/<id>.inbox` (its steers), `data/<id>` (its brief and report), and the code root's `.agents/skills`.
+The grant exists because Claude Code path-checks the Read/Glob/Grep file tools against cwd plus added directories, and since 2.1.257 the first outside read in `auto` mode parks the pane on a one-time interactive question, while a "Block" answer there writes `permissions.blockReadsOutsideWorkingDirectories` into user settings and then refuses the same reads under bypass too.
 It never covers the whole `state/` or anything wider.
+It uses the setting rather than `--add-dir` because an `--add-dir` folder can wait at a trust dialog ([Claude reference](../.agents/skills/harness-adapters/references/harness/claude.md#workspace-trust)).
 
 Any other value or an unreadable file refuses every spawn from that home, whichever harness it would launch.
 This happens before any endpoint, worktree, or task record exists.

@@ -22,7 +22,13 @@ Claude gates a folder it has never seen behind an interactive workspace-trust di
 `--dangerously-skip-permissions` does not cover that gate: `claude --help` records that the dialog is skipped only in non-interactive mode, through `-p` or a non-TTY stdout, while Firstmate's pane-backed and T3 provider sessions are interactive.
 Every Claude spawn therefore pre-registers its launch directory before launch, and the dialog does not appear: the task worktree for a ship or scout, and the home itself for a `--secondmate` spawn, in either seeded shape (a leased worktree or a standalone clone).
 
-A second, separate dialog - "Allow external CLAUDE.md file imports?" - renders whenever a loaded CLAUDE.md chain reaches outside the project tree, which every crewmate's does through the captain's own `~/.claude/CLAUDE.md` importing `~/.claude/RTK.md`.
+The task-channel folders a launch reads outside that directory are a different gate.
+Since 2.1.326 an `--add-dir` folder that trust does not cover waits at an "Adding a new directory" dialog, also under `--dangerously-skip-permissions`, and a "Yes, add it" answer holds for that session only.
+`../../../bin/fm-spawn.sh` therefore grants them as `permissions.additionalDirectories` in the launch's [`--settings` value](https://code.claude.com/docs/en/permissions#working-directories), which raises no dialog and writes no trust entry, verified on 2.1.333 and 2.1.357.
+Never grant them with `--add-dir`.
+A visible "Adding a new directory" dialog means a launch passed `--add-dir`; `../../../bin/fm-claude-trust.sh`'s header owns the contract and `../../../tests/fm-claude-grant-live.test.sh` is its live guard.
+
+A further, separate dialog - "Allow external CLAUDE.md file imports?" - renders whenever a loaded CLAUDE.md chain reaches outside the project tree, which every crewmate's does through the captain's own `~/.claude/CLAUDE.md` importing `~/.claude/RTK.md`.
 `--setting-sources project,local`, which only `../../../bin/fm-live-lab.sh` passes (an `fm-spawn.sh` worker loads the user settings too), does not suppress it either, and it gates the session exactly like the trust dialog: cursor on "No, disable external imports", no way to move the selection from firstmate's steering plane.
 
 `../../../bin/fm-claude-trust.sh` records `hasTrustDialogAccepted` for both the worktree and its primary checkout in `${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json`, where a home's worker account pin or the declared account a spawn names decides `CLAUDE_CONFIG_DIR` (`../../../docs/configuration.md` "Worker account pin"), for a ship or scout spawn; a secondmate spawn registers only its own home entry, since a secondmate home has no separate primary-checkout entry to carry import consent forward from.

@@ -117,6 +117,9 @@
 #              the prior durable record in place and reports the concrete
 #              state; it never leaves a half-transitioned task claiming to be
 #              running.
+#              With an early-stop line in config/machine-guard, a ship or scout
+#              relaunch below the machine warning levels is refused before the
+#              running agent is touched.
 #
 # Teardown and discard are NOT verbs here and never will be. `exit` stops an
 # agent and preserves everything else; removing a worktree, killing an
@@ -144,7 +147,7 @@
 #   - A backend that cannot deliver the harness's interrupt key is refused
 #     (Orca's terminal API has no Escape).
 #   - `exit` and `relaunch` require a backend with a recovery-grade agent-state
-#     classifier (tmux, herdr, rex, or t3code), because without one the "the
+#     classifier (tmux, herdr, rex, t3code, or hc), because without one the "the
 #     agent stopped" postcondition cannot be proven. Relaunch also requires
 #     replacement support, which t3code lacks. zellij, orca, cmux, paseo, and tern are
 #     refused rather than reported as successful blind.
@@ -1386,6 +1389,10 @@ do_relaunch() {
 
   case "$KIND" in
     ship|scout)
+      local gate_config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
+      FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$gate_config \
+        "$SCRIPT_DIR/fm-capacity.sh" --relaunch-gate </dev/null \
+        || die "task $ID was not started again; the running agent, if any, is untouched"
       RELAUNCH_BRIEF="$DATA/$ID/brief.md"
       [ -f "$RELAUNCH_BRIEF" ] \
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
@@ -1464,6 +1471,12 @@ do_relaunch() {
 }
 
 # --- verbs ------------------------------------------------------------------
+
+! fm_backend_agent_foreign "$BACKEND" "$META" \
+  || die "task $ID's terminal holds an agent without this record's launch mark: a person started it, or it started before this mark existed. '$VERB' stops and starts nothing. Stop that agent in its terminal, then retry"
+
+! suspended=$(fm_backend_agent_suspended "$BACKEND" "$META") \
+  || die "task $ID: $suspended. '$VERB' stops and starts nothing"
 
 case "$VERB" in
   interrupt)

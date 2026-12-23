@@ -16,12 +16,17 @@
 #                             1-minute load, cores, and free disk
 #   fm-capacity.sh --monitor  --sample each 10 s (FM_MACHINE_SAMPLE_INTERVAL)
 #                             while config/machine-guard exists; a newer
-#                             monitor replaces an older one
+#                             monitor replaces an older one. After each sample
+#                             it runs bin/fm-early-stop.sh, which acts only
+#                             with an early-stop line
 #   fm-capacity.sh --machine-gate  bin/fm-spawn.sh's machine check: start the
 #                             monitor when the measurement is over two
 #                             intervals old, then judge it against the warning
 #                             levels (bin/fm-resource-limits-lib.sh). Exit 0
 #                             admits, 75 defers, 1 an invalid setting
+#   fm-capacity.sh --relaunch-gate  --machine-gate, but only with an early-stop
+#                             line: bin/fm-control.sh and bin/fm-spawn.sh ask it
+#                             before a new start of a ship or scout
 #
 # config/machine-guard and state/.machine-sample describe one machine, so these
 # three modes read the local root home's files from every home on it.
@@ -131,10 +136,12 @@
 # A malformed config is still published with cap.status invalid. It is
 # best-effort: every failure goes to stderr and it exits 0.
 #
-# slice and slice_free_mb report this home's slice from config/resource-limits
-# (docs/configuration.md "Resource limits"): none without the file, invalid
-# with a malformed one (named on stderr, exit 1), and the free memory under its
-# MemoryHigh, else MemoryMax, as systemd user reports its use.
+# slice and slice_free_mb report the slice of this home's workers from
+# config/resource-limits (docs/configuration.md "Resource limits"): none without
+# the file, invalid with a malformed one (named on stderr, exit 1), and the free
+# memory under its MemoryHigh, else MemoryMax, as systemd user reports its use.
+# With permanent_memory in the root home's file it is the tighter of that slice
+# and fm-workers.slice.
 #
 # --admit exits 0 when config/lane-capacity is absent or the verdict admits,
 # and 75 with one `deferred:` line on stderr when it does not. --spawn-gate
@@ -288,9 +295,10 @@ case "${1:-}" in
   --sample) mode=sample ;;
   --monitor) mode=monitor ;;
   --machine-gate) mode=machine_gate ;;
-  *) echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--machine-gate|--monitor|--sample|--help]" >&2; exit 2 ;;
+  --relaunch-gate) mode=relaunch_gate ;;
+  *) echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--machine-gate|--relaunch-gate|--monitor|--sample|--help]" >&2; exit 2 ;;
 esac
-[ "$#" -le 1 ] || { echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--machine-gate|--monitor|--sample|--help]" >&2; exit 2; }
+[ "$#" -le 1 ] || { echo "usage: fm-capacity.sh [--json|--publish|--admit|--spawn-gate|--spawn-gate-enabled|--machine-gate|--relaunch-gate|--monitor|--sample|--help]" >&2; exit 2; }
 
 is_uint() {
   case "$1" in ''|*[!0-9]*) return 1 ;; esac
@@ -329,7 +337,11 @@ machine_monitor() {
   local pid_file="$machine_state/.machine-monitor"
   printf '%s\n' "$$" > "$pid_file" || return 1
   while [ -e "$machine_config/machine-guard" ] && [ "$(cat "$pid_file" 2>/dev/null)" = "$$" ]; do
-    on_machine "$SCRIPT_DIR/fm-capacity.sh" --sample </dev/null >/dev/null 2>&1
+    if on_machine "$SCRIPT_DIR/fm-capacity.sh" --sample </dev/null >/dev/null 2>&1; then
+      on_machine "$SCRIPT_DIR/fm-early-stop.sh" step </dev/null >/dev/null 2>&1
+    else
+      on_machine "$SCRIPT_DIR/fm-early-stop.sh" lost </dev/null >/dev/null 2>&1
+    fi
     sleep "$FM_MACHINE_SAMPLE_INTERVAL"
   done
 }
@@ -360,10 +372,23 @@ machine_gate() {
   fm_machine_admit "$sample"
 }
 
+relaunch_gate() {
+  local rc=0
+  fm_machine_guard_read "$machine_config" || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  [ "$rc" -eq 0 ] || return 1
+  [ "$FM_MG_EARLY_STOP" = 1 ] || return 0
+  machine_gate
+}
+
 case "$mode" in
-  monitor|machine_gate)
+  monitor|machine_gate|relaunch_gate)
     machine_paths || { echo "fm-capacity: cannot resolve the local root home of $FM_HOME" >&2; exit 1; }
-    if [ "$mode" = monitor ]; then machine_monitor; else machine_gate; fi
+    case "$mode" in
+      monitor) machine_monitor ;;
+      machine_gate) machine_gate ;;
+      *) relaunch_gate ;;
+    esac
     exit
     ;;
 esac
