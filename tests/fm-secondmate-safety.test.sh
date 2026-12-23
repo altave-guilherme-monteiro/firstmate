@@ -2230,6 +2230,40 @@ test_retirement_examines_the_linked_copies_of_a_project_copy() {
   pass "a retirement examines the linked copies of a project copy"
 }
 
+add_linked_copy_with_work() {
+  git -C "$LEAD_SUB/projects/alpha" worktree add -q -b odd "$LEAD_POOL/$1" || fail "could not add the linked copy"
+  echo new > "$LEAD_POOL/$1/new.txt"
+}
+
+test_retirement_skips_no_linked_copy_without_a_word() {
+  local records label
+
+  make_linked_lead line-end-inside
+  add_linked_copy_with_work $'mid\ndle'
+  assert_retirement_refused line-end-inside "dle: uncommitted or untracked files: 1"
+
+  make_linked_lead line-end-last
+  add_linked_copy_with_work $'last\n'
+  assert_retirement_refused line-end-last "cannot be examined"
+
+  for label in record-empty record-closed records-closed; do
+    [ "$label" = record-empty ] || [ "$(id -u)" -ne 0 ] || continue
+    make_linked_lead "$label" one
+    records="$LEAD_SUB/projects/alpha/.git/worktrees"
+    case "$label" in
+      record-empty) : > "$records/one/gitdir" ;;
+      record-closed) chmod 000 "$records/one/gitdir" ;;
+      records-closed) chmod 000 "$records" ;;
+    esac
+    assert_retirement_refused "$label" "projects/alpha: linked copies cannot be examined"
+    case "$label" in
+      record-closed) chmod 644 "$records/one/gitdir" ;;
+      records-closed) chmod 755 "$records" ;;
+    esac
+  done
+  pass "a retirement skips no linked copy without a word"
+}
+
 test_secondmate_force_teardown_discards_child_work() {
   local home subhome childproj childwt fakebin log
   home="$TMP_ROOT/force-teardown-home"
@@ -3397,6 +3431,7 @@ test_retirement_refuses_a_copy_that_cannot_be_examined
 test_retirement_of_landed_or_forced_standalone_homes_is_unchanged
 test_retirement_examines_the_submodules_of_a_project_copy
 test_retirement_examines_the_linked_copies_of_a_project_copy
+test_retirement_skips_no_linked_copy_without_a_word
 test_secondmate_force_teardown_discards_child_work
 test_secondmate_force_teardown_refuses_duplicated_child_slot
 test_secondmate_force_teardown_preserves_child_on_unproven_lock

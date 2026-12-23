@@ -3054,7 +3054,7 @@ t3code_secondmate_home_shutdown_barrier() {  # <home> <task-id>
 }
 
 project_copy_unlanded_work() {  # <copy>
-  local copy=$1 top changes stashes commits submodules submodule worktrees linked
+  local copy=$1 top changes stashes commits submodules submodule records record linked count=0
   if ! top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) || [ ! "$top" -ef "$copy" ] \
     || ! changes=$(LC_ALL=C git --no-optional-locks -C "$copy" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) \
     || [[ $'\n'$changes == *$'\n'warning:* ]] \
@@ -3072,13 +3072,23 @@ project_copy_unlanded_work() {  # <copy>
     [ -z "$submodule" ] || project_copy_unlanded_work "$submodule"
   done <<< "$submodules"
   [ "${2:-}" != linked ] || return 0
-  worktrees=$(git -C "$copy" worktree list --porcelain 2>/dev/null) \
-    || printf '%s: linked copies cannot be examined\n' "$copy"
-  while IFS= read -r linked; do
-    [ -n "$linked" ] && [ ! "$linked" -ef "$copy" ] || continue
-    [[ $(LC_ALL=C stat -- "$linked" 2>&1) != *'No such file or directory' ]] || continue
-    project_copy_unlanded_work "$linked" linked
-  done <<< "$(sed -n 's/^worktree //p' <<< "$worktrees" | sed 1d)"
+  records=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/worktrees
+  if [ -e "$records" ]; then
+    while IFS= read -r -d '' record; do
+      [ -r "$record/gitdir" ] && [ -s "$record/gitdir" ] || printf '%s: linked copies cannot be examined\n' "$copy"
+    done < <(find -H "$records" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null || printf '\0')
+  fi
+  while IFS= read -r -d '' linked; do
+    case "$linked" in
+      unreadable) printf '%s: linked copies cannot be examined\n' "$copy" ;;
+      'worktree '*)
+        linked=${linked#worktree }
+        [ "$((count += 1))" -gt 1 ] && [ ! "$linked" -ef "$copy" ] || continue
+        [[ $(LC_ALL=C stat -- "$linked" 2>&1) != *'No such file or directory' ]] || continue
+        project_copy_unlanded_work "$linked" linked
+        ;;
+    esac
+  done < <(git -C "$copy" worktree list --porcelain -z 2>/dev/null || printf 'unreadable\0')
 }
 
 refuse_unlanded_standalone_home() {  # <home> <task-id>
