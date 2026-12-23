@@ -561,7 +561,7 @@ test_a_suspended_agent_is_neither_stopped_nor_replaced() {
   out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
     FM_SPAWN_NO_GUARD=1 "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch 2>&1) || rc=$?
   expect_code 1 "$rc" "fm-spawn --relaunch must refuse a suspended agent"$'\n'"$out"
-  assert_contains "$out" "suspended" "fm-spawn --relaunch must say why"
+  assert_contains "$out" "Type fg" "fm-spawn --relaunch must say why"
   out=$(hc_shell 'STATE="'"$HOMEDIR/state"'"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-liveness-lib.sh"
     fm_secondmate_liveness_probe "$STATE/'"$id"'.meta" '"$id"' poll; printf %s "$FM_SM_LIVE_STATUS"')
   assert_equals alive "$out" "the lead recovery must count a suspended agent as alive"
@@ -569,7 +569,7 @@ test_a_suspended_agent_is_neither_stopped_nor_replaced() {
   out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
     FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" "$FM_TEST_ROOT/bin/fm-crew-state.sh" "$id" 2>&1) || true
   stop_terminal_shell
-  assert_contains "$out" "suspended" "crew state must not say that a suspended agent is gone"
+  assert_contains "$out" "Type fg" "crew state must not say that a suspended agent is gone"
   assert_no_input
   pass "hc: a suspended agent is neither stopped nor replaced"
 }
