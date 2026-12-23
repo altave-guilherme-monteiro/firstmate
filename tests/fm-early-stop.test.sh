@@ -273,6 +273,111 @@ test_heavy_tests_stop_first_then_one_worker_at_a_time() {
   pass "heavy tests stop first, then one worker each three measurements, newest first"
 }
 
+test_a_worker_without_a_launch_mark_is_named_and_stays() {
+  local old marked report
+  make_world unmarked
+  launch_agent "$H" fix-a1 ''
+  old=$AGENT
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+  write_record "$H" fix-c3 ship "$(gen_for fix-c3)"
+  start_agent "$H" fix-b2 ship
+  marked=$AGENT
+  measure_times 3 1000
+  ! process_running "$marked" || fail "the identified worker did not stop"
+  measure_times 6 1000
+  process_running "$old" || fail "a worker that cannot be identified stopped"
+  report=$(grep -F 'no identified worker remains' "$H/state/.wake-queue")
+  assert_contains "$report" 'no launch mark' "the report does not give the cause"
+  assert_contains "$report" 'not protected: fix-a1;' "the report does not name the worker"
+  assert_absent "$H/state/fix-a1.early-stop" "a worker that cannot be identified has a stop record"
+  pass "a worker without a launch mark is named in the report and is not stopped"
+}
+
+report_without_a_worker() {
+  grep -F 'no identified worker remains' "$H/state/.wake-queue"
+}
+
+test_an_agent_by_hand_of_an_ended_worker_is_not_named() {
+  make_world unmarked-ended
+  open_pane sleep 300
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+  launch_agent "$H" fix-a1 ''
+  measure_times 3 1000
+  assert_not_contains "$(report_without_a_worker)" 'not protected' "an agent outside the recorded terminal is named"
+  pass "an agent outside the recorded terminal is not named as a worker"
+}
+
+test_the_holder_of_a_session_lock_is_not_named() {
+  make_world unmarked-locked
+  launch_agent "$H" fix-a1 ''
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+  printf '%s\n' "$AGENT" >"$H/state/.lock"
+  measure_times 3 1000
+  assert_not_contains "$(report_without_a_worker)" 'not protected' "the holder of a session lock is named"
+  process_running "$AGENT" || fail "the holder of a session lock stopped"
+  pass "the holder of a session lock is not named as a worker"
+}
+
+test_a_worker_without_a_launch_mark_on_an_unreadable_terminal_is_told() {
+  make_world unmarked-unread
+  launch_agent "$H" fix-a1 ''
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+  sed -i 's/^window=.*/window=fm:absent/' "$H/state/fix-a1.meta"
+  measure_times 3 1000
+  assert_equals 1 "$(wake_count 'fix-a1 cannot be identified because its recorded tmux terminal cannot be read')" \
+    "the worker is lost without a message"
+  assert_not_contains "$(report_without_a_worker)" 'not protected' "a worker on an unknown terminal is named as certain"
+  process_running "$AGENT" || fail "a worker that cannot be identified stopped"
+  pass "a worker without a launch mark on an unreadable terminal has its own record"
+}
+
+test_a_worker_of_a_lead_home_is_named_with_its_home() {
+  local lead
+  make_world unmarked-lead
+  lead="$W/lead"
+  make_lead_home "$H" "$lead"
+  launch_agent "$lead" fix-a1 ''
+  write_record "$lead" fix-a1 ship "$(gen_for fix-a1)"
+  launch_agent "$H" fix-b2 ''
+  write_record "$H" fix-b2 ship "$(gen_for fix-b2)"
+  measure_times 3 1000
+  assert_contains "$(report_without_a_worker)" "not protected: fix-b2, fix-a1 (records in $lead/state);" \
+    "the report does not name the home of a task of a lead home"
+  pass "a worker of a lead home is named with its home"
+}
+
+silence_the_terminal_tool_for() {
+  mkdir -p "$W/silent"
+  printf 'case "$*" in *list-panes*":=%s"*) exec sleep 30 ;; esac\nexec "%s" "$@"\n' "$1" "$(command -v tmux)" >"$W/silent/tmux"
+  chmod +x "$W/silent/tmux"
+}
+
+test_the_report_never_changes_the_choice_of_the_stopped_worker() {
+  local unmarked older newer
+  for unmarked in without with; do
+    make_world "choice-$unmarked"
+    if [ "$unmarked" = with ]; then
+      launch_agent "$H" fix-a1 ''
+      write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+      silence_the_terminal_tool_for "$PANE_NAME"
+    fi
+    start_agent "$H" fix-b2 ship
+    older=$AGENT
+    start_agent "$H" fix-c3 ship
+    newer=$AGENT
+    PATH="$W/silent:$PATH" measure_times 3 1000
+    ! process_running "$newer" || fail "$unmarked an unmarked worker, the newest worker did not stop"
+    process_running "$older" || fail "$unmarked an unmarked worker, the older worker stopped with the newest"
+    PATH="$W/silent:$PATH" measure_times 3 1000
+    ! process_running "$older" || fail "$unmarked an unmarked worker, the next worker did not stop"
+    PATH="$W/silent:$PATH" measure_times 3 1000
+    assert_equals 1 "$(wake_count 'no identified worker remains')" "$unmarked an unmarked worker, the last report"
+  done
+  assert_equals 1 "$(wake_count 'fix-a1 cannot be identified because the tmux tool gave no answer')" \
+    "the unmarked worker is lost without a message"
+  pass "a worker without a launch mark never changes which worker stops"
+}
+
 test_swapping_below_the_warning_level_is_a_condition() {
   make_world swap
   start_agent "$H" fix-a1 ship
@@ -1267,6 +1372,12 @@ fm_test_run \
   test_a_detached_heavy_test_stops \
   test_a_program_of_the_user_with_the_marks_is_safe \
   test_a_detached_test_from_another_terminal_is_left_with_a_record \
+  test_a_worker_without_a_launch_mark_is_named_and_stays \
+  test_an_agent_by_hand_of_an_ended_worker_is_not_named \
+  test_the_holder_of_a_session_lock_is_not_named \
+  test_a_worker_without_a_launch_mark_on_an_unreadable_terminal_is_told \
+  test_a_worker_of_a_lead_home_is_named_with_its_home \
+  test_the_report_never_changes_the_choice_of_the_stopped_worker \
   test_an_agent_by_hand_after_the_worker_ended_is_safe \
   test_only_the_unclear_task_is_left_out \
   test_processes_that_start_during_the_stop_stop_too \

@@ -219,11 +219,15 @@ fm_es_lock_holders() {
 
 fm_es_index_marked() {
   local pid
-  unset FM_ES_MARKED FM_ES_TERMINAL
-  declare -gA FM_ES_MARKED=() FM_ES_TERMINAL=()
+  unset FM_ES_MARKED FM_ES_TERMINAL FM_ES_UNMARKED
+  declare -gA FM_ES_MARKED=() FM_ES_TERMINAL=() FM_ES_UNMARKED=()
   for pid in "${!FM_ES_START[@]}"; do
     fm_es_marks "$pid"
-    [ -n "$FM_ES_ENV_LAUNCH" ] && [ -n "$FM_ES_ENV_INBOX" ] || continue
+    [ -n "$FM_ES_ENV_INBOX" ] || continue
+    if [ -z "$FM_ES_ENV_LAUNCH" ]; then
+      FM_ES_UNMARKED["$FM_ES_ENV_INBOX|$FM_ES_ENV_ID"]+=" $pid"
+      continue
+    fi
     FM_ES_MARKED["$FM_ES_ENV_INBOX|$FM_ES_ENV_LAUNCH"]+=" $pid:$FM_ES_ENV_ID"
     FM_ES_TERMINAL[$pid]=$FM_ES_ENV_TERMINAL
   done
@@ -329,6 +333,26 @@ fm_es_block() {
   FM_ES_BLOCK_EPOCH=${FM_ES_SPAWN:-9999999999}
 }
 
+fm_es_note_unprotected() {
+  local key=$1 id=$2 meta=$3 pid agents='' limited where=''
+  for pid in ${FM_ES_UNMARKED[$key]:-}; do
+    case "$FM_ES_LOCKED" in *" $pid "*) continue ;; esac
+    ! fm_es_is_agent "$pid" || agents+=" $pid"
+  done
+  [ -n "$agents" ] || return 0
+  if ! fm_es_endpoint "$meta"; then
+    fm_es_report_once "unread-$id" "the agent of task $id cannot be identified because $FM_ES_ENDPOINT_CAUSE, so that agent is not stopped; $FM_ES_VALUES"
+    return 0
+  fi
+  limited=$(fm_meta_get "$meta" tenant)
+  for pid in $agents; do
+    fm_es_pane_of "$pid" "$limited" || continue
+    [ "${meta%/*}" -ef "$STATE" ] || where=" (records in ${meta%/*})"
+    FM_ES_UNPROTECTED+=("$id$where")
+    return 0
+  done
+}
+
 fm_es_identify_record() {
   local state=$1 canonical=$2 meta=$3 id kind gen key tty='' terminal='' copy entry pid agents=' ' others='' top=0 count=0 limited pane why
   id=${meta##*/}
@@ -338,7 +362,10 @@ fm_es_identify_record() {
   gen=$(fm_meta_get "$meta" spawn_gen)
   [ -n "$gen" ] || return 0
   key="$canonical/$id.inbox|$gen"
-  [ -n "${FM_ES_MARKED[$key]:-}" ] || return 0
+  if [ -z "${FM_ES_MARKED[$key]:-}" ]; then
+    [ "$kind" = secondmate ] || FM_ES_WITHOUT_MARK+=("$canonical/$id.inbox|$id" "$id" "$meta")
+    return 0
+  fi
   fm_es_endpoint "$meta" || true
   limited=$(fm_meta_get "$meta" tenant)
   copy=$(fm_meta_get "$meta" worktree)
@@ -403,7 +430,7 @@ fm_es_identify_record() {
 
 fm_es_identify() {
   local state canonical meta
-  FM_ES_WORKERS=() FM_ES_TASKS=() FM_ES_NOTES=()
+  FM_ES_WORKERS=() FM_ES_TASKS=() FM_ES_NOTES=() FM_ES_UNPROTECTED=() FM_ES_WITHOUT_MARK=()
   FM_ES_BLOCK='' FM_ES_BLOCK_WHY='' FM_ES_BLOCK_EPOCH=0
   unset FM_ES_FACTS FM_ES_ENDPOINTS
   declare -gA FM_ES_FACTS=() FM_ES_ENDPOINTS=()
@@ -700,7 +727,7 @@ fm_es_stop_newest_worker() {
 }
 
 fm_es_act() {
-  local note heavy=0 blocked=''
+  local note heavy=0 blocked='' unprotected='' unmarked_list=''
   if ! fm_local_firstmate_state_dirs "$STATE"; then
     fm_es_report_once homes "the list of homes cannot be read ($FM_LOCAL_FIRSTMATE_ERROR), so nothing is stopped; $FM_ES_VALUES"
     return
@@ -720,7 +747,16 @@ fm_es_act() {
   elif [ -n "$blocked" ]; then
     fm_es_report_once "newer-$blocked" "task $blocked can be the newest worker and cannot be identified because $FM_ES_BLOCK_WHY, so no worker is stopped; tell the user; $FM_ES_VALUES"
   else
-    fm_es_report_once no-worker "no identified worker remains and memory is still low; new starts are refused; tell the user; $FM_ES_VALUES"
+    set -- ${FM_ES_WITHOUT_MARK[@]+"${FM_ES_WITHOUT_MARK[@]}"}
+    while [ "$#" -gt 0 ]; do
+      fm_es_note_unprotected "$1" "$2" "$3"
+      shift 3
+    done
+    if [ "${#FM_ES_UNPROTECTED[@]}" -gt 0 ]; then
+      printf -v unmarked_list '%s, ' "${FM_ES_UNPROTECTED[@]}"
+      unprotected="these workers have no launch mark (started before the early-stop line, or with a compound launch command), so they are not protected: ${unmarked_list%, }; restart or finish them; "
+    fi
+    fm_es_report_once no-worker "no identified worker remains and memory is still low; new starts are refused; ${unprotected}tell the user; $FM_ES_VALUES"
   fi
   fm_es_save 0 "$FM_ES_EPOCH" "$FM_ES_PSWPIN"
 }
