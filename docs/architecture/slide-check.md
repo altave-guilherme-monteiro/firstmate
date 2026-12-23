@@ -90,6 +90,7 @@ The check reads one form: an HTML file, with its local style, font, and picture 
 - The deck is a file in the copy of the presenter. The skill gate does not see an edit outside the copy.
 - Each path is relative and stays in the folder of the deck.
 - Each slide is a `section` with the class `slide`, has the shape 16:9, and is visible in the normal flow.
+- The notes of a slide are in an `aside` element with the attribute `hidden` in the section of the slide.
 - The deck is complete without a script. A chart is an SVG drawing or a picture.
 - The deck needs no network.
 

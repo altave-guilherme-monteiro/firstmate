@@ -14,6 +14,7 @@ Gate value for `bin/fm-brief.sh --skill-gate`: `first=dataviz`.
 - The deck is one HTML file in your copy, and it starts with `<!doctype html>`.
 - Each slide is a `section` with the class `slide`, has the shape 16:9, and is visible in the normal flow.
 - Each slide has one `h1`.
+- The notes of a slide are in an `aside` element with the attribute `hidden` in the section of the slide.
 - Each path is relative and stays in the folder of the deck, with no link in that folder.
 - The deck is complete without a script and needs no network.
 - Make each chart as an SVG drawing or a picture.
