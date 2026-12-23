@@ -603,6 +603,18 @@ rules() {
   printf '%s\n' "$text"
 }
 
+print_limit() {
+  [ -f "$HOME_FILE" ] || return 0
+  check_home
+  jq -e 'has("systemLimit")' "$HOME_FILE" > /dev/null || return 0
+  if jq -e 'any(.limits.write[]; . == "copy")' "$TYPE_FILE" > /dev/null; then
+    echo copy=write
+  else
+    echo copy=read
+  fi
+  jq -r '.systemLimit.write[] | "write=\(.)"' "$HOME_FILE"
+}
+
 report_lost() {
   printf 'working [at=%s]: the task starts without its worker type %s, because %s\n' "$(date +%s)" "$1" "$2" \
     >> "$STATE/$ID.status" || fail "cannot write the status line"
@@ -739,6 +751,11 @@ case "${1:-}" in
     [ "$#" = 2 ] || usage
     load_type "$2"
     print_text
+    ;;
+  limit)
+    [ "$#" = 2 ] || usage
+    load_type "$2"
+    print_limit
     ;;
   build)
     [ "$#" = 5 ] || { [ "$#" = 6 ] && [ "$6" = --relaunch ]; } || usage
