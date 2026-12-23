@@ -2,9 +2,9 @@
 set -u
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-. "${SCRIPT_DIR%/*}/bin/fm-secondmate-registry-lib.sh"
-. "${SCRIPT_DIR%/*}/bin/fm-secondmate-parent-lib.sh"
-. "${SCRIPT_DIR%/*}/bin/fm-timeout-lib.sh"
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+. "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
+. "$SCRIPT_DIR/fm-timeout-lib.sh"
 
 PATH_FORM='^(/[A-Za-z0-9._~+@%-]+)+$'
 GENERATED_CHECKS='mail:fm-mail-check startup-growth:fm-startup-growth-check tool-updates:fm-tool-update-check
