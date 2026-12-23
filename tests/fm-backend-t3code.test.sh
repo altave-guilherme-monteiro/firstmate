@@ -1774,6 +1774,7 @@ test_spawn_secondmate_runs_thread_in_home_with_env() {
   assert_absent "$home/.codex/config.toml" "a claude secondmate writes no codex config"
   [ -L "$home/config/t3code-token" ] || fail "the secondmate home must link the primary's credential, not copy it"
   cmp -s "$home/config/t3code-token" "$CONFIG/t3code-token" || fail "the home's credential link must resolve to the primary's credential"
+  case "$(readlink "$home/config/t3code-token")" in /*) fail "the credential link must be relative, so that a copied home uses its own credential" ;; esac
   printf 'rotated\n' > "$CONFIG/t3code-token"
   [ "$(cat "$home/config/t3code-token")" = rotated ] || fail "a fresh primary sign-in must reach the secondmate home"
   pass "fm-spawn.sh --backend t3code --secondmate: project on the home, root-strategy thread, charter message, launch prefix as settings env"
