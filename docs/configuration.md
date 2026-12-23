@@ -1307,7 +1307,7 @@ permanent_memory=2G     # main home only: the protected part of total_memory_max
 Every key is optional.
 A size is bytes with an optional `K`, `M`, `G`, or `T` suffix, or `infinity`; a quota is a percentage.
 An unknown key or a malformed value makes the file invalid: the spawn refuses and `bin/fm-capacity.sh` exits 1 naming the line.
-The limits are applied with `systemctl --user set-property --runtime` at each hc spawn, so they last until the next reboot or the next spawn.
+The limits are applied with `systemctl --user set-property --runtime` at each hc spawn, and at a session start that moves its process, so they last until the next reboot or the next such step.
 When systemd user is not available, the spawn warns and launches unchanged.
 
 `permanent_memory` gives the permanent agents a protected part of the total limit.
@@ -1333,6 +1333,7 @@ graph TD
   The move is live, so you start the Orchestrator with your usual agent command.
   Only that process moves: processes that it started earlier stay, and memory already in use stays counted in the old group.
   When the move fails, one line gives the reason, and the session start continues.
+  The memory values need the `memory` controller on cgroup v2; on a host that has it on cgroup v1, the process moves and the values have no effect.
 - A terminal keeps its slice, so a running worker, and a relaunch into the same terminal, stay in the old slice.
   A worker moves at its next start in a new terminal.
 - Another backend gets no hard limit.
