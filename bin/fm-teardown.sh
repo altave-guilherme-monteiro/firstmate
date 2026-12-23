@@ -443,7 +443,7 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
-. "$SCRIPT_DIR/fm-lead-residue-lib.sh"
+. "${SCRIPT_DIR%/bin}/bin/fm-lead-residue-lib.sh"
 # The bounded remote-ref refresh is shared with the done-claim gate.
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"

@@ -28,8 +28,8 @@
 #   on any ref that origin does not have.
 # A removal that fails prints each path that remains.
 
-_FM_LEAD_RESIDUE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$_FM_LEAD_RESIDUE_LIB_DIR/fm-session-lock-lib.sh"
+_FM_LEAD_RESIDUE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$_FM_LEAD_RESIDUE_ROOT/bin/fm-session-lock-lib.sh"
 
 FM_LEAD_RESIDUE_FILES=(.fm-secondmate-home .fm-secondmate-parent)
 FM_LEAD_RESIDUE_DIRS=(data state config projects)
