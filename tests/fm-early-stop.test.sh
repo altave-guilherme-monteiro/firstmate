@@ -346,6 +346,38 @@ test_a_worker_of_a_lead_home_is_named_with_its_home() {
   pass "a worker of a lead home is named with its home"
 }
 
+silence_the_terminal_tool_for() {
+  mkdir -p "$W/silent"
+  printf 'case "$*" in *list-panes*":=%s"*) exec sleep 30 ;; esac\nexec "%s" "$@"\n' "$1" "$(command -v tmux)" >"$W/silent/tmux"
+  chmod +x "$W/silent/tmux"
+}
+
+test_the_report_never_changes_the_choice_of_the_stopped_worker() {
+  local unmarked older newer
+  for unmarked in without with; do
+    make_world "choice-$unmarked"
+    if [ "$unmarked" = with ]; then
+      launch_agent "$H" fix-a1 ''
+      write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+      silence_the_terminal_tool_for "$PANE_NAME"
+    fi
+    start_agent "$H" fix-b2 ship
+    older=$AGENT
+    start_agent "$H" fix-c3 ship
+    newer=$AGENT
+    PATH="$W/silent:$PATH" measure_times 3 1000
+    ! process_running "$newer" || fail "$unmarked an unmarked worker, the newest worker did not stop"
+    process_running "$older" || fail "$unmarked an unmarked worker, the older worker stopped with the newest"
+    PATH="$W/silent:$PATH" measure_times 3 1000
+    ! process_running "$older" || fail "$unmarked an unmarked worker, the next worker did not stop"
+    PATH="$W/silent:$PATH" measure_times 3 1000
+    assert_equals 1 "$(wake_count 'no identified worker remains')" "$unmarked an unmarked worker, the last report"
+  done
+  assert_equals 1 "$(wake_count 'fix-a1 cannot be identified because the tmux tool gave no answer')" \
+    "the unmarked worker is lost without a message"
+  pass "a worker without a launch mark never changes which worker stops"
+}
+
 test_swapping_below_the_warning_level_is_a_condition() {
   make_world swap
   start_agent "$H" fix-a1 ship
@@ -1345,6 +1377,7 @@ fm_test_run \
   test_the_holder_of_a_session_lock_is_not_named \
   test_a_worker_without_a_launch_mark_on_an_unreadable_terminal_is_told \
   test_a_worker_of_a_lead_home_is_named_with_its_home \
+  test_the_report_never_changes_the_choice_of_the_stopped_worker \
   test_an_agent_by_hand_after_the_worker_ended_is_safe \
   test_only_the_unclear_task_is_left_out \
   test_processes_that_start_during_the_stop_stop_too \

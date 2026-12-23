@@ -341,7 +341,7 @@ fm_es_note_unprotected() {
   done
   [ -n "$agents" ] || return 0
   if ! fm_es_endpoint "$meta"; then
-    FM_ES_NOTES+=("unread-$id|the agent of task $id cannot be identified because $FM_ES_ENDPOINT_CAUSE, so that agent is not stopped")
+    fm_es_report_once "unread-$id" "the agent of task $id cannot be identified because $FM_ES_ENDPOINT_CAUSE, so that agent is not stopped; $FM_ES_VALUES"
     return 0
   fi
   limited=$(fm_meta_get "$meta" tenant)
@@ -363,7 +363,7 @@ fm_es_identify_record() {
   [ -n "$gen" ] || return 0
   key="$canonical/$id.inbox|$gen"
   if [ -z "${FM_ES_MARKED[$key]:-}" ]; then
-    [ "$kind" = secondmate ] || fm_es_note_unprotected "$canonical/$id.inbox|$id" "$id" "$meta"
+    [ "$kind" = secondmate ] || FM_ES_WITHOUT_MARK+=("$canonical/$id.inbox|$id" "$id" "$meta")
     return 0
   fi
   fm_es_endpoint "$meta" || true
@@ -430,7 +430,7 @@ fm_es_identify_record() {
 
 fm_es_identify() {
   local state canonical meta
-  FM_ES_WORKERS=() FM_ES_TASKS=() FM_ES_NOTES=() FM_ES_UNPROTECTED=()
+  FM_ES_WORKERS=() FM_ES_TASKS=() FM_ES_NOTES=() FM_ES_UNPROTECTED=() FM_ES_WITHOUT_MARK=()
   FM_ES_BLOCK='' FM_ES_BLOCK_WHY='' FM_ES_BLOCK_EPOCH=0
   unset FM_ES_FACTS FM_ES_ENDPOINTS
   declare -gA FM_ES_FACTS=() FM_ES_ENDPOINTS=()
@@ -747,6 +747,11 @@ fm_es_act() {
   elif [ -n "$blocked" ]; then
     fm_es_report_once "newer-$blocked" "task $blocked can be the newest worker and cannot be identified because $FM_ES_BLOCK_WHY, so no worker is stopped; tell the user; $FM_ES_VALUES"
   else
+    set -- ${FM_ES_WITHOUT_MARK[@]+"${FM_ES_WITHOUT_MARK[@]}"}
+    while [ "$#" -gt 0 ]; do
+      fm_es_note_unprotected "$1" "$2" "$3"
+      shift 3
+    done
     if [ "${#FM_ES_UNPROTECTED[@]}" -gt 0 ]; then
       printf -v unmarked_list '%s, ' "${FM_ES_UNPROTECTED[@]}"
       unprotected="these workers have no launch mark (started before the early-stop line, or with a compound launch command), so they are not protected: ${unmarked_list%, }; restart or finish them; "

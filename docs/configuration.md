@@ -1441,6 +1441,7 @@ An older worker has no launch marker, so it is not protected, and the early stop
 The record that no identified worker remains names each such ship or scout worker, and gives this cause.
 It names a worker only when its agent runs on the recorded terminal of the task and holds no session lock, and it gives the home of a task of a lead home.
 When that terminal cannot be read, a separate record names the task and the cause.
+The early stop examines these workers only when it writes that no identified worker remains, so they never change which worker it stops.
 It also names a worker that a compound launch command started, because that command carries no marker.
 A raw launch command with `;`, `&`, `|`, or a line break is not identified.
 The early stop needs the Linux `/proc`, and it reports another system as not supported.
