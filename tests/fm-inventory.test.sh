@@ -196,6 +196,10 @@ test_every_tracked_hook_file_is_in_the_list() {
     assert_line "$out" "plugin: $file" "a hook file is absent"
   done < <(git -C "$ROOT" ls-files -- ':(glob).*/**' |
     grep -E '/(hooks|plugins|extensions)/[^/]+\.(js|mjs|cjs|ts|sh|py)$' | grep -v '^\.claude/mods/')
+  while IFS= read -r file; do
+    assert_contains "$out" "$file" "a hook file of an unknown form is absent"
+  done < <(git -C "$ROOT" ls-files | grep -vE '^(tests|docs)/|^\.claude/mods/.*\.ts$|/lib/|/package\.json$' |
+    grep -E '(^|/)(\.?(git)?hooks?|plugins?|extensions?)/|(^|/)hooks\.[a-z]+$')
   pass "every tracked hook file is in the list"
 }
 
@@ -206,3 +210,4 @@ test_a_given_file_shows_only_the_last_part_of_each_path
 test_an_unusual_file_name_is_refused
 test_it_writes_no_file_and_refuses_bad_input
 test_the_inventory_of_this_repository_agrees_with_its_files
+test_every_tracked_hook_file_is_in_the_list
