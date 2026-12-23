@@ -6,13 +6,35 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-classify-lib.sh"
+# shellcheck source=/dev/null
+. "$ROOT/bin/fm-task-inbox-lib.sh"
 
 SCRIPT="$ROOT/bin/fm-message.sh"
+CHECK="$ROOT/bin/fm-contract-check.sh"
 TMP_ROOT=$(fm_test_tmproot fm-message-tests)
 ID=worker-a
 HEAD_X=0123456789abcdef0123456789abcdef01234567
 unset FM_WATCH_FAST_WAKE
 fm_git_identity
+
+FAKEBIN=$(fm_fakebin "$TMP_ROOT/fake-backend")
+cat > "$FAKEBIN/tmux" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FM_FAKE_TMUX_LOG"
+case "${1:-}" in
+  display-message)
+    case "$*" in *cursor_y*) printf '1\n' ;; *) printf 'fakepane\n' ;; esac ;;
+  capture-pane) printf '\n\n\n' ;;
+  list-windows) printf 'fm-worker-a\n' ;;
+esac
+exit 0
+SH
+chmod +x "$FAKEBIN/tmux"
+PATH="$FAKEBIN:$PATH"
+FM_FAKE_TMUX_LOG="$TMP_ROOT/tmux.log"
+TMUX_TMPDIR="$TMP_ROOT"
+export PATH FM_FAKE_TMUX_LOG TMUX_TMPDIR
+unset TMUX TMUX_PANE
 
 new_home() {
   local home
@@ -107,7 +129,7 @@ status_lines() {
 
 snapshot() {
   (cd "$1" && find . -path ./project -prune -o -path ./copy -prune -o -type f -print0 \
-    | LC_ALL=C sort -z | xargs -0 cksum)
+    | LC_ALL=C sort -z | xargs -0 cksum 2>/dev/null)
 }
 
 assert_sent() {
@@ -318,8 +340,8 @@ test_invalid_draft_writes_nothing() {
   assert_refused "no draft file" "$home" "$TMP_ROOT/absent.json" 'draft: cannot be read'
   assert_refused "a field of the script" "$home" "$(draft '{type: "blocked", seen: 9}')" \
     'draft.seen: the script adds this field'
-  assert_refused "a lead message" "$home" "$(draft '{type: "answer", key: "k", choice: "c"}')" \
-    'draft.type: must be question, blocked, wait, result, or proof'
+  assert_refused "a message name that does not exist" "$home" "$(draft '{type: "order", key: "k"}')" \
+    'draft.type: must be question, blocked, wait, result, proof, answer, change, fix-list, or stop'
   assert_refused "a key of a script" "$home" "$(question_draft early-stop)" 'message.key: is a key of a script'
   assert_refused "a key with a path" "$home" "$(question_draft ../x)" 'message.key: must have 64 characters'
   assert_refused "a time that does not exist" "$home" "$(wait_draft w external 2030-02-30T00:00Z)" \
@@ -482,6 +504,341 @@ test_local_only_records_one_commit() {
   pass "a passing local-only result for a different commit is refused, and blocked is accepted"
 }
 
+test_only_a_passing_result_gets_the_blocked_advice() {
+  local home
+  home=$(ship_home local-only)
+  commit_in_copy "$home" work
+  assert_sent "$home" "$(result_draft pass "$(copy_head "$home")")" 'done' 'PR https://example.com/pull/1'
+  commit_in_copy "$home" more
+  assert_contains "$(send "$home" "$(result_draft fail)")" 'correct: set head to the commit of your copy' \
+    "a failing result gets the advice to correct head"
+  pass "only a passing result gets the advice to send a blocked message"
+}
+
+test_status_file_without_a_last_line_break() {
+  local home
+  home=$(new_home)
+  printf 'working: old line' > "$home/state/$ID.status"
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  [ "$(status_lines "$home" | head -1)" = 'working: old line' ] || fail "the new line joined: $(status_lines "$home")"
+  home=$(lead_home)
+  printf 'needs-decision [key=branch]: q' > "$home/state/$ID.status"
+  assert_lead_sent "$home" "$(answer_draft)" 001
+  [ -z "$(status_open_decisions "$home/state/$ID.status")" ] || fail "the question is open: $(status_lines "$home")"
+  pass "a status file without a last line break keeps its lines apart"
+}
+
+lead_home() {
+  local home
+  home=${1:-$(document_home)}
+  : > "$home/config/worker-contract"
+  printf 'window=fake:fm-%s\n' "$ID" >> "$home/state/$ID.meta"
+  printf '%s' "$home"
+}
+
+answer_draft() {
+  draft --arg key "${1:-branch}" --arg choice "${2:-main}" '{type: "answer", key: $key, choice: $choice}'
+}
+
+fix_draft() {
+  draft --arg criterion "${1:-TEST_A}" '{type: "fix-list", failures: [{criterion: $criterion, see: "run the test"}]}'
+}
+
+stop_draft() {
+  draft --arg reason "${1:-A different change does this}" '{type: "stop", reason: $reason}'
+}
+
+change_draft() {
+  local home=$1 filter=${2:-'.task.goal = "a new goal" | .success.TEST_B = "a second check"'}
+  draft --slurpfile contract "$home/data/$ID/contract.json" \
+    "{type: \"change\", reason: \"the goal moved\", new_contract: (\$contract[0] | $filter)}"
+}
+
+record_count() {
+  find "$1/state/$ID.inbox" -name '*.msg' 2>/dev/null | wc -l
+}
+
+confirm_records() {
+  mv "$1/state/$ID.inbox"/*.msg "$1/state/$ID.inbox/handled/"
+}
+
+record_file() {
+  local record="$1/state/$ID.inbox/$2.msg" file
+  [ -f "$record" ] || record="$1/state/$ID.inbox/handled/$2.msg"
+  file=$(mktemp "$TMP_ROOT/record.XXXXXX")
+  fm_task_inbox_body "$record" > "$file" || fail "no inbox record $2"
+  printf '%s' "$file"
+}
+
+assert_record() {
+  local home=$1 number=$2 filter=$3 file
+  file=$(record_file "$home" "$number")
+  assert_file_is_valid "$home" "$file"
+  jq -e "$filter" "$file" >/dev/null || fail "record content: $(cat "$file")"
+}
+
+assert_lead_sent() {
+  local home=$1 file=$2 number=$3 output
+  output=$(send "$home" "$file") || fail "not sent: $output"
+  printf '%s\n' "$output" | head -1 | grep -q "^sent: inbox record $number" || fail "no sent line: $output"
+}
+
+assert_end() {
+  local label=$1 home=$2 want=$3 output status=0
+  output=$(FM_HOME="$home" bash "$CHECK" "$ID" 2>&1) || status=$?
+  [ "$status" -eq "$want" ] || fail "$label: the end check gives $status, want $want: $output"
+}
+
+normal_text() {
+  FM_HOME="$1" bash "$ROOT/bin/fm-send.sh" "$ID" "$2" >/dev/null 2>&1 || fail "the text is not sent"
+}
+
+test_answer_closes_its_question() {
+  local home file
+  home=$(lead_home)
+  : > "$FM_FAKE_TMUX_LOG"
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  assert_end "an open question" "$home" 0
+  file=$(answer_draft)
+  assert_lead_sent "$home" "$file" 001
+  [ "$(command -v tmux)" = "$FAKEBIN/tmux" ] && [ -s "$FM_FAKE_TMUX_LOG" ] || fail "the notification did not use the false backend"
+  assert_record "$home" 001 '. == {schema: "fm-message.v1", type: "answer", worker: "worker-a", contract: 3, key: "branch", choice: "main"}'
+  [ -z "$(status_open_decisions "$home/state/$ID.status")" ] || fail "the question is open"
+  [ "$(grep -c '^resolved \[key=branch\]' "$home/state/$ID.status")" -eq 1 ] || fail "want one resolved line"
+  assert_end "after the answer" "$home" 1
+  assert_lead_sent "$home" "$file" 001
+  [ "$(record_count "$home")" -eq 1 ] || fail "the same command made a second record"
+  assert_refused "a different answer after the close" "$home" "$(answer_draft branch release)" 'message.key: is not open'
+  pass "an answer closes its question and is recorded one time"
+}
+
+test_answer_needs_an_open_question() {
+  local home line
+  home=$(lead_home)
+  assert_refused "no question" "$home" "$(answer_draft)" 'message.key: is not open'
+  printf '%s\n' 'paused [key=test-run]: a wait' 'blocked [key=contract-check]: no message' >> "$home/state/$ID.status"
+  assert_refused "a wait" "$home" "$(answer_draft test-run)" 'message.key: is not open'
+  assert_refused "a key of a script" "$home" "$(answer_draft contract-check)" 'message.key: is a key of a script'
+  for line in 'captain-held [key=branch]: moved' 'done: ready'; do
+    home=$(lead_home)
+    assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+    printf '%s\n' "$line" >> "$home/state/$ID.status"
+    assert_refused "after '$line'" "$home" "$(answer_draft)" 'message.key: is not open'
+  done
+  home=$(lead_home)
+  assert_sent "$home" "$(blocked_draft)" 'blocked \[key=access\]' 'Access is refused'
+  assert_lead_sent "$home" "$(answer_draft access 'access is given')" 001
+  [ -z "$(status_open_decisions "$home/state/$ID.status")" ] || fail "the blocker is open"
+  pass "an answer is accepted only for an open question or blocker"
+}
+
+test_lead_message_that_is_not_valid_writes_nothing() {
+  local home output status
+  home=$(lead_home)
+  assert_refused "an unknown criterion" "$home" "$(fix_draft TEST_Z)" 'is not a criterion of the contract'
+  assert_refused "no failure" "$home" "$(draft '{type: "fix-list", failures: []}')" 'message.failures: needs one or more'
+  assert_refused "an empty reason" "$home" "$(draft '{type: "stop", reason: ""}')" 'message.reason: must be a text'
+  assert_refused "a summary" "$home" "$(draft '{type: "stop", reason: "r", summary: "s"}')" '"summary": is not a field'
+  assert_refused "a version" "$home" "$(draft '{type: "stop", reason: "r", contract: 3}')" \
+    'draft.contract: the script adds this field'
+  output=$(FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" bash "$SCRIPT" "$ID" "$(stop_draft)" 2>&1)
+  status=$?
+  [ "$status" -eq 1 ] || fail "a lead message without FM_HOME: status $status: $output"
+  assert_contains "$output" 'FM_HOME: a lead message needs it' "a lead message needs an explicit home"
+  : > "$home/other.status"
+  ln -sf "$home/other.status" "$home/state/$ID.status"
+  assert_refused "a stop with a link at the status file" "$home" "$(stop_draft)" 'status file: is a link'
+  rm "$home/state/$ID.status" "$home/data/$ID/contract.json"
+  output=$(send "$home" "$(stop_draft)") && fail "sent without a contract: $output"
+  assert_contains "$output" 'correct: correct the contract file' "the lead gets the advice for the contract"
+  [ "$(record_count "$home")" -eq 0 ] || fail "a refusal wrote a record"
+  pass "a lead message that is not valid writes nothing"
+}
+
+test_fix_list_makes_the_old_result_insufficient() {
+  local home file
+  home=$(lead_home)
+  assert_sent "$home" "$(report_draft)" 'done' 'PR https://example.com/pull/1'
+  assert_end "a result" "$home" 0
+  file=$(fix_draft)
+  assert_lead_sent "$home" "$file" 001
+  assert_record "$home" 001 '.type == "fix-list" and .contract == 3 and .failures[0].criterion == "TEST_A"'
+  assert_end "result, fix list, end" "$home" 1
+  assert_lead_sent "$home" "$file" 001
+  [ "$(record_count "$home")" -eq 1 ] || fail "the same command made a second record"
+  confirm_records "$home"
+  assert_sent "$home" "$(report_draft)" 'done' 'PR https://example.com/pull/1'
+  assert_end "a new result" "$home" 0
+  assert_lead_sent "$home" "$file" 002
+  assert_end "the same fix list after a new result" "$home" 1
+  pass "a fix list makes the old result insufficient, also a second time"
+}
+
+test_design_sequences() {
+  local home
+  home=$(lead_home)
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  normal_text "$home" 'continue with main'
+  confirm_records "$home"
+  assert_sent "$home" "$(report_draft)" 'done' 'PR https://example.com/pull/1'
+  assert_lead_sent "$home" "$(fix_draft)" 002
+  assert_end "question, text, result, fix list, end" "$home" 1
+
+  home=$(lead_home)
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  assert_lead_sent "$home" "$(stop_draft)" 001
+  assert_record "$home" 001 '.type == "stop" and .reason == "A different change does this"'
+  assert_end "question, stop, end" "$home" 1
+
+  home=$(lead_home)
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  assert_lead_sent "$home" "$(change_draft "$home")" 001
+  assert_end "question, change, end" "$home" 1
+  confirm_records "$home"
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  assert_end "question, change, the same question again, end" "$home" 0
+  pass "the sequences of the design with a fix list, a stop, and a change hold"
+}
+
+test_change_keeps_the_old_contract() {
+  local home file old
+  home=$(lead_home)
+  old=$(cat "$home/data/$ID/contract.json")
+  file=$(change_draft "$home" '.task.goal = "a new goal" | .priority = "high" | del(.success.TEST_A) | .success.TEST_B = "b"')
+  assert_lead_sent "$home" "$file" 001
+  [ "$(cat "$home/data/$ID/contract.v3.json")" = "$old" ] || fail "the old contract is not kept"
+  jq -e '.version == 4 and .task.goal == "a new goal" and .success == {TEST_B: "b"}' \
+    "$home/data/$ID/contract.json" >/dev/null || fail "new contract: $(cat "$home/data/$ID/contract.json")"
+  assert_record "$home" 001 '.contract == 4 and (.changed | sort) == ["priority", "success", "task"] and .reason == "the goal moved"'
+  assert_lead_sent "$home" "$file" 001
+  confirm_records "$home"
+  assert_lead_sent "$home" "$file" 001
+  [ "$(record_count "$home")" -eq 1 ] || fail "the same command made a second record"
+  jq -e '.version == 4' "$home/data/$ID/contract.json" >/dev/null || fail "the version increased two times"
+  [ "$(cat "$home/data/$ID/contract.v3.json")" = "$old" ] || fail "the old contract is lost"
+  [ ! -e "$home/data/$ID/contract.v4.json" ] || fail "a second old contract exists"
+  assert_lead_sent "$home" "$(draft --slurpfile first "$file" '$first[0] + {reason: "a corrected reason"}')" 002
+  assert_record "$home" 002 '.contract == 4 and .reason == "a corrected reason" and (.changed | length) == 3'
+  pass "a change keeps the old contract, and the same command changes nothing more"
+}
+
+test_change_that_is_not_valid_writes_nothing() {
+  local home
+  home=$(lead_home)
+  assert_refused "no new contract" "$home" "$(draft '{type: "change", reason: "r"}')" 'draft.new_contract: '
+  assert_refused "a changed list of the lead" "$home" "$(draft '{type: "change", reason: "r", changed: ["task"]}')" \
+    'draft.changed: the script adds this field'
+  assert_refused "the same contract" "$home" "$(change_draft "$home" '.')" 'does not differ'
+  assert_refused "a form that is not correct" "$home" "$(change_draft "$home" '.success = {}')" \
+    'contract.success: needs one or more criteria'
+  assert_refused "a different worker" "$home" "$(change_draft "$home" '.worker = "other"')" \
+    'contract.worker: is not the task'
+  assert_refused "an empty reason" "$home" "$(draft --slurpfile contract "$home/data/$ID/contract.json" \
+    '{type: "change", reason: "", new_contract: ($contract[0] | .priority = "low")}')" 'message.reason: must be a text'
+  printf '{}\n' > "$home/data/$ID/contract.v3.json"
+  assert_refused "a different old contract" "$home" "$(change_draft "$home")" 'contract.v3.json: '
+  rm "$home/data/$ID/contract.v3.json"
+  mkdir "$home/data/$ID/contract.v3.json"
+  assert_refused "a folder at the old contract" "$home" "$(change_draft "$home")" 'is a folder'
+  rmdir "$home/data/$ID/contract.v3.json"
+  mv "$home/data/$ID/contract.json" "$home/real.json"
+  ln -s "$home/real.json" "$home/data/$ID/contract.json"
+  assert_refused "a link at the contract" "$home" "$(change_draft "$home")" 'is a link'
+  [ "$(record_count "$home")" -eq 0 ] || fail "a refusal wrote a record"
+  pass "a change that is not valid writes nothing"
+}
+
+test_lead_message_needs_a_plain_version() {
+  local home version output
+  for version in 3.0 1e2; do
+    home=$(lead_home)
+    sed -i.bak "s/\"version\": 3,/\"version\": $version,/" "$home/data/$ID/contract.json"
+    rm "$home/data/$ID/contract.json.bak"
+    assert_refused "a change of version $version" "$home" "$(change_draft "$home")" 'contract.version: must be a plain integer'
+    output=$(send "$home" "$(change_draft "$home")")
+    assert_not_contains "$output" 'arithmetic' "version $version: a raw shell error is shown"
+  done
+  pass "a contract version that is not a plain integer is refused for a lead message"
+}
+
+test_change_after_a_stop_between_the_writes() {
+  local home file old output status
+  home=$(lead_home)
+  old=$(cat "$home/data/$ID/contract.json")
+  file=$(change_draft "$home")
+  cp "$home/data/$ID/contract.json" "$home/data/$ID/contract.v3.json"
+  assert_lead_sent "$home" "$file" 001
+  [ "$(cat "$home/data/$ID/contract.v3.json")" = "$old" ] || fail "the old contract is lost"
+
+  home=$(lead_home)
+  old=$(cat "$home/data/$ID/contract.json")
+  file=$(change_draft "$home")
+  : > "$home/state/$ID.inbox"
+  output=$(send "$home" "$file")
+  status=$?
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  printf '%s\n' "$output" | head -1 | grep -q '^failed: no inbox record holds the message' || fail "first line: $output"
+  assert_contains "$output" 'contract version 4 is written' "the lead learns what is recorded"
+  assert_contains "$output" 'run the same command again' "the lead learns what to run"
+  assert_contains "$(send "$home" "$file")" 'contract version 4 is written' "a second failure says the same"
+  assert_contains "$output" 'Run this change again before each other lead message' "the lead learns the sequence"
+  rm "$home/state/$ID.inbox"
+  assert_lead_sent "$home" "$file" 001
+  jq -e '.version == 4' "$home/data/$ID/contract.json" >/dev/null || fail "the version increased two times"
+  [ "$(cat "$home/data/$ID/contract.v3.json")" = "$old" ] || fail "the old contract is lost"
+  assert_record "$home" 001 '(.changed | sort) == ["success", "task"]'
+  pass "the same command repairs a change after each stop between two writes"
+}
+
+test_answer_that_is_recorded_and_not_closed() {
+  local home file output status command
+  home=$(lead_home)
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  file=$(answer_draft)
+  chmod 400 "$home/state/$ID.status"
+  output=$(send "$home" "$file")
+  status=$?
+  chmod 600 "$home/state/$ID.status"
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  printf '%s\n' "$output" | head -1 | grep -q '^failed: inbox record 001 holds the message' || fail "first line: $output"
+  output=$(send "$home" "$file") && fail "an open question after a recorded answer passed: $output"
+  [ "$(record_count "$home")" -eq 1 ] || fail "the same command made a second record"
+  command=$(printf '%s\n' "$output" | sed -n 's/^close: //p')
+  bash -c "$command" || fail "the close command failed: $output"
+  [ -z "$(status_open_decisions "$home/state/$ID.status")" ] || fail "the question is open"
+  assert_lead_sent "$home" "$file" 001
+  pass "a recorded answer with an open question gets the close command and no second record"
+}
+
+test_answer_that_is_not_recorded() {
+  local home output status
+  home=$(lead_home)
+  assert_sent "$home" "$(question_draft)" 'needs-decision \[key=branch\]' 'Which branch\?'
+  : > "$home/state/$ID.inbox"
+  output=$(send "$home" "$(answer_draft)")
+  status=$?
+  [ "$status" -eq 1 ] || fail "status $status: $output"
+  printf '%s\n' "$output" | head -1 | grep -q '^failed: no inbox record holds the message' || fail "first line: $output"
+  [ -n "$(status_open_decisions "$home/state/$ID.status")" ] || fail "the question is closed"
+  pass "an answer without a record stays open and says what to run"
+}
+
+test_local_only_refuses_a_fix_list_and_a_change() {
+  local home head
+  home=$(ship_home local-only)
+  write_contract "$home" branch back-end@v1
+  home=$(lead_home "$home")
+  commit_in_copy "$home" work
+  head=$(copy_head "$home")
+  assert_lead_sent "$home" "$(fix_draft)" 001
+  confirm_records "$home"
+  assert_sent "$home" "$(result_draft pass "$head")" 'done' 'PR https://example.com/pull/1'
+  assert_refused "a fix list after the record" "$home" "$(fix_draft)" "starts from the commit $head"
+  assert_refused "a change after the record" "$home" "$(change_draft "$home")" "starts from the commit $head"
+  assert_lead_sent "$home" "$(stop_draft)" 002
+  pass "in local-only, a fix list and a change are refused after an accepted result"
+}
+
 fm_test_run \
   test_each_type_gives_one_file_and_one_line \
   test_status_line_uses_the_append_command \
@@ -499,4 +856,18 @@ fm_test_run \
   test_question_after_transfer_and_answer \
   test_same_command_after_a_stop_between_the_writes \
   test_done_needs_the_present_check \
-  test_local_only_records_one_commit
+  test_local_only_records_one_commit \
+  test_only_a_passing_result_gets_the_blocked_advice \
+  test_status_file_without_a_last_line_break \
+  test_answer_closes_its_question \
+  test_answer_needs_an_open_question \
+  test_lead_message_that_is_not_valid_writes_nothing \
+  test_fix_list_makes_the_old_result_insufficient \
+  test_design_sequences \
+  test_change_keeps_the_old_contract \
+  test_change_that_is_not_valid_writes_nothing \
+  test_lead_message_needs_a_plain_version \
+  test_change_after_a_stop_between_the_writes \
+  test_answer_that_is_recorded_and_not_closed \
+  test_answer_that_is_not_recorded \
+  test_local_only_refuses_a_fix_list_and_a_change
