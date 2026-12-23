@@ -187,7 +187,9 @@
 # A task with a review record merges, on each forge, only a head that a sent
 # proof examined. A review record is data/<reviewer>/contract.json with
 # examines.task equal to the task, or data/<reviewer>/result.json with a proof
-# of it. Each refusal names the live head and the head of the review. A folder
+# of it. A refusal about the examined head names two heads: the live head and
+# the head of the review. A refusal about a file names that file, and a refusal
+# of a flag names that flag. A folder
 # under data/, a contract.json, or a result.json that cannot be read, or a
 # contract.json that is not JSON, stops the merge of each task and is named.
 # For a task with a review record, --auto and --update-branch are refused. No
