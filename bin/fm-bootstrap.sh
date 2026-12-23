@@ -827,6 +827,10 @@ secondmate_liveness_one() {  # <meta> <id>
       ;;
     alive)
       [ "${FM_BOOTSTRAP_VERBOSE_FACTS:-0}" != 1 ] || echo "BOOTSTRAP_INFO: $FM_SM_LIVE_LINE"
+      if fm_secondmate_liveness_suspension_due "$id"; then
+        echo "SECONDMATE_LIVENESS: secondmate $id: left alone: $FM_SM_LIVE_SUSPENDED"
+        fm_secondmate_liveness_suspension_reported "$id"
+      fi
       ;;
     relaunchable)
       if fm_secondmate_liveness_relaunch "$meta" "$id"; then
