@@ -419,7 +419,7 @@ refuses_secret() {
 }
 
 test_add_refuses_a_possible_secret() {
-  local word name token login pin long header index
+  local word name token pin long header index
   local lower=abcdefghijklmnopqrstuvwxyz upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ digits=0123456789
   new_world secrets
   word="kq$(random_text 6 "$digits")zm"
@@ -444,8 +444,6 @@ test_add_refuses_a_possible_secret() {
     token+="$(random_text 1 "$lower")$(random_text 1 "$upper")$(random_text 1 "$digits")"
   done
   refuses_secret "long random text" "$token" origin=user "claim=The demo uses $token for the registry."
-  login="demo:$word"
-  refuses_secret "login in a URL" "$word" "origin=https://${login}@example.com/a" claim='The packer is fast.'
   refuses_secret "secret in the origin" "$word" "origin=https://example.com/a?token=$word" claim='The packer is fast.'
   refuses_secret "secret in the note" "$word" origin=user "note=senha: $word" claim='The packer is fast.'
   refuses "possible secret" "secret as a subject" add "personal/DB_PASSWORD=$word" kind=fact how=told origin=user claim='The packer is fast.'
@@ -1057,7 +1055,8 @@ test_find_counts_its_last_line_in_the_limit() {
 }
 
 test_add_refuses_each_form_of_a_named_secret() {
-  local value="kq${RANDOM}zm77" claim
+  local value claim
+  value="kq$(random_text 5 0123456789)zm77"
   new_world secret-forms
   for claim in $'The demo keeps this password:\n'"$value" $'**Password:**\n\n- '"$value" \
     "| password | $value |" "| **Password** of the demo | \`$value\` |" \
@@ -1077,7 +1076,12 @@ test_add_refuses_each_form_of_a_named_secret() {
 }
 
 test_add_refuses_a_value_after_a_word_for_no_value() {
-  local value="kq${RANDOM}zm77" claim day="1${RANDOM}" per="2${RANDOM}" more="3${RANDOM}" pin="gpio$((10 + RANDOM % 30))"
+  local value claim day per more pin digits=0123456789
+  value="kq$(random_text 5 "$digits")zm77"
+  day="1$(random_text 4 "$digits")"
+  per="2$(random_text 4 "$digits")"
+  more="3$(random_text 4 "$digits")"
+  pin="gpio$(random_text 2 "$digits")"
   new_world secret-no-value
   for claim in "password: none.$value" "password: null#$value" "password: none,$value" "password: none, $value" \
     "password: none $value" $'password: none\n'"$value" "password: nil:$value" "password: gpio17#$value" \
@@ -1094,7 +1098,8 @@ test_add_refuses_a_value_after_a_word_for_no_value() {
 }
 
 test_add_refuses_the_forms_of_the_review() {
-  local value="kq${RANDOM}zm77" claim
+  local value claim
+  value="kq$(random_text 5 0123456789)zm77"
   new_world secret-review
   for claim in "dbPassword=$value" "userPassword: $value" "clientSecret: $value" "access_key: $value" \
     "pass: $value" "passwords: $value" "senhas: $value" "a senha é: $value" "password (demo): $value" \

@@ -108,7 +108,8 @@ test_import_gives_the_report_of_the_design() {
 }
 
 test_import_of_330_lines_adds_up() {
-  local out before index value="kq${RANDOM}zm77"
+  local out before index value
+  value=$(new_value)
   new_world large
   {
     for index in $(seq 1 300); do
@@ -239,6 +240,16 @@ test_a_stopped_import_is_repaired() {
   pass "a stopped import is repaired"
 }
 
+random_text() {
+  local alphabet=$2 text='' index
+  for ((index = 0; index < $1; index++)); do text+=${alphabet:RANDOM % ${#alphabet}:1}; done
+  printf '%s' "$text"
+}
+
+new_value() {
+  printf 'kq%szm77' "$(random_text 5 0123456789)"
+}
+
 new_move_world() {
   new_world "$1"
   context set personal/subjects/house source=user || fail "cannot make the subject house"
@@ -327,7 +338,8 @@ test_each_form_of_an_old_note_moves_with_equal_counts() {
 }
 
 test_move_changes_nothing_on_a_refusal() {
-  local key=personal/facts/heating title value="kq${RANDOM}zm77"
+  local key=personal/facts/heating title value
+  value=$(new_value)
   new_move_world move-refusals
   old_note heating "$HEATING"
   title=$(left_line 1)
@@ -474,7 +486,8 @@ test_find_in_1000_claims_is_fast() {
 }
 
 test_move_keeps_the_reason_of_each_left_out_line() {
-  local key=personal/facts/heating out value="kq${RANDOM}zm77"
+  local key=personal/facts/heating out value
+  value=$(new_value)
   new_move_world move-reasons
   old_note heating "$HEATING"
   printf '%s\n%s\n' "$(left_line 1)" "$(left_line 2,3,4 'the data is out of date')" > "$LIST"
@@ -489,15 +502,19 @@ test_move_keeps_the_reason_of_each_left_out_line() {
 }
 
 test_move_and_get_do_not_show_a_secret_of_an_old_note() {
-  local key=personal/facts/router out text value="kq${RANDOM}zm77" key_block key_line
+  local key=personal/facts/router out text value key_block key_line key_lines notices
+  value=$(new_value)
   new_move_world move-secret
   ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP_ROOT/throwaway-key" || fail "cannot make a throwaway key"
   key_block=$(cat "$TMP_ROOT/throwaway-key")
   key_line=$(sed -n 3p "$TMP_ROOT/throwaway-key")
+  key_lines=$(grep -c '' "$TMP_ROOT/throwaway-key")
   old_note router "---\ntitle: Router\npassword: $value\nsource: user\n---\nThe key follows.\n$key_block\nAfter the key.\n"
   for text in "$(context move "$key")" "$(context get "$key")"; do
     assert_not_contains "$text" "$value" "the secret is shown"
     assert_not_contains "$text" "$key_line" "a line of the private key is shown"
+    notices=$(grep -o 'possible secret (private key); the text is not shown' <<< "$text" | wc -l)
+    assert_equals "$key_lines" "$((notices))" "not each line of the key is named as a private key"
     assert_contains "$text" "password: possible secret (named secret); the text is not shown; read the file" \
       "the field is not named"
     assert_contains "$text" "Router" "a clean line is not shown"
@@ -512,7 +529,8 @@ test_move_and_get_do_not_show_a_secret_of_an_old_note() {
 }
 
 test_move_and_get_use_each_form_of_the_secret_rule() {
-  local key=personal/facts/server text value stem="kq${RANDOM}zm"
+  local key=personal/facts/server text value stem
+  stem="kq$(random_text 5 0123456789)zm"
   new_move_world move-secret-forms
   old_note server "---\ntitle: Server\nsecret: none\n---\npassword:\n\n${stem}11\n| password | ${stem}22 |\nThe lamp uses pin: GPIO17.\n**Password**: ${stem}33\n"
   for text in "$(context move "$key")" "$(context get "$key")"; do
@@ -526,7 +544,8 @@ test_move_and_get_use_each_form_of_the_secret_rule() {
 }
 
 test_move_and_get_hide_each_form_that_the_review_names() {
-  local key=personal/facts/vault text out number s="kq${RANDOM}zm"
+  local key=personal/facts/vault text out number s
+  s="kq$(random_text 5 0123456789)zm"
   new_move_world move-secret-review
   old_note vault "---\ntitle: Vault\npassword: ${s}100\nsecret: none\n---\n## Password\n\n${s}101\npassword:\n1. ${s}102\npassword:\n> ${s}103\n| user | password |\n|---|---|\n| root | ${s}104 |\n\npassword: none\n${s}105\ndbPassword=${s}106\nuserPassword: ${s}107\nclientSecret: ${s}108\naccess_key: ${s}109\npass: ${s}110\npasswords: ${s}111\nsenhas: ${s}112\na senha é: ${s}113\npassword (demo): ${s}114\nAuthorization: ${s}115\npassword -> ${s}116\n*Password*: ${s}117\n_password_: ${s}118\ntoken: 2000000 per day\nThe lamp uses pin: GPIO17.\n"
   for text in "$(context move "$key")" "$(context get "$key")"; do
