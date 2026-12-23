@@ -22,14 +22,14 @@ This record owns only the reasons.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The browser prints the page with the report, selected** | No package, and it works with an installed Chromium. | One start for each image, about one second. |
+| **The browser prints the page with the report, selected** | No package, and it works with an installed Chromium. | One browser start for each image |
 | Playwright | One session for all slides, and a clear interface | A new package and its own browser. Its cached browser did not start on the test computer. |
 
 ## Decision 3 - Read only HTML, and stop the scripts of the deck
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **One HTML form without scripts, selected** | Each element has an exact size and colour. The deck cannot change its own report. | A chart from a script must first become a drawing. |
+| **One HTML form without scripts, selected** | Each element has an exact size and colour. The policy comes before all text of the deck, so no script of the deck can change the report. This is not tested in a browser. | A chart from a script must first become a drawing. |
 | HTML with its scripts | Each HTML deck works. | The text can change after the measurement, and a script can write a false report. |
 | Also PPTX and PDF | A person can edit a PPTX. | A conversion is necessary, and the converted layout is not the original one. |
 
@@ -60,7 +60,7 @@ This record owns only the reasons.
 ## Consequences
 
 - D7 adds one script with its measuring program, and no hook and no package.
-- Four types of defects that a person sees stay invisible for the check, and one question of the review names them.
+- Some defects stay invisible for the check. The design names the known ones, and who can find each one.
 - A deck in a different form is not measured, and it thus does not get a review.
 - Nothing prevents a reviewer that searches for the source. Its instructions and its copy make that unlikely.
 - The refusal of a start without the skill waits for the type folders of D4.

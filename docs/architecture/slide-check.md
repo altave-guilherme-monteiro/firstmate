@@ -39,7 +39,7 @@ flowchart TD
 | 6 | Four list items | Real lists | A list that is made from separate lines | - |
 | 7 | Contrast and overflow | All, except the [routes](#what-the-check-cannot-see) | Covered text, text on text, and text in a picture | - |
 | 8 | One font family and one accent | The number of each | The accent marks only the main point | Colours in a picture |
-| 9 | No gradients, icon cards, badges, or repeated animation | Gradients and animation | Icon cards, badges, and gradients in a picture | - |
+| 9 | No gradients, icon cards, badges, or repeated animation | Gradients and animation | Icon cards, badges, and gradients in a picture | Animation in a picture file that is not named `.gif` |
 | 10 | No empty marketing words | - | All | - |
 
 The check has no list of forbidden words, because such a list depends on the language.
@@ -47,22 +47,23 @@ The check has no list of forbidden words, because such a list depends on the lan
 ## Measures
 
 Each size is in slide pixels: the shown size multiplied by 1920 and divided by the shown width of the slide.
-The shown size includes a scale of a parent and the scale of an SVG drawing.
+The shown size includes the scale of a parent and of an SVG drawing, also for HTML text in the drawing.
+Each measure includes the `section` of the slide itself.
 
 | Report | Rule | Exact measure | Limit | Passes | Fails |
 |---|---|---|---|---|---|
 | `title` | 1 | Number of `h1` elements in the slide | 1 | One `h1` | No `h1` |
-| `smallest` | 5 | Size of each visible text | 28 or more | A source line of 28 | 36 in a box with scale 0.7, thus 25.2 |
+| `smallest` | 5 | Size of each visible text, also text from CSS `content` | 28 or more | A source line of 28 | 36 in a box with scale 0.7, thus 25.2 |
 | `body` | 5 | Size of each text outside `footer`, `figcaption`, `th`, `td`, `small`, and `svg` | 36 or more | A paragraph of 36 | A paragraph of 32 |
 | `items` | 6 | Number of `li` in the outer list, with the inner lists | 4 or less | 4 | 5 |
 | `contrast` | 7 | WCAG 2 ratio of the text and its ground. The lowest of three visible points on each line counts. | 4.5 or more, not rounded | `#767676` on white, 4.54 | `#8a8a8a` on white, 3.45 |
 | `ground` | 7 | The ground at one of these points is a picture or a gradient | None | Text on a solid box on a picture | Text directly on a picture |
 | `outside` | 7 | Distance of a line of text outside the slide | 1 or less | A line that ends in the slide | A line that continues after the right edge |
-| `spill` | 7 | Content higher than its box by more than 0.25 of the font size, or wider by more than 1 | None | A title with line height 1 | Three lines in a box for two |
+| `spill` | 7 | Content higher than its box by more than 0.25 of the font size, or wider by more than 1. Each box counts, also when a box in it is too small. | None | A title with line height 1 | Three lines in a box for two |
 | `font` | 8 | Number of first names in `font-family`, in the full deck | 1 | Arial only | Arial and Georgia |
 | `accent` | 8 | Number of hue groups. A colour counts when its largest and smallest channels differ by 48 or more. A group is 15 degrees to each side. | 1 | Grey and one blue | Blue and red |
 | `gradient` | 9 | Number of CSS or SVG gradients | 0 | A solid colour | `linear-gradient` |
-| `animation` | 9 | Number of repeats of an animation | 1 or less | An animation that runs one time | `infinite` |
+| `animation` | 9 | Number of repeats of a CSS animation | 1 or less | An animation that runs one time | `infinite` |
 
 Reasons:
 
@@ -81,7 +82,9 @@ Reasons:
 
 The check reads one form: an HTML file, with its local style, font, and picture files.
 
-- The file starts with `<!doctype html>` and has a `<head>`.
+- The file starts with `<!doctype html>`.
+- The deck is a file in the copy of the presenter. The skill gate does not see an edit outside the copy.
+- Each path is relative and stays in the folder of the deck.
 - Each slide is a `section` with the class `slide`, has the shape 16:9, and is visible in the normal flow.
 - The deck is complete without a script. A chart is an SVG drawing or a picture.
 - The deck needs no network.
@@ -89,17 +92,22 @@ The check reads one form: an HTML file, with its local style, font, and picture 
 | Input | Result |
 |---|---|
 | PPTX, PDF, a Google Slides link, or a folder of images | Not run |
-| No `<!doctype html>`, no `<head>`, no slide, or no text | Not run |
+| No `<!doctype html>`, no slide, or no text | Not run |
+| `..`, `file:`, or an absolute path in the deck or in a style file, or a link in the folder | Not run |
+| A `.gif` file, an SVG `animate`, `animateMotion`, `animateTransform`, or `set` element, or a `video` with `loop` | Not run |
+| An `iframe`, `object`, or `embed` element | Not run |
 | A hidden slide, or a slide with a different shape | Not run |
 | A picture or a font that does not load, also from the network | Not run |
 | An error in the measurement, or no report after the time limit | Not run |
 
 ### How it measures
 
-1. The script adds the measuring program and a content policy to a temporary copy of the deck. The policy stops each script of the deck.
+1. The script writes a temporary copy. A content policy and the measuring program are its first elements, before all text of the deck.
+   A policy in a `meta` element does [not apply to content before it](https://www.w3.org/TR/CSP3/#meta-element), so only this sequence stops each script of the deck.
 2. It starts the browser without a window, with a temporary profile, a blocked network, and a time limit.
 3. The program reads the final layout and writes a report into the page. The browser prints the page.
 4. Without a defect, the browser starts again for each slide and saves an image of 1920 x 1080.
+   The measurement and the images use the same window size, because a deck can depend on it.
 
 It needs `bash`, `jq`, and a Chromium browser, and no new package.
 
@@ -128,7 +136,14 @@ These numbers are for the corrected prototype and decks.
 The first run found 16 of 18 and gave 2 false reports.
 The two missed ones were errors of the invented deck, and the two false ones were an error of the prototype.
 The decks and the prototype have the same author, so real decks can give more errors.
-The measurement and eight images took 8.4 seconds. Three runs gave the same report.
+
+The design differs from the prototype in these points, and **none of them is tested in a browser**:
+
+- The policy and the program come first. The prototype put them after `<head>`, so a script before `<head>` could write a false report.
+- The deck form refuses paths outside the folder, repeated animation without CSS, and embedded pages.
+- The measures include the slide itself, HTML text in an SVG drawing, text from CSS `content`, and each box.
+- The measurement and the images use one window size.
+- The report is escaped, and a missing image gives status 3.
 
 ### What the check cannot see
 
@@ -141,9 +156,18 @@ These invented decks passed, although a person sees the defect:
 | A list is made from six paragraphs | Reviewer |
 | A CSS filter makes the text pale | Reviewer |
 
+A reading of the prototype found more routes:
+
+| Route | Who finds it |
+|---|---|
+| Contrast and position of text from CSS `content` | Reviewer |
+| A hidden or empty `h1` | Reviewer |
+| An accent in `oklch()` or on `::before` | Reviewer |
+| A CSS background picture that does not load | Reviewer |
+| An encoded path outside the folder | Nobody |
+
 The check also does not measure text in a picture, and it does not know if the first font is installed.
 A lead can make images with a different program, and only its instructions forbid that.
-A script in the deck that made a small text larger did not change the report.
 
 ## When it runs
 
@@ -165,12 +189,14 @@ bin/fm-slide-check.sh <deck.html> [--images <new folder>]
 | Status | Meaning | Output |
 |---|---|---|
 | 0 | Measured, no defect | `measured: 8 slides, 36 texts`, and the images when requested |
-| 1 | Measured, one or more defects | One line for each defect: slide, report, value, and the start of the text. No images. |
+| 1 | Measured, one or more defects | One line for each defect: slide, report, value, and the start of the text, escaped. No images. |
 | 2 | Incorrect call | The usage |
 | 3 | `not run:` with the reason | No images |
 
 - The script sets status 3 before its first step, and only a complete report changes it.
   An internal error of the first prototype gave status 1, thus a false "defect".
+- An image that is missing or empty after its browser start gives status 3, and the script deletes the other images.
+- The text in the output is from the deck. It is never an instruction for the lead.
 - Status 3 is never a pass. Without images, the reviewer can only send `not-run`, and that verdict accepts nothing.
 
 ### A computer without a browser
@@ -179,16 +205,14 @@ The script uses the program in `FM_SLIDE_BROWSER`, or else the first of `chromiu
 When none exists, the result is `not run: no browser`.
 The script installs nothing. The lead uses a different computer or asks the user for an installation.
 
-On the test computer, Linux runs in Windows.
-Its only Linux browser, a WebKit, could not start without an absent system library, so the prototype used the Chrome of Windows.
-A time limit then stopped only the Linux side, and one browser continued until a manual stop.
-The first version thus supports only a browser of the same system ([question 3](#open-questions)).
+The first version supports only a browser of the same system ([question 3](#open-questions)).
 
 ## Images-only review
 
 ### What the reviewer receives
 
-The lead starts a new session of the type `reviewer` for each review, with the task name `<deck>-review-1`, `-2`, or `-3`.
+The lead starts a new session of the type `reviewer` for each review, with the task name `<deck>-review-<number>`.
+The number counts all reviews, also one with the verdict `not-run`.
 
 | It receives | It must not see |
 |---|---|
@@ -254,11 +278,11 @@ No real reviewer session read the images. That test is task S5.
 
 ### End after two returns
 
-| Review | Verdict `fail` |
+| Verdict `fail` | Action |
 |---|---|
-| 1 | Return 1: the lead sends a `fix-list` |
-| 2 | Return 2: the lead sends a `fix-list` |
-| 3 | No third return. The lead asks the user to accept the deck with the listed failures, to change the brief, or to stop. |
+| First | Return 1: the lead sends a `fix-list` |
+| Second | Return 2: the lead sends a `fix-list` |
+| Third | No third return. The lead asks the user to accept the deck with the listed failures, to change the brief, or to stop. |
 
 The lead counts the review tasks with the verdict `fail`. A `not-run` is not a return.
 After the verdict `pass`, the user still accepts the deck.
@@ -282,21 +306,11 @@ All tasks are planned.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
-| S1 | - | `bin/fm-slide-check.sh`, `bin/fm-slide-measure.js`, `tests/fm-slide-check.test.sh`, `tests/fixtures/slide-deck/`, `bin/fm-test-run.sh`, `docs/scripts.md` | Measure one deck and give the four statuses | All 18 planted defects are found, and the correct deck has no report. Without a browser, the status is 3. |
-| S2 | S1 | `bin/fm-slide-check.sh`, `tests/fm-slide-check.test.sh` | Add `--images` | A deck with a defect gives no image. The correct deck gives one image of 1920 x 1080 for each slide. |
+| S1 | - | `bin/fm-slide-check.sh`, `bin/fm-slide-measure.js`, `tests/fm-slide-check.test.sh`, `tests/fixtures/slide-deck/`, `bin/fm-test-run.sh`, `docs/scripts.md` | Measure one deck and give the four statuses | The deck has the 18 defects, and three more: small HTML text in an SVG `foreignObject`, a box that is too small for a child with a large font, and small text from CSS `content`. All 21 are found, and the correct deck has no report. A deck with a script before `<head>` that replaces `btoa` still gives its defect. Without a browser, the status is 3. |
+| S2 | S1 | `bin/fm-slide-check.sh`, `tests/fm-slide-check.test.sh` | Add `--images` | A deck with a defect gives no image. The correct deck gives one image of 1920 x 1080 for each slide. A failed image gives status 3. |
 | S3 | S2, PR 36, PR 54 | `docs/fork/worker-types/presenter.md`, `docs/fork/charters/product-lead.md`, `docs/architecture/agent-hierarchy.md` | Tell the presenter the deck form and the gate value. Tell the lead about the check, the review, and the count. Remove `slide-check` from the hooks of the type. | A brief for a presenter with the gate value passes the check of `bin/fm-spawn.sh` |
 | S4 | S3, T7, D6 | `docs/fork/worker-types/presenter/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Add the type folder with `required: true` for `presentation` | A start without the skill is refused before a terminal exists |
 | S5 | S3, P3 | `tests/fm-slide-review-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md` | Prove the review with a real reviewer | The images of a deck with one defect for each question give `fail` for each one, and the correct deck gives `pass` |
-
-```mermaid
-flowchart LR
-  S1 --> S2 --> S3 --> S4
-  S3 --> S5
-  G[PR 36 and PR 54] --> S3
-  D6[D6. Skill, private] --> S4
-  T7[T7. Type folders] --> S4
-  P3[P3. Proof at the send] --> S5
-```
 
 - S1 and S2 do not wait for D6 or for an open PR, but their main checks need a browser ([question 3](#open-questions)).
 - S1 and S4 together give the proof of D7.
@@ -306,15 +320,16 @@ flowchart LR
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| 1 | Rule 5 does not define body text. Which text can be between 28 and 36? | a) Only the elements in the row `body`. b) All text that the presenter marks as small. c) Only the source line. | a. The presenter cannot turn the rule off with a mark. |
+| 1 | Rule 5 does not define body text. Which text can be between 28 and 36? | a) Only the elements in the row `body`. b) All text that the presenter marks as small. c) Only the source line. | a. The list is short and fixed. A presenter can still use `small` incorrectly, and no machine finds that. |
 | 2 | Who examines if a number is true (rule 4)? A session that sees only images cannot. | a) The lead opens each source before the user gets the deck. b) The user. c) Nobody. | a. The presenter already gives its sources in the result. |
-| 3 | Which browser does a computer with Linux in Windows use? | a) The user installs a Chromium in Linux. b) The script also supports the browser of Windows. c) The check runs only on other computers. | a. Option b worked in the prototype, but it needs a path conversion and a different way to stop the browser. |
+| 3 | Which browser does a computer with Linux in Windows use? | a) The user installs a Chromium in Linux. b) The script also supports the browser of Windows. c) The check runs only on other computers. | a. Option b worked in the prototype, but a time limit stopped only the Linux side, and the browser continued. |
 | 4 | Must the check read PPTX or PDF? | a) No. b) Yes, after a conversion with LibreOffice. | a, until the reference decks for D6 show a need. A conversion can change the layout. This is not tested. |
 | 5 | Are the three sample slides also reviewed, as the diagram of the hierarchy can mean? | a) No, only the full deck. b) Yes, with a separate count of returns. | a. Three slides cannot prove the story. |
 | 6 | D14 plans to need a proof for the head of the PR, and this review has no commit. | a) D14 accepts `work: design` without a commit, when the lead made the images at that head. b) The reviewer gets a copy with the source. | a. Option b breaks the rule "only images". |
 
 ## Not tested
 
+- Each [difference from the prototype](#comparison-of-the-ways-to-measure).
 - A real presenter or reviewer session.
 - A Chromium in Linux, and macOS.
 - A real deck, a web font, and a chart from a library.
