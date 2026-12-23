@@ -583,6 +583,22 @@ The lab home was deleted and the test entry was removed from the store and verif
 That automated spawn case runs against a fake claude, so it asserts the store entry and the launch command and nothing more; the live arms above are what establish that the entry actually suppresses the dialog.
 The composer-classification record below observes the same gate from the other side, where an untrusted worktree left Claude, Grok, and Muse unverified because the guard reads a first-launch trust dialog as an unreadable composer.
 
+## Claude task-channel directory grant
+
+Verified 2026-12-23 with Claude Code 2.1.333 and 2.1.357.
+An `--add-dir` folder that workspace trust does not cover waits at an "Adding a new directory" dialog in `bypass` and in `auto`, and the same folder in `permissions.additionalDirectories` of the `--settings` value raises no dialog and is readable.
+The token-free live guard refreshes this record and fails naming the Claude Code version:
+
+```sh
+FM_CLAUDE_GRANT_LIVE=1 bin/fm-test-run.sh tests/fm-claude-grant-live.test.sh
+```
+
+```text
+ok - Claude Code 2.1.357 (Claude Code): --add-dir of an uncovered folder waits at the dialog
+ok - Claude Code 2.1.357 (Claude Code): the settings grant opens only its folder with no dialog under bypass
+ok - Claude Code 2.1.357 (Claude Code): the settings grant opens only its folder with no dialog under auto
+```
+
 ## Pi seeded-secondmate project trust
 
 [`fm-spawn.sh --help`](../../bin/fm-spawn.sh) owns the seeded-secondmate project-trust approval contract and compatibility fallback.

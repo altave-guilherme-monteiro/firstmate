@@ -2085,11 +2085,12 @@ An absent file defaults to bypass, preserving `--dangerously-skip-permissions` f
 Auto uses a model reviewer and avoids managed policies that block bypass-permission sessions.
 It is selected by an explicit setting or the firstmate-invoked failover below.
 Only the permission flag changes between the two modes.
-The environment prefix, session settings, model, effort flags, and the task-channel `--add-dir` grant below stay the same in both.
+The environment prefix, session settings, model, effort flags, and the task-channel directory grant below stay the same in both.
 
-Every Firstmate-built Claude command line, in both modes, also passes `--add-dir` for exactly this task's Firstmate channel directories, resolved to real paths: a secondmate gets the parent home's `state/<id>.inbox` it reads its steers from; a ship or scout worker gets this home's `state/operational-inbox` (its launch record), `state/<id>.inbox` (its steers), `data/<id>` (its brief and report), and the code root's `.agents/skills`.
-The grant exists because Claude Code path-checks the Read/Glob/Grep file tools against cwd plus `--add-dir`, and since 2.1.257 the first outside read in `auto` mode parks the pane on a one-time interactive question, while a "Block" answer there writes `permissions.blockReadsOutsideWorkingDirectories` into user settings and then refuses the same reads under bypass too.
+Every Firstmate-built Claude command line, in both modes, also names exactly this task's Firstmate channel directories in `permissions.additionalDirectories` of its `--settings` value, resolved to real paths: a secondmate gets the parent home's `state/<id>.inbox` it reads its steers from; a ship or scout worker gets this home's `state/operational-inbox` (its launch record), `state/<id>.inbox` (its steers), `data/<id>` (its brief and report), and the code root's `.agents/skills`.
+The grant exists because Claude Code path-checks the Read/Glob/Grep file tools against cwd plus added directories, and since 2.1.257 the first outside read in `auto` mode parks the pane on a one-time interactive question, while a "Block" answer there writes `permissions.blockReadsOutsideWorkingDirectories` into user settings and then refuses the same reads under bypass too.
 It never covers the whole `state/` or anything wider.
+It uses the setting rather than `--add-dir` because an `--add-dir` folder can wait at a trust dialog ([Claude reference](../.agents/skills/harness-adapters/references/harness/claude.md#workspace-trust)).
 
 Any other value or an unreadable file refuses every spawn from that home, whichever harness it would launch.
 This happens before any endpoint, worktree, or task record exists.

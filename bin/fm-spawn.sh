@@ -595,12 +595,12 @@
 #                  record's claude_session_id (relaunch_claude_resume_args below
 #                  owns it; empty on every fresh spawn and every other harness)
 #     __CLAUDEPERMFLAG__ the claude permission flag selected by config/claude-permission-mode
-#     __CLAUDEADDDIRS__ quoted --add-dir flags granting exactly this task's
-#                  Firstmate channel directories (claude_add_dirs_flag below;
-#                  supplies its own trailing space, empty never used)
 #     __CLAUDESETTINGS__ the single claude --settings value: a quoted inline
 #                  JSON object for a crewmate or scout, or a quoted path to
-#                  state/<task-id>.claude-settings.json for a secondmate
+#                  state/<task-id>.claude-settings.json for a secondmate; both
+#                  carry permissions.additionalDirectories naming exactly this
+#                  task's Firstmate channel directories
+#                  (claude_directory_grant below)
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIAPPROVE__ optional --approve on a seeded Pi/pi-signed secondmate when
@@ -3076,9 +3076,9 @@ launch_template() {
   # __CLAUDEPERMFLAG__ is the permission flag config/claude-permission-mode
   # selects (header above): --dangerously-skip-permissions by default, or
   # --permission-mode auto when configured.
-  # __CLAUDEADDDIRS__ is the task-channel directory grant
-  # claude_add_dirs_flag below builds: Claude path-checks Read/Glob/Grep (and
-  # an Edit's mandatory prior Read) against cwd plus --add-dir, and since
+  # The task-channel directory grant claude_directory_grant below builds rides
+  # that same --settings value: Claude path-checks Read/Glob/Grep (and
+  # an Edit's mandatory prior Read) against cwd plus added directories, and since
   # 2.1.257 the first outside read under --permission-mode auto parks the
   # pane on a one-time interactive question - while a "Block" answer anywhere
   # on the machine writes permissions.blockReadsOutsideWorkingDirectories
@@ -3090,7 +3090,7 @@ launch_template() {
   # project and fetched content. A persistent secondmate receives its own
   # supervisor contract instead, so this task-worker statement does not apply.
   claude)
-    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDERESUME____CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
+    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDERESUME____CLAUDEPERMFLAG__ --settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
       printf '%s' '__CLAUDEEXCLUDE__'
       printf '%s' "--append-system-prompt '$(spawn_claude_task_channel_statement)' "
@@ -4268,7 +4268,7 @@ rovo_config_override_flag() {
 
 # Claude Code path-checks the Read/Glob/Grep file tools (and an Edit's
 # mandatory prior Read) against its working directories: the pane cwd plus
-# every --add-dir. Since 2.1.257 the first outside read in --permission-mode
+# every added directory. Since 2.1.257 the first outside read in --permission-mode
 # auto parks the pane on a one-time interactive question instead of reading,
 # and any "Block" answer on the machine lands
 # permissions.blockReadsOutsideWorkingDirectories in user settings, which
@@ -4283,14 +4283,17 @@ rovo_config_override_flag() {
 # task-channel directories. The skills grant is that directory, not the
 # checkout root, so the grant does not open the whole checkout. Paths resolve
 # the way rovo_config_override_flag resolves them
-# (real paths under the task's home). The state channel dirs are created
-# lazily by their first record, so they are made here: an --add-dir naming a
+# (real paths under the task's home). Claude takes the grant as
+# permissions.additionalDirectories in its --settings value, because since
+# 2.1.326 an --add-dir folder that workspace trust does not cover waits at a
+# dialog; abacusai takes it as --add-dir. The state channel dirs are created
+# lazily by their first record, so they are made here: a grant naming a
 # directory that does not exist at launch would leave the channel created
 # later outside the grant. The grant never covers the whole state/ (watcher
 # internals live there) or anything wider.
-claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
+claude_task_channel_dirs() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
   local kind=$1 state_dir=$2 data_dir=$3 code_root=$4 id=$5
-  local state_real data_real root_real out='' d
+  local state_real data_real root_real
   local dirs=()
   state_real=$(cd "$state_dir" && pwd -P) || return 1
   case "$kind" in
@@ -4306,10 +4309,27 @@ claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
     dirs=("$state_real/operational-inbox" "$state_real/$id.inbox" "$data_real/$id" "$root_real/.agents/skills")
     ;;
   esac
-  for d in "${dirs[@]}"; do
-    out="$out--add-dir $(shell_quote "$d") "
-  done
-  printf '%s' "$out"
+  printf '%s\n' "${dirs[@]}"
+}
+
+claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
+  local dirs d
+  dirs=$(claude_task_channel_dirs "$@") || return 1
+  while IFS= read -r d; do
+    printf -- '--add-dir %s ' "$(shell_quote "$d")"
+  done <<<"$dirs"
+}
+
+claude_directory_grant() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
+  local dirs d list=''
+  dirs=$(claude_task_channel_dirs "$@") || {
+    echo "error: could not resolve the task-channel directories for $5's claude directory grant" >&2
+    return 1
+  }
+  while IFS= read -r d; do
+    list="$list${list:+,}\"$(json_escape "$d")\""
+  done <<<"$dirs"
+  printf '"permissions":{"additionalDirectories":[%s]}' "$list"
 }
 
 resolved_existing_dir() {
@@ -7004,7 +7024,8 @@ BUSY_GEN=
       if [ "$KEEP_AI_TRAILERS" != 1 ]; then
         session_keys='"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false},'
       fi
-      printf '{%s%s}\n' "$session_keys" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
+      claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
+      printf '{%s%s,%s}\n' "$session_keys" "$claude_grant" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
       mkdir -p "$WT/.claude"
       printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
@@ -8021,7 +8042,7 @@ case "$LAUNCH" in
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION__}'"
+    claude_settings="'{\"feedbackDrafts\":\"off\",__CLAUDEGRANT____CLAUDEATTRIBUTION__}'"
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
   fi
   ;;
@@ -8143,12 +8164,10 @@ case "$LAUNCH" in
   ;;
 esac
 case "$LAUNCH" in
-*__CLAUDEADDDIRS__*)
-  CLAUDE_ADD_DIRS=$(claude_add_dirs_flag "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || {
-    echo "error: could not resolve the task-channel directories for $ID's claude --add-dir grant" >&2
-    exit 1
-  }
-  LAUNCH=${LAUNCH//__CLAUDEADDDIRS__/$CLAUDE_ADD_DIRS}
+*__CLAUDEGRANT__*)
+  claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
+  claude_grant=$(shell_quote "$claude_grant")
+  LAUNCH=${LAUNCH//__CLAUDEGRANT__/${claude_grant:1:${#claude_grant}-2}}
   ;;
 esac
 # abacusai takes the same task-channel grants through its own --add-dir.
