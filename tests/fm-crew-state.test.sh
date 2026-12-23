@@ -7227,4 +7227,53 @@ test_live_ledger_row_after_selection_reports_unknown
 test_unverifiable_run_selection_reports_unknown
 test_legacy_conflicting_run_records_report_unknown
 
+contract_case() {
+  local id=$1 kind=$2 d
+  d=$(new_case "$id")
+  make_repo_on_branch "$d/wt" "fm/$id"
+  make_fakebin "$d" >/dev/null
+  mkdir -p "$d/data/$id" "$d/config"
+  : > "$d/config/worker-contract"
+  fm_write_meta "$d/state/$id.meta" "window=fm:fm-$id" "worktree=$d/wt" "kind=$kind" harness=claude
+  arm_idle_record "$d/state" "$id"
+  jq -n --arg worker "$id" '{schema: "fm-contract.v1", version: 1, worker: $worker, type: "worker@v1",
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "document"}' \
+    > "$d/data/$id/contract.json"
+  printf '%s\n' "$d"
+}
+
+test_done_needs_a_valid_result_only_with_a_contract() {
+  reset_fakes
+  local d id=scout-contract out
+  d=$(contract_case "$id" scout)
+  printf 'done [at=1]: report written\n' > "$d/state/$id.status"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: blocked' "a done line without a result must be blocked"
+  assert_contains "$out" 'contract: no message covers this stop' "the missing condition is not named"
+  jq -n --arg worker "$id" '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1,
+    summary: "report written", at: 1, seen: 0, delivery: "report.md", head: null,
+    success: {TEST_A: {state: "pass", proof: "report.md"}}, skills_used: [], open: []}' > "$d/data/$id/result.json"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: done' "a valid result must give done"
+  rm "$d/data/$id/result.json" "$d/config/worker-contract"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: done' "without the setting the state must not change"
+  pass "a done line of a task with a contract needs a valid result"
+}
+test_done_needs_a_valid_result_only_with_a_contract
+
+test_a_passed_run_needs_a_valid_result_with_a_contract() {
+  reset_fakes
+  local d id=ship-contract out
+  d=$(contract_case "$id" ship)
+  FM_FAKE_AXI_STATUS="$(run_passed "fm/$id")"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: blocked · source: run-step · contract:' "a passed run without a result must be blocked"
+  rm "$d/data/$id/contract.json"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: done · source: run-step' "without a contract the passed run stays done"
+  pass "a passed run of a task with a contract needs a valid result"
+}
+test_a_passed_run_needs_a_valid_result_with_a_contract
+
 echo "all fm-crew-state tests passed"
