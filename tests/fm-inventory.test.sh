@@ -22,7 +22,8 @@ make_fixture() {
   put .agents/skills/named-only-by-itself/SKILL.md "Use \`named-only-by-itself\`."
   put .agents/skills/charter-skill/SKILL.md '# charter-skill'
   put skills/alpha/SKILL.md '# alpha'
-  put AGENTS.md "Load \`alpha\` at start." '- Keep it short.' '- One rule of the root.'
+  put .agents/skills/agent-skill-trigger-index/SKILL.md "\`named-only-by-itself\` - load it."
+  put AGENTS.md "Load \`alpha\` at start. \`agent-skill-trigger-index\` lists the skills." '- Keep it short.' '- One rule of the root.'
   put docs/fork/charters/lead.md 'Use /charter-skill now.' '1. Ask before a merge.'
   put docs/fork/worker-types/shared.md '- Keep it short.'
   put docs/fork/brief-include.md '- Scan the copy.' '- Scan the copy.'
@@ -35,7 +36,8 @@ make_fixture() {
     '{"skills": [{"name": "product-design"}, {"name": "alpha"}], "hooks": ["skill-gate"]}'
   put docs/documentation-audiences.json '{"surfaces": [
     {"path": "AGENTS.md"}, {"path": "docs/fork/charters/lead.md"}, {"path": "docs/fork/worker-types/shared.md"},
-    {"path": "docs/fork/worker-types/writer.md"}, {"path": ".agents/skills/named-only-by-itself/SKILL.md"}, {"path": ".agents/skills/alpha/SKILL.md"}]}'
+    {"path": "docs/fork/worker-types/writer.md"}, {"path": ".agents/skills/named-only-by-itself/SKILL.md"}, {"path": ".agents/skills/alpha/SKILL.md"},
+    {"path": ".agents/skills/agent-skill-trigger-index/SKILL.md"}]}'
   put .claude/settings.json "$(hook_settings "exec \"\$CLAUDE_PROJECT_DIR\"/bin/fm-guard.sh --claude")"
   put .pi/extensions/fm-watch.ts 'export {}'
   put .pi/extensions/lib/helper.ts 'export {}'
@@ -54,7 +56,7 @@ test_skills_hooks_and_rules_agree_with_the_files() {
   local out
   make_fixture agree
   out=$(inventory) || fail "the inventory failed: $out"
-  assert_contains "$out" 'Skills of this repository: 4' "the skill count"
+  assert_contains "$out" 'Skills of this repository: 5' "the skill count"
   assert_line "$out" 'alpha (.agents/skills/alpha/SKILL.md): types writer; charters -; documents 1' "a skill that a type and a document name"
   assert_line "$out" 'charter-skill (.agents/skills/charter-skill/SKILL.md): types -; charters lead; documents 1' "a skill that a charter and another skill name"
   assert_line "$out" 'named-only-by-itself (.agents/skills/named-only-by-itself/SKILL.md): types -; charters -; documents 0' "a skill that only its own file names"
@@ -66,7 +68,7 @@ test_skills_hooks_and_rules_agree_with_the_files() {
   assert_not_contains "$out" 'extensions/lib/' "a library is not a plugin"
   assert_line "$out" 'AGENTS.md: 2' "the rules of a file"
   assert_line "$out" 'docs/fork/charters/lead.md: 1' "a numbered rule"
-  assert_contains "$out" 'Skills that no type, charter or document names: 1'$'\n''  named-only-by-itself' "the unused skill"
+  assert_contains "$out" 'Skills that no type, charter or document names (candidates, not a decision): 1'$'\n''  named-only-by-itself' "the unused skill"
   pass "the inventory lists the skills, hooks, and rules of the files"
 }
 
@@ -84,8 +86,9 @@ test_duplicates_are_found() {
 }
 
 test_settings_outside_the_repository_need_a_path() {
-  local out given="$TMP_ROOT/user-settings.json"
+  local out given="$TMP_ROOT/client-name/user-settings.json"
   make_fixture settings
+  mkdir -p "$TMP_ROOT/client-name"
   hook_settings 'DEPLOY=hidden-value /opt/tools/run --flag hidden-value' > "$given"
   put .claude/settings.local.json "$(hook_settings local-only-command)"
   put .agents/skills/untracked/SKILL.md '# untracked'
@@ -95,14 +98,49 @@ test_settings_outside_the_repository_need_a_path() {
   assert_not_contains "$out" "$given" "a settings file is not read without a path"
   hook_settings 'bash bin/fm-guard.sh' > "$TMP_ROOT/double.json"
   out=$(inventory --settings "$given" --settings "$TMP_ROOT/double.json") || fail "the inventory failed: $out"
-  assert_line "$out" "$given: PreToolUse Bash DEPLOY" "a given file is read"
+  assert_line "$out" 'user-settings.json: PreToolUse Bash DEPLOY' "a given file is read"
   assert_not_contains "$out" 'hidden-value' "a command keeps its arguments private"
-  assert_line "$out" "hook PreToolUse Bash fm-guard.sh: .claude/settings.json, $TMP_ROOT/double.json" "a hook that runs two times"
+  assert_line "$out" 'hook PreToolUse Bash fm-guard.sh: .claude/settings.json, double.json' "a hook that runs two times"
   hook_settings 'jq -e .first' > "$TMP_ROOT/first.json"
   hook_settings 'jq -e .second' > "$TMP_ROOT/second.json"
   out=$(inventory --settings "$TMP_ROOT/first.json" --settings "$TMP_ROOT/second.json") || fail "the inventory failed: $out"
   assert_not_contains "$out" 'hook PreToolUse Bash jq' "two different commands are not one hook"
   pass "settings outside the repository need a path"
+}
+
+test_a_given_file_shows_only_the_last_part_of_each_path() {
+  local out command given="$TMP_ROOT/client-name/given.json"
+  make_fixture paths
+  mkdir -p "$TMP_ROOT/client-name"
+  for command in '/opt/client-name/run --fast' '"/opt/client-name/zz folder/run" x' '/opt/client-name\ two/run' 'HOME_DIR="/opt/client-name x" /opt/client-name/run'; do
+    hook_settings "$command" > "$given"
+    out=$(inventory --settings "$given") || fail "the inventory failed: $out"
+    assert_not_contains "$out" 'client-name' "a path shows more than its last part: $command"
+    assert_not_contains "$out" 'zz' "a quoted path shows more than its last part: $command"
+  done
+  printf '{"modules": ["/opt/client-name/register.ts"]}' > "$given"
+  out=$(inventory --settings "$given") || fail "the inventory failed: $out"
+  assert_line "$out" 'given.json: module * register.ts' "a module of a given file"
+  printf '{"hooks": {"Stop": "client-name"}}' > "$given"
+  out=$(inventory --settings "$given") && fail "a settings file of a wrong form is accepted: $out"
+  assert_not_contains "$out" 'client-name' "the refusal shows the content or the path"
+  pass "a given file shows only the last part of each path"
+}
+
+test_an_unusual_file_name_is_refused() {
+  local out rc path number=0
+  for path in '.agents/skills/my skill/SKILL.md' '.agents/skills/a*/SKILL.md' '.agents/skills/caf\xc3\xa9/SKILL.md' \
+    'docs/fork/charters/new lead.md' 'docs/fork/worker-types/line\nend.md' '.grok/hooks/my hook.json'; do
+    number=$((number + 1))
+    make_fixture "name-$number"
+    put "$(printf '%b' "$path")" '{}'
+    git -C "$REPO" add -A
+    rc=0
+    out=$(inventory) || rc=$?
+    expect_code 1 "$rc" "$path"
+    assert_contains "$out" 'a file name has a space, a line end, or a special sign' "$path"
+  done
+  pass "an unusual file name is refused"
 }
 
 test_it_writes_no_file_and_refuses_bad_input() {
@@ -143,13 +181,28 @@ test_the_inventory_of_this_repository_agrees_with_its_files() {
     jq -e '.hooks | length == 0' "$file" > /dev/null && continue
     assert_contains "$out" "  type $(basename "$(dirname "$file")"): " "a type with hooks is absent"
   done
-  assert_equals "$(jq '[.hooks[][].hooks[]] | length' "$ROOT/.claude/settings.json")" \
-    "$(printf '%s\n' "$out" | grep -c '^  \.claude/settings\.json: ')" "the hook lines of the settings"
   pass "the inventory of this repository agrees with its files"
+}
+
+test_every_tracked_hook_file_is_in_the_list() {
+  local out file entries listed
+  out=$(bash "$INVENTORY" 2>&1) || fail "the inventory of this repository failed: $out"
+  while IFS= read -r file; do
+    entries=$(jq '([.. | objects | select(has("command"))] | length) + ([.. | objects | .modules? // empty | .[]] | length)' "$ROOT/$file")
+    listed=$(printf '%s\n' "$out" | grep -cF -- "  $file: " || true)
+    assert_equals "$entries" "$listed" "the hooks of $file"
+  done < <(git -C "$ROOT" ls-files -- ':(glob).*/**/*.json' ':(glob)**/hooks.json' ':(exclude)tests')
+  while IFS= read -r file; do
+    assert_line "$out" "plugin: $file" "a hook file is absent"
+  done < <(git -C "$ROOT" ls-files -- ':(glob).*/**' |
+    grep -E '/(hooks|plugins|extensions)/[^/]+\.(js|mjs|cjs|ts|sh|py)$' | grep -v '^\.claude/mods/')
+  pass "every tracked hook file is in the list"
 }
 
 test_skills_hooks_and_rules_agree_with_the_files
 test_duplicates_are_found
 test_settings_outside_the_repository_need_a_path
+test_a_given_file_shows_only_the_last_part_of_each_path
+test_an_unusual_file_name_is_refused
 test_it_writes_no_file_and_refuses_bad_input
 test_the_inventory_of_this_repository_agrees_with_its_files

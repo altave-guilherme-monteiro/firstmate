@@ -11,9 +11,13 @@ its worker types, their duplicates, and the skills that no type, charter, or
 document names. A rule is one list line. A document is a file of
 docs/documentation-audiences.json outside the folder of the skill.
 
+A skill that nothing names is a candidate, not a decision: a name in plain
+text, in a script, or in agent-skill-trigger-index does not count.
+
 It writes no file. It reads a settings file outside the repository only when
---settings gives its path. Of a hook command it prints the script names, or else
-the first word up to "=".
+--settings gives its path, and of each path there it prints only the last part.
+Of a hook command it prints the script names, or else the last part of the first
+word, up to "=".
 TEXT
 }
 
@@ -36,19 +40,23 @@ done
 TYPES=docs/fork/worker-types
 CHARTERS=docs/fork/charters
 AUDIENCES=docs/documentation-audiences.json
-HOOK_JQ=$(cat <<'JQ'
+INDEX=.agents/skills/agent-skill-trigger-index
+IFS= read -r -d '' HOOK_JQ <<'JQ' || true
+def leaf: [splits("[/\\\\]")] | map(select(. != "")) | last // "?";
+def program:
+  (match("^\\s*((?:\"[^\"]*\"|'[^']*'|\\\\.|[^\\s\"'\\\\])+)").captures[0].string // "?")
+  | split("=")[0] | gsub("[\"']"; "") | leaf;
 def scripts: [scan("[A-Za-z0-9._-]+\\.(?:sh|mjs|py|js|ts)(?![A-Za-z0-9])")] | unique | join("+");
-(.hooks // {} | to_entries[] | .key as $event | .value[] | (.matcher // "*") as $matcher | .hooks[]
+(.hooks // .firstmate // {} | to_entries[] | .key as $event | .value[] | (.matcher // "*") as $matcher | (.hooks // [.])[]
   | (.command // .type // "?") as $command
   | ($command | scripts) as $names
   | [$event, $matcher,
-      (if $names == "" then $command | split(" ")[0] | split("=")[0] else $names end),
+      (if $names == "" then $command | program else $names end),
       $source,
       (if $names == "" then $command else $names end)]),
-(.modules // [] | .[] | ["module", "*", ., $source, .])
+(.modules // [] | .[] | ["module", "*", leaf, $source, .])
 | @tsv
 JQ
-)
 
 tracked() {
   git -C "$ROOT" ls-files -- "$@"
@@ -56,10 +64,13 @@ tracked() {
 
 [ -f "$ROOT/$AUDIENCES" ] || refuse "no document inventory: $ROOT/$AUDIENCES" 1
 
+UNUSUAL=$(git -C "$ROOT" ls-files -z -- .agents/skills skills "$TYPES" "$CHARTERS" .grok/hooks .claude/mods |
+  tr '\n\0' '?\n' | grep -m 1 '[^A-Za-z0-9._/-]' || true)
+[ -z "$UNUSUAL" ] || refuse "a file name has a space, a line end, or a special sign: $UNUSUAL" 1
 SKILL_FILES=$(tracked ':(glob).agents/skills/*/SKILL.md' ':(glob)skills/*/SKILL.md')
 TYPE_TEXTS=$(tracked ":(glob)$TYPES/*.md" | grep -vx "$TYPES/shared.md" || true)
 TYPE_FOLDERS=$(tracked ":(glob)$TYPES/*/type.json")
-DOCUMENTS=$(jq -r '.surfaces[].path' "$ROOT/$AUDIENCES")
+DOCUMENTS=$(jq -r '.surfaces[].path' "$ROOT/$AUDIENCES" | awk -v skip="$INDEX/" 'index($0, skip) != 1')
 
 skill_name() {
   local folder=${1%/SKILL.md}
@@ -142,11 +153,12 @@ external_skills() {
 
 settings_hooks() {
   local file
-  for file in $(tracked .claude/settings.json .codex/hooks.json ':(glob).grok/hooks/*.json' ':(glob).claude/mods/*/hooks/hooks.json'); do
+  for file in $(tracked .claude/settings.json .agents/hooks.json .codex/hooks.json .cursor/hooks.json \
+    ':(glob).grok/hooks/*.json' ':(glob).claude/mods/*/hooks/hooks.json'); do
     jq -r --arg source "$file" "$HOOK_JQ" "$ROOT/$file" || refuse "not a valid settings file: $file" 1
   done
   for file in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
-    jq -r --arg source "$file" "$HOOK_JQ" "$file" || refuse "not a valid settings file: $file" 1
+    jq -r --arg source "${file##*/}" "$HOOK_JQ" 2>/dev/null < "$file" || refuse "not a valid settings file: ${file##*/}" 1
   done
 }
 
@@ -156,7 +168,7 @@ hook_lines() {
   for file in $TYPE_FOLDERS; do
     jq -r --arg type "$(type_name "$file")" '.hooks[]? | "type \($type): \(.)"' "$ROOT/$file"
   done
-  tracked ':(glob).opencode/plugins/*.js' ':(glob).pi/extensions/*.ts' | sed 's/^/plugin: /'
+  tracked ':(glob).opencode/plugins/*.js' ':(glob).pi/extensions/*.ts' ':(glob).omp/extensions/*.ts' | sed 's/^/plugin: /'
 }
 
 rule_files() {
@@ -200,7 +212,7 @@ duplicate_rules() {
 
 duplicate_hooks() {
   printf '%s\n' "$HOOKS" | awk -F '\t' '
-    !NF || $4 ~ /^\.(codex|grok|claude\/mods)\// { next }
+    !NF || $4 ~ /^\.(agents|codex|cursor|grok|claude\/mods)\// { next }
     { key = $1 " " $2 " " $5 }
     !(key in sources) { order[++count] = key; label[key] = $1 " " $2 " " $3; sources[key] = $4; next }
     { sources[key] = sources[key] ", " $4; repeated[key] = 1 }
@@ -218,4 +230,4 @@ counted 'Other skills that types name' "$(external_skills)"
 counted 'Hooks' "$(hook_lines)"
 counted 'Rule files' "$(rule_counts)"
 counted 'Duplicates' "$(duplicate_skills; duplicate_rules; duplicate_hooks)"
-counted 'Skills that no type, charter or document names' "$UNUSED"
+counted 'Skills that no type, charter or document names (candidates, not a decision)' "$UNUSED"
