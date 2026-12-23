@@ -636,6 +636,51 @@ stop_terminal_shell() {
   wait "$PTY_PID" 2>/dev/null || true
 }
 
+start_checks() {
+  (
+    . "$FM_TEST_ROOT/bin/fm-timeout-lib.sh"
+    FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
+      FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" FM_SSH_BIN="$FB/ssh" TMPDIR=$D \
+      HC_SESSION=fmtest FM_BOOTSTRAP_NETWORK=only fm_run_timed "$1" "$FM_TEST_ROOT/bin/fm-bootstrap.sh"
+  ) >/dev/null 2>&1
+}
+
+test_a_session_start_keeps_the_report_of_a_suspended_lead() {
+  local id=hcleadstart mark rc=0
+  command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (session start case)"; return 0; }
+  setup_case suspendedstart
+  start_terminal_shell 1 || { echo "skip: no agent stand-in (session start case)"; return 0; }
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash "$SHELL_PID"
+  write_hc_meta "$id" secondmate
+  mark="$HOMEDIR/state/.secondmate-suspended-$id"
+  printf '#!/bin/sh\nexit 0\n' > "$FB/gh"
+  printf '#!/bin/sh\nexec sleep 30\n' > "$FB/ssh"
+  chmod +x "$FB/gh" "$FB/ssh"
+  printf '%s\n' window=remote:rsm1 kind=secondmate harness=claude remote_host=lab-host remote_backend=herdr \
+    remote_target=fm-remote:w1:p1 home=/remote/rsm1-home > "$HOMEDIR/state/rsm1.meta"
+  printf -- '- rsm1 - Remote lead (host: lab-host; root: /remote/root; home: /remote/rsm1-home; scope: s; projects: p; added 2026-01-01)\n' \
+    > "$HOMEDIR/data/secondmates.md"
+  start_checks 10 || rc=$?
+  expect_code 124 "$rc" "the start checks must end at their time limit"
+  assert_equals 1 "$(suspension_reports)" "the report stays when the start checks end at their time limit"
+  mv "$HOMEDIR/state/rsm1.meta" "$D/rsm1.meta"
+  watch_tick
+  assert_equals 1 "$(suspension_reports)" "a session start and then a watcher check give one report"
+
+  mv "$mark" "$D/mark.first"
+  mv "$HOMEDIR/state/.wake-queue" "$D/queue.first"
+  mkdir "$HOMEDIR/state/.wake-queue"
+  start_checks 60 || fail "the start checks must end"
+  assert_absent "$mark" "a report that is not in the wake queue leaves no mark"
+  rmdir "$HOMEDIR/state/.wake-queue"
+  watch_tick
+  start_checks 60 || fail "the start checks must end"
+  stop_terminal_shell
+  assert_equals 1 "$(suspension_reports)" "a watcher check and then a session start give one report"
+  assert_no_input
+  pass "hc: a session start keeps the report of a suspended lead and repeats none"
+}
+
 test_a_suspended_agent_is_neither_stopped_nor_replaced() {
   local out rc id=hcsusp verb
   command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (suspended agent case)"; return 0; }
@@ -1056,6 +1101,7 @@ fm_test_run \
   test_a_send_without_an_answer_is_unknown_and_is_not_repeated \
   test_a_suspended_agent_is_neither_stopped_nor_replaced \
   test_a_suspended_lead_is_reported_once_for_each_suspension \
+  test_a_session_start_keeps_the_report_of_a_suspended_lead \
   test_a_creation_without_an_answer_says_the_terminal_can_appear \
   test_a_launch_without_an_answer_says_the_agent_can_start \
   test_what_an_agent_left_behind_does_not_count_as_an_agent \
