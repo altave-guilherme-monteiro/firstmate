@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+case "${1:-}" in
+  display-message) case "$*" in *pane_current_command*) printf 'zsh\n' ;; esac ;;
+  list-windows) printf '%s\n' "${FM_FAKE_WINDOW:-fm-lsm}" ;;
+  new-window|kill-window) printf '%s\n' "$*" >> "$FM_TMUX_CALL_LOG"; exit 1 ;;
+esac
+exit 0
