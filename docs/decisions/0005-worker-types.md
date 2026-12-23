@@ -1,7 +1,7 @@
 # 0005 - Worker types with an enforced start
 
 Status: proposed on 2026-12-23. The build is planned.
-[`../architecture/worker-types.md`](../architecture/worker-types.md) owns the design, the experiments, and the open questions.
+[`../architecture/worker-types.md`](../architecture/worker-types.md) owns the design, the experiments, and the decisions on the open questions.
 This record owns only the reasons.
 
 ## Context
@@ -88,6 +88,18 @@ A list of permitted helpers thus needs more work, and the two first types do not
 |---|---|
 | **Add folders for `back-end` and `reviewer`, and keep the old files until T7, selected** | Present leads and their charters continue to work. A test keeps the two copies equal. |
 | Move all types at once | A lead that copies the text loses the skill names, and the charters of present homes name files that do not exist. |
+
+## Decisions on the open questions
+
+The Orchestrator accepted all five recommendations of the design on 2026-12-23.
+They are decisions of the Orchestrator, and not the word of the user.
+[The design](../architecture/worker-types.md#decisions-on-the-open-questions) gives each question with its options.
+
+1. D4 does not wait for K7.
+2. A missing external skill refuses a start only with `required: true`.
+3. A type can start on a runtime without limits, with a warning and a record, but not a type that cannot write the copy.
+4. D4 is complete with the tool limit, and T8 comes later.
+5. One lead home turns it on first, for one week, and only after the Orchestrator gives the word.
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 # Worker types
 
-Status: proposed on 2026-12-23. All parts of this design are planned.
+Status: proposed on 2026-12-23. The form check in `bin/fm-worker-type.jq` is active, and all other parts are planned.
 This document is the design of task D4 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the form of a type folder, the start of a worker with a type, and the refusal of a write.
 [`agent-hierarchy.md`](agent-hierarchy.md#worker-types---partial) owns the list of the types.
@@ -705,17 +705,20 @@ Most sessions used `claude -p`. The rows with "interactive" used a terminal sess
 | 4 | Global rules, external skills, and private configuration | [Session without the settings of the user](#session-without-the-settings-of-the-user) |
 | 5 | Present tasks and a step back | [Present tasks and the step back](#present-tasks-and-the-step-back) |
 | 6 | Small tasks with files, check, and dependencies | [Build tasks](#build-tasks) |
-| 7 | Options and a recommendation for each open question | [Open questions](#open-questions) |
+| 7 | Options for each open question. The Orchestrator then accepted each recommendation. | [Decisions on the open questions](#decisions-on-the-open-questions) |
 
-## Open questions
+## Decisions on the open questions
 
-| # | Question | Options | Recommendation |
+The Orchestrator accepted all five recommendations of this design on 2026-12-23.
+They are decisions of the Orchestrator, and not the word of the user.
+
+| # | Question | Options | Decision of the Orchestrator |
 |---|---|---|---|
-| 1 | Does D4 wait for the start of the contract (K7)? K5 to K9 wait for C1. | a) No. Use `--worker-type` now, and let the contract supply the type later. b) Yes. | a. The option is one line in the record, and K7 then only compares it. |
+| 1 | Does D4 wait for the start of the contract (K7)? K5 to K9 wait for C1. | a) No. Use `--worker-type` now, and let the contract supply the type later. b) Yes. | a. D4 does not wait for K7. The option is one line in the record, and K7 then only compares it. |
 | 2 | Does a missing external skill refuse the start? | a) Only with `required: true`. b) Always. c) Never. | a. All present types start with `false`, because a home without the skill must still work. D7 needs `true` for `presentation`. |
 | 3 | Can a type start on a runtime that has no limits? | a) Yes, with a warning and a record, but not a type that cannot write the copy. b) No. | a. The choice of runtimes stays, and the lead sees which limits are absent. |
 | 4 | Is D4 complete with the tool limit, or only with the system limit? | a) With the tool limit, and T8 comes later. b) Only with both. | a. The system limit needs a package on each host. The tool limit stops the usual error now. |
-| 5 | Which home turns it on first? | a) One lead home for one week, then the others. b) All homes together. | a. It must be the lead home of the agentic workflow build, as for the contract. |
+| 5 | Which home turns it on first? | a) One lead home for one week, then the others. b) All homes together. | a. It is the lead home of the agentic workflow build, as for the contract. It turns it on only after the Orchestrator gives the word. |
 
 ## Limits of this design
 
