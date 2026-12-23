@@ -1,102 +1,432 @@
 # Default delivery path
 
-Status: draft. The design is not complete and has no independent review.
-Each part is planned, and no rule changes with this document.
+Status: proposed on 2026-12-23. Each part is planned, and no rule changes with this document.
 This document is the design of task D14 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
+It owns the default delivery path, the reviewer-proof rule at the merge, and the selection of the security scan.
 [`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns the reasons.
-[`proof-check.md`](proof-check.md) owns the evidence of a review.
+[`proof-check.md`](proof-check.md) owns the evidence of a review, and this design adds no second check of it.
 
 ## Summary
 
 - An unregistered project, or a home without a registry, gets `direct-PR` with a reviewer proof and `yolo` off.
-- The registry token `proof=required` gives the same rule to a registered `direct-PR` project.
-- `bin/fm-pr-merge.sh` refuses the merge until a proof with the verdict `pass` exists for the exact live head.
-- The proof must have the criteria `project-checks` and `security-scan`.
-- A registered mode does not change, and the pipeline stays available.
+- The new registry token `proof=required` gives the same rule to a registered project.
+- `bin/fm-pr-merge.sh` refuses the merge until a proof with the verdict `pass` exists for the exact head of the PR.
+- That proof must have the criteria `project-checks` and `security-scan`.
+- The user approval, the check of red results, and `yolo` do not become weaker.
+- A registered mode does not change, and the no-mistakes pipeline stays available.
+- No build task of D14 changes `bin/fm-spawn.sh`.
+
+## Dependencies
+
+| Part | Source | State |
+|---|---|---|
+| `commit-check` | [PR 31](https://github.com/guilherme-r-monteiro/firstmate/pull/31), task D12 | Not merged |
+| `skill-gate` | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), task D5 | Not merged |
+| Recorded approval `Merge <full address>` | [PR 46](https://github.com/guilherme-r-monteiro/firstmate/pull/46) | Not merged. The prototype used commit `bdc67041`. |
+| `bin/fm-proof.sh check` | [PR 54](https://github.com/guilherme-r-monteiro/firstmate/pull/54), task D10 P2 | Not merged |
+| Refusal of a bad proof at the send | Task D10 P3 | On a branch |
+| Reviewer text, and `examines` in the contract | Tasks D10 P4 and P5 | Planned |
 
 ## Present behavior
 
-| Claim | Place on main | Tested |
-|---|---|---|
-| An absent registry and an unregistered project give `no-mistakes off`. | `bin/fm-project-mode.sh` | Yes |
-| An entry without a mode, and an entry with an unknown mode, also give `no-mistakes`. | `bin/fm-project-mode.sh` | Yes |
-| A GitHub PR with no reported check and no required check merges. | `github_verify_mergeable` in `bin/fm-pr-merge.sh`, `github_checks_not_green` in `bin/fm-pr-lib.sh` | Yes |
-| A merge does not ask if a pipeline run is active. Without CI, the merge continues during the run. | `bin/fm-pr-merge.sh` | Yes |
-| GitLab without a pipeline and Forgejo without a status refuse. | `gitlab_verify_mergeable`, `forgejo_verify_mergeable` | No, read only |
+"Test" means a test in a temporary home, without a login, a model call, or a real forge.
+"Read" means that only the code was read.
+
+| # | Claim | Place on main | Proof |
+|---|---|---|---|
+| B1 | An absent registry and an unregistered project give `no-mistakes off`. | `bin/fm-project-mode.sh` | Test |
+| B2 | An entry without a mode, and an entry with an unknown mode, also give `no-mistakes`. | `bin/fm-project-mode.sh` | Test |
+| B3 | A GitHub PR without a reported check and without a required check merges. | `github_verify_mergeable` in `bin/fm-pr-merge.sh`, `github_checks_not_green` in `bin/fm-pr-lib.sh` | Test |
+| B4 | A GitHub PR with an unfinished check does not merge. | The same | Test |
+| B5 | The merge does not ask if a pipeline run is active. Without CI, a PR merges during its run. | `bin/fm-pr-merge.sh` | Test |
+| B6 | GitLab without a pipeline and Forgejo without a status refuse. | `gitlab_verify_mergeable`, `forgejo_verify_mergeable` | Read |
+| B7 | Each start needs an explicit mode, and the task record keeps it. | `bin/fm-spawn.sh`, `bin/fm-brief.sh` | Read |
+| B8 | An unknown registry token after the mode is ignored without a warning. | `bin/fm-project-mode.sh` | Test |
+
+B8 has a consequence: a home with old code reads `proof=required` and enforces nothing.
+Thus each home gets the new code before its registry gets the token.
 
 ## Places that select or need the pipeline
 
-This table is not complete. The tests and some documents are not in it yet.
+### Change or remove
 
-| Place | Decision |
+| Place | Section or function | Decision |
+|---|---|---|
+| `bin/fm-project-mode.sh` | Absent registry, and unregistered project | Change the answer to `direct-PR off`, and add the query `--proof` |
+| `bin/fm-pr-merge.sh` | After the live check of the head | Add the proof rule |
+| `AGENTS.md` | Sections 1 and 7 | Change six sentences, see [the proposal](#proposed-text-of-agentsmd) |
+| `.agents/skills/project-management/SKILL.md` | "Delivery posture", "Create a project" | Change the default of a new remote project from `no-mistakes-prod-only` to `direct-PR proof=required` |
+| `.agents/skills/ship-landing/SKILL.md` | The ready signal | Add the order of the review, and the approval after it |
+| `.agents/skills/firstmate-self-repo/SKILL.md` | "usually no-mistakes" | Remove these words |
+| `.agents/skills/stow/SKILL.md` | The route of general knowledge | Name the registered path, not the pipeline |
+| `.agents/skills/updatefirstmate/SKILL.md` | First paragraph | The same |
+| `docs/fork/brief-include.md` | "No-mistakes rebase gate" | Remove it from each brief, and put it in `fm_nm_driving_block` of `bin/fm-dod-lib.sh` |
+| `docs/fork/README.md` | "Brief additions", "Fork additions" | Remove the rebase gate from the list, and add a row for D14 |
+| `docs/configuration.md`, `docs/architecture.md`, `docs/scripts.md` | Registry and delivery modes | Describe the new default, the token, and the refusal |
+| `tests/fm-project-mode.test.sh`, `tests/fm-secondmate-safety.test.sh`, `tests/fm-task-delivery.test.sh` | Cases of an absent registry or an unregistered project | Change the expected answer. The first file has no such case yet, so add it. |
+
+### Keep
+
+| Place | Reason |
 |---|---|
-| `bin/fm-project-mode.sh`: absent registry and unregistered project | Change to `direct-PR`, and add `--proof` |
-| `bin/fm-project-mode.sh`: entry without a mode, unknown mode | Keep `no-mistakes`, so that a present entry or an error does not lose a check |
-| `bin/fm-teardown.sh` and `bin/fm-dod-lib.sh`: an empty recorded mode means `no-mistakes` | Keep. It protects old task records. |
-| `bin/fm-spawn.sh`: `delivery_rigor_rank` and the notice | Keep. The notice uses the result of `bin/fm-project-mode.sh`. |
-| `bin/fm-home-seed.sh`, `bin/fm-remote-home-provision.sh`: pipeline initialization | Keep. They act only on the mode `no-mistakes`. |
-| `bin/fm-bootstrap.sh`: `COMMON_TOOLS` | Keep until D15 is complete |
-| `bin/fm-crew-state.sh`, `bin/fm-nm-run-lib.sh`, `bin/fm-watch.sh`, `bin/fm-gate-refuse-lib.sh`, `bin/fm-pipeline-spend.sh` | Keep. They support an active run. |
-| `AGENTS.md` sections 1 and 7 | Change the default and the review rule, with no longer text |
-| `project-management` skill: "Delivery posture" and "Create a project" | Change the default of a new project to `direct-PR proof=required` |
-| `ship-landing` skill | Change. It gets the review steps. |
-| `firstmate-self-repo`, `stow`, and `updatefirstmate` skills | Change the text that names the pipeline as the usual path |
-| `validation-supervision` and `ask-user-authority` skills | Keep |
-| `docs/fork/brief-include.md`: "No-mistakes rebase gate" | Remove from each brief, and move to `fm_nm_driving_block` in `bin/fm-dod-lib.sh` |
-| `.no-mistakes.yaml`, `.github/workflows/no-mistakes-required.yml` | Keep. The workflow runs only in the upstream repository. |
+| `bin/fm-project-mode.sh`: entry without a mode, and unknown mode | The project is registered. A silent change, or a typing error, must not remove a check. |
+| `bin/fm-spawn.sh`: `delivery_rigor_rank` and its notice | It compares with the answer of `bin/fm-project-mode.sh`. An unregistered `direct-PR` task then gives no notice. |
+| `bin/fm-brief.sh`, `bin/fm-promote.sh`: explicit mode | They have no default. |
+| `bin/fm-teardown.sh`, `bin/fm-pr-check.sh`, `fm_dod_should_gate_ship_done` in `bin/fm-dod-lib.sh`: an empty recorded mode means `no-mistakes` | It protects old task records. |
+| `fm_dod_block`, `fm_nm_driving_block`, and `fm_dod_nm_custody_returned` in `bin/fm-dod-lib.sh` | They act only for the mode `no-mistakes`. |
+| `bin/fm-home-seed.sh`, `bin/fm-remote-home-seed.sh`, `bin/fm-remote-home-provision.sh` | They initialize the pipeline only for a project with that mode. |
+| `bin/fm-bootstrap.sh`: `COMMON_TOOLS` and the version check | Registered projects use the pipeline until D15, see [question 3](#open-questions). |
+| `bin/fm-crew-state.sh`, `bin/fm-nm-run-lib.sh`, `bin/fm-watch.sh`, `bin/fm-watch-arm.sh`, `bin/fm-classify-lib.sh`, `bin/fm-gate-refuse-lib.sh` | They supervise an active run. |
+| `bin/fm-pipeline-spend.sh`, `bin/fm-pipeline-trace.sh`, `bin/fm-rex-marks.sh`, `bin/fm-tool-update-check.sh`, `bin/fm-lab-home.sh` | They support the pipeline, and they do not select it. |
+| Skills `validation-supervision`, `ask-user-authority`, `stuck-crewmate-recovery`, `secondmate-provisioning`, `bootstrap-diagnostics`, `operational-home-layout`, `agent-skill-trigger-index`, `firstmate-coding-guidelines` | They apply to an active run or to a project with that mode. |
+| `docs/fork/brief-include.md`: "PR review loop" | It does not use the pipeline. It ends before the lead orders the reviewer. |
+| `docs/fork/charters/` | They say that a project keeps its registered settings. |
+| Hooks in `.claude/settings.json` | None of them selects a delivery mode. |
+| `config/parked-gate-wake`, `config/ready-after-green`, `config/pipeline-spend` | They act only for the pipeline. |
+| `.no-mistakes.yaml`, `.github/workflows/no-mistakes-required.yml`, `CONTRIBUTING.md`, `VISION.md` | They are the contract of the upstream repository. The job runs only there. |
+| Other tests that name `no-mistakes` | They use an explicit mode, or they test the pipeline. The build task runs each test that calls a changed script. |
 
-## The path
+## The new default path
 
 ```mermaid
 flowchart TD
   C[Worker commits] --> K{commit-check}
   K -->|refused| C
-  K --> P[Worker pushes and opens the PR]
+  K --> E{skill-gate at the end}
+  E -->|review skill not opened| C
+  E --> P[Worker pushes and opens the PR]
   P --> G[Lead registers the PR]
   G --> R[Reviewer examines the exact head]
   R -->|fail| C
   R -->|not-run| L[Lead removes the cause,<br/>or asks the user]
-  R -->|pass| A{Approval, or yolo on}
+  L --> R
+  R -->|pass| A{User approval,<br/>or yolo on}
   A --> M{fm-pr-merge.sh}
-  M -->|head changed| R
-  M -->|all checks pass| D([Merged])
+  M -->|new head| R
+  M -->|red check| C
+  M -->|all rules pass| D([Merged])
 ```
 
-- `commit-check` depends on [PR 31](https://github.com/guilherme-r-monteiro/firstmate/pull/31).
-- `skill-gate` depends on [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36).
-- The recorded approval depends on [PR 46](https://github.com/guilherme-r-monteiro/firstmate/pull/46).
+| # | Step | Who | Check that proves it | It fails | It cannot run |
+|---|---|---|---|---|---|
+| 1 | Write the success criteria, with `project-checks` and `security-scan` | Lead | Contract form check, D10 P5 | The contract is refused | Without a contract, step 8 refuses |
+| 2 | Commit | Worker | `commit-check` | The commit is refused | An invalid file refuses the start. Without a section for the project, no check runs here, and step 6 finds the problem. |
+| 3 | End the work | Worker | `skill-gate`, for the runtime `claude` | The end is refused. After three refusals, the worker is `blocked`. | On a different runtime it does not run. Step 6 does not depend on it. |
+| 4 | Push, and open the PR | Worker | The definition of done of `direct-PR` | The worker reports `blocked` | The same |
+| 5 | Register the PR | Lead | `bin/fm-pr-check.sh`: the pushed head is the head of the copy | The registration is refused, and the worker pushes | The lead tries again when the forge answers |
+| 6 | Examine the exact head | Reviewer, a new session | `bin/fm-proof.sh run` and `check` | The verdict is `fail`. The worker gets a fix list. | The verdict is `not-run`, or the reviewer is `blocked`. No merge. |
+| 7 | Approve the merge | User, or `yolo` on | The recorded answer of PR 46 | No merge | No merge |
+| 8 | Merge | Lead | `bin/fm-pr-merge.sh`: live head, checks, proof, approval | It refuses, and it names the reason | A proof or a forge that cannot be read also refuses |
+| 9 | Confirm the merge | Lead | The present read-back of `bin/fm-pr-merge.sh` | It reports no merge | The present rule applies |
+
+What breaks if a step is left out:
+
+- Without step 2, a simple format error uses a full review. Without step 3, a needed skill can stay unused.
+- Without step 5, the reviewer can examine a commit that is only in the copy of the worker.
+- Without step 6, a `direct-PR` project without CI has no check at all, see B3.
+- Without step 7, a pass becomes a merge permission, and the user loses the decision.
+- Without step 8, steps 1 to 6 are only text. A lead can forget them.
+
+### Criterion `project-checks`
+
+The reviewer runs the format, lint, and fast test commands of the project at the exact head.
+When `config/commit-check` has a section for the project, the reviewer uses the script of PR 31, so the home has one list of commands:
+
+```sh
+bin/fm-commit-check.sh write <check file> <config folder> <project> <machine config folder> <copy>
+FM_HOME=<home> bin/fm-proof.sh run <task> checks-1 -- bin/fm-commit-check.sh run <check file>
+```
+
+A test of the two branches together gave exit status 0 for a good commit.
+It gave exit status 1 for a bad commit that did not pass through the hook.
+This criterion thus finds a commit from `--no-verify`, `git merge`, or `git cherry-pick`.
+Without a section, the lead writes the commands into the criterion.
+When the project has CI, one more run reads the result of CI at that head.
 
 ## Reviewer proof at the merge
 
-- The script reads the proofs of the home that name the task and the live head. The newest one must have the verdict `pass`.
-- It then runs `bin/fm-proof.sh check`, which D10 P2 supplies.
-- A new commit, or a merge of main into the branch, gives a new head. The old proof does not count.
-- The script refuses `--update-branch` and `--auto` for such a task, because both can merge a commit that nobody examined.
-- `yolo` does not replace the proof, and the proof does not replace the approval or a green check.
-- Only the user can waive the proof, with recorded words, as for a red check in PR 46. Away mode refuses that waiver.
+### Which task needs the proof
+
+The merge script reads the mode from the task record, and it asks `bin/fm-project-mode.sh --proof <project>`.
+
+| Project | Answer of `--proof` | Rule for a `direct-PR` task |
+|---|---|---|
+| No registry, or not registered | `required` | Proof |
+| `[direct-PR proof=required]` | `required` | Proof |
+| `[no-mistakes-prod-only proof=required]` | `required` | Proof. A `no-mistakes` task of this project does not change. |
+| `[direct-PR]`, or another entry without the token | `none` | No change |
+| Token with `no-mistakes`, `local-only`, `forge=gerrit`, or `forge=external`, or with a different value | Refused, exit 3 | The registry line needs a correction, and no merge occurs |
+
+Example lines of the registry:
+
+```text
+- shop [direct-PR proof=required] - Web shop (added 2026-12-23)
+- billing [no-mistakes-prod-only proof=required] - Billing service (added 2026-12-23)
+```
+
+### The rule
+
+For such a task, the script does these steps after it reads the live head and before the merge command:
+
+1. It reads each `data/*/result.json` of the home that has the type `proof`, the task in `of`, and the live head in `head`.
+2. It takes the newest one by `at`. When two have the same time, both must pass.
+3. The verdict must be `pass`.
+4. The criteria `project-checks` and `security-scan` must exist.
+5. `bin/fm-proof.sh check <reviewer task>` must end with 0, and its line `examines:` must name the task and the head.
+
+A step that does not pass, or that cannot run, refuses the merge.
+Step 5 is the check of D10. D14 adds only the connection between a proof and a merge.
+The merge command already contains the head that was read, so a push at the last moment also refuses.
+
+### New commit, or merge of main
+
+- Each new commit gives a new head, and the old proof does not count. This also applies to a merge of main into the branch.
+- The lead sends the reviewer a `change` with the new head. The old runs stop being evidence, as D10 says.
+- The script refuses `--update-branch`, `--auto`, and the delayed GitLab merge for such a task.
+  Each of them can merge a commit that no reviewer examined.
+- Thus the worker merges main first, when the forge needs it, and then the lead orders the review.
+- The lead asks for the approval only after the pass, and gives the present `--expected-head` option to the merge script.
+
+### Authority
+
+| Rule | After the change |
+|---|---|
+| User approval with `yolo` off | The same. The answer is exactly `Merge <full address>`, as PR 46 requires. |
+| `yolo` on | It replaces the approval, as now. It does not replace the proof. |
+| Red check, or a required check that is absent | The same refusal. A proof does not change it. |
+| Destructive, irreversible, or security-sensitive merge | It still goes to the user. |
+| Proof that is absent | Only the user can waive it, for one PR |
+
+The waiver is `--allow-no-proof --instruction <hold>`.
+The recorded answer of that hold must be exactly `Merge <full address> without reviewer proof`.
+It uses the present reader of PR 46, `fm-captain-hold.sh released <hold> --approves`, thus no new reader is necessary.
+A search for one word is not sufficient: "Do not merge without reviewer proof" contains the same words.
+The waiver is not permitted in away mode. It does not waive a red check, and it does not replace the approval.
+
+### Repository without CI
+
+| Forge | Now | With a necessary proof |
+|---|---|---|
+| GitHub, no check reported | It merges, see B3 | `project-checks` replaces CI. Without that proof, no merge. |
+| GitHub, a required check that did not report | Refused | Refused |
+| GitLab without a pipeline | Refused, with a present waiver | Refused, and the waiver of GitLab does not waive the proof |
+| Forgejo without a status | Refused | Refused |
+
+### Test of the rule
+
+A private prototype on the code of D10 P3 and PR 46 passed 34 cases, with a forge command that only records its calls.
+
+| Group | Cases | Result |
+|---|---|---|
+| Valid pass, with and without `yolo` | 4 | One merge call each |
+| Absent, old, failed, incomplete, changed, or mixed proof, or a different task | 13 | No merge call |
+| Registered `direct-PR` without the token, and mode `no-mistakes` | 2 | One merge call each, as now |
+| Token of the registry, also an invalid one | 3 | No merge call without a proof |
+| Red check, absent or incorrect approval, `--update-branch`, `--auto` | 5 | No merge call |
+| Waiver: exact, incorrect, negative, in away mode, with a red check, and with or without the approval | 7 | A merge call only with the exact answer |
+
+The first run of the prototype refused two valid passes. The cause was the test: its contract did not have two necessary fields.
+GitLab and Forgejo were not in this test.
+
+### Limits
+
+- A merge through the web page of the forge does not use the script. Only a rule of the forge can stop it.
+- A session with the same user account can write a false proof. The rule prevents errors, not an attack from the same account.
+- The reviewer must be a task of the home that merges, because the script reads only that home.
+- A home without `config/worker-contract` gets no contract from the brief. Its lead writes the contract of the reviewer by hand, or the user waives the proof.
+- The script sees that a scan criterion has a good run. The lead reads the command of the run in the line of the check.
 
 ## Security scan
 
-The recommendation is Semgrep, started by the reviewer as the run for `security-scan`, with the merge base as `--baseline-commit` and with `--error` and `--metrics=off`.
-[Its reference](https://docs.semgrep.dev/cli-reference.md) says that a baseline stops the run outside a Git folder.
-Gitleaks is the second option: it finds only secrets.
-CodeQL is the third option: [its license](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md) limits automated use on code that is not open source.
-On a computer without the tool, the criterion is `not-run`, so the merge is refused.
-No scanner was run for this draft, and the time and memory are not measured.
+| | Semgrep, selected | Gitleaks | CodeQL |
+|---|---|---|---|
+| Finds | Insecure code, and secrets | Secrets | Insecure code |
+| Only the change | `--baseline-commit` | `--log-opts` with a range of commits | Not examined |
+| Stops with a finding | Only with `--error` | Yes, exit status 1 | Not examined |
+| Cost | No price for the program (LGPL-2.1). The rules have [their own license](https://semgrep.dev/legal/rules-license), for internal use only. | No price (MIT) | [Its license](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md) limits automated analysis of code that is not open source. |
+| Network | It gets the rules from the registry. With `--metrics=off` it sends no metrics. | Not examined | Not examined |
+| Weak point | [Bash support is experimental](https://docs.semgrep.dev/supported-languages.md) | It does not find insecure code | Private projects |
+
+Sources: [Semgrep reference](https://docs.semgrep.dev/cli-reference.md), [Semgrep metrics](https://docs.semgrep.dev/metrics.md), [Gitleaks](https://github.com/gitleaks/gitleaks).
+
+The selection is Semgrep, because the brief additions already name it, and because it has both groups of rules.
+
+- **Who and when:** the reviewer runs it one time for each examined head, as the run of the criterion `security-scan`.
+- **On what:** the complete copy at the head. Only findings that are not in the merge base count.
+- **Command:**
+
+```sh
+FM_HOME=<home> bin/fm-proof.sh run <task> scan-1 -- \
+  semgrep scan --config=p/security-audit --config=p/secrets \
+  --baseline-commit <merge base> --error --metrics=off
+```
+
+- **Time and memory:** not measured. No scanner was available for this design. Task G3 measures them on the largest project, and it sets `--jobs` and `--max-memory`.
+- **Finding:** the criterion is `fail`. For a false finding, the lead adds `--exclude-rule` for that rule to the criterion, so the exception is visible in the command.
+- **Secret:** the output of the run can contain it. It stays in the private data folder, and the lead does not copy it to the PR. The secret must be changed.
+- **Computer without the tool:** the criterion is `not-run`, thus the verdict is not `pass`, and no merge occurs.
+  The lead selects a computer with the tool, or asks the user to approve the installation or the waiver.
+  Task S5 of [`start-check.md`](start-check.md) can refuse the reviewer before its start.
+- **Worker:** the present scan of the worker stays a recommendation. It finds a problem earlier, and a computer without the tool does not stop the worker.
+
+If the scan is left out, a secret or insecure code can reach main without a check in a project without CI.
+
+## Contract of the reviewer
+
+The form is the form of D10. D14 adds only the two names of criteria.
+
+```json
+{
+  "schema": "fm-contract.v1",
+  "version": 1,
+  "worker": "shop-price-review",
+  "type": "reviewer@v1",
+  "task": {
+    "goal": "Prove the price change",
+    "source": "Request of the user",
+    "not_this": "No change of the code"
+  },
+  "success": {
+    "price": "An order with three large items has the correct price",
+    "project-checks": "The commands of commit-check pass at the examined commit",
+    "security-scan": "Semgrep has no finding that is not in the merge base"
+  },
+  "delivery": "document",
+  "examines": {
+    "task": "shop-price",
+    "head": "0123456789abcdef0123456789abcdef01234567",
+    "work": "back-end"
+  }
+}
+```
+
+The proof of this contract, as the merge script reads it:
+
+```json
+{
+  "schema": "fm-message.v1",
+  "type": "proof",
+  "worker": "shop-price-review",
+  "contract": 1,
+  "summary": "The price, the checks, and the scan pass",
+  "at": 1798022800,
+  "seen": 0,
+  "of": "shop-price",
+  "head": "0123456789abcdef0123456789abcdef01234567",
+  "verdict": "pass",
+  "success": {
+    "price": { "state": "pass", "proof": "price-1" },
+    "project-checks": { "state": "pass", "proof": "checks-1" },
+    "security-scan": { "state": "pass", "proof": "scan-1" }
+  }
+}
+```
+
+## Other modes after the change
+
+| Setting | After the change |
+|---|---|
+| `no-mistakes` | The same. The pipeline owns review, tests, push, PR, and CI. |
+| `no-mistakes-prod-only` | The same two paths. Internal work is `direct-PR`, and other work is `no-mistakes`. With the token, the `direct-PR` work needs a proof. |
+| `local-only` | The same. It has no PR, so the merge script does not run, and `bin/fm-merge-local.sh` keeps its rules. |
+| `forge=external` | The same. A person merges in the review tool, and the lead always sends the address to the user. |
+| `forge=gerrit` | The same. The script refuses to submit. |
+| `forge=forgejo` | The same without the token. With the token, the proof rule applies. |
 
 ## Two real cases
 
-| Case | Rule |
+| Case | Which rule prevents it |
 |---|---|
-| A merge happened before the validation ended. | The proof exists only after its runs end, so the merge gate refuses. For the mode `no-mistakes`, no rule prevents it. |
-| A comparison with a copy of main without Git history almost excused a failure. | A `pass` needs exit status 0 at the exact commit. A comparison cannot change a `fail`. Only the user can waive it. |
+| A merge occurred before the validation ended. | On the new path, step 6: a proof exists only after its runs end, and step 8 refuses without it. For the mode `no-mistakes`, **no rule** prevents it when the repository has no CI, see B5 and [question 4](#open-questions). |
+| A comparison with main almost excused a failure, because the copy of main had no Git history. | D10: a `pass` needs exit status 0 at the examined commit, thus a comparison never changes a `fail` to a `pass`. The lead must remove a known failure from the criterion before the run. No rule prevents an incorrect decision of the lead at that point. |
 
-## Way back
+The second case has one more effect on the scan: a baseline in a folder without Git stops Semgrep, as its reference says. It does not give a clean result.
 
-- One task: select `no-mistakes` in the brief and at the start.
-- One project: register `[no-mistakes]`, or `[direct-PR]` without the token.
-- All projects: revert the PR that changes the default.
+## Present work and the way back
 
-## Work that is left
+**Active run:** its task record has the mode `no-mistakes`. The proof rule does not read that task, and each pipeline script stays.
+**Registered project:** its line decides, and D14 changes no line. D15 changes them.
+**Active `direct-PR` task of an unregistered project:** it needs a proof after task G5.
+The lead of each home lists these tasks before the update, and merges them first or orders a review.
 
-Complete the inventory, the failure rule of each step, the `AGENTS.md` text, the other modes, the build tasks, and the open questions.
+| Return for | Action |
+|---|---|
+| One task | Select `no-mistakes` in the brief and at the start |
+| One PR | The waiver of the user |
+| One project | Register `[no-mistakes]`, or `[direct-PR]` without the token |
+| All unregistered projects | Revert the PR of G5 |
+| The complete rule | Revert G5, and then remove each token, and then revert G2 and G1 |
+
+No data must change for a return.
+
+## Proposed text of `AGENTS.md`
+
+No task changes the file before the approval of this design. The numbers are bytes, with the line end.
+
+| Section | Now | Proposed | Now | Proposed |
+|---|---|---|---|---|
+| 1 | Ship shared tracked changes through this repo's no-mistakes pipeline and PR path, with the same merge authority as any other project. | Ship shared tracked changes through this repo's registered delivery path and a PR, with the same merge authority as any other project. | 134 | 135 |
+| 7 | An unregistered project or absent registry resolves to `no-mistakes` with yolo off, and the registration gap goes to the user. | An unregistered project or absent registry resolves to `direct-PR` with reviewer proof, yolo off; the registration gap goes to the user. | 127 | 137 |
+| 7 | When no-mistakes is selected, no-mistakes alone owns review, fixes, tests, documentation, push, PR, and CI; otherwise follow the faster path without adding an independent reviewer. | When no-mistakes is selected, it alone owns review, fixes, tests, documentation, push, PR, and CI; otherwise add no reviewer except the proof that the project requires. | 181 | 169 |
+| 7 | Never hold work outside no-mistakes for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone. | Beyond that proof, never hold work for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone. | 164 | 163 |
+| 7 | A separate review or audit is allowed only when the user explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question. | Another review or audit is allowed only when the user explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question. | 197 | 194 |
+| 7 | **direct-PR** has the worker push and open a PR without the no-mistakes pipeline, then waits for the configured merge authority. | **direct-PR** has the worker push and open a PR, then waits for any required reviewer proof and the configured merge authority. | 131 | 130 |
+| Total | | | 934 | 928 |
+
+## Build tasks
+
+Each task is one PR. The file in bold also changes in PR 46, so G2 comes after it.
+
+| Task | Needs | Files | Work | Main check |
+|---|---|---|---|---|
+| G1 | - | `bin/fm-project-mode.sh`, `tests/fm-project-mode.test.sh`, `docs/configuration.md` | Add the token `proof=required` and the query `--proof`. An unregistered project still answers `none`. | Each line of the token table gives its answer |
+| G2 | G1, PR 46, D10 P2 | **`bin/fm-pr-merge.sh`**, `tests/fm-pr-merge.test.sh`, `docs/architecture.md`, `docs/configuration.md` | Add the proof rule, the refusals, and the waiver, for GitHub, GitLab, and Forgejo | A PR with an old proof does not merge, and a PR with a pass for its head merges |
+| G3 | D10 P4, PR 31 | `docs/fork/worker-types/reviewer/`, `docs/fork/charters/technical-lead.md` | Add the two criteria and their commands. Measure the scan. | A prepared secret in a new commit makes the criterion fail |
+| G4 | - | `docs/fork/brief-include.md`, `bin/fm-dod-lib.sh`, `docs/fork/README.md`, `tests/fm-dod-lib.test.sh`, `tests/fm-brief.test.sh` | Move the rebase gate to the text of the pipeline | A `direct-PR` brief does not have the text, and a `no-mistakes` brief has it one time |
+| G5 | G2, G3, D10 P5, PR 31, PR 36, and Semgrep on each reviewer computer | `bin/fm-project-mode.sh`, `AGENTS.md`, the five skills of the table above, `docs/configuration.md`, `docs/scripts.md`, `docs/fork/README.md`, `docs/architecture/agent-hierarchy.md`, and the three tests of the table above | Change the default and the text | An unregistered project gives `direct-PR off` and `required`, and a project with a mode does not change |
+| G6 | G5 | `docs/verification/runtime-backends.md`, `docs/architecture/agent-hierarchy-build-plan.md` | Prove D14 with a real unregistered project, and with one pipeline run that was active before the update | The unregistered project merges with a pass, and the run ends as before |
+
+```mermaid
+flowchart LR
+  G1 --> G2 --> G5 --> G6
+  P46[PR 46] --> G2
+  P2[D10 P2] --> G2
+  P4[D10 P4] --> G3 --> G5
+  P5[D10 P5] --> G5
+  P31[PR 31] --> G3
+  P36[PR 36] --> G5
+  G4
+```
+
+- No task of D14 changes `bin/fm-spawn.sh`, because the merge script reads the registry.
+- PR 31, PR 36, and tasks K5 and K7 of [`worker-contract.md`](worker-contract.md) do change it, and they merge one at a time.
+- The default changes last. Before G5, a home without contracts could not make a proof, and each merge would need the waiver.
+- G5 is one PR, because a default in the script and a different default in the instructions would disagree.
+- G2 can come after G1 without a risk, because no registry has the token yet.
+
+A test of the changed default ran beside main, in two exports without a Git history.
+One result was different: `tests/fm-secondmate-safety.test.sh` expects the old answer.
+`tests/fm-task-delivery.test.sh`, `tests/fm-spawn-manual-pr-text.test.sh`, and `tests/fm-claude-trust.test.sh` cannot complete in such an export, thus G5 must run them in a normal copy.
+
+## Open questions
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| 1 | What does an unknown mode in the registry give? | a. `no-mistakes`, as now. b. A refusal. | a until D15, and then b. A refusal now can stop a present home. |
+| 2 | Must the approval name the head? | a. No, and the lead gives `--expected-head`. b. The answer is `Merge <address> at <head>`. | a. A new head already needs a new proof. The remaining risk: an old approval stays valid for a new head with a new pass. |
+| 3 | When does the start of a home stop to require the program `no-mistakes`? | a. After D15, and only when no registered project uses it. b. With G5. c. Never. | a. b can stop a registered project. |
+| 4 | Must the merge refuse during an active pipeline run? | a. No change. b. A separate small task that reads the run state before the merge. | b. The first real case can occur again until D15. It is not a part of D14. |
+| 5 | What does a repository with a merge queue do? | a. The user waives the proof for each PR. b. The proof rule accepts the queue. | a. The queue makes a commit that nobody examined. No present project was examined for a queue. |
+| 6 | Who installs Semgrep on the reviewer computers? | a. The user approves one installation for each computer before G5. b. The scan runs on one selected computer. | b first, because it needs one installation. |
+
+## Success criteria of this design
+
+| # | Criterion | Proof in this document |
+|---|---|---|
+| 1 | Each place that selects or needs the pipeline | [Places that select or need the pipeline](#places-that-select-or-need-the-pipeline) |
+| 2 | Each step, with its check and its failure | [The new default path](#the-new-default-path) |
+| 3 | The exact rule of the reviewer proof | [Reviewer proof at the merge](#reviewer-proof-at-the-merge) |
+| 4 | The security scan | [Security scan](#security-scan) |
+| 5 | Merge authority, and a repository without CI | [Authority](#authority), [repository without CI](#repository-without-ci) |
+| 6 | Present work, and the way back | [Present work and the way back](#present-work-and-the-way-back) |
+| 7 | Small build tasks | [Build tasks](#build-tasks) |
