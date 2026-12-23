@@ -2073,7 +2073,7 @@ test_worker_contract_proof_example_fits_an_examined_task() {
     "$home/data/ex-review/contract.json" > "$home/reviewer.json"
   grep -m1 '^ *{"type":"proof"' "$brief" \
     | sed -e 's/<the examined task>/service-a/' -e "s/<the examined commit>/$sha/" -e 's/<run name, or your evidence>/unit/' \
-    | jq '. + {schema: "fm-message.v1", worker: "ex-review", contract: 1}' > "$message"
+    | jq '. + {schema: "fm-message.v1", worker: "ex-review", contract: 1, at: 0, seen: 0}' > "$message"
   jq -n --slurpfile contract "$home/reviewer.json" --slurpfile message "$message" -f "$ROOT/bin/fm-contract.jq" \
     || fail "the proof example does not fit a contract with examines: $(cat "$message")"
   assert_grep "With \`examines\` in your contract" "$brief" "the brief does not say what examines gives"
