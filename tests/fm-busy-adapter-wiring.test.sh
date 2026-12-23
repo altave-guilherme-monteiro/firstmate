@@ -751,8 +751,8 @@ send_result() {
   local id=$1 head at summary="end $RANDOM"
   head=$(git -C "$WT_DIR" rev-parse HEAD)
   at=$(date +%s)
-  jq -n --arg worker "$id" --arg head "$head" --arg summary "$summary" --argjson at "$at" \
-    '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1, summary: $summary, at: $at, seen: 0,
+  jq -n --arg worker "$id" --arg head "$head" --arg summary "$summary" --argjson at "$at" --argjson seen "${2:-0}" \
+    '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1, summary: $summary, at: $at, seen: $seen,
       delivery: "https://github.com/o/r/pull/1", head: $head,
       success: {TEST_A: {state: "pass", proof: "log"}}, skills_used: [], open: []}' \
     > "$HOME_DIR/data/$id/result.json"
@@ -866,6 +866,82 @@ test_claude_contract_end_permits_without_setting_or_after_a_usage_error() {
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-worker-stop.sh" hook .bad gen </dev/null 2>&1) || rc=$?
   expect_code 0 "$rc" "a usage error of the check must not refuse the end: $out"
   pass "a claude end is permitted without the setting, and a usage error of the check does not refuse"
+}
+
+start_gated_case() {
+  local rec out
+  rec=$(make_spawn_case "$1" claude "$2")
+  read_case_record "$rec"
+  add_contract "$2"
+  add_skill_gate_line "$2" 'end=ponytail-review'
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$2" "$PROJ_DIR")
+  expect_code 0 $? "claude spawn with a contract should succeed: $out"
+  printf '#!/bin/sh\nprintf '\''%%s\\n'\'' '\''{"type":"system","subtype":"init","skills":["ponytail-review"]}'\''\n' \
+    > "$CASE_DIR/claude"
+  chmod +x "$CASE_DIR/claude"
+}
+
+start_session_and_change() {
+  printf '{"hook_event_name":"SessionStart","session_id":"s1"}' | PATH="$CASE_DIR:$PATH" \
+    sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$WT_DIR/.claude/settings.local.json")" >/dev/null 2>&1
+  commit_change a.py
+}
+
+commit_change() {
+  printf 'x = 1\n' > "$WT_DIR/$1"
+  git -C "$WT_DIR" add "$1"
+  git -C "$WT_DIR" commit -qm change
+}
+
+test_claude_contract_end_refuses_an_unreviewed_change_after_a_new_record() {
+  local id=busy-wc-4 out state rc n
+  start_gated_case contract-fixes "$id"
+  state="$HOME_DIR/state"
+  start_session_and_change
+  send_result "$id"
+  for n in 1 2 3; do
+    rc=0; out=$(end_turn) || rc=$?
+    expect_code 2 "$rc" "refusal $n of a result with no review: $out"
+  done
+  out=$(end_turn) || fail "the fourth end must be permitted: $out"
+  mkdir -p "$state/$id.inbox"
+  printf 'a list of corrections\n' > "$state/$id.inbox/001.msg"
+  commit_change b.py
+  send_result "$id" 1
+  rm -f "$state/$id.turn-ended"
+  rc=0; out=$(end_turn) || rc=$?
+  expect_code 2 "$rc" "a change with no review after a new record must be refused: $out"
+  assert_absent "$state/$id.turn-ended" "a refused end must not wake the lead"
+  assert_grep 'blocked [key=contract-check]' "$state/$id.status" "the lead got no blocker"
+  pass "a new record starts the one count again for a change with no review"
+}
+
+test_claude_contract_end_keeps_the_gate_without_the_setting_and_with_a_locale_warning() {
+  local id=busy-wc-5 out rc
+  start_gated_case contract-locale "$id"
+  start_session_and_change
+  rm -f "$HOME_DIR/config/worker-contract"
+  rc=0; out=$(export LC_ALL=xx_XX.UTF-8; end_turn) || rc=$?
+  assert_contains "$out" 'ponytail-review' "a locale warning removed the skill gate: $rc $out"
+  expect_code 2 "$rc" "the gate must refuse with a locale warning: $out"
+  pass "a locale warning does not remove the skill gate of a task without the setting"
+}
+
+test_claude_contract_end_records_idle_before_the_hook_limit() {
+  local id=busy-wc-6 out state began
+  start_gated_case contract-slow "$id"
+  state="$HOME_DIR/state"
+  printf '#!/bin/sh\nexec sleep 40\n' > "$CASE_DIR/claude"
+  send_result "$id"
+  rm -f "$state/$id.turn-ended"
+  began=$SECONDS
+  out=$(export FM_SKILL_GATE_LIST_SECS=40 FM_WORKER_STOP_SECONDS=3; end_turn) || fail "the end must be permitted: $out"
+  [ $((SECONDS - began)) -lt 20 ] || fail "the end command did not stop its check: $((SECONDS - began)) seconds"
+  [ -f "$state/$id.turn-ended" ] || fail "the end must wake the lead"
+  out=$(classify claude "$id" "$state")
+  [ "$out" = "idle claude-hook" ] || fail "the end must record idle, got '$out'"
+  assert_grep 'blocked [key=contract-check]' "$state/$id.status" "the lead does not see the check that did not finish"
+  pass "a check that does not finish ends before the hook limit, with idle and turn-ended"
 }
 
 test_skill_gate_needs_a_ship_task_and_claude() {
@@ -1559,6 +1635,9 @@ test_claude_skill_gate_line_wires_the_gate
 test_claude_contract_has_one_end_command
 test_claude_contract_end_uses_one_count
 test_claude_contract_end_permits_without_setting_or_after_a_usage_error
+test_claude_contract_end_refuses_an_unreviewed_change_after_a_new_record
+test_claude_contract_end_keeps_the_gate_without_the_setting_and_with_a_locale_warning
+test_claude_contract_end_records_idle_before_the_hook_limit
 test_skill_gate_needs_a_ship_task_and_claude
 test_gemini_hooks_semantic_lifecycle
 test_gemini_hooks_stale_incarnation_harmless

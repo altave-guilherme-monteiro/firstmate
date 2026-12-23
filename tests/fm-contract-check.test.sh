@@ -796,6 +796,11 @@ test_a_further_check_of_a_result() {
   assert_contains "$OUTPUT" 'missing: no review' "the refusal gives no condition"
 
   home=$(new_home)
+  send_result "$home"
+  check_end "$home" sh -c 'printf "%0900d then open the skill, then end.\n" 0 >&2; exit 2'
+  assert_contains "$OUTPUT" 'then open the skill, then end.' "a long refusal lost its instruction"
+
+  home=$(new_home)
   send_question "$home"
   check_end "$home" sh -c 'exit 2'
   [ "$STATUS_CODE:$OUTPUT" = '0:permit: question' ] || fail "a question ran the check: $STATUS_CODE: $OUTPUT"
