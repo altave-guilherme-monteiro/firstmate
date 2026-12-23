@@ -2884,13 +2884,15 @@ announce_answer() {  # <task-id> <question-id> <option-id|-> <note> <spec-after-
   [ -n "$main_home" ] || return 0
   key="decision-answered:$FM_HOME:$id:$question"
   payload="decision answered: $FM_HOME $id $question -> $label"
-  (
-    STATE="$main_home/state"
-    FM_WAKE_QUEUE="$STATE/.wake-queue"
-    FM_WAKE_QUEUE_LOCK="$STATE/.wake-queue.lock"
-    fm_wake_append check "$key" "$payload"
-  ) || rc=$?
+  (append_wake_to_home "$main_home" "$key" "$payload") || rc=$?
   [ "${rc:-0}" -eq 0 ] || printf 'actionable: the answer to %s %s could not queue its wake in %s\n' "$id" "$question" "$main_home" >&2
+}
+
+append_wake_to_home() {
+  local STATE="$1/state"
+  local FM_WAKE_QUEUE="$STATE/.wake-queue"
+  local FM_WAKE_QUEUE_LOCK="$STATE/.wake-queue.lock"
+  fm_wake_append check "$2" "$3"
 }
 
 answer_main_home() {

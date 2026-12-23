@@ -53,7 +53,8 @@ EOF
 }
 
 hold_plan() {
-  local home=$1 spec="$home/spec.json"
+  local home=$1
+  local spec="$home/spec.json"
   write_spec "$spec"
   tasks_in "$home" add ship-x "Ship X" --kind ship --repo sample >/dev/null || return 1
   captain "$home" "$T0" hold sauron-merge-plan --spec "$spec" --repo sample
@@ -313,10 +314,9 @@ test_re_hold_never_reopens_an_answered_question() {
 }
 
 test_answer_reaches_the_lead_status_and_the_main_wake() {
-  local main lead out home
+  local main lead out
   main=$(make_home answer-main)
   lead=$(make_home answer-lead)
-  home=$lead
   printf 'sample-lead\n' > "$lead/.fm-secondmate-home"
   printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$main" > "$lead/.fm-secondmate-parent"
   printf 'working [at=1]: building\n' > "$lead/state/origin-ship.status"
