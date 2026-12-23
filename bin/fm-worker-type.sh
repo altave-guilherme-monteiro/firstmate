@@ -5,7 +5,25 @@
 #
 # Usage:
 #   fm-worker-type.sh build <type> <task-id> <copy> <start-hooks.json> [--relaunch]
+#   fm-worker-type.sh rules <type> <task-id> [--relaunch]
+#   fm-worker-type.sh check <type> <task-id> <copy> <runtime> [--relaunch]
+#   fm-worker-type.sh select <task-id> [<type>|none|""] [--relaunch]
 #   fm-worker-type.sh text <type>
+#
+# select prints <type>@v<number>, or nothing for a task without a type. The order
+# is the option, the type of data/<task-id>/contract.json, and the task record.
+# Only the contract type "worker@v1" and an absent contract type mean no type.
+# With config/worker-types.json, each other contract type needs a type folder,
+# and it refuses a different option. "none" removes the type and reports that in
+# the status file.
+#
+# check runs each refusal of build, or of rules for a runtime that is not Claude
+# Code, and also refuses a tenant and a 'Skill gate:' line. It changes nothing in
+# the state folder.
+#
+# rules prints the rules for a worker runtime that has no limits. It refuses what
+# build refuses about the home and the skills, and a type that must not write the
+# copy.
 #
 # build writes state/<task-id>.worker-type/ (plugin/, rules.md, settings.json,
 # skills.txt) and prints the start options for Claude Code, one on each line.
@@ -84,7 +102,7 @@ advice() {
   if [ "$RELAUNCH" = 1 ]; then
     printf '  To continue this task without a type: bin/fm-control.sh %s relaunch --worker-type none\n' "$ID"
   else
-    printf '  To continue this task without a type: start it without --worker-type\n'
+    printf '  To continue this task without a type: start it with --worker-type none\n'
   fi
 }
 
@@ -337,11 +355,16 @@ write_rules() {
     cat "$file" || return 1
   done < <(jq -r '.rules // [] | .[]' "$HOME_FILE")
   printf '\n### This session\n\n'
-  printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
-  printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
-  printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+  if [ "${1:-}" = session ]; then
+    printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
+    printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
+    printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+  else
+    printf -- '- This worker runtime has no limit of skills, tools, or writes for a type. Obey the rules as text.\n'
+  fi
   [ -z "$MISSING" ] \
     || printf -- '- These skills of the type are absent: %s. Work without them, and record each one in your result.\n' "$MISSING"
+  [ "${1:-}" = session ] || return 0
   printf -- '- The skills of this project are off. When a rule of the project needs one, read its file:\n'
   for skill in "$COPY"/.claude/skills/*/SKILL.md; do
     [ ! -f "$skill" ] || printf '  - %s: %s\n' "$(basename "$(dirname "$skill")")" "$skill"
@@ -419,11 +442,83 @@ report() {
     >> "$STATE/$ID.status" || fail "cannot write the status line"
 }
 
-build() {
-  local problems common skill excluded no_section='' rc path
+check_home() {
+  local problems
   [ -f "$HOME_FILE" ] || fail "config/worker-types.json is absent, so this home does not use worker types"
   problems=$(jq -n --slurpfile home "$HOME_FILE" -f "$SCRIPT_DIR/fm-worker-type.jq" 2>&1) \
     || fail "config/worker-types.json is not valid:"$'\n'"$problems"
+}
+
+rules() {
+  local text
+  check_home
+  jq -e 'any(.limits.write[]; . == "copy")' "$TYPE_FILE" > /dev/null \
+    || fail "the type $TYPE must not write the copy, and this worker runtime has no write limit"
+  NEW=$(mktemp -d) || fail "cannot make a temporary folder"
+  trap 'rm -rf "$NEW"' EXIT
+  mkdir -p "$NEW/plugin/skills" "$STATE" || fail "cannot make the task folders"
+  CODE_ROOT=$(cd "$FM_ROOT" && pwd -P) || exit 1
+  copy_skills
+  text=$(write_rules) || fail "cannot write the rules: a rule file is absent or not readable"
+  [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
+  printf '%s\n' "$text"
+}
+
+report_lost() {
+  printf 'working [at=%s]: the task starts without its worker type %s, because %s\n' "$(date +%s)" "$1" "$2" \
+    >> "$STATE/$ID.status" || fail "cannot write the status line"
+}
+
+select_type() {
+  local option=$1 recorded contract='' wanted file="$DATA/$ID/contract.json"
+  recorded=$(sed -n 's/^worker_type=//p' "$STATE/$ID.meta" 2> /dev/null | tail -n 1)
+  recorded=${recorded%@*}
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    contract=$(jq -r '.type // "" | if . == "worker@v1" then "" else . end | sub("(?<=.)@[\\s\\S]*$"; "")' \
+      "$file" 2> /dev/null) || fail "cannot read the contract of this task: $file"
+  fi
+  if [ "$option" = none ]; then
+    [ -z "${contract:-$recorded}" ] || report_lost "${contract:-$recorded}" "of --worker-type none"
+    return 0
+  fi
+  if [ ! -f "$HOME_FILE" ]; then
+    [ -z "$option" ] || fail "config/worker-types.json is absent, so this home does not use worker types"
+    [ -z "$recorded" ] || report_lost "$recorded" "config/worker-types.json is absent"
+    return 0
+  fi
+  if [ -n "$contract" ]; then
+    [ -z "$option" ] || [ "$option" = "$contract" ] \
+      || fail "the contract of this task has the type $contract, so --worker-type $option is refused"
+    [ -n "$option" ] || [ -f "$TYPES/$contract/type.json" ] \
+      || fail "the contract of this task has the type $contract, which has no type folder"
+  fi
+  wanted=${option:-${contract:-$recorded}}
+  [ -n "$wanted" ] || return 0
+  load_type "$wanted"
+  printf '%s@v%s\n' "$TYPE" "$(jq -r .version "$TYPE_FILE")"
+}
+
+check_task() {
+  local copy=$1 harness=$2 work status
+  ! grep -q '^tenant=' "$STATE/$ID.meta" 2> /dev/null || fail "a worker type cannot be used with a tenant"
+  ! grep -q '^Skill gate:' "$DATA/$ID/brief.md" 2> /dev/null \
+    || fail "a brief of a task with a worker type must not have a 'Skill gate:' line"
+  work=$(mktemp -d) || fail "cannot make a temporary folder"
+  STATE=$work
+  START_HOOKS="$work/hooks.json"
+  printf '{"hooks":{"Stop":[]}}\n' > "$START_HOOKS" || fail "cannot write the hooks of the examination"
+  case $harness in
+    claude*) (build "$copy") > /dev/null ;;
+    *) (rules) > /dev/null ;;
+  esac
+  status=$?
+  rm -rf "$work"
+  return "$status"
+}
+
+build() {
+  local common skill excluded no_section='' rc path
+  check_home
   jq -es 'length == 1 and (.[0] | keys == ["hooks"] and (.hooks | type == "object" and length > 0))' \
     "$START_HOOKS" > /dev/null 2>&1 || fail "the hooks of the start script are not valid: $START_HOOKS"
   for path in "$FM_ROOT" "$STATE" "$DATA" "$1"; do
@@ -455,7 +550,7 @@ build() {
   jq -n --arg name "$PLUGIN_NAME" '{name: $name, version: "1.0.0"}' > "$NEW/plugin/.claude-plugin/plugin.json" \
     || fail "cannot write the plugin manifest"
   copy_skills
-  write_rules > "$NEW/rules.md" || fail "cannot write rules.md: a rule file is absent or not readable"
+  write_rules session > "$NEW/rules.md" ||fail "cannot write rules.md: a rule file is absent or not readable"
   excluded=$(fm_exclude_tools_names "$CONFIG") || exit 1
   TOOLS=$(jq -r --arg excluded "$excluded" '.tools - ($excluded | split(",")) | join(",")' "$TYPE_FILE")
   OFF=''
@@ -502,6 +597,29 @@ case "${1:-}" in
     [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
     load_type "$2"
     build "$4"
+    ;;
+  rules)
+    [ "$#" = 3 ] || { [ "$#" = 4 ] && [ "$4" = --relaunch ]; } || usage
+    [ "$#" = 3 ] || RELAUNCH=1
+    ID=$3
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    load_type "$2"
+    rules
+    ;;
+  select)
+    [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage
+    ID=$2
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    [ "${4:-}" != --relaunch ] || RELAUNCH=1
+    select_type "${3:-}"
+    ;;
+  check)
+    [ "$#" = 5 ] || { [ "$#" = 6 ] && [ "$6" = --relaunch ]; } || usage
+    [ "$#" = 5 ] || RELAUNCH=1
+    ID=$3
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    load_type "$2"
+    check_task "$4" "$5"
     ;;
   *) usage ;;
 esac

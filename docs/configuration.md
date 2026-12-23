@@ -2576,6 +2576,32 @@ When the file is absent, routing falls back to registry entries that name the si
 A malformed line or an unregistered project is an error rather than a guess, and two projects sharing the deciding entry are reported as ambiguous.
 Snapshots and their metadata live under `<home>/.lavish/snapshots/`; `bin/fm-lavish-url.sh` owns the matching order, the snapshot record, and the routing output.
 
+## Worker types (config/worker-types.json)
+
+The optional local, gitignored `config/worker-types.json` turns on worker types.
+A worker type gives a ship or scout its own skills, tools, rules, and write limit.
+Without the file, each start is unchanged, and `--worker-type` is refused.
+A lead home does not inherit it.
+[`architecture/worker-types.md`](architecture/worker-types.md) owns the design and the form of the file.
+
+`bin/fm-spawn.sh` and `bin/fm-control.sh <task> relaunch` take the type from these sources, in this order:
+
+1. `--worker-type <type>`, or `--worker-type none`.
+2. The field `type` of the task contract.
+3. The line `worker_type=<type>@v<number>` of the task record.
+
+Only the contract type `worker@v1` and an absent contract type mean no type.
+Each other contract type needs a type folder, and it refuses a different option.
+`--worker-type none` removes the type from the task record and reports that in the status file.
+A later relaunch without the option takes the contract type again.
+When the home has no file and the task record has a type, the task starts without it and reports that.
+
+A start with a type is refused before a terminal exists in these cases: a lead, a tenant, `backend=t3code`, a raw launch command, or a `Skill gate:` line in the instructions.
+A relaunch examines the type before it stops the present agent.
+A worker runtime other than Claude Code has no limit, so it gets the rules as text.
+The task record then keeps `worker_type_limits=text`.
+A type that must not write the copy is refused on such a runtime.
+
 ## Worker contract (config/worker-contract)
 
 The optional local, gitignored `config/worker-contract` gives each new ship and scout task a worker contract.

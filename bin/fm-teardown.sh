@@ -3869,7 +3869,8 @@ cleanup_firstmate_home_children() {
       "$sub_state/$child_id.abacusai-settings.json" \
       "$sub_state/$child_id.polytoken-busy.sh" \
       "$sub_state/.$child_id.branch-outcome-index"
-    rm -rf "$sub_state/$child_id.kiro-home"
+    rm -rf "$sub_state/$child_id.kiro-home" "$sub_state/$child_id.worker-type" \
+      "$sub_state/$child_id.worker-type.new" "$sub_state/$child_id.worker-type.hooks.json"
     chmod u+w "$sub_state/$child_id.git-hooks" 2>/dev/null || true
     rm -rf "$sub_state/$child_id.git-hooks" "$sub_state/$child_id.push-guard" \
       "$sub_state/$child_id.cortex-plugin" "$sub_state/$child_id.hermes-hooks" \
@@ -4443,7 +4444,8 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
 # kiro's per-task home is a directory (its relocated KIRO_HOME holds the hook
 # agent config, the trust setting, and this task's sessions), so it needs a
 # recursive removal rather than the file rm above.
-rm -rf "$STATE/$ID.kiro-home"
+rm -rf "$STATE/$ID.kiro-home" "$STATE/$ID.worker-type" "$STATE/$ID.worker-type.new" \
+  "$STATE/$ID.worker-type.hooks.json"
 # The steering inbox (bin/fm-task-inbox-lib.sh) is runtime state for the
 # retired endpoint; teardown only runs after landing is confirmed, so any
 # leftover unhandled steer here is moot rather than unlanded work.
