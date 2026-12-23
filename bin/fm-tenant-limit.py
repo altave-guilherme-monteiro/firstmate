@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import ipaddress
 import json
@@ -20,6 +21,7 @@ import termios
 import threading
 import tty
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -35,6 +37,7 @@ SUPPORTED_BACKENDS = ("tmux", "hc")
 LIMITED_VARIABLE = "FM_TENANT_LIMITED"
 HOST_POLICY_DIR = Path("/etc/claude-code")
 POLICY_FILE = HOST_POLICY_DIR / "managed-settings.json"
+WALK_FLAGS = getattr(os, "O_PATH", os.O_RDONLY) | os.O_NOFOLLOW
 SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
 SYSTEM_FILES = (
     "/etc/alternatives",
@@ -122,8 +125,8 @@ class TenantError(Exception):
 
 
 class Access(Enum):
-    READ = "--ro-bind"
-    WRITE = "--bind"
+    READ = "--ro-bind-fd"
+    WRITE = "--bind-fd"
 
 
 @dataclass(frozen=True)
@@ -155,10 +158,40 @@ class Task:
     data: Path
     worktree: Path
     code: Path
-    code_seen: Path
     scratch: Path
     launch_dir: Path
     visible: tuple[Path, ...]
+
+
+def refused_link(path: Path, link: Path) -> TenantError:
+    return TenantError(
+        f"{path}: {link} is a symbolic link, and a tenant start does not support links. "
+        f"Use the real path, or put the file or folder itself at {link}."
+    )
+
+
+def open_without_links(path: Path, leaf_flags: int = WALK_FLAGS) -> int:
+    descriptor = os.open(path.anchor, WALK_FLAGS)
+    walked = Path(path.anchor)
+    for position, name in enumerate(path.parts[1:], start=2):
+        parent, walked = descriptor, walked / name
+        try:
+            descriptor = os.open(name, leaf_flags if position == len(path.parts) else WALK_FLAGS, dir_fd=parent)
+        except OSError as error:
+            if error.errno != errno.ELOOP:
+                raise
+            raise refused_link(path, walked) from error
+        finally:
+            os.close(parent)
+        if stat.S_ISLNK(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            raise refused_link(path, walked)
+    return descriptor
+
+
+def refuse_links(path: Path) -> None:
+    with suppress(FileNotFoundError):
+        os.close(open_without_links(path))
 
 
 def parse_path(value: str, where: str) -> Path:
@@ -168,7 +201,7 @@ def parse_path(value: str, where: str) -> Path:
     if not path.exists():
         raise TenantError(f"{where}: the path does not exist: {value}")
     if path.resolve() != path:
-        raise TenantError(f"{where}: the path has a symbolic link: {value}")
+        raise TenantError(f"{where}: the path has a symbolic link: {value}. Use the real path.")
     return path
 
 
@@ -240,7 +273,8 @@ def validate_tenants(tenants: Mapping[str, Tenant]) -> None:
 
 def load_tenants(config: Path) -> dict[str, Tenant]:
     try:
-        tenants = parse_tenants(config.read_text(encoding="utf-8"), str(config))
+        with open(open_without_links(config.absolute(), os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as stream:
+            tenants = parse_tenants(stream.read(), str(config))
     except (OSError, UnicodeDecodeError) as error:
         raise TenantError(f"cannot read {config}: {error}") from error
     validate_tenants(tenants)
@@ -274,8 +308,14 @@ def find_bwrap() -> str:
 
 
 def probe_host() -> None:
-    command = [find_bwrap(), "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=CONNECT_SECONDS, check=False)
+    bwrap = find_bwrap()
+    root = os.open("/", WALK_FLAGS)
+    command = [bwrap, "--unshare-all", "--ro-bind", "/", "/", Access.READ.value, str(root), "/tmp"]
+    command += ["--dev", "/dev", "--proc", "/proc", "true"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=CONNECT_SECONDS, check=False, pass_fds=(root,))
+    finally:
+        os.close(root)
     if result.returncode != 0:
         raise TenantError(f"this host cannot apply the tenant limit: {result.stderr.strip()}")
     for program in (INNER_PYTHON, SETSID):
@@ -292,6 +332,7 @@ def covered(path: Path, roots: Sequence[Path]) -> bool:
 def validate_account(tenant: Tenant, account: str) -> None:
     if not account:
         raise TenantError(f"tenant {tenant.name}: the session needs an account folder of its own, not the default folder")
+    refuse_links(Path(account).absolute())
     if not covered(Path(account).resolve(), tenant.write):
         raise TenantError(f"tenant {tenant.name}: the account folder {account} is on no write= line")
 
@@ -324,7 +365,7 @@ def git_path(worktree: Path, name: str) -> Path:
     result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment)
     if result.returncode != 0:
         raise TenantError(f"cannot find the Git data of {worktree}: {result.stderr.strip()}")
-    return Path(result.stdout.strip()).resolve()
+    return Path(result.stdout.strip())
 
 
 def git_mounts(worktree: Path) -> tuple[Mount, ...]:
@@ -340,7 +381,7 @@ def git_mounts(worktree: Path) -> tuple[Mount, ...]:
     )
     pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
     return tuple(Mount(path, path, Access.WRITE) for path in writable) + tuple(
-        Mount(path, path, Access.READ) for path in (*protected, *pointer) if path.exists()
+        Mount(path, path, Access.READ) for path in (*protected, *pointer) if os.path.lexists(path)
     )
 
 
@@ -349,22 +390,16 @@ def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
     return readable + tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
 
 
-def code_files(task: Task) -> tuple[Path, ...]:
-    names = ("bin", ".agents", "docs", "AGENTS.md")
-    return tuple(dict.fromkeys(root / name for root in (task.code, task.code_seen) for name in names))
-
-
 def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     inbox = f"{task.identifier}.inbox"
-    code = code_files(task)
-    shim_targets = {root / "bin/fm-busy-event.sh" for root in (task.code, task.code_seen)}
+    code = tuple(task.code / name for name in ("bin", ".agents", "docs", "AGENTS.md"))
     mounts = (
         Mount(private / "state", task.state, Access.WRITE),
         Mount(task.state / inbox, task.state / inbox, Access.WRITE),
         Mount(task.scratch, task.scratch, Access.WRITE),
-        *(Mount(private / "busy-shim", target, Access.READ) for target in shim_targets),
+        Mount(private / "busy-shim", task.code / "bin/fm-busy-event.sh", Access.READ),
         Mount(task.worktree, task.worktree, Access.WRITE),
-        *(Mount(path.resolve(), path, Access.READ) for path in (*code, *task.visible) if path.exists()),
+        *(Mount(path, path, Access.READ) for path in (*code, *task.visible) if os.path.lexists(path)),
     )
     if task.kind == "secondmate":
         return mounts
@@ -375,21 +410,6 @@ def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
 def ordered(mounts: Sequence[Mount]) -> list[Mount]:
     unique = {mount.target: mount for mount in mounts}
     return sorted(unique.values(), key=lambda mount: len(mount.target.parts))
-
-
-def sandbox_target(path: Path, shown: Sequence[Path]) -> Path:
-    for step in (*reversed(path.parents), path):
-        if covered(step, shown) and step.is_symlink():
-            return sandbox_target(step.parent / os.readlink(step) / path.relative_to(step), shown)
-    return path
-
-
-def follow_shown_links(mounts: Sequence[Mount]) -> tuple[Mount, ...]:
-    shown = (*map(Path, SYSTEM_DIRS), *(mount.target for mount in mounts if mount.source == mount.target))
-    return tuple(
-        mount if mount.source == mount.target else replace(mount, target=sandbox_target(mount.target, shown))
-        for mount in mounts
-    )
 
 
 def system_arguments() -> Iterator[str]:
@@ -422,18 +442,20 @@ def tool_policy(tenant: Tenant) -> str:
     )
 
 
-def limit_arguments(tenant: Tenant, task: Task, private: Path, command: str) -> list[str]:
-    granted = (*tenant_mounts(tenant), *git_mounts(task.worktree), *task_mounts(task, private))
-    mounts = ordered(follow_shown_links(granted))
+def limit_arguments(
+    tenant: Tenant, task: Task, git: Sequence[Mount], private: Path, command: str
+) -> tuple[list[str], tuple[int, ...]]:
+    mounts = ordered((*tenant_mounts(tenant), *git, *task_mounts(task, private)))
+    descriptors = tuple(open_without_links(mount.source) for mount in mounts)
     arguments = [find_bwrap(), "--unshare-all", "--die-with-parent", *system_arguments()]
     arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]
     arguments += ["--dir", str(home_directory()), "--dir", str(task.launch_dir)]
-    for mount in mounts:
-        arguments += [mount.access.value, str(mount.source), str(mount.target)]
+    for mount, descriptor in zip(mounts, descriptors, strict=True):
+        arguments += [mount.access.value, str(descriptor), str(mount.target)]
     arguments += ["--ro-bind", str(private / "policy.json"), str(POLICY_FILE)]
     arguments += ["--ro-bind", str(private / "net"), str(INNER_SOCKET.parent)]
     arguments += ["--chdir", str(task.worktree)]
-    return [*arguments, "--", INNER_PYTHON, "-I", str(SCRIPT), "inner", "--", command]
+    return [*arguments, "--", INNER_PYTHON, "-I", str(SCRIPT), "inner", "--", command], descriptors
 
 
 def public_address(address: str) -> bool:
@@ -693,12 +715,12 @@ def relay_terminal(master: int) -> None:
             write_all(master, typed)
 
 
-def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str]) -> int:
+def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str], descriptors: Sequence[int]) -> int:
     outer = sys.stdin.fileno()
     master, slave = os.openpty()
     copy_size(outer, slave)
     child = subprocess.Popen(
-        [SETSID, "--ctty", *arguments], stdin=slave, stdout=slave, stderr=slave, env=environment
+        [SETSID, "--ctty", *arguments], stdin=slave, stdout=slave, stderr=slave, env=environment, pass_fds=descriptors
     )
     os.close(slave)
     signal.signal(signal.SIGWINCH, lambda *_: copy_size(outer, master))
@@ -715,10 +737,10 @@ def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str]) ->
     return code
 
 
-def run_command(arguments: Sequence[str], environment: Mapping[str, str]) -> int:
+def run_command(arguments: Sequence[str], environment: Mapping[str, str], descriptors: Sequence[int]) -> int:
     if sys.stdin.isatty():
-        return run_in_terminal(arguments, environment)
-    return subprocess.run(arguments, env=environment, check=False).returncode
+        return run_in_terminal(arguments, environment, descriptors)
+    return subprocess.run(arguments, env=environment, check=False, pass_fds=descriptors).returncode
 
 
 def finish(child: subprocess.Popen[bytes]) -> int:
@@ -738,16 +760,16 @@ def bind_in(server: socket.socket, folder: Path) -> None:
         os.close(descriptor)
 
 
-def run_limited(tenant: Tenant, task: Task, command: str, harness: str) -> int:
+def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], command: str, harness: str) -> int:
     private = prepare_private(task, tenant, harness)
     relay = StatusRelay(task, private)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         try:
             bind_in(server, private / "net")
             start_server(server, serve_proxy)
-            arguments = limit_arguments(tenant, task, private, command)
+            arguments, descriptors = limit_arguments(tenant, task, git, private, command)
             relay.thread.start()
-            code = run_command(arguments, limited_environment(os.environ, task.scratch, tenant))
+            code = run_command(arguments, limited_environment(os.environ, task.scratch, tenant), descriptors)
             relay.stop()
             return code
         finally:
@@ -770,57 +792,26 @@ def report(message: str) -> None:
     print(f"error: tenant limit: {message}", file=sys.stderr)
 
 
-def real(value: str) -> Path:
-    return Path(value).resolve()
-
-
-def session_path(value: str) -> Path:
-    path = Path(value)
-    return path if path.is_absolute() else path.resolve()
+def absolute(value: str) -> Path:
+    return Path(value).absolute()
 
 
 def task_from(options: argparse.Namespace) -> Task:
     return Task(
         identifier=options.id,
         kind=options.kind,
-        state=real(options.state),
-        data=real(options.data),
-        worktree=real(options.worktree),
-        code=real(options.code),
-        code_seen=session_path(options.code),
-        scratch=real(options.scratch),
-        launch_dir=real(options.launch_dir),
-        visible=tuple(session_path(path) for path in options.visible),
+        state=absolute(options.state),
+        data=absolute(options.data),
+        worktree=absolute(options.worktree),
+        code=absolute(options.code),
+        scratch=absolute(options.scratch),
+        launch_dir=absolute(options.launch_dir),
+        visible=tuple(absolute(path) for path in options.visible),
     )
 
 
-def links_on(path: Path) -> Iterator[Path]:
-    for step in (*reversed(path.parents), path):
-        if step.is_symlink():
-            yield step.parent.resolve() / step.name
-            yield from links_on(step.parent / os.readlink(step))
-
-
-def refuse_writable_links(tenants: Mapping[str, Tenant], task: Task, paths: Sequence[Path]) -> None:
-    writable = (
-        *(path for tenant in tenants.values() for path in tenant.write),
-        *(mount.source for mount in git_mounts(task.worktree) if mount.access is Access.WRITE),
-        task.worktree,
-        task.scratch,
-        task.data / task.identifier,
-        task.state / f"{task.identifier}.inbox",
-    )
-    for path in paths:
-        for link in links_on(path):
-            if covered(link, writable):
-                raise TenantError(f"task {task.identifier}: a session can change the link {link} on the path {path}")
-
-
-def validate_task(tenants: Mapping[str, Tenant], tenant: Tenant, task: Task) -> None:
-    seen = tuple(path for path in (*code_files(task), *task.visible) if path.exists())
-    refuse_writable_links(tenants, task, seen)
-    granted = tuple(mount.source for mount in git_mounts(task.worktree)) + (task.worktree, task.data / task.identifier)
-    granted += tuple(path.resolve() for path in seen)
+def validate_task(tenants: Mapping[str, Tenant], tenant: Tenant, task: Task, git: Sequence[Mount]) -> None:
+    granted = tuple(mount.source for mount in git) + (task.worktree, task.data / task.identifier)
     for other in tenants.values():
         if other.name != tenant.name:
             refuse_overlap(granted, other, f"task {task.identifier}")
@@ -846,8 +837,10 @@ def command_run(options: argparse.Namespace) -> int:
         raise TenantError(f"unknown tenant: {options.tenant}")
     probe_host()
     tenant, task = tenants[options.tenant], task_from(options)
-    validate_task(tenants, tenant, task)
-    return run_limited(tenant, task, options.command, options.harness)
+    refuse_links(task.worktree / ".git")
+    git = git_mounts(task.worktree)
+    validate_task(tenants, tenant, task, git)
+    return run_limited(tenant, task, git, options.command, options.harness)
 
 
 def command_inner(options: argparse.Namespace) -> int:
