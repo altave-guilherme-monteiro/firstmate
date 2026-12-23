@@ -1,7 +1,8 @@
 # Worker contract and `contract-check`
 
-Status: the form check is active, and all other parts are planned.
-`bin/fm-contract.jq` checks the forms, and no script calls it yet.
+Status: the form check and the worker messages are active, and all other parts are planned.
+`bin/fm-contract.jq` checks the forms, and `bin/fm-message.sh` calls it.
+No worker instructions name the message script yet.
 This document owns the exact form of the contract and of the messages, and the rules of `contract-check`.
 [`agent-hierarchy.md`](agent-hierarchy.md) owns the roles and the purpose of each field.
 [`../decisions/0003-worker-contract.md`](../decisions/0003-worker-contract.md) owns the reasons for the choices.
@@ -61,6 +62,8 @@ A correct input gives the exit status 0 and no output.
 A refusal gives the exit status 1, and one line `<field>: <reason>` on standard error for each problem.
 An input that is not JSON gives a different exit status.
 When the contract is not readable, the caller gives a contract file that contains `null`, and only a `blocked` message can pass.
+A contract is not readable when it is absent, is not JSON, has an incorrect form, or names a different worker.
+The worker cannot correct these causes, so it must be able to tell the lead.
 
 ## Contract
 
@@ -146,7 +149,8 @@ Invalid `contract`: it has no success criterion, and the type has no version.
 ## Messages
 
 The [form check](#form-check) is active.
-The transport, and each script that sends a message, are planned.
+`bin/fm-message.sh` sends the question, blocked, wait, result, and proof messages, and its header owns the call form.
+The messages of the lead are planned.
 
 The **order** is the contract, and it has no second form.
 Each other message has these fields:
@@ -163,7 +167,7 @@ Each other message has these fields:
 
 The sender owns each field that a section below adds.
 The worker writes a draft with its own fields, and the script adds the others.
-When the contract is not readable, K2 writes 1 in `contract`, and the form check accepts each integer from 1.
+When the contract is not readable, the script writes 1 in `contract`, and the form check accepts each integer from 1.
 `summary` has no control character and no line separator, because a supervisor reads it in a terminal.
 
 ### Transport
@@ -182,16 +186,24 @@ When the contract is not readable, K2 writes 1 in `contract`, and the form check
 
 - The text of the status line is `summary`. The definition of done in the instructions continues to own the text of a ready report.
 - The script writes the file first with a rename, and then it writes the status line.
+  After a stop between the two writes, the worker runs the same command again.
 - The status line uses the present append command of the instructions, with its fleet record and its notification.
 - A new question or blocker with an open key replaces the old one, and the script writes a new status line.
   The worker thus confirms that the question is still open, also after a change of the contract.
-- The script accepts a used key only while `status_open_decisions` in `bin/fm-classify-lib.sh` gives it as open.
-  It refuses a key after an answer, a transfer to the user, or a result, and the worker takes a new key.
+- For a question and a blocker, the script accepts a used key only while `status_open_decisions` in `bin/fm-classify-lib.sh` gives it as open.
+  A key is used when a status line opened it.
+  The script refuses it after an answer, a transfer to the user, or a result, and the worker takes a new key.
   Thus each accepted question writes a line that the lead sees.
 - A transfer to the user is complete at the next inbox record.
   Until then, the stored question covers the end, and the worker sends nothing.
   After that record, the worker continues, or it sends a question with a new key or an external wait.
-- A wait cannot use the key of an open question or blocker.
+- A wait cannot use the key of an open question or blocker. It can use each other key again.
+- For each result of a change, `head` must be the commit of the copy.
+  The script refuses the result when it cannot read that commit.
+- The script refuses a `summary` in which the present readers read a key, a different time, or a different wait type.
+- It refuses a link at the `messages` folder or at the status file, and a folder at the path of a message file.
+  It also refuses a status file that it cannot read.
+- Before the script writes a `done` line, it calls `fm_dod_accept_ship_done`.
 - A new result replaces the old one, because a new result answers a fix list or a change.
   The mode `local-only` has [a different rule](#corrections-in-the-local-only-mode).
 - In the `no-mistakes` mode, the worker sends one result at the present hand-off and one after the pipeline.
@@ -321,7 +333,7 @@ Invalid `blocked`: it does not say what the worker tried.
 
 It adds `key`, `on`, `until`, and `clears`.
 `on` is `session-job` for a job of the worker session, or `external` for each other wait.
-`until` is a UTC time, and the script also puts it in the status line for the present recheck.
+`until` is a UTC time that exists, and the script also puts it in the status line for the present recheck.
 `until` can have seconds.
 
 Valid `wait`:
@@ -632,7 +644,7 @@ flowchart TD
 - After an early stop, a new start gives the same contract. The old messages stay valid only by the rules above.
 - After an interrupt, the next normal end has the same rules.
 - A record that the worker did not read has a higher number than `seen`. The refusal then tells the worker to read the inbox.
-- For a change, the message script also calls `fm_dod_accept_ship_done` before it writes `done`. The end hook does not, because that check can need the forge.
+- The end hook does not call `fm_dod_accept_ship_done`, because that check can need the forge. The message script [calls it](#transport).
 
 ### No lock and no endless loop
 

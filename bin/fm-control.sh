@@ -144,7 +144,7 @@
 #   - A backend that cannot deliver the harness's interrupt key is refused
 #     (Orca's terminal API has no Escape).
 #   - `exit` and `relaunch` require a backend with a recovery-grade agent-state
-#     classifier (tmux, herdr, rex, or t3code), because without one the "the
+#     classifier (tmux, herdr, rex, t3code, or hc), because without one the "the
 #     agent stopped" postcondition cannot be proven. Relaunch also requires
 #     replacement support, which t3code lacks. zellij, orca, cmux, paseo, and tern are
 #     refused rather than reported as successful blind.
@@ -1464,6 +1464,12 @@ do_relaunch() {
 }
 
 # --- verbs ------------------------------------------------------------------
+
+! fm_backend_agent_foreign "$BACKEND" "$META" \
+  || die "task $ID's terminal holds an agent without this record's launch mark: a person started it, or it started before this mark existed. '$VERB' stops and starts nothing. Stop that agent in its terminal, then retry"
+
+! suspended=$(fm_backend_agent_suspended "$BACKEND" "$META") \
+  || die "task $ID: $suspended. '$VERB' stops and starts nothing"
 
 case "$VERB" in
   interrupt)

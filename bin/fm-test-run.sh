@@ -320,7 +320,7 @@ family_for_basename() {
     fm-brief.test.sh|fm-dod-lib.test.sh|fm-merge-local.test.sh|fm-vendor-auth-probe.test.sh|\
     fm-calm-pi-extension.test.sh|fm-cd-pretool-check.test.sh|\
     fm-classify-decision-key.test.sh|\
-    fm-composer-ghost.test.sh|fm-composer-lib.test.sh|fm-contract.test.sh|\
+    fm-composer-ghost.test.sh|fm-composer-lib.test.sh|fm-contract.test.sh|fm-message.test.sh|\
     fm-crew-state.test.sh|fm-captain-hold-lifecycle.test.sh|fm-captain-hold-decisions.test.sh|\
     fm-captain-hold-teardown.test.sh|\
     fm-documentation-audiences.test.sh|fm-ensure-agents-md.test.sh|fm-graphify-setup.test.sh|fm-forge-detect.test.sh|fm-grok-harness.test.sh|\
