@@ -23,6 +23,7 @@
 # to the status file.
 #
 # docs/architecture/worker-contract.md owns the rules.
+# shellcheck disable=SC1091
 set -u
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
