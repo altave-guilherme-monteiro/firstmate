@@ -383,7 +383,7 @@ test_relaunch_adopts_the_surviving_terminal() {
   rc=0
   out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
     HOME="$D/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
-    "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" '(claude --version)' --relaunch 2>&1) || rc=$?
+    "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch --harness '(claude --version)' 2>&1) || rc=$?
   expect_code 0 "$rc" "a raw command in parentheses should start"$'\n'"$out"
   launch=$(grep -a $'\x1fsend\x1f' "$D/log" | sed -n "s/.*\. '\([^']*launch\.[^']*\.sh\)'.*/\1/p" | tail -1)
   assert_grep "(claude --version)" "$launch" "the launch file holds the raw command"
@@ -495,11 +495,11 @@ test_a_send_without_an_answer_is_unknown_and_is_not_repeated() {
   write_terminal "$D" t2 live fm-a1 "$tag" zsh /bin/zsh
   printf '4\n' > "$D/send.delay"
   out=$(FM_HC_CALL_TIMEOUT=1 hc_shell 'fm_backend_hc_send_text_submit fmtest:t2 hello 1 0.4 0' 2>/dev/null)
-  assert_equals "$out" unknown "a send that got no answer in time may have been delivered"
-  assert_equals "$(grep -c $'\x1fsend\x1f' "$D/log")" 1 "the text must be sent only one time"
+  assert_equals unknown "$out" "a send that got no answer in time may have been delivered"
+  assert_equals 1 "$(grep -c $'\x1fsend\x1f' "$D/log")" "the text must be sent only one time"
   printf '2\n' > "$D/send.delay"
   out=$(FM_HC_CALL_TIMEOUT=1 hc_shell 'fm_backend_hc_send_text_submit fmtest:t2 hello 5 0.4 0' 2>/dev/null)
-  assert_equals "$out" empty "a send that waits for a turn keeps its full wait"
+  assert_equals empty "$out" "a send that waits for a turn keeps its full wait"
   pass "hc: the call limit keeps a requested wait and never sends again"
 }
 
@@ -564,7 +564,7 @@ test_a_suspended_agent_is_neither_stopped_nor_replaced() {
   assert_contains "$out" "suspended" "fm-spawn --relaunch must say why"
   out=$(hc_shell 'STATE="'"$HOMEDIR/state"'"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-liveness-lib.sh"
     fm_secondmate_liveness_probe "$STATE/'"$id"'.meta" '"$id"' poll; printf %s "$FM_SM_LIVE_STATUS"')
-  assert_equals "$out" alive "the lead recovery must count a suspended agent as alive"
+  assert_equals alive "$out" "the lead recovery must count a suspended agent as alive"
   out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
     FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" "$FM_TEST_ROOT/bin/fm-crew-state.sh" "$id" 2>&1) || true
   stop_terminal_shell

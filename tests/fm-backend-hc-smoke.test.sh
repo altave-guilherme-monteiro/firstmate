@@ -132,7 +132,7 @@ fm_backend_hc_send_text_line "$T" "FM_AGENT_LAUNCH=s1 sleep 600 &" "$LABEL" || f
 fm_backend_hc_send_text_line "$T" "FM_AGENT_LAUNCH=s1 $TMP_ROOT/bin/claude/claude 600" "$LABEL" || fail "marked agent send failed"
 is_alive() { [ "$(fm_backend_agent_state hc "$T")" = alive ]; }
 wait_for 10 is_alive || fail "the marked agent did not start"
-assert_equals "$(fm_backend_hc_terminal_agent "$T" FM_AGENT_LAUNCH=s2 || printf none)" none "another record's mark does not match"
+assert_equals none "$(fm_backend_hc_terminal_agent "$T" FM_AGENT_LAUNCH=s2 || printf none)" "another record's mark does not match"
 fm_backend_hc_cli "$SES" keys --json "$ADDR" -- ctrl+z >/dev/null || fail "ctrl+z send failed"
 is_dead() { [ "$(fm_backend_agent_state hc "$T")" = dead ]; }
 wait_for 10 is_dead || fail "a suspended agent leaves the shell in the foreground"
@@ -149,7 +149,7 @@ CORE_PID=$(fm_backend_hc_cli "$SES" server status --json | jq -r '.pid // empty'
 kill -STOP "$CORE_PID" || fail "could not stop the lab core"
 silent=$(FM_BACKEND_HC_CALL_SECS=2 fm_backend_agent_state hc "$T")
 kill -CONT "$CORE_PID"
-assert_equals "$silent" unreadable "a stopped core reads unreadable within the call limit"
+assert_equals unreadable "$silent" "a stopped core reads unreadable within the call limit"
 pass "hc smoke: a stopped core ends the call"
 fm_backend_hc_send_text_line "$T" "exec $TMP_ROOT/bin/claude/claude 600" "$LABEL" || fail "agent launch send failed"
 is_alive() { [ "$(fm_backend_agent_state hc "$T")" = alive ]; }
