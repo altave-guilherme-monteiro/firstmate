@@ -4702,10 +4702,10 @@ fi
 read_task_contract() {
   local file=$1 task_id=$2 delivery=$3 contract problem
   fm_contract_target_ok "$file" || return 1
-  contract=$(cat -- "$file") && fm_contract_checked "$contract" "$task_id" >/dev/null || {
+  if ! { contract=$(cat -- "$file") && fm_contract_checked "$contract" "$task_id" >/dev/null; }; then
     echo "error: spawn refused: $file is not a valid contract" >&2
     return 1
-  }
+  fi
   problem=$(jq -r --arg worker "$task_id" --arg delivery "$delivery" '
     if .worker != $worker then "contract.worker: must be \($worker)"
     elif .delivery != $delivery then "contract.delivery: must be \($delivery) for this delivery mode"
@@ -4790,7 +4790,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
         fm_brief_intent_overlay "$CAPTAIN_INTENT"
       fi &&
       if [ -n "$CONTRACT" ]; then
-        printf '\n%s\n%s\n\n```json\n%s\n```\n' '# Contract of this task' \
+        printf $'\n%s\n%s\n\n```json\n%s\n```\n' '# Contract of this task' \
           "This is the file \`$CONTRACT_FILE\`. Read the file again after a change." "$CONTRACT"
       fi
   } >"$BRIEF_TMP" || {
