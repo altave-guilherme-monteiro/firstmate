@@ -29,7 +29,7 @@
 # With --read-only, only a covered end and "off" give the exit status 0.
 #
 # docs/architecture/worker-contract.md owns the rules.
-# shellcheck disable=SC1091
+# shellcheck disable=SC1091,SC2329
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -214,10 +214,12 @@ is_own_line() {
 copy_matches() {
   local worktree copy='' dirty=''
   worktree=$(fm_dod_meta_value "$META" worktree)
-  [ -n "$worktree" ] \
+  if ! { [ -n "$worktree" ] \
     && copy=$(git -C "$worktree" rev-parse --verify HEAD 2>/dev/null) \
-    && dirty=$(git -C "$worktree" --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null) \
-    || { GAP='the commit of your copy is not readable'; return 1; }
+    && dirty=$(git -C "$worktree" --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null); }; then
+    GAP='the commit of your copy is not readable'
+    return 1
+  fi
   [ "$copy" = "$HEAD" ] \
     || { GAP="message.head: is not the commit of the copy, which is $copy: send the result again"; return 1; }
   [ -z "$dirty" ] \
@@ -228,8 +230,10 @@ evaluation_covers() {
   local line verb
   line=$(last_crew_status_line "$STATUS" "$SCRIPT_KEYS")
   status_line_verb "$line" verb
-  { [ "$verb" = 'done' ] || [ "$verb" = failed ]; } && is_own_line "$line" "$SUMMARY" \
-    || { GAP="the line of your $TYPE is not the newest line of the status file: send the $TYPE again"; return 1; }
+  if ! { { [ "$verb" = 'done' ] || [ "$verb" = failed ]; } && is_own_line "$line" "$SUMMARY"; }; then
+    GAP="the line of your $TYPE is not the newest line of the status file: send the $TYPE again"
+    return 1
+  fi
   [ "$TYPE" != result ] || [ -z "$HEAD" ] || copy_matches
 }
 
@@ -250,9 +254,11 @@ open_key_covers() {
     [ "$verb" != "$own_verb" ] || ! is_own_line "$line" "$SUMMARY" || closed=''
   done < "$STATUS"
   status_line_verb "$newest" verb
-  [ -z "$closed" ] \
-    && { status_is_captain_held "$newest" || { [ "$verb" = "$own_verb" ] && is_own_line "$newest" "$SUMMARY"; }; } \
-    || { GAP="your $TYPE with the key $KEY is not open: continue the work, or send a new message"; return 1; }
+  if ! { [ -z "$closed" ] \
+    && { status_is_captain_held "$newest" || { [ "$verb" = "$own_verb" ] && is_own_line "$newest" "$SUMMARY"; }; }; }; then
+    GAP="your $TYPE with the key $KEY is not open: continue the work, or send a new message"
+    return 1
+  fi
 }
 
 wait_covers() {
