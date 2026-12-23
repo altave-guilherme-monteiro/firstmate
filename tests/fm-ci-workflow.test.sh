@@ -20,6 +20,10 @@
 # FM_CI_SKIP_MACOS let a fork skip the push run and the macOS job through a
 # job-level condition, while with neither set every job runs exactly as before.
 #
+# They also hold the scope job: a pull request that reaches no test starts no
+# test lane, every other answer of the selection starts the full run, and a
+# scope job that failed or was cancelled makes the Full suite verdict fail.
+#
 # The workflow is parsed as YAML and its concurrency and job-level `if`
 # expressions are resolved against simulated pull_request and push contexts,
 # so the assertions describe what GitHub would do, not how the file happens
@@ -174,7 +178,8 @@ end
 # association, head (head repository), number, run_id, skip_push, skip_macos,
 # needs (success, failure, or cancelled: the needed jobs' results that job
 # conditions and the Full suite verdict read), outcome (how every job that runs
-# concludes, read only by published_checks). A push event clears the PR fields,
+# concludes, read only by published_checks), base (base branch of the PR), tests
+# (the output of the scope job). A push event clears the PR fields,
 # which GitHub leaves empty there. Each resolver prepends this.
 # shellcheck disable=SC2016  # Ruby text, not shell expansions
 CONTEXT_RUBY='
@@ -183,10 +188,10 @@ def simulated_context(workflow_name, overrides)
     "event" => "pull_request", "action" => "synchronize", "label" => "",
     "labels" => "", "association" => "NONE", "head" => "contributor/firstmate",
     "number" => "108", "run_id" => "900001", "skip_push" => "", "skip_macos" => "",
-    "needs" => "success", "outcome" => "success",
+    "needs" => "success", "outcome" => "success", "base" => "main", "tests" => "true",
   }
   if overrides.any? { |pair| pair == "event=push" }
-    o.merge!("action" => "", "association" => "", "head" => "", "number" => "")
+    o.merge!("action" => "", "association" => "", "head" => "", "number" => "", "base" => "")
   end
   overrides.each do |pair|
     key, value = pair.split("=", 2)
@@ -204,9 +209,11 @@ def simulated_context(workflow_name, overrides)
     "github.event.pull_request.head.repo.full_name" => o["head"],
     "github.event.pull_request.number" => o["number"],
     "github.run_id" => o["run_id"],
+    "github.base_ref" => o["base"],
     "vars.FM_CI_SKIP_PUSH" => o["skip_push"],
     "vars.FM_CI_SKIP_MACOS" => o["skip_macos"],
     "needs.status" => o["needs"],
+    "needs.scope.outputs.tests" => o["tests"],
     "needs.*.result" => [o["needs"]],
     "simulated.outcome" => o["outcome"],
   }
@@ -254,21 +261,28 @@ end
 ' "$CI_WORKFLOW" "$@"
 }
 
-# Run the Full suite job's steps under one simulated context exactly as the
-# runner would: each step's env expressions are resolved, then its script runs
-# under bash with that environment. Prints the scripts' output; the exit status
-# is the job's.
-run_full_suite_verdict() {  # [KEY=VALUE]...
-  local script
+# Run one job's script steps under one simulated context exactly as the runner
+# would: each step's env expressions are resolved, then its script runs under
+# bash with that environment. Prints the scripts' output; the exit status is
+# the job's.
+run_job_steps() {  # <job> [KEY=VALUE]...
+  local script job=$1
+  shift
   script=$(ruby -ryaml -rshellwords -e "$EXPRESSION_RUBY" -e "$CONTEXT_RUBY" -e '
 doc = YAML.load_file(ARGV.shift)
+job = ARGV.shift
 context = simulated_context(doc.fetch("name"), ARGV)
-doc.fetch("jobs").fetch("full-suite").fetch("steps").each do |step|
+doc.fetch("jobs").fetch(job).fetch("steps").each do |step|
+  next unless step.key?("run")
   env = step.fetch("env", {}).map { |k, v| "#{k}=#{interpolate(v, context).shellescape}" }.join(" ")
   puts "#{env} bash -c #{step.fetch("run").shellescape} || exit $?"
 end
-' "$CI_WORKFLOW" "$@") || fail "could not resolve the Full suite steps"
+' "$CI_WORKFLOW" "$job" "$@") || fail "could not resolve the $job steps"
   bash -c "$script" 2>&1
+}
+
+run_full_suite_verdict() {  # [KEY=VALUE]...
+  run_job_steps full-suite "$@"
 }
 
 # Print the checks one simulated run publishes, one "<name><TAB><conclusion>"
@@ -330,7 +344,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # Tier membership is the executable inventory of the timeout policy: a new job
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
-FAST_TIER_JOBS='test-coverage invariants tests-timing-aggregate full-suite'
+FAST_TIER_JOBS='scope test-coverage invariants tests-timing-aggregate full-suite'
 NORMAL_TIER_JOBS='lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr tests-hc'
 
@@ -785,6 +799,193 @@ RUBY
   pass "CI keeps the 15-minute packing layout, 30-minute caps, lint cache, and warning-only budget check"
 }
 
+DOCUMENT_ONLY_JOBS='scope lint test-coverage invariants full-suite'
+
+# Print "<job><TAB><result>" for each job of one run in which the scope job
+# ends with the given result, and every other job that runs succeeds. Each job
+# condition reads the results of its own needed jobs.
+results_after_scope() {  # <scope result> [KEY=VALUE]...
+  ruby -ryaml -e "$EXPRESSION_RUBY" -e "$CONTEXT_RUBY" -e '
+doc = YAML.load_file(ARGV.shift)
+scope_result = ARGV.shift
+context = simulated_context(doc.fetch("name"), ARGV)
+jobs = doc.fetch("jobs")
+results = {}
+until results.size == jobs.size
+  ready = jobs.reject { |id, _| results.key?(id) }
+              .select { |_, job| Array(job["needs"]).all? { |need| results.key?(need) } }
+  raise "the needed jobs form a cycle" if ready.empty?
+  ready.each do |id, job|
+    needed = Array(job["needs"]).map { |need| results.fetch(need) }
+    status = %w[failure cancelled skipped].find { |result| needed.include?(result) } || "success"
+    seen = context.merge("needs.status" => status)
+    runs = Expression.condition(job["if"], seen)
+    results[id] = !runs ? "skipped" : id == "scope" ? scope_result : "success"
+  end
+end
+jobs.each_key { |id| puts [id, results.fetch(id)].join("\t") }
+puts ["verdict-needs", %w[failure cancelled].find { |result|
+  Array(jobs.fetch("full-suite")["needs"]).any? { |need| results.fetch(need) == result }
+} || "success"].join("\t")
+' "$CI_WORKFLOW" "$@"
+}
+
+result_of() {  # <results> <job>
+  printf '%s\n' "$1" | awk -F '\t' -v job="$2" '$1 == job { print $2 }'
+}
+
+jobs_with_a_result() {  # <results>
+  printf '%s\n' "$1" | awk -F '\t' '$1 != "verdict-needs" && $2 != "skipped" { printf "%s ", $1 }'
+}
+
+# Print the output "tests" that the scope job writes in one directory.
+scope_output() {  # <dir> [KEY=VALUE]...
+  local dir=$1 out
+  shift
+  out="$dir/.git/scope-output"
+  : >"$out"
+  (cd "$dir" && GITHUB_OUTPUT="$out" run_job_steps scope "$@" >"$dir/.git/scope-log") || return 1
+  sed -n 's/^tests=//p' "$out"
+}
+
+make_scope_stub() {  # <dir> <answer> <exit status>
+  mkdir -p "$1/bin" "$1/.git"
+  printf '%s' "$2" >"$1/answer"
+  printf '#!/usr/bin/env bash\ncat answer\nexit %s\n' "$3" >"$1/bin/fm-test-run.sh"
+  chmod +x "$1/bin/fm-test-run.sh"
+}
+
+test_scope_answers_select_the_run() {
+  local tmp name answer want got n=0
+  tmp=$(fm_test_tmproot fm-ci-scope-answer)
+  while IFS='|' read -r name answer want; do
+    n=$((n + 1))
+    make_scope_stub "$tmp/$n" "$(printf '%b' "$answer")" 0
+    got=$(scope_output "$tmp/$n") || fail "$name: the scope job must succeed"
+    [ "$got" = "$want" ] || fail "$name: the scope job must write tests=$want, got '$got'"
+  done <<'TABLE'
+no affected test|affected\t0|false
+one affected test|affected\t1|true
+ten affected tests|affected\t10|true
+full run|full\tshared path changed|true
+empty answer||true
+no count|affected|true
+unreadable answer|0|true
+two lines|affected\t0\nfull\tlate reason|true
+TABLE
+  make_scope_stub "$tmp/push" "$(printf 'affected\t0')" 0
+  got=$(scope_output "$tmp/push" event=push) || fail "the scope job must succeed on a push"
+  [ "$got" = true ] || fail "a push to main must keep the full run, got '$got'"
+  make_scope_stub "$tmp/broken" "$(printf 'affected\t0')" 3
+  if scope_output "$tmp/broken" >/dev/null; then
+    fail "a selection script that fails must fail the scope job"
+  fi
+  pass "only the exact answer of no affected test skips the test lanes, and a failed selection fails the job"
+}
+
+test_scope_output_starts_or_skips_the_lanes() {
+  local all results context
+  all=$(workflow_jobs | tr '\n' ' ') || fail "could not list ci.yml jobs"
+  results=$(results_after_scope success association=OWNER tests=false) || fail "could not resolve a document-only run"
+  [ "$(jobs_with_a_result "$results")" = "$DOCUMENT_ONLY_JOBS " ] \
+    || fail "a document-only PR must run only $DOCUMENT_ONLY_JOBS, ran: $(jobs_with_a_result "$results")"
+  run_full_suite_verdict association=OWNER tests=false needs="$(result_of "$results" verdict-needs)" >/dev/null \
+    || fail "the Full suite verdict must pass on a document-only PR"
+  for context in "association=OWNER tests=true" "association=OWNER tests=" "labels=full-ci tests=true" "event=push tests=true"; do
+    # shellcheck disable=SC2086  # each entry is a deliberate word list
+    results=$(results_after_scope success $context) || fail "could not resolve the run for $context"
+    [ "$(jobs_with_a_result "$results")" = "$all" ] \
+      || fail "$context must run every job, ran: $(jobs_with_a_result "$results")"
+  done
+  pass "a document-only PR runs no test lane and passes, and every other scope runs every job"
+}
+
+test_a_scope_job_without_success_fails_the_verdict() {
+  local result results
+  for result in failure cancelled; do
+    results=$(results_after_scope "$result" association=OWNER tests=) || fail "could not resolve a scope $result"
+    [ "$(result_of "$results" tests-portable-serial)" = skipped ] \
+      || fail "no test lane may start after a scope $result"
+    [ "$(result_of "$results" full-suite)" = success ] || fail "the verdict must run after a scope $result"
+    [ "$(result_of "$results" verdict-needs)" = "$result" ] \
+      || fail "the Full suite job must read the scope $result"
+    if run_full_suite_verdict association=OWNER tests= needs="$(result_of "$results" verdict-needs)" >/dev/null; then
+      fail "the Full suite verdict must fail after a scope $result"
+    fi
+  done
+  pass "a scope job that failed or was cancelled makes the Full suite verdict fail"
+}
+
+make_selection_repo() {  # <dir>
+  mkdir -p "$1/bin" "$1/tests" "$1/docs" "$1/.github/workflows"
+  cp "$ROOT/bin/fm-test-run.sh" "$1/bin/"
+  cp "$CI_WORKFLOW" "$1/.github/workflows/"
+  printf 'notes\n' >"$1/docs/notes.md"
+  printf 'helper one\nhelper two\nhelper three\n' >"$1/tests/demo-test-safety.sh"
+  printf 'code one\ncode two\ncode three\n' >"$1/bin/fm-brief.sh"
+  : >"$1/tests/lib.sh"
+  printf '#!/usr/bin/env bash\n# demo-test-safety.sh\n' >"$1/tests/fm-brief.test.sh"
+  chmod +x "$1/tests/fm-brief.test.sh"
+  git init -q -b work "$1"
+  git -C "$1" add -A
+  fm_git_identity fmtest fmtest@example.invalid
+  git -C "$1" commit -q -m base
+  git -C "$1" update-ref refs/remotes/origin/main HEAD
+}
+
+test_changed_files_select_the_run() {
+  local tmp repo name change want got
+  tmp=$(fm_test_tmproot fm-ci-scope-files)
+  repo="$tmp/repo"
+  make_selection_repo "$repo"
+  while IFS='|' read -r name change want; do
+    git -C "$repo" checkout -q -f -B work refs/remotes/origin/main
+    (cd "$repo" && bash -c "$change" && git add -A && git commit -q -m "$name") || fail "could not prepare: $name"
+    got=$(scope_output "$repo") || fail "$name: the scope job must succeed"
+    [ "$got" = "$want" ] \
+      || fail "$name: the scope job must write tests=$want, got '$got': $(cat "$repo/.git/scope-log")"
+  done <<'TABLE'
+document|echo more >>docs/notes.md|false
+code|echo more >>bin/fm-brief.sh|true
+workflow file|echo '# more' >>.github/workflows/ci.yml|true
+selection script|echo >>bin/fm-test-run.sh|true
+common test helper|echo >>tests/lib.sh|true
+other test helper|echo more >>tests/demo-test-safety.sh|true
+test helper moved into the documents|git mv tests/demo-test-safety.sh docs/moved.md|true
+code moved into the documents|git mv bin/fm-brief.sh docs/moved.md|true
+no common history|git checkout -q --orphan other && echo more >>bin/fm-brief.sh|true
+TABLE
+  git -C "$repo" checkout -q -f -B work refs/remotes/origin/main
+  for change in .github/workflows/ci.yml bin/fm-test-run.sh tests/demo-test-safety.sh; do
+    echo '# more' >>"$repo/$change"
+    got=$(cd "$repo" && bin/fm-test-run.sh --ci-scope --base origin/main) || fail "could not read the scope of $change"
+    case "$got" in
+      full*"$change"*) ;;
+      *) fail "$change must start the full run, got: $got" ;;
+    esac
+    git -C "$repo" checkout -q -- "$change"
+  done
+  pass "a document change skips the tests, and a workflow, selection, helper, moved or unreadable change does not"
+}
+
+test_invariants_run_the_document_check() {
+  local tmp status out rc
+  tmp=$(fm_test_tmproot fm-ci-invariants)
+  mkdir -p "$tmp/bin" "$tmp/.claude"
+  cp "$ROOT/CLAUDE.md" "$tmp/"
+  ln -s ../.agents/skills "$tmp/.claude/skills"
+  git init -q "$tmp"
+  for status in 0 1; do
+    printf '#!/usr/bin/env bash\necho document check ran\nexit %s\n' "$status" >"$tmp/bin/fm-doc-audience-check.sh"
+    chmod +x "$tmp/bin/fm-doc-audience-check.sh"
+    rc=0
+    out=$(cd "$tmp" && run_job_steps invariants) || rc=$?
+    assert_contains "$out" "document check ran" "the invariants job must run the document check"
+    [ "$rc" -eq "$status" ] || fail "the invariants job must end with the document check result $status, got $rc"
+  done
+  pass "the invariants job runs the document check and follows its result"
+}
+
 test_ci_matrices_match_executable_partitions
 test_ci_keeps_the_timecap_safeguards
 test_pr_pushes_supersede_within_one_pr
@@ -804,3 +1005,8 @@ test_every_job_belongs_to_exactly_one_timeout_tier
 test_fast_tier_shares_one_short_tripwire
 test_normal_tier_shares_one_budget
 test_heavy_tier_keeps_a_step_tripwire_under_a_job_backstop
+test_scope_answers_select_the_run
+test_scope_output_starts_or_skips_the_lanes
+test_a_scope_job_without_success_fails_the_verdict
+test_changed_files_select_the_run
+test_invariants_run_the_document_check

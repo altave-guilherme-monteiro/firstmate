@@ -57,6 +57,7 @@ Require the actual job contexts: `Full suite`, `Lint 1`, `Lint 2`, `Lint 3`, `Li
 The last name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
 The timing aggregate is not a substitute for individual jobs because it can succeed while collecting evidence from a failed run.
 The individual lanes skip on an outside pull request until it has the `full-ci` label, and a skipped job satisfies a required check, so `Full suite` must be required too: it fails until the label is on and whenever a lane failed or was cancelled.
+On this fork, do not require the behavior lanes, the macOS job, or the timing aggregate by name: a pull request that reaches no test does not start them, and GitHub shows a skipped job under its unexpanded name.
 
 Apply the approved rule change only after the corresponding workflow is green and landed, confirming exact names and the Actions integration id from real checks first.
 Snapshot the current ruleset, amend that same rule with the authenticated GitHub API or settings UI, and read back both the ruleset and effective branch rules.
