@@ -17,8 +17,12 @@
 # setting, the skill gate runs as it does for a task without a contract.
 # A refused end records busy and exits 2. Each other end records idle, touches
 # state/<task-id>.turn-ended, and exits 0, also after an error of a check.
+# A check that does not finish in FM_WORKER_STOP_SECONDS seconds, from 1 to 25,
+# is stopped, so the record is written before the limit of the hook. The end is
+# then permitted, and the status file gets "blocked [key=contract-check]".
 #
 # docs/architecture/worker-contract.md owns the rules.
+# shellcheck disable=SC1091
 set -u
 
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
@@ -28,9 +32,12 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+CHECK_SECONDS=${FM_WORKER_STOP_SECONDS:-25}
+[[ "$CHECK_SECONDS" =~ ^([1-9]|1[0-9]|2[0-5])$ ]] || CHECK_SECONDS=25
+. "$SCRIPT_DIR/fm-timeout-lib.sh"
 
 usage() {
-  sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$SELF"
+  sed -n '2,/^set -u$/{/^set -u$/d;/^# shellcheck /d;s/^# \{0,1\}//;p;}' "$SELF"
 }
 
 quote() {
@@ -69,14 +76,17 @@ run_hook() {
   check=("$SCRIPT_DIR/fm-contract-check.sh" "$ID")
   if [ "$#" -gt 0 ]; then
     gate=("$SCRIPT_DIR/fm-skill-gate.sh" hook "$@")
-    check+=(-- "${gate[@]}")
+    check+=(-- env FM_SKILL_GATE_COUNTED_BY_CALLER=1 "${gate[@]}")
   fi
-  verdict=$(printf '%s' "$input" | "${check[@]}" 2>&1) || code=$?
+  verdict=$(printf '%s' "$input" | fm_run_timed "$CHECK_SECONDS" "${check[@]}" 2>&1) || code=$?
   [ "$code" -ne 1 ] || refuse "$verdict"
-  if [ "$verdict" = 'permit: off' ] && [ "${#gate[@]}" -gt 0 ]; then
-    gap=$(printf '%s' "$input" | "${gate[@]}" 2>&1 >/dev/null) || gate_code=$?
+  if printf '%s\n' "$verdict" | grep -qx 'permit: off' && [ "${#gate[@]}" -gt 0 ]; then
+    gap=$(printf '%s' "$input" | fm_run_timed "$CHECK_SECONDS" "${gate[@]}" 2>&1 >/dev/null) || gate_code=$?
     [ "$gate_code" -ne 2 ] || refuse "$gap"
   fi
+  [ "$code" -ne 124 ] && [ "$gate_code" -ne 124 ] || [ -L "$STATE/$ID.status" ] \
+    || printf 'blocked [key=contract-check] [at=%s]: the end check did not finish in %s seconds\n' \
+      "$(date +%s)" "$CHECK_SECONDS" >>"$STATE/$ID.status"
   touch "$STATE/$ID.turn-ended"
   record idle stop
   exit 0

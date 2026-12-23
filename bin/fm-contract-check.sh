@@ -58,6 +58,7 @@ REFUSAL_HEAD='no valid message covers this stop'
 REFUSAL_LIMIT=3
 COUNT_REPORTED=$((REFUSAL_LIMIT + 1))
 TEXT_MAX=300
+TEXT_TAIL=200
 EVIDENCE_SECONDS=${FM_PROOF_CHECK_SECONDS:-20}
 [[ "$EVIDENCE_SECONDS" =~ ^([1-9]|1[0-9]|20)$ ]] || EVIDENCE_SECONDS=20
 NOT_COVERED=10
@@ -78,7 +79,8 @@ printable() {
   local escaped
   escaped=$(printf '%s' "$1" | jq -Rsa . 2>/dev/null) || escaped="\"$1\""
   escaped=${escaped:1:${#escaped}-2}
-  [ "${#escaped}" -le "$TEXT_MAX" ] || escaped="${escaped:0:$TEXT_MAX}..."
+  [ "${#escaped}" -le $((TEXT_MAX + TEXT_TAIL)) ] \
+    || escaped="${escaped:0:$TEXT_MAX}...${escaped: -$TEXT_TAIL}"
   printf '%s' "$escaped"
 }
 
