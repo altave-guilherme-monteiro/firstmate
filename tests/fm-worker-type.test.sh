@@ -445,7 +445,7 @@ assert_difference() {
 
 test_type_folders_agree_with_their_old_files() {
   local name output
-  for name in back-end reviewer; do
+  for name in back-end reviewer design-reviewer; do
     assert_valid "$name/type.json" check_type "$TYPES/$name/type.json" "$name"
     output=$(type_differences "$TYPES/$name.md" "$TYPES/$name")
     [ -z "$output" ] || fail "$name and $name.md disagree in: $output"
@@ -544,6 +544,12 @@ worker_type() {
   )
 }
 
+worker_type_with() {
+  env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
+    HOME="$H/user" CLAUDE_CONFIG_DIR="$ACCOUNT" FM_HOME="$H/home" FAKE="$H/fake" PATH="$H/bin:$PATH" \
+    FM_ROOT_OVERRIDE="$CODE" "$1" "$ROOT/bin/fm-worker-type.sh" build back-end t1 "$COPY" "$H/start-hooks.json" 2>&1
+}
+
 build() {
   worker_type build "${1:-back-end}" t1 "$COPY" "$H/start-hooks.json" "${@:2}"
 }
@@ -569,7 +575,8 @@ home_set() {
 
 test_build_writes_the_session_folder() {
   home_new whole
-  ln -s "$H/rules.md" "$H/skills/ponytail/linked.md"
+  printf 'more\n' > "$H/skills/ponytail/more.md"
+  ln -s more.md "$H/skills/ponytail/linked.md"
   assert_built
   assert_contains "$OUTPUT" "--setting-sources
 project
@@ -622,6 +629,10 @@ test_a_reviewer_cannot_write_the_copy() {
   assert_contains "$OUTPUT" "--tools=Bash,Skill,Write" "an excluded tool stays"
   setting '.permissions.deny' | grep -qF "Edit(/$COPY/**)" || fail "the copy is writable"
   [ "$(setting 'has("attribution")')" = false ] || fail "attribution does not follow the home"
+  home_new design-reviewer-copy
+  assert_built design-reviewer
+  assert_contains "$OUTPUT" "--tools=Bash,Read,Skill,Write" "a design reviewer has an edit tool"
+  setting '.permissions.deny' | grep -qF "Edit(/$COPY/**)" || fail "the design reviewer can write the copy"
   pass "a type without a write limit of copy cannot write the copy"
 }
 
@@ -778,6 +789,73 @@ test_a_refusal_prints_no_secret_of_the_user() {
   pass "a refusal prints no secret of the user"
 }
 
+test_a_link_that_leaves_the_skill_folder_is_refused() {
+  home_new link-out
+  ln -s "$H/rules.md" "$H/skills/ponytail/outside.md"
+  assert_no_build "$H/skills/ponytail/outside.md"
+  assert_absent "$SESSION" "a refused start wrote a session folder"
+  home_new link-folder
+  mkdir -p "$H/skills/ponytail/sub" "$H/skills/ponytail-more"
+  ln -s ../../ponytail-more "$H/skills/ponytail/sub/more"
+  assert_no_build "$H/skills/ponytail/sub/more"
+  pass "a link whose target is outside the skill folder refuses the start"
+}
+
+test_the_settings_of_the_session_are_private() {
+  home_new private
+  local token="sk-$RANDOM$RANDOM" real
+  real=$(command -v jq)
+  guard_plugin 1.0.0 with-file
+  printf '{"enabledPlugins":{"guard@example":true}}\n' > "$ACCOUNT/settings.json"
+  home_set --arg t "$token" '.claude = {
+    hooks: {Stop: [{hooks: [{type: "command", command: "notify --token \($t)"}]}]},
+    pluginHooks: {"guard@example": {PreToolUse: [{matcher: "Write", hooks:
+      [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh --key \($t)"}]}]}}
+  } | .dropped = {plugins: ["guard@example"]}'
+  printf 'printf "%%s\\n" "$@" >> "%s"\nexec "%s" "$@"\n' "$H/fake/jq-args" "$real" > "$H/bin/jq"
+  chmod +x "$H/bin/jq"
+  (umask 022 && build > "$H/fake/output") || fail "build was refused: $(cat "$H/fake/output")"
+  assert_grep "$token" "$SESSION/settings.json" "the hooks of the home are absent"
+  assert_no_grep "$token" "$H/fake/jq-args" "a setting is an argument of jq"
+  local path
+  for path in "$SESSION" "$SESSION/settings.json" "$SESSION/rules.md"; do
+    case $(ls -ld "$path") in
+      ????------*) ;;
+      *) fail "others can read $path: $(ls -ld "$path")" ;;
+    esac
+  done
+  pass "the settings of the session are private and are not an argument"
+}
+
+test_a_path_that_cannot_be_used_refuses_the_start() {
+  home_new paths
+  printf '{"enabledPlugins":{"guard@example":true}}\n' > "$ACCOUNT/settings.json"
+  home_set '.claude = {pluginHooks: {"guard@example": {PreToolUse: [{matcher: "Write", hooks:
+    [{type: "command", command: "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}]}]}}} | .dropped = {plugins: ["guard@example"]}'
+  local sign
+  for sign in '"' "'" '$' '`' "\\" $'\n'; do
+    guard_plugin "1${sign}0" with-file
+    assert_no_build "a shell cannot use the plugin folder"
+  done
+  guard_plugin 2.0.0
+  mkdir "$H/cache/guard/2.0.0/hooks/scan.sh"
+  assert_no_build "hooks/scan.sh is absent in version 2.0.0"
+  guard_plugin 3.0.0 with-file
+  local real_copy=$COPY end=$'x\ny'
+  COPY="$H/$end"
+  assert_no_build "a path has a line end"
+  COPY=$real_copy
+  mkdir "$H/$end"
+  ln -s "$ROOT/docs" "$H/$end/docs"
+  OUTPUT=$(worker_type_with "FM_ROOT_OVERRIDE=$H/$end") && fail "a code folder with a line end passed"
+  assert_contains "$OUTPUT" "a path has a line end" "the code folder"
+  for sign in FM_STATE_OVERRIDE FM_DATA_OVERRIDE; do
+    OUTPUT=$(worker_type_with "$sign=$H/$end") && fail "$sign with a line end passed"
+    assert_contains "$OUTPUT" "a path has a line end" "$sign"
+  done
+  pass "a path that a shell or a rule cannot use refuses the start"
+}
+
 folder_plugin() {
   mkdir -p "$1/.claude-plugin"
   jq -n --arg name "$2" '{name: $name}' > "$1/.claude-plugin/plugin.json"
@@ -898,6 +976,9 @@ fm_test_run \
   test_a_damaged_source_of_the_user_is_refused \
   test_a_hook_or_rule_of_the_user_needs_a_decision \
   test_a_refusal_prints_no_secret_of_the_user \
+  test_a_link_that_leaves_the_skill_folder_is_refused \
+  test_the_settings_of_the_session_are_private \
+  test_a_path_that_cannot_be_used_refuses_the_start \
   test_a_plugin_of_the_user_needs_a_decision \
   test_a_kept_hook_of_a_plugin_follows_an_update \
   test_a_start_that_cannot_use_a_type_is_refused \

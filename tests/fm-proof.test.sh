@@ -99,7 +99,7 @@ test_run_records_the_command() {
   assert_equals "$(jq -cn '$ARGS.positional' --args -- sh -c "$PROBE")" "$(record_of price-1 '.command')" 'command'
   assert_equals true "$(record_of price-1 '.started <= .ended and .started > 1700000000')" 'times'
   assert_equals 75 "$(cat "$PROOFS/price-1/output.log")" 'log'
-  sum=$( (command -v sha256sum >/dev/null && sha256sum || shasum -a 256) < "$PROOFS/price-1/output.log")
+  sum=$( ({ command -v sha256sum >/dev/null && sha256sum; } || shasum -a 256) < "$PROOFS/price-1/output.log")
   assert_equals "{\"output.log\":\"${sum%% *}\"}" "$(record_of price-1 '.files')" 'sums'
   private_only "$PROOFS" || fail 'the proof folder is not private'
   pass 'a run records the command'
@@ -124,7 +124,7 @@ test_run_without_a_commit() {
   write_contract '.examines.head = null'
   write_proof '.head = null'
   COPY="$CASE"
-  record price-1 echo done
+  record price-1 echo 'done'
   expect run 0
   assert_equals '[null,null,[]]' "$(record_of price-1 '[.head, .head_after, .changed]')" 'record'
   check
@@ -228,6 +228,7 @@ test_run_gives_the_command_the_environment_of_the_reviewer() {
   say() { echo mine; }
   stop() { echo also mine; }
   export -f say stop
+  assert_equals $'mine\nalso mine' "$(say; stop)" 'the overrides are in place'
   record price-2 bash -c 'say; stop'
   unset -f say stop
   assert_equals $'mine\nalso mine' "$(cat "$PROOFS/price-2/output.log")" 'the exported functions'
@@ -243,6 +244,7 @@ test_an_exported_sum_function_does_not_change_the_check() {
   export recorded
   sha256sum() { printf '%s  -\n' "$recorded"; }
   export -f sha256sum
+  assert_equals "$recorded  -" "$(sha256sum)" 'the override is in place'
   check
   unset -f sha256sum
   export -n recorded
@@ -254,6 +256,7 @@ test_an_exported_exec_does_not_stop_the_command() {
   new_case exported-exec
   exec() { echo intercepted; }
   export -f exec
+  assert_equals intercepted "$(exec)" 'the override is in place'
   record price-1 echo ran
   unset -f exec
   expect run 0
@@ -508,26 +511,27 @@ necessary_case() {
 }
 
 test_check_needs_the_files_of_the_kind_of_work() {
-  local work names first last
+  local work first last
+  local -a names
   for work in 'front-end desktop phone' 'devops answer version return' 'design sketch flow' 'requirements tests links'; do
-    names=${work#* }
+    read -r -a names <<< "${work#* }"
     work=${work%% *}
-    first=${names%% *}
-    last=${names##* }
+    first=${names[0]}
+    last=${names[${#names[@]}-1]}
     necessary_case "all-$work" "$work"
-    record price-1 sh -c "$SAVE" save $names
+    record price-1 sh -c "$SAVE" save "${names[@]}"
     check
     expect "$work with each file" 0
     necessary_case "less-$work" "$work"
-    record price-1 sh -c "$SAVE" save ${names% *} "not-$last"
+    record price-1 sh -c "$SAVE" save "${names[@]:0:${#names[@]}-1}" "not-$last"
     check
     expect "$work without $last" 1 "verdict: refused: no necessary file has a name that starts with $last"
     necessary_case "empty-$work" "$work"
-    record price-1 sh -c "$SAVE"'; : > "$1"' save $names
+    record price-1 sh -c "$SAVE"'; : > "$1"' save "${names[@]}"
     check
     expect "$work with an empty $first" 1 "verdict: refused: the necessary file price-1/$first is empty"
     necessary_case "equal-$work" "$work"
-    record price-1 sh -c "$SAVE"'; cp "$1" "$2"' save $names
+    record price-1 sh -c "$SAVE"'; cp "$1" "$2"' save "${names[@]}"
     check
     expect "$work with two equal files" 1 'has the same content as another necessary file'
   done

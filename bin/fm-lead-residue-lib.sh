@@ -193,7 +193,7 @@ fm_lead_residue_discard() {
 fm_lead_residue_copy_root() {
   local parent=$1 home=$2 base real out root
   out=$(mkdir -p -- "$parent" 2>&1) || { printf '%s: cannot be made: %s\n' "$parent" "$out"; return 1; }
-  base=$(cd "$home" && pwd -P) && real=$(cd "$parent" && pwd -P) \
+  { base=$(cd "$home" && pwd -P) && real=$(cd "$parent" && pwd -P); } \
     || { printf '%s: cannot be read\n' "$parent"; return 1; }
   case "$real/" in
     "$base"/*) printf '%s: is inside the lead home\n' "$parent"; return 1 ;;

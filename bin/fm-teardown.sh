@@ -3110,7 +3110,7 @@ project_copy_unlanded_work() {  # <copy>
   [ -z "$changes" ] || printf '%s: uncommitted or untracked files: %s\n' "$copy" "$(grep -c '' <<< "$changes")"
   [ -z "$stashes" ] || printf '%s: stash entries: %s\n' "$copy" "$(grep -c '' <<< "$stashes")"
   [ -z "$commits" ] || printf '%s: commits on no remote: %s\n' "$copy" "$(grep -c '' <<< "$commits")"
-  submodules=$(git -C "$copy" submodule --quiet foreach 'printf "%s\n" "$PWD"' 2>/dev/null) \
+  submodules=$(git -C "$copy" submodule --quiet foreach pwd 2>/dev/null) \
     || printf '%s: submodules cannot be examined\n' "$copy"
   while IFS= read -r submodule; do
     [ -z "$submodule" ] || project_copy_unlanded_work "$submodule"
