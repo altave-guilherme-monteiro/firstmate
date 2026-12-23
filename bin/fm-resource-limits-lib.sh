@@ -80,7 +80,6 @@ FM_RESOURCE_LIMITS_MIN_FREE_BYTES=1073741824
 FM_RESOURCE_LIMITS_PERMANENT_SLICE=fm-permanent.slice
 FM_RESOURCE_LIMITS_WORKERS_SLICE=fm-workers.slice
 FM_RESOURCE_LIMITS_WORKER_OOM_SCORE_ADJ=1000
-FM_RESOURCE_LIMITS_PROTECT_SECONDS=5
 FM_RESOURCE_LIMITS_MOVE_CHECKS=20
 FM_RESOURCE_LIMITS_MOVE_CHECK_INTERVAL=0.1
 
@@ -252,10 +251,12 @@ fm_resource_limits_in_permanent_slice() {  # <pid>
 }
 
 fm_resource_limits_start_permanent_scope() {  # <pid>, after a read
-  busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
-    org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' \
-    "fm-orchestrator-$1.scope" fail 3 PIDs au 1 "$1" Slice s "$FM_RESOURCE_LIMITS_PERMANENT_SLICE" \
-    MemoryMin t "$(fm_resource_limits_bytes "$FM_RL_PERMANENT_MEMORY")" 0 2>&1 >/dev/null
+  {
+    busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+      org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' \
+      "fm-orchestrator-$1.scope" fail 3 PIDs au 1 "$1" Slice s "$FM_RESOURCE_LIMITS_PERMANENT_SLICE" \
+      MemoryMin t "$(fm_resource_limits_bytes "$FM_RL_PERMANENT_MEMORY")" 0 >/dev/null
+  } 2>&1
 }
 
 fm_resource_limits_protect() {  # <home> <config-dir> <pid>
