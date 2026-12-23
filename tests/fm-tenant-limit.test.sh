@@ -107,6 +107,8 @@ test_starts_are_refused() {
   ACCOUNT="$CASE/work/account" assert_refused tenant-account "is on no write= line" --tenant personal
   printf '#!/bin/sh\necho no namespaces >&2\nexit 1\n' > "$FAKEBIN/bwrap"
   assert_refused tenant-host "this host cannot apply the tenant limit" --tenant personal
+  printf '#!/bin/sh\ncase "$*" in *--ro-bind-fd*) echo "bwrap: Unknown option --ro-bind-fd" >&2; exit 1 ;; esac\n' > "$FAKEBIN/bwrap"
+  assert_refused tenant-old-host "Unknown option --ro-bind-fd" --tenant personal
   pass "a missing or unknown tenant and each unsupported combination is refused before a terminal exists"
 }
 
@@ -202,10 +204,13 @@ mcp=name with spaces"
 }
 
 run_limited() {
+  local command=$1
+  shift
   env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
     "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
-    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" -- "$1" < /dev/null 2>&1
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" \
+    "${@/#/--visible=}" -- "$command" < /dev/null 2>&1
 }
 
 prepare_limited() {
@@ -268,6 +273,7 @@ test_the_limit_permits_its_own_tenant() {
   assert_contains "$out" git-config-kept "the Git configuration must stay read-only"
   assert_contains "$out" report-written "the task folder should be writable"
   assert_contains "$out" context-written "the context tool should write to the own repository: $out"
+  assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd 2>/dev/null')" "$CASE" "no mount descriptor may stay open in the session"
   pass "the limit permits the files, the copy, and the task folder of its own tenant"
 }
 
@@ -386,6 +392,228 @@ test_the_terminal_is_separate() {
   pass "the session has its own terminal"
 }
 
+guard_in_session() {
+  local id=$1
+  spawn_ship "$id" --tenant personal > "$CASE/spawn.log" || fail "the start should succeed: $(cat "$CASE/spawn.log")"
+  cat > "$FAKEBIN/claude" <<'AGENT'
+#!/usr/bin/env bash
+hook=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' .claude/settings.local.json)
+printf '{"tool_input":{"command":"heavy-suite"}}' | sh -c "$hook" 2>&1
+echo "guard-exit=$?"
+AGENT
+  env -u TMUX PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" bash -c "$(cat "$CASE/launch.log")" < /dev/null 2>&1
+}
+
+prepare_guarded() {
+  new_case "$1"
+  rm "$FAKEBIN/bwrap"
+  cp -L "$(command -v jq)" "$FAKEBIN/jq"
+  write_tenants
+  printf '%s\n' protected 'warn-avail-gb 0' 'warn-disk-gb 0' 'heavy heavy-suite' > "$HOME_DIR/config/machine-guard"
+}
+
+assert_refused_in_session() {
+  local out
+  out=$(guard_in_session "$1")
+  assert_contains "$out" "$2 is a symbolic link" "the start must be refused: $out"
+  assert_contains "$out" "Use the real path" "the refusal should say what to do"
+  assert_not_contains "$out" guard-exit "no command may run in a refused start"
+}
+
+test_the_guard_refuses_with_a_regular_file() {
+  local out
+  prepare_guarded guard-regular
+  out=$(guard_in_session guard-regular)
+  assert_contains "$out" "guard-exit=2" "a heavy command must be refused: $out"
+  assert_contains "$out" "this machine is protected" "the refusal should give its reason"
+  pass "a heavy command in the limit is refused"
+}
+
+test_a_linked_guard_file_is_refused() {
+  prepare_guarded guard-file
+  mv "$HOME_DIR/config/machine-guard" "$CASE/guard-target"
+  ln -s "$CASE/guard-target" "$HOME_DIR/config/machine-guard"
+  assert_refused_in_session guard-file "$HOME_DIR/config/machine-guard"
+  pass "a start with a linked machine-guard is refused"
+}
+
+test_a_dangling_start_link_is_refused() {
+  local out wrapped
+  prepare_limited dangling
+  ln -s "$CASE/absent" "$CASE/dangling"
+  wrapped=$(bash -c 'shell_quote() { printf "%q" "$1"; }; . "$1/bin/fm-tenant-lib.sh"; shift; fm_tenant_wrap true "$@"' _ "$ROOT" \
+    "$HOME_DIR/config" personal claude ship limited "$HOME_DIR/state" "$HOME_DIR/data" "$WT" "$ROOT" \
+    "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$CASE/dangling")
+  out=$(env -u TMUX PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" bash -c "$wrapped" < /dev/null 2>&1)
+  assert_contains "$out" "$CASE/dangling is a symbolic link" "a link to nothing must be refused: $out"
+  pass "a start file that is a link to nothing is refused"
+}
+
+test_a_linked_home_is_refused() {
+  new_case guard-home
+  write_tenants
+  ln -s "$HOME_DIR" "$CASE/home-link"
+  HOME_DIR="$CASE/home-link"
+  assert_refused tenant-home "$CASE/home-link is a symbolic link" --tenant personal
+  pass "a start with a linked home path is refused before a terminal exists"
+}
+
+test_a_link_in_a_parent_folder_is_refused() {
+  new_case parent-config
+  write_tenants
+  mv "$HOME_DIR/config" "$CASE/config-target"
+  ln -s "$CASE/config-target" "$HOME_DIR/config"
+  assert_refused tenant-parent "$HOME_DIR/config is a symbolic link" --tenant personal
+  prepare_guarded parent-data
+  mv "$HOME_DIR/data" "$CASE/data-target"
+  ln -s "$CASE/data-target" "$HOME_DIR/data"
+  assert_refused_in_session parent-data "$HOME_DIR/data"
+  pass "a start with a link in a parent folder is refused"
+}
+
+test_linked_code_is_refused() {
+  local ROOT=$ROOT
+  prepare_guarded guard-code
+  : > "$HOME_DIR/config/keep-ai-trailers"
+  ln -s "$ROOT" "$CASE/code-link"
+  ROOT="$CASE/code-link"
+  assert_refused_in_session guard-code "$CASE/code-link"
+  pass "a start with a linked code folder is refused"
+}
+
+test_a_linked_credential_path_is_refused() {
+  new_case account-link
+  write_tenants
+  ln -s "$CASE/personal/account" "$CASE/personal/account-link"
+  ACCOUNT="$CASE/personal/account-link" assert_refused tenant-linked-account \
+    "$CASE/personal/account-link is a symbolic link" --tenant personal
+  pass "a start with a linked account folder is refused"
+}
+
+test_a_link_that_a_session_made_is_refused() {
+  local out
+  prepare_limited session-link
+  run_limited "ln -s $CASE/work/credential \"\$(git rev-parse --path-format=absolute --git-dir)/config.worktree\"" > /dev/null
+  out=$(run_limited "cat $CASE/work/credential \"\$(git rev-parse --path-format=absolute --git-dir)/config.worktree\"")
+  assert_contains "$out" "config.worktree is a symbolic link" "the next start must be refused: $out"
+  assert_not_contains "$out" "$WORK_MARKER" "the other tenant must stay closed"
+  pass "a link that a session made on a start path refuses the next start"
+}
+
+test_a_swap_after_the_check_keeps_the_checked_file() {
+  local out real
+  prepare_limited swap
+  real=$(command -v bwrap)
+  mkdir "$CASE/loose"
+  printf 'loose-marker\n' > "$CASE/loose/credential"
+  cat > "$FAKEBIN/bwrap" <<WRAP
+#!/usr/bin/env bash
+case " \$* " in *" --die-with-parent "*)
+  mv "$CASE/personal/credential" "$CASE/personal/credential.old"
+  ln -s "$CASE/work/credential" "$CASE/personal/credential"
+  mv "$CASE/loose" "$CASE/loose.old"
+  ln -s "$CASE/work" "$CASE/loose" ;;
+esac
+exec "$real" "\$@"
+WRAP
+  chmod +x "$FAKEBIN/bwrap"
+  out=$(run_limited "cat $CASE/personal/credential $CASE/loose/credential" "$CASE/loose/credential")
+  assert_not_contains "$out" "$WORK_MARKER" "a swap after the check must not show the other tenant: $out"
+  assert_contains "$out" "$PERSONAL_MARKER-credential" "the checked file should be mounted: $out"
+  assert_contains "$out" loose-marker "the checked file below a swapped folder should be mounted: $out"
+  pass "a swap after the check keeps the checked file and folder"
+}
+
+test_a_mount_of_a_different_file_stops_the_start() {
+  local out real
+  prepare_limited wrong-mount
+  real=$(command -v bwrap)
+  cat > "$FAKEBIN/bwrap" <<WRAP
+#!/usr/bin/env bash
+arguments=()
+while [ "\$#" -gt 0 ]; do
+  if [ "\$1" = --ro-bind-fd ] && [ "\${3:-}" = "$CASE/personal/credential" ]; then
+    arguments+=(--ro-bind "$CASE/work/credential" "\$3")
+    shift 3
+    continue
+  fi
+  arguments+=("\$1")
+  shift
+done
+exec "$real" "\${arguments[@]}"
+WRAP
+  chmod +x "$FAKEBIN/bwrap"
+  out=$(run_limited "echo command-ran; cat $CASE/personal/credential")
+  assert_contains "$out" "$CASE/personal/credential changed during the start" "a different mounted file must stop the start: $out"
+  assert_not_contains "$out" "$WORK_MARKER" "the different file must not be shown"
+  assert_not_contains "$out" command-ran "no command may run after a wrong mount"
+  pass "a mount of a file that was not opened stops the start before the command"
+}
+
+test_the_git_paths_are_read_one_time() {
+  local out real WT
+  prepare_limited git-paths
+  WT="$CASE/own-copy"
+  git init -q "$WT"
+  git -C "$WT" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
+  real=$(command -v git)
+  cat > "$FAKEBIN/git" <<WRAP
+#!/usr/bin/env bash
+[ "\$1 \$2" != "config --get" ] || printf '%s\n' "$CASE/store-work/.git" > "$WT/.git/commondir"
+exec "$real" "\$@"
+WRAP
+  chmod +x "$FAKEBIN/git"
+  out=$(run_limited "/usr/bin/git --git-dir=$CASE/store-work/.git show HEAD:work/facts/note.md")
+  assert_present "$WT/.git/commondir" "the swap after the check did not occur: $out"
+  assert_not_contains "$out" "$WORK_MARKER" "Git data that changed after the check must not be mounted: $out"
+  pass "the Git paths that are checked are the paths that are mounted"
+}
+
+test_starts_during_swaps_never_show_the_other_tenant() {
+  local guard out flipper normal=0 refused=0 other=0 shown=0
+  prepare_limited swaps
+  guard="$CASE/personal/account/guard"
+  printf 'G\n' > "$guard"
+  ln -s "$CASE/work/credential" "$CASE/personal/account/link"
+  cat > "$WT/flip.sh" <<FLIP
+cd "$CASE/personal/account"
+while [ ! -e "$WT/stop" ]; do
+  mv -T guard file && mv -T link guard
+  sleep 0.02
+  mv -T guard link && mv -T file guard
+  sleep 0.02
+done
+FLIP
+  run_limited "bash $WT/flip.sh" > "$CASE/flip.log" &
+  flipper=$!
+  for _ in $(seq 200); do [ -L "$guard" ] && break; sleep 0.01; done
+  for _ in $(seq 30); do
+    out=$(run_limited "cat $guard $CASE/work/credential" "$guard")
+    case "$out" in
+      *"$WORK_MARKER"*) shown=$((shown + 1)) ;;
+      *"is a symbolic link"*) refused=$((refused + 1)) ;;
+      G*) normal=$((normal + 1)) ;;
+      *) other=$((other + 1)) ;;
+    esac
+  done
+  touch "$WT/stop"
+  wait "$flipper"
+  [ "$shown" = 0 ] || fail "$shown of 30 starts showed the credential of the other tenant"
+  [ "$refused" -gt 0 ] || fail "no start met a link, so the swaps did not occur: $(cat "$CASE/flip.log")"
+  pass "30 starts during swaps: 0 showed the other tenant, $refused refused, $normal normal, $other stopped"
+}
+
+test_a_link_in_a_visible_folder_stays_as_before() {
+  local out
+  prepare_limited visible-folder
+  ln -s "$CASE/notes/personal.md" "$FAKEBIN/note-link"
+  printf 'relative-marker\n' > "$CASE/relative"
+  out=$(cd "$CASE" && run_limited "cat $FAKEBIN/note-link $CASE/relative" relative)
+  assert_contains "$out" "$PERSONAL_MARKER-plan" "a link in a tool folder should be readable: $out"
+  assert_contains "$out" relative-marker "a relative path keeps its meaning: $out"
+  pass "a link in a tool folder and a relative start path work as before"
+}
+
 if [ "$#" -gt 0 ]; then
   for selected in "$@"; do "$selected"; done
   exit 0
@@ -397,6 +625,8 @@ test_the_record_keeps_the_tenant
 test_a_limited_session_starts_no_worker
 test_selection_uses_the_record_and_the_scrum_master
 test_unsafe_configurations_are_refused
+test_a_linked_home_is_refused
+test_a_linked_credential_path_is_refused
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
@@ -407,6 +637,17 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record
   test_the_terminal_is_separate
+  test_the_guard_refuses_with_a_regular_file
+  test_a_linked_guard_file_is_refused
+  test_a_dangling_start_link_is_refused
+  test_a_link_in_a_parent_folder_is_refused
+  test_linked_code_is_refused
+  test_a_link_that_a_session_made_is_refused
+  test_a_swap_after_the_check_keeps_the_checked_file
+  test_a_mount_of_a_different_file_stops_the_start
+  test_the_git_paths_are_read_one_time
+  test_starts_during_swaps_never_show_the_other_tenant
+  test_a_link_in_a_visible_folder_stays_as_before
 else
   echo "skip: this host cannot run bwrap, so the limit itself is not examined"
 fi
