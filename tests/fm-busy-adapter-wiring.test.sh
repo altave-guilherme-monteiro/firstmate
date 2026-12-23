@@ -953,9 +953,32 @@ test_claude_contract_end_records_idle_before_the_hook_limit() {
 }
 
 blocker_is_open_for_lead() {
-  # shellcheck disable=SC1091
-  ( . "$ROOT/bin/fm-classify-lib.sh" \
-    && _fm_open_set_has "$(status_open_decisions "$HOME_DIR/state/$1.status")" contract-check )
+  bash -c '. "$1" && _fm_open_set_has "$(status_open_decisions "$2")" contract-check' _ \
+    "$ROOT/bin/fm-classify-lib.sh" "$HOME_DIR/state/$1.status"
+}
+
+test_claude_contract_end_opens_the_blocker_when_a_check_dies() {
+  local id=busy-wc-7 how code state
+  start_gated_case contract-dies "$id"
+  state="$HOME_DIR/state"
+  code="$CASE_DIR/code"
+  cp -R "$ROOT/bin" "$code"
+  for how in 'kill -KILL $$' 'kill -TERM $$' 'kill -SEGV $$' 'exit 3' 'exit 127'; do
+    printf '#!/usr/bin/env bash\n%s\n' "$how" > "$code/fm-contract-check.sh"
+    : > "$state/$id.status"
+    FM_HOME="$HOME_DIR" "$code/fm-worker-stop.sh" hook "$id" gen </dev/null >/dev/null 2>&1 \
+      || fail "a check that ends with '$how' must not refuse the end"
+    blocker_is_open_for_lead "$id" || fail "no open blocker after a check that ended with '$how'"
+  done
+  printf '#!/usr/bin/env bash\necho "permit: off"\n' > "$code/fm-contract-check.sh"
+  for how in 'kill -KILL $$' 'kill -TERM $$' 'kill -SEGV $$' 'exit 3' 'exit 127'; do
+    printf '#!/usr/bin/env bash\n%s\n' "$how" > "$code/fm-skill-gate.sh"
+    : > "$state/$id.status"
+    FM_HOME="$HOME_DIR" "$code/fm-worker-stop.sh" hook "$id" gen s c t spec </dev/null >/dev/null 2>&1 \
+      || fail "a gate that ends with '$how' must not refuse the end"
+    blocker_is_open_for_lead "$id" || fail "no open blocker after a gate that ended with '$how'"
+  done
+  pass "a check or a gate that dies permits the end and opens the blocker"
 }
 
 blocker_lines() {
@@ -1724,6 +1747,7 @@ test_claude_contract_end_refuses_an_unreviewed_change_after_a_new_record
 test_claude_contract_end_keeps_the_gate_without_the_setting_and_with_a_locale_warning
 test_claude_contract_end_records_idle_before_the_hook_limit
 test_claude_contract_end_keeps_the_blocker_rule
+test_claude_contract_end_opens_the_blocker_when_a_check_dies
 test_skill_gate_needs_a_ship_task_and_claude
 test_gemini_hooks_semantic_lifecycle
 test_gemini_hooks_stale_incarnation_harmless
