@@ -167,7 +167,9 @@ Each other message has these fields:
 The sender owns each field that a section below adds.
 The worker writes a draft with its own fields, and the script adds the others.
 When the contract is not readable, the script writes 1 in `contract`, and the form check accepts each integer from 1.
-`summary` has no control character and no line separator, because a supervisor reads it in a terminal.
+`summary` has no control character, no line separator, and no direction character, because a supervisor reads it in a terminal.
+The direction characters are U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066 to U+2069.
+They can change the order of the text in the terminal.
 
 ### Transport
 
