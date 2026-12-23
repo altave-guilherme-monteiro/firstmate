@@ -26,7 +26,9 @@
 # copy.
 #
 # build writes state/<task-id>.worker-type/ (plugin/, rules.md, settings.json,
-# skills.txt) and prints the start options for Claude Code, one on each line.
+# skills.txt, kept-hooks.json) and prints the start options for Claude Code, one
+# on each line. kept-hooks.json holds the hooks before a tool of the home, the
+# user, and the plugins. bin/fm-tenant-limit.py reads it.
 # <copy> is the Git copy of the worker. <start-hooks.json> is a {"hooks":{...}}
 # file with the hooks of the start script. --relaunch selects the last line of a
 # refusal for a task that exists. The account folder is CLAUDE_CONFIG_DIR, or

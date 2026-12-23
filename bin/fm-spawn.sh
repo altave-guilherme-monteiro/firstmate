@@ -3844,7 +3844,7 @@ if [ -n "$WORKER_ACCOUNT" ] && [ "$HARNESS" = claude ]; then
 fi
 TENANT_RECORDED=
 [ "$RELAUNCH" -eq 0 ] || TENANT_RECORDED=$(fm_meta_get "$RELAUNCH_META" tenant)
-TENANT=$(fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}") || exit 1
+TENANT=$(fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}" "$MODE") || exit 1
 
 secondmate_registry_value() {
   secondmate_registry_field "$DATA/secondmates.md" "$1" "$2"

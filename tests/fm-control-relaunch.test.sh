@@ -3659,6 +3659,17 @@ test_relaunch_refuses_a_type_before_the_old_agent_stops() {
   pass "fm-control relaunch: a type that cannot start refuses before the old agent stops"
 }
 
+test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops() {
+  local dir id=rl-limit-local
+  dir=$(new_case limit-local "$id")
+  add_ship_task "$dir" "$id" claude
+  mkdir -p "$dir/home/config" "$dir/personal"
+  printf '[personal]\nwrite=%s\n' "$dir/personal" > "$dir/home/config/tenants"
+  printf 'tenant=personal\nmode=local-only\n' >> "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "cannot end in the tenant limit"
+  pass "fm-control relaunch: a local-only task in the limit refuses before the old agent stops"
+}
+
 test_relaunch_keeps_and_removes_the_type() {
   local dir out rc id=rl-type-kept
   dir=$(new_case type-kept "$id")
@@ -3850,4 +3861,5 @@ test_relaunch_moves_a_drifted_item_back_in_flight
 test_away_branch_relaunch_accepts_existing_dispatchable_items
 test_worker_type_applies_to_relaunch_only
 test_relaunch_refuses_a_type_before_the_old_agent_stops
+test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops
 test_relaunch_keeps_and_removes_the_type

@@ -9,7 +9,7 @@ fm_tenant_configured() {
 }
 
 fm_tenant_select() {
-  local config=$1 kind=$2 id=$3 requested=$4 recorded=$5 harness=$6 backend=$7 raw=$8 account=$9
+  local config=$1 kind=$2 id=$3 requested=$4 recorded=$5 harness=$6 backend=$7 raw=$8 account=$9 mode=${10:-}
   if ! fm_tenant_configured "$config"; then
     [ -n "$requested$recorded" ] || return 0
     echo "error: tenant limit: $config/tenants does not exist, so tenant '${recorded:-$requested}' of $id cannot be applied" >&2
@@ -17,7 +17,13 @@ fm_tenant_select() {
   fi
   "$FM_TENANT_LIMIT" select --config "$config/tenants" --kind "$kind" --id "$id" \
     --requested "$requested" --recorded "$recorded" --harness "$harness" \
-    --backend "$backend" --raw "$raw" --account "$account"
+    --backend "$backend" --raw "$raw" --account "$account" --mode "$mode"
+}
+
+fm_tenant_check_mode() {
+  local config=$1 id=$2 recorded=$3 mode=$4
+  [ -n "$recorded" ] && [ "$mode" = local-only ] || return 0
+  fm_tenant_select "$config" ship "$id" "" "$recorded" "" "" 0 "" "$mode" >/dev/null
 }
 
 fm_tenant_refuse_remote() {

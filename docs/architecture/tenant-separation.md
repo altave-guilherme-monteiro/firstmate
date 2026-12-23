@@ -153,6 +153,7 @@ It writes only the files of its own task.
 | Terminal backend | `tmux`, `hc` | `t3code`, because its server starts the agent. All others, because the detection of a running agent has no proof there. |
 | Host | Linux with user namespaces and a `bwrap` that has `--ro-bind-fd` | A host without them, and a host with its own managed settings of Claude |
 | Lead on another machine | - | A Scrum Master on a remote route |
+| Delivery mode | All others | `local-only`, because its done writes to the task record, which is read-only in the limit. The start, a new start, and a promotion are refused. |
 
 The `bwrap` option `--ro-bind-fd` is in upstream 0.10.0, with a backport in 0.6.3 (https://github.com/containers/bubblewrap/releases).
 The start check tests that the option exists, and not the version number, because some distributions add it to an older version.

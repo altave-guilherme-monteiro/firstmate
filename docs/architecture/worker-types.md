@@ -645,11 +645,14 @@ Together, the session would thus have each tool of both lists, and the type coul
 - A hook before a tool that cannot run in the limit would be a guard that is off without a message. The limit therefore accepts only a closed form of the hooks in `kept-hooks.json`, and refuses the start for each other form.
 - The accepted form is one absolute program path with plain arguments: letters, digits, and `_ . , : @ % + = / -`, with spaces between the words.
   The program and each absolute path in an argument must exist in the limit.
-- Each other form refuses the start: a quote, a pipe, a redirect, a variable, a substitution, `-c`, `env`, a program without an absolute path, and a hook that is not a command.
+- For a shell, an interpreter, or a wrapper, such as `bash`, `python3`, `node`, `env`, `timeout`, and `nice`, the first argument must be the absolute path of a file. The same rule applies again when that file is also such a program.
+- An argument that is the relative path of a file in the copy also refuses the start.
+- Each other form refuses the start: a quote, a pipe, a redirect, a variable, a substitution, `-c`, a program without an absolute path, and a hook that is not a command.
   A hook of a plugin has such a form, because the start gives it the plugin folder with `export` or `env`.
 - The refusal names the event and the position of the hook, and never its text. It is at the start of the session in its terminal, not before the terminal exists.
 - The home removes such a hook with `dropped.preToolUse`, or puts the folder of the path on a `tool=` line.
-- The limit does not examine a relative path, a path inside a script, or the interpreter in the first line of a script.
+- The limit does not examine a relative path of a file that is not in the copy, a relative path that joins an option (`-fname`), a path inside a script, or the interpreter in the first line of a script.
+  It knows the shells, interpreters, and wrappers by their names only.
 - The limit does these four things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
 
 ## Present tasks and the step back

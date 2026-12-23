@@ -141,7 +141,24 @@ test_a_limited_session_starts_no_worker() {
 
 select_tenant() {
   PATH="$FAKEBIN:$PATH" "$LIMIT" select --config "$HOME_DIR/config/tenants" --kind "$1" --id "$2" --requested "$3" \
-    --recorded "$4" --harness claude --backend "${5:-tmux}" --raw 0 --account "$CASE/personal/account" 2>&1
+    --recorded "$4" --harness claude --backend "${5:-tmux}" --raw 0 --account "$CASE/personal/account" --mode "${6:-}" 2>&1
+}
+
+test_a_local_only_task_is_refused_in_the_limit() {
+  local out needle="cannot end in the tenant limit"
+  new_case local-only
+  write_tenants
+  assert_refused tenant-local "$needle" --tenant personal --mode local-only
+  out=$(select_tenant ship task '' personal tmux local-only) && fail "a relaunch of a local-only task must be refused"
+  assert_contains "$out" "$needle" "the refusal of a relaunch gives no reason"
+  assert_contains "$out" "Use a different delivery mode" "the refusal names no way out"
+  [ "$(select_tenant ship task '' personal tmux direct-PR)" = personal ] || fail "a different delivery mode must be permitted"
+  fm_write_meta "$HOME_DIR/state/promoted.meta" kind=scout tenant=personal "project=$PROJ"
+  out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" promoted --mode local-only --yolo off 2>&1) \
+    && fail "a promotion to local-only in the limit must be refused"
+  assert_contains "$out" "$needle" "the refusal of a promotion gives no reason"
+  assert_grep "kind=scout" "$HOME_DIR/state/promoted.meta" "a refused promotion must not change the record"
+  pass "a local-only task is refused in the limit at its start, its relaunch, and its promotion"
 }
 
 test_selection_uses_the_record_and_the_scrum_master() {
@@ -385,12 +402,10 @@ test_the_limit_mounts_the_record_of_its_task_only() {
   prepare_limited record
   printf 'kind=ship\n' > "$HOME_DIR/state/limited.meta"
   printf 'kind=ship\n' > "$HOME_DIR/state/other.meta"
-  printf '%s\n' '#!/usr/bin/env bash' \
-    "case \" \$* \" in *\" --die-with-parent \"*) printf '%s\\n' \"\$*\" > '$CASE/bwrap.arguments' ;; esac" \
-    > "$FAKEBIN/bwrap"
+  cp "$ROOT/tests/fixtures/fm-fake-bwrap-record.sh" "$FAKEBIN/bwrap"
   chmod +x "$FAKEBIN/bwrap"
   out=$(run_limited true) || fail "the start failed: $out"
-  arguments=$(cat "$CASE/bwrap.arguments")
+  arguments=$(cat "$FAKEBIN/bwrap.arguments")
   [[ $arguments =~ --ro-bind-fd\ [0-9]+\ "$HOME_DIR/state/limited.meta"\  ]] ||
     fail "the task record is not in the limit, read-only: $arguments"
   assert_not_contains "$arguments" "$HOME_DIR/state/other.meta" "a record of a different task must stay out"
@@ -679,7 +694,7 @@ test_the_launcher_gives_one_tool_list() {
   local all
   CASE="$TMP_ROOT/shim-case"
   mkdir -p "$CASE/bin"
-  printf '#!/bin/sh\nprintf "[%%s]" "$@"\n' > "$CASE/bin/claude"
+  cp "$ROOT/tests/fixtures/fm-fake-claude-args.sh" "$CASE/bin/claude"
   chmod +x "$CASE/bin/claude"
   PATH="$CASE/bin:$PATH" limit_module 'limit.write_tool_shim(Path(sys.argv[3]), "claude")' "$CASE/shim" \
     || fail "the shim was not written"
@@ -713,6 +728,9 @@ prepare_hooks() {
   mkdir -p "$CASE/hidden"
   printf 'true\n' > "$CASE/hidden/guard.sh"
   printf 'true\n' > "$FAKEBIN/guard.sh"
+  printf 'true\n' > "$FAKEBIN/node"
+  printf 'true\n' > "$WT/local.conf"
+  ln -s /bin/bash "$FAKEBIN/renamed-shell"
 }
 
 assert_hook_refused() {
@@ -731,6 +749,11 @@ test_an_accepted_hook_form_starts_in_the_limit() {
   for hook in "$(command_hook "$FAKEBIN/guard.sh")" \
     "$(command_hook "$FAKEBIN/guard.sh --strict  mode level=2 -I$FAKEBIN --config=$FAKEBIN/guard.sh")" \
     "$(command_hook "$ROOT/bin/fm-worker-stop.sh /dev/null")" \
+    "$(command_hook "/bin/bash $FAKEBIN/guard.sh --strict")" \
+    "$(command_hook "/usr/bin/python3 $FAKEBIN/guard.sh")" \
+    "$(command_hook "$FAKEBIN/node $FAKEBIN/guard.sh")" \
+    "$(command_hook "/usr/bin/nice /bin/bash $FAKEBIN/guard.sh")" \
+    "$(command_hook "$FAKEBIN/guard.sh absent-word")" \
     "$(jq -cn --arg c "$FAKEBIN/guard.sh" '{type: "command", command: $c, args: ["--file", $c]}')"; do
     write_kept_hook "$hook"
     out=$(run_limited true) || fail "an accepted hook must be permitted: $hook: $out"
@@ -748,8 +771,13 @@ test_each_other_hook_form_refuses_the_start() {
   for command in "\"$guard\"" "$guard 'a b'" "$guard | /usr/bin/cat" "$guard \$HOME" "$guard \$(id)" "$guard \`id\`" \
     "$guard 2>/dev/null" "$guard && $guard" "$guard; $guard" "$guard
 $CASE/hidden/guard.sh" "/bin/sh -c $guard" "/bin/bash -ec $guard" "guard.sh" "./guard.sh" "/usr/bin/env guard.sh" \
-    "~/guard.sh" "A=1 $guard" "bash -c '$CASE/hidden/guard.sh --strict'" "bash -c 'true && $CASE/hidden/guard.sh'" \
-    "sh -c \"exec $CASE/hidden/guard.sh\"" "echo \"\$($CASE/hidden/guard.sh)\""; do
+    \~/guard.sh "A=1 $guard""bash -c '$CASE/hidden/guard.sh --strict'" "bash -c 'true && $CASE/hidden/guard.sh'" \
+    "sh -c \"exec $CASE/hidden/guard.sh\"" "echo \"\$($CASE/hidden/guard.sh)\"" \
+    "/bin/bash" "/bin/bash guard.sh" "/bin/bash -e $guard" "/bin/sh ../hidden/guard.sh" "/usr/bin/python3 -m guard" \
+    "/usr/bin/python3 -r guard" "/usr/bin/python3 guard.py" "$FAKEBIN/node guard.js" "/usr/bin/timeout 5 $guard" \
+    "/usr/bin/nice -n 5 $guard" "/usr/bin/nice /bin/bash guard.sh" "$FAKEBIN/renamed-shell guard.sh" \
+    "/bin/bash $FAKEBIN/absent.sh" "/bin/bash $FAKEBIN" "$guard local.conf" "$guard --config=local.conf" \
+    "$guard ../hidden/guard.sh"; do
     assert_hook_refused "$form" "$(command_hook "$command")"
   done
   assert_hook_refused "$form" "$(jq -cn --arg c "$guard" '{type: "command", command: $c, args: ["a b"]}')"
@@ -854,6 +882,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_record_keeps_the_tenant
   test_a_limited_session_starts_no_worker
   test_selection_uses_the_record_and_the_scrum_master
+  test_a_local_only_task_is_refused_in_the_limit
   test_unsafe_configurations_are_refused
   test_a_linked_home_is_refused
   test_a_linked_credential_path_is_refused

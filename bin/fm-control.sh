@@ -229,6 +229,7 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
 # shellcheck source=bin/fm-abacusai-lib.sh
 . "$SCRIPT_DIR/fm-abacusai-lib.sh"
+. "${SCRIPT_DIR%/bin}/bin/fm-tenant-lib.sh"
 
 POLL=${FM_CONTROL_POLL:-0.5}
 SETTLE_WAIT=${FM_CONTROL_SETTLE_WAIT:-5}
@@ -1431,6 +1432,9 @@ do_relaunch() {
       [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \
         || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
       check_worker_type \
+        || die "task $ID was not started again; the running agent, if any, is untouched"
+      fm_tenant_check_mode "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "$ID" \
+        "$(fm_meta_get "$META" tenant)" "$(fm_meta_get "$META" mode)" \
         || die "task $ID was not started again; the running agent, if any, is untouched"
       ;;
     secondmate)

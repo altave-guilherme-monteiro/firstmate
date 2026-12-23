@@ -88,6 +88,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+. "${SCRIPT_DIR%/bin}/bin/fm-tenant-lib.sh"
 
 MODE=
 YOLO=
@@ -239,6 +240,7 @@ if ! fm_backlog_record_present "$META" "task record" "$STATE"; then
   exit 1
 fi
 grep -qx 'kind=scout' "$META" || { echo "error: task $ID is not a scout task (kind=scout not in meta)" >&2; exit 1; }
+fm_tenant_check_mode "$CONFIG" "$ID" "$(sed -n 's/^tenant=//p' "$META" | tail -n 1)" "$MODE" || exit 1
 
 # Unlike the mode and yolo above, the forge is not a per-task decision: it is the
 # captain's project binding, so promotion takes it from the registry rather than

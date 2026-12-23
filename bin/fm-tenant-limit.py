@@ -108,6 +108,12 @@ PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=/-]+")
 INLINE_OPTION = re.compile(r"-[A-Za-z]*c|--(?:command|eval)(?:=.*)?")
 ATTACHED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
 DEVICE_DIRS = ("/dev", "/proc")
+VERSION_SUFFIX = re.compile(r"[0-9.-]+$")
+RUNNERS = frozenset(
+    "sh bash dash zsh ksh ash fish csh tcsh busybox python pypy node nodejs deno bun ruby perl php lua java pwsh "
+    "awk gawk mawk nawk sed env timeout nice nohup setsid stdbuf xargs flock ionice chrt taskset sudo time strace "
+    "unshare make npm npx uv uvx".split()
+)
 DENIED_HOSTS = ("bridge.claudeusercontent.com",)
 PERMITTED_PORT = 443
 INNER_PORT = 3128
@@ -899,9 +905,27 @@ def plain_words(hook: Mapping[str, object]) -> list[str]:
     words = [word for word in command.split(" ") if word] if arguments is None else [command, *arguments]
     if not words or not all(isinstance(word, str) and PLAIN_WORD.fullmatch(word) for word in words):
         return []
-    if not words[0].startswith("/") or Path(words[0]).name == "env" or any(map(INLINE_OPTION.fullmatch, words[1:])):
+    if not words[0].startswith("/") or any(map(INLINE_OPTION.fullmatch, words[1:])):
         return []
     return words
+
+
+def is_runner(program: str) -> bool:
+    names = (Path(program).name, Path(program).resolve().name)
+    return any(VERSION_SUFFIX.sub("", name) in RUNNERS for name in names)
+
+
+def names_its_script(words: Sequence[str]) -> bool:
+    while is_runner(words[0]):
+        words = words[1:]
+        if not words or not words[0].startswith("/") or not Path(words[0]).is_file():
+            return False
+    return True
+
+
+def names_relative_file(words: Sequence[str], folder: Path) -> bool:
+    parts = (part for word in words[1:] for part in re.split("[=,:]", word))
+    return any(part and not part.startswith("/") and (folder / part).exists() for part in parts)
 
 
 def named_paths(words: Sequence[str]) -> Iterator[Path]:
@@ -920,7 +944,7 @@ def refuse_hidden_hooks(tenant: Tenant, task: Task, git: Sequence[Mount]) -> Non
     for place, hook in kept_hooks(listed):
         words = plain_words(hook)
         subject = f"tenant {tenant.name}: the hook {place} before a tool, in {listed},"
-        if not words:
+        if not words or not names_its_script(words) or names_relative_file(words, task.worktree):
             raise TenantError(
                 f"{subject} has a form that the limit does not accept. Use one absolute program path with plain "
                 "arguments, or remove the hook in dropped.preToolUse."
@@ -938,6 +962,11 @@ def command_select(options: argparse.Namespace) -> int:
     tenants = load_tenants(Path(options.config))
     name = select_tenant(tenants, options.kind, options.id, options.requested, options.recorded)
     if name:
+        if options.mode == "local-only":
+            raise TenantError(
+                f"tenant {name}: a local-only task cannot end in the tenant limit, because its done writes to the "
+                "task record, which is read-only there. Use a different delivery mode, or no limit."
+            )
         validate_launch(tenants[name], options.harness, options.backend, options.raw == "1", options.account)
         print(name)
     return 0
@@ -972,6 +1001,7 @@ def build_parser() -> argparse.ArgumentParser:
     select_parser = commands.add_parser("select", help="Print the tenant of a start, or refuse the start.")
     for name in ("config", "kind", "id", "requested", "recorded", "harness", "backend", "raw", "account"):
         select_parser.add_argument(f"--{name}", required=True)
+    select_parser.add_argument("--mode", default="")
     select_parser.set_defaults(run=command_select)
     run_parser = commands.add_parser("run", help="Run one shell command in the limit.")
     for name in ("config", "tenant", "harness", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"):
