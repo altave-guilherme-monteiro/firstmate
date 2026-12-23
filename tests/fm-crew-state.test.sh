@@ -7266,6 +7266,8 @@ test_a_passed_run_needs_a_valid_result_with_a_contract() {
   reset_fakes
   local d id=ship-contract out
   d=$(contract_case "$id" ship)
+  FM_FAKE_RUN_HEAD=$(git -C "$d/wt" rev-parse HEAD)
+  export FM_FAKE_RUN_HEAD
   FM_FAKE_AXI_STATUS="$(run_passed "fm/$id")"
   out=$(FM_HOME="$d" run_crew_state "$d" "$id")
   assert_contains "$out" 'state: blocked · source: run-step · contract:' "a passed run without a result must be blocked"
