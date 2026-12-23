@@ -37,12 +37,13 @@ There, a wrong start can open private files, use a wrong account, or stop the wh
 | A tenant line in `config/machine-guard` | The file already belongs to the machine. | Two files can disagree. Older code refuses the complete file because of an unknown line. |
 | A central list of machines | D9 could read it. | It is not on each machine, and D9 owns the list. |
 
-## Decision 4 - The sign-in check uses the environment of the launch
+## Decision 4 - The sign-in check refuses only a named account
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The environment of the launch, selected for an account without a name** | It gives the same result as the worker. | A key in the environment hides a missing login, but the worker then uses that key too. |
-| A clean environment, as for a named account | One method | It refuses a worker that has only an API key. |
+| **The present check with a clean environment, and a negative result without a name is `unknown`, selected** | No start that works today is refused. One method for both cases. | An account without a name and without a login still starts. The lead sees a report. |
+| The environment of the start script, with a refusal | It finds a missing login. | The terminal gets the environment of its server. A key that only the terminal has gives a false refusal. |
+| Read the environment of the terminal server | It is nearer to the worker. | One method for each terminal backend, and the script reads secrets. |
 | A small request to the model | It proves that the service accepts the login. | It uses tokens at each start. |
 
 ## Decision 5 - The start knows the usual programs, and the brief adds others
@@ -62,13 +63,14 @@ There, a wrong start can open private files, use a wrong account, or stop the wh
 | A search by meaning, with a model | It finds more. | It has a cost and a dependency, and two runs can give different keys. The start could then refuse a correct answer. |
 | The lead selects six notes itself | No search command | The start has nothing to compare. |
 
-## Decision 7 - The lane budget calculates the memory after the start
+## Decision 7 - The lane budget stays as it is
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The present `auto` budget, with the warning level as its smallest floor, selected** | It has the estimate, the young workers, and the lock. The change is one value. | A home must turn on `auto` and `admit-spawns`. |
+| **The present `auto` budget and its present floor, selected** | It has the estimate, the young workers, and the lock. A protected machine can always start its first worker with the first estimate. | One start can bring the machine below its warning level. The machine gate then stops the next one. |
+| The warning level as the smallest floor | The machine stays above its warning level. | A protected machine needs 6 GB of free memory, so a machine with 6 GB in total never starts a worker. |
+| The same, with an exception for the first worker | It corrects the small machine. | One more rule in two gates, for a level that the machine gate already protects |
 | A new reserve line in `config/machine-guard` | It works without the lane budget. | A second estimate. Older code refuses the file. |
-| Write `min-avail-gb` in each home | No code | One level is in two files. |
 
 ## Decision 8 - The result is one line in the task record, and a refusal is one event
 
