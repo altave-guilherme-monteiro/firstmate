@@ -206,6 +206,7 @@ fm_task_inbox_seq_of() {  # <basename>
 fm_task_inbox_next_seq() {  # <inbox-dir>
   local dir=$1 max=0 d f n
   for d in "$dir" "$dir/handled"; do
+    [ ! -d "$d" ] || { [ -r "$d" ] && [ -x "$d" ]; } || return 1
     for f in "$d"/*.msg; do
       [ -e "$f" ] || continue
       n=$(fm_task_inbox_seq_of "${f##*/}") || continue
@@ -301,7 +302,7 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
   if fm_steer_signing_enabled; then
     sig=$(fm_steer_sign "${dir%/*}" "$text") || return 1
   fi
-  seq=$(fm_task_inbox_next_seq "$dir")
+  seq=$(fm_task_inbox_next_seq "$dir") || return 1
   rec="$dir/$seq.msg"
   tmp=$(mktemp "$dir/.staging.XXXXXX") || return 1
   {

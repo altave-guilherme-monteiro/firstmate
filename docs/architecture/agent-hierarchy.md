@@ -143,7 +143,7 @@ The type fills the fields that are always the same, and the lead fills the task.
 | Credentials | The start command gives only the credentials of the tenant that the contract names. | Planned |
 
 [`worker-types.md`](worker-types.md) owns the planned form of a type folder, the start that loads it, and the refusal of a write.
-[`proof-check.md`](proof-check.md) owns the planned evidence of a review and the rules of `proof-check`.
+[`proof-check.md`](proof-check.md) owns the evidence of a review and the rules of `proof-check`, and it states which parts are active.
 
 A session with limited skills does not load the global rules of the user.
 Each type must therefore contain the global rules that it needs.
@@ -158,7 +158,7 @@ A lead copies them into the worker instructions, and only the skill gate blocks 
 | Product | Figma designer | Screens in Figma | sonnet, medium | `product-design`, product UX, `figma-use` | `product-design-gate` |
 | Product | HTML designer | Pages and prototypes | sonnet, medium | `product-design`, `dataviz` | `product-design-gate` |
 | Product | Presenter | Presentations | opus, medium | `presentation`, `dataviz` | `skill-gate`, `slide-check` |
-| Product | Flow reviewer | Use cases and user flows | opus, medium | `product-design`, product UX, `playwright-cli` | `proof-check` |
+| Product | Flow reviewer | Use cases and user flows | opus, medium | `product-design`, product UX, `playwright-cli` | Common hooks only |
 | Product | Design reviewer | Review of a design from its images. It never edits. | opus, medium | `product-design` | Common hooks only |
 | Technical | Front end | Screens from an approved design | sonnet, low | `ponytail`, `product-design`, engineering standard | `skill-gate`, `commit-check`, `product-design-gate` |
 | Technical | Back end | Services and contracts | sonnet, low | `ponytail`, engineering standard | `skill-gate`, `commit-check` |
@@ -189,7 +189,7 @@ A home connects them to its types in private configuration.
 | `product-design-gate` | Refuses a user interface write until the design skill is open | Active in the user configuration |
 | `slide-check` | Measures text size, overflow, contrast, and list length on each slide | Planned |
 | `named-host` | Permits only the host that the contract names. [`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the routes that it does not see. | Partial |
-| `proof-check` | Refuses a review result without evidence | Planned |
+| `proof-check` | Refuses a review result without evidence, for a contract with `examines` | Partial |
 | `card-shape` | Refuses a tracker card without the mandatory template | Partial |
 
 `secret-scan`, `activity`, `contract-check`, and `resource-guard` are the common hooks.
@@ -533,6 +533,11 @@ An expired login becomes a decision for the user, and the Scrum Master does not 
 The reviewer is a new session that did not do the work and cannot edit it.
 It receives the success criteria and the result, but not the explanation of the worker.
 It uses the system as a user does.
+
+The evidence check of this section is partly active.
+The contract of the reviewer names the examined task, commit, and kind of work in the field `examines`.
+Each criterion names one recorded run, or it is `not-run` with a reason.
+The lead reads the lines of the check before it accepts the proof.
 
 | Work | Proof |
 |---|---|

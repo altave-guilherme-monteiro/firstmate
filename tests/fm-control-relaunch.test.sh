@@ -500,6 +500,32 @@ test_relaunch_refuses_before_exit_when_the_composer_holds_pending_text() {
 # composer, and every lifecycle path refused on it. --discard-composer is the
 # explicit way past that refusal: it names the text, clears it with the
 # adapter's verified key, and only then types the exit command.
+test_a_wrong_contract_refuses_relaunch_before_the_worker_stops() {
+  local dir out rc fault file
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  for fault in text delivery worker; do
+    dir=$(new_case "contract-$fault" rl1c)
+    add_ship_task "$dir" rl1c claude
+    fm_test_contract "$dir/home" rl1c pr
+    file="$dir/home/data/rl1c/contract.json"
+    case "$fault" in
+      text) printf 'not a contract\n' > "$file" ;;
+      delivery) jq '.delivery = "branch"' "$file" > "$file.new" && mv "$file.new" "$file" ;;
+      worker) jq '.worker = "other"' "$file" > "$file.new" && mv "$file.new" "$file" ;;
+    esac
+    out=$(run_control "$dir" rl1c relaunch --note "again"); rc=$?
+    expect_code 1 "$rc" "$fault: a wrong contract must refuse the relaunch"$'\n'"$out"
+    assert_no_grep "/exit" "$dir/fake/literal" "$fault: the running agent was stopped"
+    assert_contains "$out" 'contract' "$fault: the refusal does not name the contract"
+  done
+  dir=$(new_case contract-valid rl1c)
+  add_ship_task "$dir" rl1c claude
+  fm_test_contract "$dir/home" rl1c pr
+  out=$(run_control "$dir" rl1c relaunch --note "again"); rc=$?
+  expect_code 0 "$rc" "a valid contract must not stop a relaunch"$'\n'"$out"
+  pass "fm-control relaunch: a wrong contract refuses before the worker is stopped"
+}
+
 test_discard_composer_clears_pending_text_before_exit() {
   local dir out rc
   dir=$(new_case discard-exit rl53)
@@ -3659,6 +3685,7 @@ test_same_harness_relaunch_keeps_identity_and_reuses_the_endpoint
 test_relaunch_keeps_a_recorded_pr_valid_for_the_merge_poll
 test_relaunch_drops_the_park_record
 test_direct_spawn_relaunch_drops_the_park_record
+test_a_wrong_contract_refuses_relaunch_before_the_worker_stops
 test_relaunch_refuses_before_exit_when_the_composer_holds_pending_text
 test_discard_composer_clears_pending_text_before_exit
 test_discard_composer_refuses_what_it_cannot_clear

@@ -156,7 +156,7 @@ test_veto_reopens_inside_the_window_and_refuses_after_it() {
   captain "$home" "$T1" decide sauron-merge-plan d5 --auto >/dev/null
   captain "$home" "$T1" veto sauron-merge-plan d5 >/dev/null || fail "veto inside the window was refused"
   out=$(items_of "$home" "$T1" | jq -c '.[] | select(.question_id == "d5")')
-  assert_eq "$(printf '%s' "$out" | jq -r '"\(.status) \(.quadrant) \(.group)"')" "open 2 this_week" "reopened question"
+  assert_eq "$(printf '%s' "$out" | jq -r '"\(.status) \(.quadrant) \(.group) \(.vetoed)"')" "open 2 this_week true" "reopened question"
   printf '%s' "$out" | jq -e '.override_reason | test("Vetoed")' >/dev/null || fail "the panel has no veto reason"
   captain "$home" "$T1" decide sauron-merge-plan d5 --auto >/dev/null 2>&1 && fail "a vetoed question was applied again"
   captain "$home" "$T1" veto sauron-merge-plan d6 >/dev/null 2>&1 && fail "an unapplied question was vetoed"
@@ -265,6 +265,51 @@ test_list_all_homes_reads_registered_leads_and_flags_stale_summaries() {
   assert_eq "$(printf '%s' "$out" | jq -r '[.homes[].id] | join(",")')" "main,lead" "homes read"
   assert_eq "$(printf '%s' "$out" | jq -r '[.drift[] | select(.type == "stale_summary")] | length')" "1" "stale summary row"
   pass "list --all-homes reads each registered lead and flags a stale lead log"
+}
+
+test_list_gives_the_until_date_and_keeps_the_item() {
+  local home out
+  home=$(make_home until)
+  captain "$home" "$T0" hold later-call --title "Later, with commas" --reason "r" --repo sample --until 2099-01-01 >/dev/null
+  captain "$home" "$T0" hold past-call --title "Past, with commas" --reason "r" --repo sample --until 2020-01-01 >/dev/null
+  captain "$home" "$T0" hold plain-call --title "Plain" --reason "r" --repo sample >/dev/null
+  out=$(items_of "$home" "$T0" | jq -r '[.[] | "\(.task)=\(.hold_until)"] | sort | join(" ")')
+  assert_eq "$out" "later-call=2099-01-01 past-call=2020-01-01 plain-call=null" "hold_until and the items"
+  printf 'yes\n' > "$home/decision.txt"
+  captain "$home" "$T1" answer past-call --decision-file "$home/decision.txt" --release >/dev/null || fail "release refused"
+  assert_eq "$(items_of "$home" "$T1" | jq -r '[.[].task] | sort | join(",")')" "later-call,plain-call" "a released hold left the list"
+  pass "list gives the date of a deferred hold and keeps it after the date"
+}
+
+test_list_names_each_lead_home_it_could_not_read() {
+  local main locked out
+  main=$(make_home unread-main)
+  locked=$(make_home unread-locked)
+  rm "$locked/data/backlog.md"
+  mkdir "$locked/data/backlog.md"
+  printf -- '- gone - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$TMP_ROOT/no-such-home" > "$main/data/secondmates.md"
+  printf -- '- locked - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$locked" >> "$main/data/secondmates.md"
+  captain "$main" "$T0" hold main-call --title "Main call" --reason "r" --repo sample >/dev/null
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  assert_eq "$(printf '%s' "$out" | jq -r '[.unread_homes[].id] | join(",")')" "gone,locked" "unread homes"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.drift[] | select(.type == "unreadable_home")] | length')" "2" "drift rows"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" "main-call" "items of the read home"
+  assert_eq "$(captain "$locked" "$T0" list --json | jq -r '[.unread_homes[].id] | join(",")')" "main" "own home unread"
+  pass "list names each home that it could not read"
+}
+
+test_list_shows_a_vetoed_decision_as_vetoed() {
+  local home out
+  home=$(make_home vetoed)
+  printf '%s' '{"kind":"question","questions":[{"id":"d6","text":"Which log format?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"recommendation":"b","class":"none","undo_cost":"hours"}]}' > "$home/one.json"
+  captain "$home" "$T0" hold log-format --spec "$home/one.json" --repo sample >/dev/null
+  captain "$home" "$T1" decide log-format d6 --auto >/dev/null || fail "auto decision refused"
+  out=$(captain "$home" "$T1" list --json --decided-since "$T0" | jq -r '.items[] | "\(.task) \(.vetoed) \(.reopened_as)"')
+  assert_eq "$out" "log-format false null" "an applied decision before the veto"
+  captain "$home" "$T1" veto log-format d6 >/dev/null || fail "veto refused"
+  out=$(captain "$home" "$T1" list --json --decided-since "$T0" | jq -r '[.items[] | "\(.task) \(.status) \(.vetoed) \(.reopened_as)"] | sort | join("; ")')
+  assert_eq "$out" "log-format applied true log-format-veto-d6; log-format-veto-d6 open true null" "the vetoed decision and the open question"
+  pass "list shows that a decision was vetoed and that the question is open again"
 }
 
 test_release_of_a_captain_row_removes_it_from_queued() {
@@ -378,5 +423,8 @@ fm_test_run \
   test_list_reports_answered_by_events \
   test_list_legacy_hold_without_spec_shows_in_this_week \
   test_list_all_homes_reads_registered_leads_and_flags_stale_summaries \
+  test_list_gives_the_until_date_and_keeps_the_item \
+  test_list_names_each_lead_home_it_could_not_read \
+  test_list_shows_a_vetoed_decision_as_vetoed \
   test_release_of_a_captain_row_removes_it_from_queued \
   test_an_automatic_decision_is_not_a_recorded_approval
