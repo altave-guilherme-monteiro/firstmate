@@ -68,6 +68,10 @@ esac
   echo "error: backend=t3code already runs $HARNESS at T3's full-access runtime mode and cannot honor config/$SETTING=$FALLBACK; approve the pending request in T3 Code itself or choose another backend; nothing changed" >&2
   exit 1
 }
+! fm_backend_agent_foreign "$(fm_backend_of_meta "$META")" "$META" || {
+  echo "error: task $ID's terminal holds an agent without this record's launch mark; nothing changed. $FM_BACKEND_FOREIGN_AGENT_NEXT_STEP" >&2
+  exit 1
+}
 [ ! -e "$CONFIG/$SETTING" ] && [ ! -L "$CONFIG/$SETTING" ] || {
   echo "error: config/$SETTING already exists; nothing overwritten" >&2
   exit 1

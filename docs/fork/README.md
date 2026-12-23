@@ -122,6 +122,7 @@ graph TD
 - Each home sets its allowance in `config/resource-limits`: `memory_high`, `memory_max`, and `cpu_quota`.
 - The main home also sets the total allowance on `fm.slice` with the `total_` keys.
 - With `permanent_memory` in the main home, the leads are in `fm-permanent.slice`, and the home slices of the workers are below `fm-workers.slice`.
+- With that key, each session start also moves the session process of its home into `fm-permanent.slice`.
 - `docs/configuration.md` "Resource limits" owns the file format.
 - On the `hc` backend, each lead terminal and each worker terminal starts in a scope under the slice of its home.
 - A dispatch refuses when the slice of the home has under 1 GB of free memory.
@@ -155,7 +156,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Trace context to otel-cli | `bin/` otel-cli consumer |
 | User preference files change only by explicit instruction | `AGENTS.md`, `.agents/skills/stow/` |
 | Brief additions | `docs/fork/brief-include.md` |
-| Context store script | `bin/fm-context.sh`, `docs/configuration.md` |
+| Context store script | `bin/fm-context.sh`, `bin/fm-context-claims.py`, `docs/configuration.md` |
 | Tenant separation, opt-in with `config/tenants` | `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `bin/fm-spawn.sh`, `bin/fm-config-inherit-lib.sh`, `docs/configuration.md` |
 | Lead charter templates and worker types | `docs/fork/charters/`, `docs/fork/worker-types/` |
 | Affected-only pull request CI for each behaviour test lane (`--affected`, `--ci-scope`) | `bin/fm-test-run.sh`, `.github/workflows/ci.yml`, `docs/fm-test-portable-shards.md` |

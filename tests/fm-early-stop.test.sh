@@ -791,6 +791,78 @@ test_an_interrupted_stop_is_completed_also_with_normal_memory() {
   pass "an interrupted stop is completed also with normal memory"
 }
 
+record_frozen() {
+  printf '%s\n' epoch=1 worker=fix-a1 "spawn_gen=$(gen_for fix-a1)" 'reason=memory is low' values=old \
+    "agent=$AGENT:$(start_of "$AGENT")" "frozen=$1:$(start_of "$1")" >"$H/state/fix-a1.early-stop"
+}
+
+assert_the_worker_continues() {
+  { process_running "$AGENT" && ! frozen "$AGENT"; } || fail "$1: the worker did not continue"
+  assert_absent "$H/state/fix-a1.early-stop" "$1: the record is dropped"
+  assert_absent "$H/state/fix-a1.status" "$1: no status says that the worker stopped"
+  assert_equals 0 "$(wake_count 'stopped worker fix-a1')" "$1: no record of a stop"
+}
+
+test_an_interrupted_stop_with_nothing_suspended_stops_nothing() {
+  make_world gap
+  start_agent "$H" fix-a1 ship
+  record_frozen "$AGENT"
+  measure 9000
+  assert_the_worker_continues "ended before the signal"
+
+  interrupt_stop "$AGENT"
+  # shellcheck disable=SC2046
+  kill -CONT "$AGENT" $(pgrep -P "$AGENT")
+  measure 9000
+  assert_the_worker_continues "continued by a person"
+  pass "an interrupted stop with nothing suspended stops nothing"
+}
+
+test_an_interrupted_stop_with_one_suspended_process_is_completed() {
+  local child
+  make_world child
+  start_agent "$H" fix-a1 ship bash "$W/fm-proof-heavy.sh"
+  wait_until has_child "$AGENT" fm-proof-heavy || fail "the child did not start"
+  child=$(child_of "$AGENT" fm-proof-heavy)
+  record_frozen "$child"
+  kill -STOP "$child"
+  measure 9000
+  ! process_running "$AGENT" || fail "the stop was not completed"
+  ! process_running "$child" || fail "the suspended process is left"
+  assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the stop"
+  pass "an interrupted stop with one suspended process is completed"
+}
+
+assert_reports() {
+  assert_equals "$1" "$(wake_count 'stopped worker fix-a1')" "$3: records in the wake queue"
+  assert_equals "$2" "$(grep -c 'blocked \[key=early-stop\]' "$H/state/fix-a1.status")" "$3: status lines"
+}
+
+end_the_step_before_stopped() {
+  sed -i '/^stopped=/d' "$H/state/fix-a1.early-stop"
+  measure 9000
+  assert_grep "stopped=1" "$H/state/fix-a1.early-stop" "the report is closed"
+}
+
+test_an_interrupted_report_is_not_repeated_and_not_lost() {
+  make_world twice
+  start_agent "$H" fix-a1 ship
+  measure_times 3 1000
+  assert_reports 1 1 "the stop"
+  end_the_step_before_stopped
+  assert_reports 1 1 "ended after the report"
+  rm "$H/state/fix-a1.status"
+  end_the_step_before_stopped
+  assert_reports 1 1 "ended between the two records"
+  : >"$H/state/.wake-queue"
+  end_the_step_before_stopped
+  assert_reports 0 1 "ended after the report, and the record was acknowledged"
+  sed -i 's/^epoch=.*/epoch=1/' "$H/state/fix-a1.early-stop"
+  end_the_step_before_stopped
+  assert_reports 1 2 "another stop of the same task"
+  pass "one stop gives one report after an interruption, and no report is lost"
+}
+
 test_an_unfinished_record_without_a_frozen_process_is_dropped() {
   make_world drop
   start_agent "$H" fix-a1 ship
@@ -972,6 +1044,211 @@ no_process() {
   ! pgrep -f "$1" >/dev/null
 }
 
+WAIT_CODE='import os, sys, time; os.posix_spawn("/bin/true", ["true"], {}, file_actions=[(os.POSIX_SPAWN_OPEN, 3, sys.argv[1], os.O_RDONLY, 0)]); time.sleep(300)'
+
+in_state() {
+  [ "$(process_state "$1")" = "$2" ]
+}
+
+waiter_left_its_wait() {
+  ! in_state "$WAITER" D
+}
+
+test_a_stop_that_waits_is_taken_back_before_the_record_is_dropped() {
+  command -v python3 >/dev/null 2>&1 || { pass "skipped: an uninterruptible wait needs python3"; return; }
+  make_world pending
+  start_agent "$H" fix-a1 ship
+  mkfifo "$W/pause"
+  python3 -c "$WAIT_CODE" "$W/pause" &
+  WAITER=$!
+  AGENT_PIDS+=("$WAITER")
+  wait_until in_state "$WAITER" D || fail "no process in an uninterruptible wait"
+  record_frozen "$WAITER"
+  kill -STOP "$WAITER"
+  measure 9000
+  assert_absent "$H/state/fix-a1.early-stop" "the record of a stop that suspended nothing is gone"
+  : <>"$W/pause"
+  wait_until waiter_left_its_wait || fail "the wait did not end"
+  sleep 0.3
+  in_state "$WAITER" S || fail "a process is suspended without a record: $(process_state "$WAITER")"
+  kill -KILL "$WAITER"
+  pass "a stop that waits is taken back before the record is dropped"
+}
+
+test_a_stop_of_a_person_that_still_waits_is_not_recorded_as_a_stop_of_the_machine() {
+  local waiter
+  command -v python3 >/dev/null 2>&1 || { pass "skipped: an uninterruptible wait needs python3"; return; }
+  make_world person-pending
+  mkfifo "$W/pause"
+  start_agent "$H" fix-a1 ship python3 -c "$WAIT_CODE" "$W/pause"
+  wait_until has_child "$AGENT" posix_spawn || fail "the child did not start"
+  wait_until has_child "$(child_of "$AGENT" posix_spawn)" posix_spawn || fail "the child did not start"
+  waiter=$(child_of "$(child_of "$AGENT" posix_spawn)" posix_spawn)
+  wait_until in_state "$waiter" D || fail "no process in an uninterruptible wait"
+  kill -STOP "$waiter"
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "the worker did not stop"
+  assert_grep "frozen=$AGENT:" "$H/state/fix-a1.early-stop" "the record names the agent that the stop froze"
+  assert_no_grep "frozen=$waiter:" "$H/state/fix-a1.early-stop" "a stop of a person is not a stop of the machine"
+  pass "a stop of a person that still waits is not recorded as a stop of the machine"
+}
+
+test_a_stop_whose_agent_ends_before_its_kill_is_still_reported() {
+  make_world vanished
+  cp "$(command -v bash)" "$W/bin/git"
+  cat >"$W/slow-git.sh" <<'SH'
+trap 'kill -KILL "$(cat "$1")"; sleep 0.5; exit' TERM
+while :; do sleep 0.2; done
+SH
+  start_agent "$H" fix-a1 ship "$W/bin/git" "$W/slow-git.sh" "$W/agent.pid"
+  printf '%s\n' "$AGENT" >"$W/agent.pid"
+  wait_until has_child "$AGENT" slow-git || fail "the fake git did not start"
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "the worker did not stop"
+  assert_reports 1 1 "the agent ended during the stop"
+  assert_grep "stopped=1" "$H/state/fix-a1.early-stop" "the record stays for the new start"
+  pass "a stop whose agent ends before its kill is still reported"
+}
+
+test_a_reused_process_number_gets_no_signal_when_the_record_is_dropped() {
+  local other
+  make_world reused-drop
+  start_agent "$H" fix-a1 ship
+  sleep 300 &
+  other=$!
+  AGENT_PIDS+=("$other")
+  record_frozen "$other"
+  sed -i "s/^frozen=.*/frozen=$other:1/" "$H/state/fix-a1.early-stop"
+  kill -STOP "$other"
+  wait_until frozen "$other" || fail "the other process is not suspended"
+  measure 9000
+  assert_absent "$H/state/fix-a1.early-stop" "the record is dropped"
+  frozen "$other" || fail "a process with another start time got a signal"
+  kill -KILL "$other"
+  pass "a reused process number gets no signal when the record is dropped"
+}
+
+test_a_worker_that_a_person_suspended_before_the_stop_stays_suspended() {
+  make_world person-held
+  start_agent "$H" fix-a1 ship
+  kill -STOP "$AGENT"
+  printf '%s\n' epoch=1 worker=fix-a1 "spawn_gen=$(gen_for fix-a1)" 'reason=memory is low' values=old \
+    "agent=$AGENT:$(start_of "$AGENT")" >"$H/state/fix-a1.early-stop"
+  measure 9000
+  assert_absent "$H/state/fix-a1.early-stop" "the record of a stop that froze nothing is gone"
+  frozen "$AGENT" || fail "a worker that a person suspended continued"
+  kill -KILL "$AGENT"
+  pass "a worker that a person suspended before the stop stays suspended"
+}
+
+queue_closed() {
+  mkdir -p "$H/state/.wake-queue"
+}
+
+queue_open() {
+  rmdir "$H/state/.wake-queue"
+}
+
+test_the_report_of_a_suspended_worker_is_not_lost() {
+  make_world person-queue
+  start_agent "$H" fix-a1 ship
+  kill -STOP "$AGENT"
+  measure_times 2 1000
+  queue_closed
+  next_measurement 1000
+  early_stop step 2>"$W/stderr" || true
+  ! process_running "$AGENT" || fail "the suspended worker did not stop"
+  measure 9000
+  assert_present "$H/state/fix-a1.early-stop" "the record stays while the report is not complete"
+  queue_open
+  measure 9000
+  assert_reports 1 1 "the queue opened again"
+  assert_grep "stopped=1" "$H/state/fix-a1.early-stop" "the record stays for the new start"
+
+  make_world person-cut
+  start_agent "$H" fix-a1 ship
+  kill -STOP "$AGENT"
+  measure_times 3 1000
+  assert_reports 1 1 "the stop"
+  sed -i '/^stopped=/d' "$H/state/fix-a1.early-stop"
+  rm "$H/state/fix-a1.status"
+  : >"$H/state/.wake-queue"
+  measure 9000
+  assert_reports 1 1 "ended before the report"
+  pass "the report of a worker that a person suspended is not lost"
+}
+
+measure_with_closed_queue() {
+  local count=$1
+  while [ "$count" -gt 0 ]; do
+    next_measurement 1000
+    early_stop step 2>"$W/stderr" || true
+    count=$((count - 1))
+  done
+}
+
+test_a_report_that_fails_does_not_stop_the_protection() {
+  local older newer
+  make_world queue-blocks
+  start_agent "$H" fix-a1 ship
+  older=$AGENT
+  start_agent "$H" fix-b2 ship
+  newer=$AGENT
+  queue_closed
+  measure_with_closed_queue 3
+  ! process_running "$newer" || fail "the newer worker did not stop"
+  process_running "$older" || fail "one decision stopped two workers"
+  measure_with_closed_queue 2
+  process_running "$older" || fail "the count did not start again after the stop"
+  measure_with_closed_queue 4
+  ! process_running "$older" || fail "an open report stopped the protection"
+  queue_open
+  measure_times 2 9000
+  assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the older worker"
+  assert_equals 1 "$(wake_count 'stopped worker fix-b2')" "one record for the newer worker"
+  assert_equals 1 "$(grep -c 'blocked \[key=early-stop\]' "$H/state/fix-a1.status")" "one status line"
+  assert_equals 1 "$(grep -c 'blocked \[key=early-stop\]' "$H/state/fix-b2.status")" "one status line"
+
+  make_world queue-completes
+  start_agent "$H" fix-a1 ship
+  older=$AGENT
+  interrupt_stop "$older"
+  start_agent "$H" fix-b2 ship
+  newer=$AGENT
+  queue_closed
+  measure_with_closed_queue 1
+  ! process_running "$older" || fail "the interrupted stop was not completed"
+  process_running "$newer" || fail "a second worker stopped for the same decision"
+  queue_open
+  pass "a report that fails does not stop the protection, and one decision stops one worker"
+}
+
+test_a_new_start_does_not_lose_an_open_report() {
+  local newer
+  make_world queue-again
+  start_agent "$H" fix-a1 ship
+  queue_closed
+  measure_with_closed_queue 3
+  ! process_running "$AGENT" || fail "the worker did not stop"
+  launch_agent "$H" fix-a1 s1700000009.again.1
+  newer=$AGENT
+  write_record "$H" fix-a1 ship s1700000009.again.1
+  early_stop relaunched fix-a1
+  touch "$H/state/fix-a1.turn-ended"
+  measure 9000
+  assert_present "$H/state/fix-a1.early-stop" "the record stays while the report is not complete"
+  queue_open
+  measure 9000
+  process_running "$newer" || fail "the new agent stopped"
+  assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the stop"
+  assert_grep "blocked [key=early-stop]" "$H/state/fix-a1.status" "the owner learns of the stop"
+  touch "$H/state/fix-a1.turn-ended"
+  measure 9000
+  assert_equals "resolved" "$(tail -1 "$H/state/fix-a1.status" | cut -d' ' -f1)" "the next work of the new agent closes it"
+  assert_absent "$H/state/fix-a1.early-stop" "the record is gone after the report"
+  pass "a new start does not lose an open report"
+}
+
 fm_test_run \
   test_without_the_line_nothing_happens \
   test_short_measurements_stop_nothing \
@@ -1002,10 +1279,21 @@ fm_test_run \
   test_a_terminal_tool_without_an_answer_does_not_hold_the_step \
   test_an_interrupted_stop_is_completed_also_with_normal_memory \
   test_an_unfinished_record_without_a_frozen_process_is_dropped \
+  test_an_interrupted_stop_with_nothing_suspended_stops_nothing \
+  test_an_interrupted_stop_with_one_suspended_process_is_completed \
+  test_an_interrupted_report_is_not_repeated_and_not_lost \
   test_a_worker_that_started_again_is_not_reported_as_stopped \
   test_a_newer_agent_outside_its_recorded_terminal_protects_the_older_ones \
   test_a_step_that_reaches_its_limit_is_told_once_in_each_period \
   test_an_interrupted_stop_is_completed_when_memory_is_low \
   test_a_limited_worker_on_its_own_terminal_stops \
   test_an_agent_on_another_terminal_without_a_tenant_stays \
-  test_an_interrupted_stop_of_a_limited_worker_is_completed
+  test_an_interrupted_stop_of_a_limited_worker_is_completed \
+  test_a_stop_that_waits_is_taken_back_before_the_record_is_dropped \
+  test_a_stop_of_a_person_that_still_waits_is_not_recorded_as_a_stop_of_the_machine \
+  test_a_stop_whose_agent_ends_before_its_kill_is_still_reported \
+  test_a_reused_process_number_gets_no_signal_when_the_record_is_dropped \
+  test_a_worker_that_a_person_suspended_before_the_stop_stays_suspended \
+  test_the_report_of_a_suspended_worker_is_not_lost \
+  test_a_report_that_fails_does_not_stop_the_protection \
+  test_a_new_start_does_not_lose_an_open_report

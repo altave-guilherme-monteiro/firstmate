@@ -142,7 +142,7 @@ fm_secondmate_liveness_recent_attempts() {  # <id> <window-secs>
 fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
   local meta=$1 id=$2 mode=$3
   FM_SM_LIVE_STATUS=skipped FM_SM_LIVE_STATE=unknown FM_SM_LIVE_KILL=0 FM_SM_LIVE_RESUME=0
-  FM_SM_LIVE_CAUSE='' FM_SM_LIVE_WHERE='' FM_SM_LIVE_REASON='' FM_SM_LIVE_LINE=''
+  FM_SM_LIVE_CAUSE='' FM_SM_LIVE_WHERE='' FM_SM_LIVE_REASON='' FM_SM_LIVE_LINE='' FM_SM_LIVE_SUSPENDED=''
   local window harness remote_host remote_rc out agent_state readiness_reason route_out remote_backend expected_remote_backend
   window=$(fm_meta_get "$meta" window)
   [ -n "$window" ] || { FM_SM_LIVE_STATUS=silent; return 0; }
@@ -233,7 +233,9 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
   target=$(fm_backend_target_of_meta "$meta")
   [ -n "$target" ] || target="$window"
   agent_state=$(fm_backend_agent_state "$backend" "$target" 2>/dev/null) || agent_state=unreadable
-  [ "$agent_state" != dead ] || ! fm_backend_agent_suspended "$backend" "$meta" >/dev/null || agent_state=alive
+  if [ "$agent_state" = dead ] && FM_SM_LIVE_SUSPENDED=$(fm_backend_agent_suspended "$backend" "$meta"); then
+    agent_state=alive
+  fi
   case "$harness" in
     claude|codex|opencode|pi|pi-signed|grok|kimi|omp) ;;
     *)
@@ -277,6 +279,16 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
       ;;
   esac
   return 0
+}
+
+fm_secondmate_liveness_suspension_due() {  # <id>
+  local marker="$STATE/.secondmate-suspended-$1"
+  [ -n "$FM_SM_LIVE_SUSPENDED" ] || { rm -f "$marker"; return 1; }
+  [ "$(cat "$marker" 2>/dev/null)" != "$FM_SM_LIVE_SUSPENDED" ]
+}
+
+fm_secondmate_liveness_suspension_reported() {  # <id>
+  printf '%s' "$FM_SM_LIVE_SUSPENDED" > "$STATE/.secondmate-suspended-$1"
 }
 
 # fm_secondmate_liveness_relaunch <meta> <id> [timeout-secs]

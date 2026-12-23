@@ -18,8 +18,10 @@
 # --proven-isolated, or script paths keeps only the selected scripts that the
 # --changed map says the diff against --base reaches. It keeps the whole
 # selection when the diff touches this runner, the isolation proof, a workflow,
-# tests/lib.sh, a path with no test mapping, or more than
-# AFFECTED_FULL_THRESHOLD scripts, or when the base ref is missing.
+# a test helper, a path with no test mapping, or more than
+# AFFECTED_FULL_THRESHOLD scripts, deletes a file in bin/, or cannot be read,
+# or when the base ref is missing or has no common history with HEAD. A moved
+# file counts as deleted and new.
 #   fm-test-run.sh --lane portable-serial-3of10 --affected --base origin/main
 #   fm-test-run.sh --ci-scope [--base <git-ref>]   (prints "full<TAB>reason" or
 #                                                   "affected<TAB>count")
@@ -190,6 +192,7 @@ LANE=
 BASE_REF=origin/main
 AFFECTED=0
 CI_SCOPE=0
+CHANGED_RENAMES=--find-renames
 AFFECTED_SCRIPTS=()
 AFFECTED_FULL_REASON=
 CHANGED_UNMAPPED_FATAL=1
@@ -320,7 +323,7 @@ family_for_basename() {
     fm-brief.test.sh|fm-dod-lib.test.sh|fm-merge-local.test.sh|fm-vendor-auth-probe.test.sh|\
     fm-calm-pi-extension.test.sh|fm-cd-pretool-check.test.sh|\
     fm-classify-decision-key.test.sh|\
-    fm-composer-ghost.test.sh|fm-composer-lib.test.sh|fm-contract.test.sh|fm-message.test.sh|fm-contract-check.test.sh|fm-worker-type.test.sh|\
+    fm-composer-ghost.test.sh|fm-composer-lib.test.sh|fm-contract.test.sh|fm-message.test.sh|fm-contract-check.test.sh|fm-worker-type.test.sh|fm-proof.test.sh|\
     fm-crew-state.test.sh|fm-captain-hold-lifecycle.test.sh|fm-captain-hold-decisions.test.sh|\
     fm-captain-hold-teardown.test.sh|\
     fm-documentation-audiences.test.sh|fm-ensure-agents-md.test.sh|fm-graphify-setup.test.sh|fm-forge-detect.test.sh|fm-grok-harness.test.sh|\
@@ -1489,6 +1492,9 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-read-repetition-live.test.sh
       printf '%s\n' __script__:fm-pi-primary-types.test.sh
       ;;
+    tests/fixtures/fm-context-pairs.tsv)
+      printf '%s\n' __script__:fm-context-claims.test.sh
+      ;;
     tests/fixtures/fm-claude-request-capture.py)
       printf '%s\n' __script__:fm-claude-tool-exclude-live.test.sh
       printf '%s\n' __script__:fm-claude-grant-live.test.sh
@@ -1597,6 +1603,10 @@ families_for_changed_path() {
       printf '%s\n' session-bootstrap
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       ;;
+    bin/fm-lead-residue-lib.sh)
+      printf '%s\n' "__script__:fm-secondmate-safety.test.sh"
+      printf '%s\n' "__script__:fm-spawn-pool-base-freshen.test.sh"
+      ;;
     bin/fm-composer-lib.sh)
       # The shared shape catalogue is vendor-rendered signal; a change to it
       # re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
@@ -1656,6 +1666,15 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-message.test.sh"
       printf '%s\n' "__script__:fm-contract-check.test.sh"
       printf '%s\n' "__script__:fm-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-proof.test.sh"
+      ;;
+    tests/fixtures/fm-evidence-tools.sh)
+      printf '%s\n' "__script__:fm-proof.test.sh"
+      printf '%s\n' "__script__:fm-message.test.sh"
+      printf '%s\n' "__script__:fm-contract-check.test.sh"
+      ;;
+    tests/fixtures/fm-prepared-defect.sh)
+      printf '%s\n' "__script__:fm-proof.test.sh"
       ;;
     .agents/skills/quota-array-dispatch/SKILL.md)
       printf '%s\n' pure-contract-unit
@@ -1756,9 +1775,9 @@ families_for_changed_path() {
 
 changed_paths() {
   local base=$1
-  git -C "$ROOT" diff --name-only "${base}...HEAD" 2>/dev/null
-  git -C "$ROOT" diff --name-only HEAD 2>/dev/null
-  git -C "$ROOT" ls-files --others --exclude-standard 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only "${base}...HEAD" 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only HEAD 2>/dev/null
+  git -C "$ROOT" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null
 }
 
 select_changed() {
@@ -1871,7 +1890,11 @@ apply_exclude_families() {
 
 affected_shared_path() {
   case "$1" in
-    bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|.github/workflows/*|tests/lib.sh)
+    tests/*.test.*)
+      return 1
+      ;;
+    bin/fm-test-run.sh|bin/fm-test-isolation-proof.sh|.github/workflows/*|\
+    tests/*.sh|tests/*.mjs|tests/*.py)
       return 0
       ;;
   esac
@@ -1879,7 +1902,7 @@ affected_shared_path() {
 }
 
 affected_resolve() {
-  local path saved_count
+  local path saved_count CHANGED_RENAMES=--no-renames
   local -a saved=()
   AFFECTED_FULL_REASON=
   AFFECTED_SCRIPTS=()
@@ -1888,12 +1911,28 @@ affected_resolve() {
     AFFECTED_FULL_REASON="base ref not found: $BASE_REF"
     return 0
   fi
+  if ! git -C "$ROOT" merge-base "$BASE_REF" HEAD >/dev/null 2>&1; then
+    AFFECTED_FULL_REASON="no common history with $BASE_REF"
+    return 0
+  fi
+  if ! git -C "$ROOT" diff "$CHANGED_RENAMES" --name-only "$BASE_REF...HEAD" >/dev/null 2>&1; then
+    AFFECTED_FULL_REASON="cannot read the changes vs $BASE_REF"
+    return 0
+  fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     if affected_shared_path "$path"; then
       AFFECTED_FULL_REASON="shared path changed: $path"
       return 0
     fi
+    case $path in
+      bin/*)
+        if [ ! -e "$ROOT/$path" ]; then
+          AFFECTED_FULL_REASON="deleted script: $path"
+          return 0
+        fi
+        ;;
+    esac
   done < <(changed_paths "$BASE_REF")
   saved=("${SCRIPTS[@]+"${SCRIPTS[@]}"}")
   SCRIPTS=()

@@ -55,6 +55,9 @@
 #          failed names whether the endpoint was missing or agent-less.
 #          Already-live and successfully relaunched secondmates are silent
 #          unless FM_BOOTSTRAP_VERBOSE_FACTS=1 requests BOOTSTRAP_INFO facts.
+#          A suspended secondmate is left alone and gives no line: its one report
+#          is a `check` wake, and it is marked as reported only after that wake
+#          is in the queue.
 #          A TANGLE line means the firstmate primary checkout (FM_ROOT) is stranded
 #          on a feature branch instead of its default branch - a crewmate's work
 #          landed in the primary instead of its own worktree; restore it per the line.
@@ -827,6 +830,10 @@ secondmate_liveness_one() {  # <meta> <id>
       ;;
     alive)
       [ "${FM_BOOTSTRAP_VERBOSE_FACTS:-0}" != 1 ] || echo "BOOTSTRAP_INFO: $FM_SM_LIVE_LINE"
+      if fm_secondmate_liveness_suspension_due "$id"; then
+        fm_wake_append check "secondmate-suspended-$id" "check: secondmate $id left alone: $FM_SM_LIVE_SUSPENDED" \
+          && fm_secondmate_liveness_suspension_reported "$id"
+      fi
       ;;
     relaunchable)
       if fm_secondmate_liveness_relaunch "$meta" "$id"; then

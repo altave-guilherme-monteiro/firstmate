@@ -36,6 +36,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-decision-hold.sh`    | One-release compatibility shim mapping the retired decision commands onto fm-captain-hold.sh |
 | `fm-ask-freshness.sh`    | Check, when the opt-in freshness gate is enabled, that every triage-report row's timestamp is within the allowed age before the row becomes a captain ask |
 | `fm-context.sh`          | Read, write, list, and check the context store; its `--help` owns the note format and the refusals |
+| `fm-context-claims.py`   | Hold the form, the refusals, and the level of a claim for `fm-context.sh`, its only caller |
 | `fm-tenant-lib.sh`       | Select the tenant of a spawn and put the tenant limit in front of its launch command |
 | `fm-tenant-limit.py`     | Check `config/tenants` and run one command with only the files, tools, and network of its tenant |
 | `fm-brief.sh`            | Scaffold ship (explicit `--mode`, plus the project's registered `--forge` and `--pr`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout |
@@ -64,6 +65,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-resource-guard.sh`   | `resource-guard` hook: refuses the configured heavy commands on a protected machine |
 | `fm-skill-gate.sh`       | `skill-gate` hook: a Claude ship worker opens the required skills before it edits and before it ends |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
+| `fm-lead-residue-lib.sh` | Name what a retired lead's home leaves in a pool slot, remove it only when nothing there can hold work, and save a lead's `data/` before a delete |
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |
 | `fm-primary-scope-lib.sh` | Shared task-worker exclusion and marker-or-plain-checkout primary-home predicate for tracked hooks |
 | `fm-session-lock-lib.sh` | Shared session-lock ownership from harness ancestry, a trusted Claude session id, on Windows/Git Bash a published harness pid, or an agy rewaker's secret-bound delegate in a `config/agy-async` home, for fm-lock.sh and the Claude Stop auto-arm, plus the reclaim verdict recovery callers apply, the ps-free identity fallback behind it, and the read-only lock inspection behind `fm-lock.sh status` and `fm-inbox.sh ready` |
@@ -155,9 +157,11 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-contract.jq`         | Check the form of a worker contract, and of a message against its contract ([architecture/worker-contract.md](architecture/worker-contract.md)) |
 | `fm-worker-type.jq`      | Check the form of a `type.json` (`--slurpfile type`, `--arg folder`) or of `config/worker-types.json` (`--slurpfile home`) ([architecture/worker-types.md](architecture/worker-types.md)) |
 | `fm-form.jq`             | Form rules that `fm-contract.jq` and `fm-worker-type.jq` include |
+| `fm-worker-type.sh`      | Build and check the session folder of a worker type, or print a type as text; no script calls `build` yet; its header owns the call form ([architecture/worker-types.md](architecture/worker-types.md)) |
 | `fm-message.sh`          | Send one message of a task contract, from a worker to the lead or from the lead to a worker; its header owns the call form and the result lines |
 | `fm-card-shape.sh`       | Refuse a new tracker card that lacks the mandatory template; `fm-youtrack.sh` calls it |
 | `fm-contract-check.sh`   | Decide if a valid message covers the end of a worker turn, and count the refusals; its header owns the call form and the result lines |
+| `fm-proof.sh`            | Record the runs of a review, and check the proof that names them ([architecture/proof-check.md](architecture/proof-check.md)); its header owns the call form and the exit statuses |
 | `fm-classify-lib.sh`     | Shared wake classification, durable keyed-decision folds and scans, unread status selection, home-owned status-append ranges, and bounded latest-event snapshots |
 | `fm-send.sh`             | Steer a task via a durable inbox record plus doorbell, or send a supported key or typed harness invocation through the recorded backend |
 | `fm-branch-prompt.sh`    | Emit the shared supervision branch's byte-stable system prompt ([pi-supervision-branch.md](pi-supervision-branch.md), [supervision-host.md](supervision-host.md)) |

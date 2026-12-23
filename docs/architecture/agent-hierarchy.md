@@ -288,6 +288,9 @@ flowchart TD
   R -->|accepted| F([User accepts the deck])
 ```
 
+[`slide-check.md`](slide-check.md) owns the planned measures, the order of the images-only review, and the entry of the skill.
+[`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons.
+
 ### Quality of skills, hooks, and rules - Planned
 
 A list of skills does not prove their use.
@@ -543,6 +546,9 @@ It uses the system as a user does.
 - A security scan always runs.
 - The reviewer reads the code when the change affects access, secrets, or stored data.
 - The user approves each merge, unless a standing permission of the project says something different.
+
+[`delivery-path.md`](delivery-path.md) owns the planned default delivery path, the proof that a merge needs, and the security scan.
+[`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns its reasons.
 
 ## Observability and KPIs - Partial
 
