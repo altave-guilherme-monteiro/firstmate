@@ -38,7 +38,10 @@ case "$cmd" in
     printf '{"jsonrpc":"2.0","id":1,"result":{"generation":%s}}\n' "${FAKE_HC_GENERATION:-1}"
     ;;
   ls) cat "$D/ls.json" 2>/dev/null || printf '{"terminals":[]}\n' ;;
-  run) cat "$D/run.json" ;;
+  run)
+    [ ! -f "$D/run.delay" ] || sleep "$(cat "$D/run.delay")"
+    cat "$D/run.json"
+    ;;
   get)
     [ ! -S "$D/core.sock" ] || exec python3 -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); s.recv(1)' "$D/core.sock"
     [ -f "$D/$last.exit" ] && exit "$(cat "$D/$last.exit")"
@@ -48,6 +51,7 @@ case "$cmd" in
   rm) [ -e "$D/rm-sticks" ] || rm -f "$D/$last.json"; printf '{}\n' ;;
   read) [ ! -f "$D/read.exit" ] || exit 1; printf 'screen of %s\n' "$last" ;;
   send)
+    case "$last" in *launch.*) [ ! -f "$D/launch.delay" ] || sleep "$(cat "$D/launch.delay")" ;; esac
     [ ! -f "$D/send.delay" ] || sleep "$(cat "$D/send.delay")"
     if [ -f "$D/send.exit" ]; then
       printf '{"error":{"kind":"%s"}}\n' "$(cat "$D/send.kind" 2>/dev/null || echo blocked)" >&2
@@ -419,6 +423,12 @@ test_control_leaves_an_agent_without_the_launch_mark() {
       expect_code 1 "$rc" "$verb must refuse an agent with $mark"$'\n'"$out"
       assert_contains "$out" "launch mark" "$verb must say why"
     done
+    rc=0
+    out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+      "$FM_TEST_ROOT/bin/fm-approval-failover.sh" apply "$id" 2>&1) || rc=$?
+    expect_code 1 "$rc" "approval failover must refuse an agent with $mark"$'\n'"$out"
+    assert_contains "$out" "launch mark" "approval failover must say why"
+    assert_absent "$HOMEDIR/config/claude-permission-mode" "a refused failover must not write its setting"
     stop_agent_process
   done
   assert_no_input
@@ -517,6 +527,73 @@ test_a_send_without_an_answer_is_unknown_and_is_not_repeated() {
   out=$(FM_HC_CALL_TIMEOUT=1 hc_shell 'fm_backend_hc_send_text_submit fmtest:t2 hello 5 0.4 0' 2>/dev/null)
   assert_equals empty "$out" "a send that waits for a turn keeps its full wait"
   pass "hc: the call limit keeps a requested wait and never sends again"
+}
+
+test_a_creation_without_an_answer_says_the_terminal_can_appear() {
+  local out rc=0
+  setup_case slowrun
+  printf '4\n' > "$D/run.delay"
+  out=$(FM_HC_CALL_TIMEOUT=1 hc_shell 'fm_backend_hc_create_task fmtest fm-a1 /tmp /tmp/project' 2>&1) || rc=$?
+  expect_code 1 "$rc" "a creation without an answer must fail"$'\n'"$out"
+  assert_contains "$out" "gave no answer in time" "the message must say why"
+  assert_contains "$out" "the terminal can still appear" "the message must say what can happen"
+  pass "hc: a creation at the time limit says that the terminal can still appear"
+}
+
+test_a_launch_without_an_answer_says_the_agent_can_start() {
+  local out rc=0 id=hcslow wt
+  setup_case slowlaunch
+  write_hc_meta "$id" scout
+  wt=$(cd "$D/wt" && pwd -P)
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash
+  jq --arg w "$wt" '.cwd = $w | .foreground.cwd = $w' "$D/t2.json" > "$D/t2.tmp" && mv "$D/t2.tmp" "$D/t2.json"
+  sed "s|^worktree=.*|worktree=$wt|" "$HOMEDIR/state/$id.meta" > "$D/meta" && mv "$D/meta" "$HOMEDIR/state/$id.meta"
+  printf '#!/bin/sh\nexit 0\n' > "$FB/claude"
+  chmod +x "$FB/claude"
+  mkdir -p "$D/user-home"
+  printf '# Task\n## Captain%ss intent\nStart again.\n\n## Firstmate spec\nKeep the copy.\n' "'" > "$HOMEDIR/data/$id/brief.md"
+  printf '4\n' > "$D/launch.delay"
+  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT \
+    FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" FM_CONTROL_POLL=0.05 FM_HC_CALL_TIMEOUT=1 \
+    HOME="$D/user-home" CLAUDE_CONFIG_DIR='' FM_SPAWN_NO_GUARD=1 \
+    "$FM_TEST_ROOT/bin/fm-control.sh" "$id" relaunch --note again 2>&1) || rc=$?
+  expect_code 1 "$rc" "a launch without an answer must fail"$'\n'"$out"
+  assert_contains "$out" "launch text for fmtest:t2; the agent can still start" "the launch path must say so"
+  assert_contains "$out" "no running agent could be confirmed because hc gave no answer in time, so the agent can still start" \
+    "the relaunch result must say so"
+  pass "hc: a launch at the time limit says that the agent can still start"
+}
+
+watch_tick() {
+  rm -f "$HOMEDIR/state/.secondmate-liveness-tick"
+  # shellcheck disable=SC2016
+  FM_STATE_OVERRIDE="$HOMEDIR/state" hc_shell '. "'"$FM_TEST_ROOT"'/bin/fm-watch.sh"
+    wake() { :; }
+    secondmate_liveness_tick' >/dev/null 2>&1
+}
+
+suspension_reports() {
+  grep -c "left alone: its agent" "$HOMEDIR/state/.wake-queue" 2>/dev/null || true
+}
+
+test_a_suspended_lead_is_reported_once_for_each_suspension() {
+  local id=hcleadsusp
+  command -v python3 >/dev/null 2>&1 || { echo "skip: python3 not found (suspended lead case)"; return 0; }
+  setup_case suspendedlead
+  start_terminal_shell 1 || { echo "skip: no agent stand-in (suspended lead case)"; return 0; }
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash "$SHELL_PID"
+  write_hc_meta "$id" secondmate
+  watch_tick
+  watch_tick
+  assert_equals 1 "$(suspension_reports)" "one suspension gives one report"
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$SHELL_PID"
+  watch_tick
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash "$SHELL_PID"
+  watch_tick
+  stop_terminal_shell
+  assert_equals 2 "$(suspension_reports)" "a new suspension gives a new report"
+  assert_no_input
+  pass "hc: a suspended lead is reported one time for each suspension and left alone"
 }
 
 start_terminal_shell() {  # <suspended-agent:0|1> -> sets SHELL_PID, JOB_PIDS, PTY_PID
@@ -628,6 +705,7 @@ test_restart_is_refused_for_a_lead_agent_without_the_launch_mark() {
     fm_secondmate_restart_capable "'"$HOMEDIR/state/$id.meta"'" || declare -p FM_SECONDMATE_RESTART_REASON')
   stop_agent_process
   assert_contains "$out" "launch mark" "a lead agent without the mark must not be restarted"
+  assert_contains "$out" "Stop that agent in its terminal, then retry" "the refusal must say what to do next"
   start_agent_process FM_AGENT_LAUNCH=s1
   write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$AGENT_PID"
   out=$(hc_shell '. "'"$FM_TEST_ROOT"'/bin/fm-control-lib.sh"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-restart-lib.sh"
@@ -976,6 +1054,9 @@ fm_test_run \
   test_a_silent_core_ends_each_command_with_a_reason \
   test_a_send_without_an_answer_is_unknown_and_is_not_repeated \
   test_a_suspended_agent_is_neither_stopped_nor_replaced \
+  test_a_suspended_lead_is_reported_once_for_each_suspension \
+  test_a_creation_without_an_answer_says_the_terminal_can_appear \
+  test_a_launch_without_an_answer_says_the_agent_can_start \
   test_what_an_agent_left_behind_does_not_count_as_an_agent \
   test_control_interrupt_refuses_a_gone_agent \
   test_restart_is_refused_for_a_lead_agent_without_the_launch_mark \
