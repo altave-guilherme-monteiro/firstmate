@@ -71,6 +71,9 @@ The launcher adds only these paths:
 The common Git folder is read-only in the limit, so a session cannot write a Git hook or configuration that Git outside runs, also not for a submodule.
 Only `objects`, `refs`, `logs`, and the record of the task copy are writable.
 In that record, `commondir`, `gitdir`, `config.worktree`, and `modules` are read-only, and the launcher makes an empty place for one that is absent.
+`refs/replace` and `objects/info` are also read-only, so a session cannot replace a file of a commit or add an object folder of a different repository.
+The session gets empty private folders for the shared `logs/` and for `logs/` of the record, so it cannot put a link where Git outside adds a line.
+The launcher removes these folders when the session ends: the reflog of the session is lost, and so are stash entries older than the last one.
 A commit, a new branch, a fetch, a rebase without a conflict, and a push use only the writable parts.
 A Git command that needs a new file in the common folder fails.
 Git locks `packed-refs` there for each removal of a reference, so these effects are known:
@@ -80,6 +83,8 @@ Git locks `packed-refs` there for each removal of a reference, so these effects 
 - After a conflict in `git cherry-pick` or `git rebase`, the file `CHERRY_PICK_HEAD` remains, and `git merge` refuses until the session removes it from the record of the copy.
 - `git push -u` and `git config` cannot write the configuration.
 - A submodule cannot be added or initialized.
+- Git LFS cannot add a file, because `lfs/` is in the common folder. A fetch in a shallow copy fails, because `shallow` is there.
+- `git gc` cannot write `objects/info`.
 
 These effects come from a run with read-only folder permissions. The live cases prove the normal work in the limit.
 The launch message of a session in the limit names each effect with the step to take; `fm_tenant_launch_message` in `bin/fm-tenant-lib.sh` owns the text.
@@ -203,6 +208,8 @@ The default folder is refused, because it contains the sessions of all agents.
 | SSH to another machine | Closed | The relay refuses private addresses and port 22. |
 | Hard link in a permitted folder | **Open** | A process outside can link a private file into a permitted folder. |
 | Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The common Git folder is read-only, so the session cannot write a Git hook or configuration there, which decreases this risk. The files of the copy stay a route, and so does the record of the copy, for example a rebase list that contains commands. |
+| Links in the writable parts of the Git folder | **Open** | A link that the session puts at `index`, `FETCH_HEAD`, or `COMMIT_EDITMSG` of the record, or at a folder in `refs/` or `objects/`, makes Git outside write a file outside the repository. |
+| Branches | **Open** | `refs` is shared, so a session can move each branch, also `main` and `origin/main`. |
 | The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
 | A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
 | Public servers | **Open** | The network access stays: the relay permits each public address on port 443, so a service of the other tenant with a public address and no login is available, and a session can send data to a public server. |

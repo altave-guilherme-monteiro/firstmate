@@ -49,6 +49,7 @@ The common Git folder is read-only in this session. Some Git commands cannot wri
 4. Push without -u, in this form: git push origin HEAD:refs/heads/<branch>
    The branch then has no upstream, so give gh pr create the option --head <branch>.
 5. Do not run git submodule init, add, or update. If a submodule is necessary, report it to the lead.
+6. Keep work in commits, not in git stash. The Git logs of this session end with the session.
 RULES
 }
 

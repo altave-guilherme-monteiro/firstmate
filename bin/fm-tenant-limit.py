@@ -162,6 +162,7 @@ class Mount:
     source: Path
     target: Path
     access: Access
+    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -401,12 +402,30 @@ def linked_git(copy: Path) -> tuple[Path, Path]:
 
 def git_mounts(worktree: Path) -> tuple[Mount, ...]:
     own, common = linked_git(worktree)
-    writable = (*(common / name for name in ("objects", "refs", "logs")), own)
-    protected = (common, *(own / name for name in ("commondir", "gitdir", "config.worktree", "modules")))
-    pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
-    return tuple(Mount(path, path, Access.WRITE) for path in writable) + tuple(
-        Mount(path, path, Access.READ) for path in (*protected, *pointer)
+    writable = (common / "objects", common / "refs", own)
+    logs = (common / "logs", own / "logs")
+    protected = (
+        common,
+        common / "objects" / "info",
+        common / "refs" / "replace",
+        *(own / name for name in ("commondir", "gitdir", "config.worktree", "modules")),
     )
+    pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
+    return (
+        *(Mount(path, path, Access.WRITE) for path in writable),
+        *(Mount(path, path, Access.WRITE, private=True) for path in logs),
+        *(Mount(path, path, Access.READ) for path in (*protected, *pointer)),
+    )
+
+
+def private_sources(git: Sequence[Mount], private: Path) -> Iterator[Mount]:
+    for number, mount in enumerate(git):
+        if not mount.private:
+            yield mount
+            continue
+        folder = private / f"log.{number}"
+        folder.mkdir(mode=0o700)
+        yield Mount(folder, mount.target, mount.access)
 
 
 def make_git_places(git: Sequence[Mount]) -> None:
@@ -494,7 +513,7 @@ def tool_policy(tenant: Tenant) -> str:
 def limit_arguments(
     tenant: Tenant, task: Task, git: Sequence[Mount], private: Path, command: str
 ) -> tuple[list[str], tuple[int, ...]]:
-    mounts = ordered((*tenant_mounts(tenant), *git, *task_mounts(task, private)))
+    mounts = ordered((*tenant_mounts(tenant), *private_sources(git, private), *task_mounts(task, private)))
     descriptors = tuple(open_without_links(mount.source) for mount in mounts)
     arguments = [find_bwrap(), "--unshare-all", "--die-with-parent", *system_arguments()]
     arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]

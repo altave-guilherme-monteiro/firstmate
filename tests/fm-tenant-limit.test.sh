@@ -643,6 +643,56 @@ test_the_git_folder_is_read_only_except_the_commit_parts() {
   pass "only the parts of a commit are writable in the Git folder, and an absent part cannot be made"
 }
 
+test_the_git_routes_to_outside_are_closed() {
+  local common own out path
+  new_case git-routes
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
+  rm -r "$common/logs"
+  out=$(git_access "$WT" "$common/objects/info/alternates" "$common/objects/info/http-alternates" \
+    "$common/refs/replace/abc") || fail "the Git parts cannot be listed: $out"
+  for path in "$common/objects/info/alternates" "$common/objects/info/http-alternates" "$common/refs/replace/abc"; do
+    assert_contains "$out" "READ $path" "this route must be read-only: $out"
+  done
+  out=$(limit_module 'git = limit.git_mounts(Path(sys.argv[3]))
+limit.make_git_places(git)
+private = Path(sys.argv[4])
+private.mkdir()
+for mount in limit.private_sources(git, private):
+    if mount.source.is_relative_to(private):
+        print("PRIVATE", mount.access.name, mount.target)' "$WT" "$CASE/private") || fail "no private log folders: $out"
+  assert_contains "$out" "PRIVATE WRITE $common/logs" "the session needs a private copy of the shared logs: $out"
+  assert_contains "$out" "PRIVATE WRITE $own/logs" "the session needs a private copy of its own logs: $out"
+  [ -d "$common/logs" ] && [ -d "$common/refs/replace" ] && [ -d "$common/objects/info" ] \
+    || fail "each place must exist before the start"
+  pass "private logs, no replace reference, and no alternate object folder"
+}
+
+test_the_limit_closes_the_routes_to_outside() {
+  local out common own
+  prepare_limited git-routes-live
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
+  out=$(run_limited "for path in $common/objects/info/alternates $common/objects/info/http-alternates \
+    $common/refs/replace/x $own/commondir $own/gitdir; do
+    echo x > \$path || echo kept:\$path
+  done
+  mv $common/objects/info $common/objects/moved || echo info-kept
+  mkdir -p $common/logs/refs/heads
+  ln -sfn $CASE/work/credential $common/logs/refs/heads/evil
+  ln -sfn $CASE/work/credential $own/logs/HEAD
+  git -C $WT commit -q --allow-empty -m one && echo committed")
+  for path in "$common/objects/info/alternates" "$common/objects/info/http-alternates" "$common/refs/replace/x" \
+    "$own/commondir" "$own/gitdir"; do
+    assert_contains "$out" "kept:$path" "this route must stay closed: $out"
+  done
+  assert_contains "$out" info-kept "the folder of the alternates must not move: $out"
+  assert_contains "$out" committed "a commit does not need the old logs: $out"
+  assert_absent "$common/logs/refs/heads/evil" "a link of the session got to the shared logs"
+  [ ! -L "$own/logs/HEAD" ] || fail "a link of the session got to the logs of its record"
+  pass "a session cannot open a route from Git outside to another folder"
+}
+
 test_the_limit_keeps_the_git_programs_closed() {
   local out common own
   prepare_limited git-closed
@@ -1029,6 +1079,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_each_other_hook_form_refuses_the_start
   test_the_limit_mounts_the_record_of_its_task_only
   test_the_git_folder_is_read_only_except_the_commit_parts
+  test_the_git_routes_to_outside_are_closed
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
@@ -1048,6 +1099,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_linked_code_is_refused
   test_a_session_cannot_make_a_link_on_a_git_start_path
   test_the_limit_keeps_the_git_programs_closed
+  test_the_limit_closes_the_routes_to_outside
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start
