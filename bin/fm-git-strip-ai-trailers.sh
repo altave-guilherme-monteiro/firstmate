@@ -6,7 +6,7 @@
 #   fm-git-strip-ai-trailers.sh <msgfile>
 #       Commit-msg hook mode. Git passes the proposed message file as $1.
 #       Rewrites that file in place, then exits 0 so the commit proceeds.
-#   fm-git-strip-ai-trailers.sh install [--no-strip] [--push-guard <guard-file>] <hooks-dir> <worktree>
+#   fm-git-strip-ai-trailers.sh install [--no-strip] [--push-guard <guard-file>] [--commit-check <config-dir> <project> <machine-config-dir>] <hooks-dir> <worktree>
 #       Recreate <hooks-dir> as a core.hooksPath for this launch: a commit-msg
 #       hook that runs this strip, plus one wrapper per client-side hook name
 #       git documents except reference-transaction and post-index-change,
@@ -31,6 +31,14 @@
 #       the pre-push wrapper run bin/fm-git-push-guard.sh on it first, with
 #       git's arguments and ref lines, chaining to the repository's pre-push
 #       hook only when the guard passes (that script owns the rules).
+#       --commit-check resolves <project> in <config-dir>/commit-check through
+#       bin/fm-commit-check.sh and, when the project has a section, copies the
+#       checks into <hooks-dir>/fm-commit-check read-only. The pre-commit
+#       wrapper then runs the repository's own pre-commit hook first, through a
+#       copy of the plain wrapper at <hooks-dir>/chain/pre-commit, and the
+#       checks after it, so they see the index that hook leaves. Without a
+#       section the pre-commit wrapper stays the plain one; an invalid file
+#       makes the install fail.
 #   fm-git-strip-ai-trailers.sh env-file <hooks-dir> <out-file>
 #       Write <out-file> as one plain export statement that appends
 #       core.hooksPath=<hooks-dir> after the GIT_CONFIG_COUNT entries this
@@ -82,7 +90,7 @@ usage() {
   cat >&2 <<'EOF'
 usage:
   fm-git-strip-ai-trailers.sh <msgfile>
-  fm-git-strip-ai-trailers.sh install [--no-strip] [--push-guard <guard-file>] <hooks-dir> <worktree>
+  fm-git-strip-ai-trailers.sh install [--no-strip] [--push-guard <guard-file>] [--commit-check <config-dir> <project> <machine-config-dir>] <hooks-dir> <worktree>
   fm-git-strip-ai-trailers.sh env-file <hooks-dir> <out-file>
 EOF
   exit 2
@@ -281,8 +289,25 @@ write_env_file() {
   fi
 }
 
+# The plain pre-commit wrapper moves to chain/pre-commit, which keeps the name
+# the wrapper resolves the repository's hook by; the real pre-commit runs it,
+# then the checks.
+install_commit_check() {
+  local hooks_dir=$1 check_file="$1/fm-commit-check"
+  "${SELF%/*}/fm-commit-check.sh" write "$check_file" "$2" "$3" "$4" "$5" || return 1
+  chmod 400 "$check_file"
+  mkdir "$hooks_dir/chain" || return 1
+  mv "$hooks_dir/pre-commit" "$hooks_dir/chain/pre-commit" || return 1
+  write_executable "$hooks_dir/pre-commit" <<EOF
+#!/usr/bin/env bash
+set -u
+$(quote_for_hook "$hooks_dir/chain/pre-commit") "\$@" || exit \$?
+exec $(quote_for_hook "${SELF%/*}/fm-commit-check.sh") run $(quote_for_hook "$check_file")
+EOF
+}
+
 install_hooks() {
-  local hooks_dir=$1 wt=$2 strip=${3:-1} guard_src=${4:-} name strip_line guard_file guard_cmd
+  local hooks_dir=$1 wt=$2 strip=${3:-1} guard_src=${4:-} cc_config=${5:-} cc_project=${6:-} cc_machine=${7:-} name strip_line guard_file guard_cmd cc_rc=1
   [ -n "$hooks_dir" ] && [ -n "$wt" ] || usage
   if [ -n "$guard_src" ] && { [ ! -f "$guard_src" ] || [ ! -r "$guard_src" ]; }; then
     echo "error: push guard file is not a readable regular file: $guard_src" >&2
@@ -296,6 +321,10 @@ install_hooks() {
     echo "error: not a git worktree: $wt" >&2
     return 1
   }
+  if [ -n "$cc_config" ]; then
+    "${SELF%/*}/fm-commit-check.sh" applies "$cc_config" "$cc_project" && cc_rc=0 || cc_rc=$?
+    [ "$cc_rc" -le 1 ] || return 1
+  fi
   chmod u+w "$hooks_dir" 2>/dev/null
   rm -rf "$hooks_dir"
   mkdir -p "$hooks_dir" || return 1
@@ -340,6 +369,9 @@ set -u
 $(runtime_chain_body "$hooks_dir")
 EOF
   done
+  if [ "$cc_rc" = 0 ]; then
+    install_commit_check "$hooks_dir" "$cc_config" "$cc_project" "$cc_machine" "$(git -C "$wt" rev-parse --show-toplevel)" || return 1
+  fi
   chmod 500 "$hooks_dir"
 }
 
@@ -347,7 +379,7 @@ CMD=${1:-}
 case "$CMD" in
 install)
   shift
-  strip=1 guard=
+  strip=1 guard='' cc_config='' cc_project='' cc_machine=''
   while [ "$#" -gt 2 ]; do
     case "$1" in
     --no-strip)
@@ -359,12 +391,17 @@ install)
       guard=$2
       shift 2
       ;;
+    --commit-check)
+      [ "$#" -gt 5 ] || usage
+      cc_config=$2 cc_project=$3 cc_machine=$4
+      shift 4
+      ;;
     *) usage ;;
     esac
   done
   [ "$#" -eq 2 ] || usage
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
-  install_hooks "$1" "$2" "$strip" "$guard"
+  install_hooks "$1" "$2" "$strip" "$guard" "$cc_config" "$cc_project" "$cc_machine"
   ;;
 env-file)
   [ "$#" -eq 3 ] || usage
