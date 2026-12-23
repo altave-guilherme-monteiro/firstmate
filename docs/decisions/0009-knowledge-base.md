@@ -1,7 +1,7 @@
 # 0009 - Knowledge base of single claims
 
 Status: proposed on 2026-12-23. The build is planned.
-[`../architecture/knowledge-base.md`](../architecture/knowledge-base.md) owns the design, the measurements, and the open questions.
+[`../architecture/knowledge-base.md`](../architecture/knowledge-base.md) owns the design, the measurements, and the points that the user decided.
 This record owns only the reasons.
 
 ## Context
@@ -72,18 +72,47 @@ This record owns only the reasons.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **A level below `reported`, with an automatic review date, selected** | Nothing is lost, and a reader sees the doubt. The brief stays short. | A true claim can leave the view. `brief` prints the number. |
+| **A level below `reported`, with an automatic review date, selected** | Nothing is lost, and a reader sees the doubt. The brief stays short. | A true claim can leave the view. `brief` prints the number, and `review` lists each one. |
 | Refuse unverified claims | The store has only sources. | The import loses a large part of its lines. |
 | Keep them visible without a limit | No date | Old doubts fill each brief. |
 
-## Decision 9 - No word index
+## Decision 9 - All claims are in English
+
+The user decided this. Names stay as they are.
+
+| Option | Advantages | Disadvantages |
+|---|---|---|
+| **English, selected** | The word rule finds duplicates from all sources. | The Scrum Master translates before it writes. |
+| The language of the source | No translation | The rule missed 5 of 6 pairs between two languages. |
+
+## Decision 10 - The limit is 200 characters, and 120 are recommended
+
+The user decided this.
+
+| Option | Advantages | Disadvantages |
+|---|---|---|
+| **200, with a recommendation of 120, selected** | True claims are not refused only for their length. A usual brief of 30 claims is below 1500 tokens. | A brief of 30 claims with the maximum length is above 1500 tokens. |
+| 120 | Each brief of 30 claims is below 1500 tokens. | It refuses many true claims. |
+| No limit | No refusal | A claim can become a long text. |
+
+## Decision 11 - The absence of a reason is the mark
+
+The user decided that an import accepts a decision without a reason. This table is about the mark.
+
+| Option | Advantages | Disadvantages |
+|---|---|---|
+| **A calculated mark, selected** | No new field. It cannot disagree with the claim. | A reason with other words than `because` also gets the mark. |
+| A field `reason: unknown` | Explicit | A new field that can stay after the reason is known |
+| A text such as "reason unknown" in the claim | A person sees it in the note. | It changes the words of the claim and thus its key. |
+
+## Decision 12 - No word index
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
 | **Read all notes, selected** | No second copy. 374 ms for 2000 claims. | The time grows with the number of notes. |
 | SQLite FTS5 of the Python standard library | Fast for many notes | A second copy that can be old. It is not necessary at the measured size. |
 
-## Decision 10 - A person names each piece of an old note
+## Decision 13 - A person names each piece of an old note
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
@@ -91,7 +120,7 @@ This record owns only the reasons.
 | Copy the full text into one claim | No work | The text is not one claim. |
 | Let a model split the notes without a check | Fast | Nobody sees a lost part. |
 
-## Decision 11 - Bash keeps the entry, and one Python file has the rules
+## Decision 14 - Bash keeps the entry, and one Python file has the rules
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
@@ -103,6 +132,7 @@ This record owns only the reasons.
 
 - The Scrum Master must decide at each refusal. This is the cost of one place for each fact.
 - Items, projects, recurring tasks, and `kpi/` do not change.
-- Claims in two languages are not compared well, so one language is recommended.
+- The Orchestrator carries proposed claims with the present messages. The user decided this, and no new mechanism exists.
+- A brief never cuts its list, so a subject with many long claims costs more than 1500 tokens.
 - A confirmed lesson changes a rule only through a PR.
 - The notes of a lead can still repeat a claim, because no check reads them. The user accepted this.

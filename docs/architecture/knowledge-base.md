@@ -36,11 +36,23 @@ These parts are different from the other points:
 |---|---|---|
 | 1 | A question is not true or false. It has the word `open` in the place of a level. | A level would say that a question is confirmed. |
 | 2 | A lesson, a decision, and a question each have a fixed form of words. | A script can then refuse a lesson without a reason. |
+| 2 | An old decision without a reason can enter through `import` or `move`, with a mark. | A refusal would lose a true decision of the user. |
 | 3 | One more field: `ended`. | A replaced claim needs its end date and the key of its successor. |
 | 3 | One more level: `unverified`. | The addition to the order asks for it. |
 | 4 | One more command: `move`. | The present notes need a proof that nothing was lost. |
-| 5 | A claim has 120 characters at most. | Without a limit, 30 claims can use more than 1500 tokens. |
+| 5 | A claim has 200 characters at most, and 120 are recommended. | Long claims make each brief larger. A limit of 120 would refuse many true claims. |
 | 7 | The list of open work is the command `review`. `check` continues to report only damaged notes. | `check` ends with 1 for a defect. A disputed claim is normal work and not a defect. |
+
+## Decisions of the user
+
+The user decided these points on 2026-12-23:
+
+1. Each claim is in English. Names stay as they are.
+2. The limit of a claim is 200 characters, and this document recommends 120.
+3. An unverified claim is hidden after 30 days, but not in silence. `brief` gives the number, and `review` lists each one.
+4. The Orchestrator carries proposed claims to a Scrum Master with the present messages.
+5. The criterion of 1500 tokens is for 30 claims of usual length.
+6. An import accepts a decision without a reason and marks the reason as unknown. A new decision needs a reason.
 
 ## Form of a note
 
@@ -50,6 +62,7 @@ The normal form has small letters, no accents, and no punctuation at the end of 
 The same claim thus gets the same key on each computer.
 A command uses the short key `<tenant>/<id>`.
 
+- The Scrum Master translates a claim into English when it writes the claim or the list line. The script does not examine the language.
 - When a different claim has the same id, the script refuses and asks for one changed word.
 - When an old value becomes true again, the id also uses the new `valid_from`. The old note does not change.
 
@@ -70,7 +83,7 @@ ended: 2026-12-23 193810ec
 |---|---|---|
 | `kind` | Yes | `fact`, `decision`, `lesson`, or `question` |
 | `subject` | Yes | A name from the subject list. It is equal to the folder. |
-| `claim` | Yes | One sentence |
+| `claim` | Yes | One sentence in English, with 120 characters or fewer when possible, and 200 at most |
 | `valid_from` | Yes | The date from which the claim is true. Without a value, it is the date of the evidence. |
 | `replaces` | No | The id of the claim that this one replaces, or the full key of a moved note |
 | `review_by` | No | The date to examine the claim again |
@@ -97,11 +110,11 @@ The present `set` command makes it, so a new subject is a separate act without n
 | Kind | Form that the script examines |
 |---|---|
 | `fact` | A sentence that does not end with `?` |
-| `decision` | It names who chose, and it has the word `because`. The script examines only `because`. |
+| `decision` | It names who chose, and it has the word `because`. The script examines only `because`. See [the exception](#a-decision-without-a-reason). |
 | `lesson` | `When X, do Y, because Z` |
 | `question` | It ends with `?`. It takes no `confirm` and no `contradict`. `replace` gives its answer. |
 
-The script also knows the Portuguese words `quando`, `se`, `porque`, and `pois`.
+`If X, do Y, because Z` is also a lesson.
 
 A fact is valid in the first example of [add](#add). These are the other kinds, each with one valid and one invalid example:
 
@@ -126,6 +139,26 @@ fm-context: a question, and only a question, ends with "?"
 exit 1
 $ fm-context.sh add personal/build-tools kind=fact claim='The packer keeps seven old outputs.' how=heard origin=note:meeting-2026-12-20
 added personal/78336660 unverified: The packer keeps seven old outputs.
+exit 0
+```
+
+### A decision without a reason
+
+`add` and `replace` refuse a decision without `because`.
+`import` and `move` accept it, because an old list or note frequently has no reason.
+
+- **Mark:** no field and no added text. A decision without `because` is a decision with an unknown reason.
+  The script calculates the mark, as it calculates the level, and prints `(reason unknown)` in each line of the claim.
+- **List:** `review` prints `reason-unknown` with the key.
+- **Correction:** `replace` with the same decision and its reason. The evidence is the source of the reason.
+  Give the old `valid_from`, so the date of the decision stays. `replace` can also correct a reason that uses other words than `because`.
+
+```console
+$ fm-context.sh add personal/build-tools kind=decision claim='The user chose the small tester.' how=told origin=user
+fm-context: a decision gives its reason with "because"
+exit 1
+$ fm-context.sh replace personal/6cfc503d claim='The user chose the small linter because it needs no setup.' how=told origin=user valid_from=2026-11-20
+personal/6cfc503d replaced by personal/9b42db36 confirmed: The user chose the small linter because it needs no setup.
 exit 0
 ```
 
@@ -225,7 +258,8 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 - **Look:** `brief` puts it last, with the word `unverified` in its line. `find` shows the same word.
 - **Up:** one `told` line gives `reported`. One `seen` line gives `confirmed`. More `heard` lines change nothing.
 - **Away:** the script writes `review_by` 30 days after the write, unless the caller gives a date.
-  After that date, `brief` and `find` do not show the claim, and `brief` prints the number of such claims.
+  After that date, `brief` and `find` hide the claim. Their last line gives the number of hidden claims, also when no other claim is there.
+  `review` lists each hidden claim with its key, until a person confirms or replaces it.
   `find` with `replaced=yes` still shows it, and `confirm` brings it back. No command deletes it.
 
 ## Refusals of a claim
@@ -236,7 +270,7 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 | Two sentences | A `;`, or a `.`, `!`, or `?` before a space and more text. Exceptions are single letters and a list of abbreviations, for example `e.g.`, `approx.`, `Sra.`, and `pág.` A dot inside a version or a URL has no space after it. |
 | Unknown subject | The subject list |
 | Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, and long random text |
-| Too long | More than 120 characters |
+| Too long | More than 200 characters |
 | Not clean | A control character or a direction character |
 
 A claim that names only the place of a secret is correct: "The password of the demo registry is in the secret manager."
@@ -281,6 +315,7 @@ exit 1
 
 1. Take the words of each claim, with small letters and without accents.
 2. Remove the short common words of English and Portuguese, and the usual word endings.
+   The Portuguese words stay in the list, so a line that nobody translated is also compared.
 3. The claims are different when the first two words of one claim are both absent from the other claim.
 4. Calculate two values from the number of common words.
    The first is two times the common words, divided by the sum of the words of both claims.
@@ -350,6 +385,8 @@ exit 1
 ### brief, find, and get
 
 `brief` prints one line for each current claim of one subject.
+The last line of `brief` gives the number of hidden unverified claims, when there is one or more.
+`brief` never cuts its list.
 `find <tenant> <words> [limit=<tokens>] [replaced=yes]` prints the claims with the most different words of the question.
 Claims with the same number are in the order of the level, and then of the key.
 The limit is 500 tokens without a value. The script counts one token for each three bytes, as `bin/fm-startup-memory-budget.sh` does.
@@ -403,11 +440,39 @@ It lists these claims:
 - Possible duplicates, from the value 0.45.
 - Pairs that a caller declared different.
 - Lessons that are ready for a proposal.
+- Decisions with an unknown reason.
 
-It prints one number for the unverified claims past their date, and one line for each damaged note. It ends with 0.
+Each hidden unverified claim has its own line. Each damaged note also has one line. The command ends with 0.
 
 ```console
 $ fm-context.sh review personal
+stated-different personal/e1e467aa 193810ec 2026-12-23: the test project is a separate project
+exit 0
+```
+
+This is the same store after the import in [Report](#report), with one hidden claim and one decision without a reason:
+
+```console
+$ fm-context.sh brief personal/build-tools
+personal/build-tools 2026-12-23: 9 claims
+193810ec confirmed: The packer version of the demo project is 5.0.
+19b3b268 confirmed: The linter reads the demo rules.
+6cfc503d confirmed (reason unknown): The user chose the small linter.
+cad97ed9 confirmed: The user chose plain text files because a database needs a server.
+f8a43532 confirmed: When the lock file is old, install again, because the build uses the lock file.
+e1e467aa reported: The packer version of the test project is 5.0.
+60e3fea3 open: Does the packer support two targets?
+1b1bb1e0 unverified: The cache server is in the cellar.
+78336660 unverified: The packer keeps seven old outputs.
+hidden unverified claims past the review date: 1
+exit 0
+$ fm-context.sh find personal dark mode
+hidden unverified claims past the review date: 1; use replaced=yes
+exit 0
+$ fm-context.sh review personal
+reason-unknown personal/6cfc503d
+review personal/a68a1235: unverified, date 2026-12-20
+similar personal/6cfc503d personal/cad97ed9
 stated-different personal/e1e467aa 193810ec 2026-12-23: the test project is a separate project
 exit 0
 ```
@@ -441,7 +506,7 @@ A lead keeps `learnings.md` for the technical notes of that lead.
 When another role needs a fact, the lead sends it to the Scrum Master and keeps no second copy.
 The smallest path uses the present messages:
 
-1. The lead writes the proposed claims in the [form of the list file](#list-file), in `data/<id>/` of its home, one file for each tenant.
+1. The lead writes the proposed claims in English, in the [form of the list file](#list-file), in `data/<id>/` of its home, one file for each tenant.
 2. The lead gives the path in its present report, on the parent channel.
 3. The Orchestrator sends the lines to the Scrum Master, as it sends each result today.
 4. The Scrum Master saves the lines, runs `import`, and sends back the report of refused lines.
@@ -458,7 +523,7 @@ One JSON object on each line. Each value is a text.
 `subject`, `kind`, `claim`, `how`, `origin`, and `date` are necessary.
 `note`, `valid_from`, `review_by`, and `different` are optional. Each other name is refused.
 
-Valid list file. Lines 3, 5, and 6 show refusals of the store, not of the form:
+Valid list file. Lines 3, 5, and 8 show refusals of the store, not of the form. Line 6 has no reason, and line 7 is past its review date:
 
 ```json
 {"subject":"Tools (old)","kind":"fact","claim":"The linter reads the demo rules.","how":"told","origin":"https://example.com/demo/lint.md","date":"2026-12-01"}
@@ -466,6 +531,8 @@ Valid list file. Lines 3, 5, and 6 show refusals of the store, not of the form:
 {"subject":"Build notes","kind":"fact","claim":"The demo rules are read by the linter.","how":"told","origin":"user","date":"2026-12-02"}
 {"subject":"Tools (old)","kind":"fact","claim":"The cache server is in the cellar.","how":"heard","origin":"note:old-list","date":"2026-12-01"}
 {"subject":"Garden","kind":"fact","claim":"The gate has a blue lamp.","how":"told","origin":"user","date":"2026-12-01"}
+{"subject":"Tools (old)","kind":"decision","claim":"The user chose the small linter.","how":"told","origin":"user","date":"2026-11-20"}
+{"subject":"Tools (old)","kind":"fact","claim":"The linter has a dark mode.","how":"heard","origin":"note:old-list","date":"2026-11-20","review_by":"2026-12-20"}
 {"subject":"Garden","kind":"fact","claim":"The bench is made of oak.","how":"told","origin":"user","date":"2026-12-01"}
 ```
 
@@ -501,15 +568,15 @@ The exit status is 0 when no line was refused, and 1 in all other cases.
 
 ```console
 $ fm-context.sh import personal list.jsonl list.map
-lines 6 = accepted 2 + joined 1 + refused 3
+lines 8 = accepted 4 + joined 1 + refused 3
 joined without a change: 0
 subjects without a mapping: 1 names, 2 lines
   2	Garden
 line 3: similar claims exist; confirm, contradict or replace one, or give different="<id>: <reason>" for each   personal/19b3b268 confirmed: The linter reads the demo rules.
 exit 1
 $ fm-context.sh import personal list.jsonl list.map
-lines 6 = accepted 0 + joined 3 + refused 3
-joined without a change: 3
+lines 8 = accepted 0 + joined 5 + refused 3
+joined without a change: 5
 subjects without a mapping: 1 names, 2 lines
   2	Garden
 line 3: similar claims exist; confirm, contradict or replace one, or give different="<id>: <reason>" for each   personal/19b3b268 confirmed: The linter reads the demo rules.
@@ -580,7 +647,7 @@ The new form and the move change in one task (B10), so no present note becomes i
 | Confidence | The calculated level |
 | Date of the last check | The date of the newest `+` line with `seen` or `told`. An import takes it from `date`. |
 | Who decided | The claim names the person or role. Only `told user` makes a decision `confirmed`, so a decision of another role stays different. |
-| Reason of a decision | The claim, because `because` is necessary |
+| Reason of a decision | The claim. Without `because`, the line shows `(reason unknown)`. |
 | Two sources that disagree | A `-` line, and the level `disputed` |
 | Deadline | The claim gives the date, and `review_by` can have the same date |
 | Place that a fact is about | `subject`, or the words of the claim |
@@ -619,7 +686,7 @@ All data are invented. A prototype outside this repository gave these results wi
 | Similar claims, first set | 28 pairs, 8 in Portuguese. The rule was selected with it. | 0 of 17 missed, 1 false hit in 11 |
 | Similar claims, second set | 51 pairs, 18 in Portuguese | 1 of 31 missed, 1 false hit in 20 |
 | Similar claims, third set | 31 pairs, 8 in Portuguese, written after the last change of the rule | 0 of 18 missed, 1 false hit in 13 |
-| Similar claims, English with Portuguese | 6 pairs | **5 of 6 missed** |
+| Similar claims, English with Portuguese | 6 pairs | **5 of 6 missed**. All claims are thus in English. |
 | Two sentences | 16 correct texts and 15 incorrect texts | 1 false refusal, 4 missed |
 | Place of a secret, or a secret, first set | 14 and 14 texts | 0 false refusals, 2 missed |
 | The same, second set | 12 and 12 texts, written after the rule | 0 false refusals, 2 missed |
@@ -653,15 +720,14 @@ An index is a second copy that can be old. Build it only when `find` needs more 
 The method is the byte-pair table that Anthropic publishes in the package `@anthropic-ai/tokenizer` 0.0.4 (<https://github.com/anthropics/anthropic-tokenizer-typescript>).
 The table is for older models, so a present model can count differently. The last column is the estimate of this repository.
 
-| 30 claims with the header line | Tokens of the table | Bytes divided by 3 |
+| 30 English claims with the header line | Tokens of the table | Bytes divided by 3 |
 |---|---|---|
-| English, 46 characters in the mean | 567 | 681 |
-| Portuguese, 47 characters in the mean | 711 | 703 |
-| English, each 120 characters | 1045 | 1419 |
-| Portuguese, each 120 characters | 1433 | 1444 |
-| Portuguese, each 160 characters | 1825 | 1854 |
+| Usual claims, below 120 characters in the mean, some up to 200 | 1017 | 1376 |
+| Each claim has 120 characters | 1072 | 1419 |
+| Each claim has 200 characters | **1560** | **2219** |
 
-The limit of 120 characters thus keeps each brief of 30 claims below 1500 tokens with both methods.
+The criterion of the user is: 30 claims of usual length are below 1500 tokens. Both methods agree with it.
+The longest case is above 1500 tokens. It is only a number, and `brief` has no rule for it.
 
 ## Evidence from papers
 
@@ -687,8 +753,8 @@ Each task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and
 | B8 | B7 | The two scripts, `tests/fm-context-claims.test.sh` | `confirm`, `contradict`, and `replace` | A replaced value is in no output of `brief` and `find`, also after a stop in the middle |
 | B9 | B8 | The two scripts, `tests/fm-context-import.test.sh`, `bin/fm-test-run.sh` | `import` with the mapping | 330 invented lines: the sum is correct, and a second run makes no commit |
 | B10 | B9 | The two scripts, `tests/fm-context-import.test.sh`, `docs/architecture/agent-hierarchy.md` | `move`, and `set` refuses `facts/` and `decisions/` | Each form of an old note moves with equal counts, and a piece without a line changes nothing |
-| B11 | B8 | The two scripts, `tests/fm-context-claims.test.sh` | `review` | One planted case for each line type |
-| B12 | B9 | `docs/fork/charters/` | The Scrum Master uses the commands. A lead sends a fact that others need, and keeps no second copy. | A new home from each template has the text |
+| B11 | B8 | The two scripts, `tests/fm-context-claims.test.sh` | `review` | One planted case for each line type, also a hidden claim and an unknown reason |
+| B12 | B9 | `docs/fork/charters/` | The Scrum Master uses the commands and writes claims in English. A lead sends a fact that others need, and keeps no second copy. | A new home from each template has the text |
 
 ```mermaid
 flowchart LR
@@ -712,10 +778,11 @@ flowchart LR
 | A replaced value is never returned as current | B8 | `brief` and `find` after `replace`, and after a stop inside `replace` |
 | Two confirmations change the level | B8 | Two independent sources give `confirmed`. The same page two times does not. |
 | A contradiction is visible until it is solved | B8 | `brief` shows `disputed` after a third `told`, and `confirmed` after `seen` |
-| The brief of 30 claims is below 1500 tokens | B6 | 30 claims with 120 characters each have less than 4500 bytes |
+| The brief of 30 claims of usual length is below 1500 tokens | B6 | 30 usual claims, some with 200 characters, have less than 4500 bytes. A claim of 201 characters is refused. |
 | One import with a report | B9 | The sum of the first report line, and the second run |
 | The present notes move without loss | B10 | The counts of [the proof](#move-of-the-present-notes) with each form of a note |
-| A level for claims that nobody verified | B6 | `heard` gives `unverified`, and the claim leaves `brief` after its date |
+| A level for claims that nobody verified | B6 | `heard` gives `unverified`, and the claim is hidden after its date. The last line of `brief` then gives the number. |
+| A decision without a reason | B6, B9 | `add` refuses it, `import` accepts it, and `brief` shows `(reason unknown)` |
 | Mapping of subject names | B9 | Two old names with one subject find a duplicate. An unknown name gives one report line. |
 | Space for about 1000 claims | B9 | `find` with 1000 invented claims ends in less than two seconds |
 
@@ -729,16 +796,9 @@ flowchart LR
 | A test run of `import` without a write | Nothing. A second run is safe, and the first run writes only correct lines. |
 | A word index | Nothing at 2000 claims |
 | Automatic joining of similar claims | Nothing. It could hide a changed value. |
+| A field for an unknown reason | Nothing. The absence of `because` is the mark. |
+| A check of the language | A claim in another language can enter. The Scrum Master translates it, and the word rule finds most of its duplicates only in the same language. |
 | A command to rename a subject | Nothing now. A new subject and `replace` give the same result. |
-
-## Open questions
-
-| # | Question | Options | Recommendation |
-|---|---|---|---|
-| 1 | Which language does a claim have? | a) English for all claims. Names and quoted words stay. b) The language of the source. | a. The search missed 5 of 6 pairs between the two languages. The Scrum Master translates when it writes. The script does not enforce it. |
-| 2 | Is 120 characters the correct limit? | a) 120. b) 160, and the token limit applies only to usual claims. | a. It keeps the criterion for each brief. The first real import shows how many lines are too long, and one constant changes it. |
-| 3 | How long does an unverified claim stay visible? | a) 30 days. b) 90 days. c) No limit. | a. The list line can give a later date. c fills each brief with claims that nobody examines. |
-| 4 | Can the Orchestrator carry proposed claims to a Scrum Master? The hierarchy gives it only the key, the state, and the decision of an item. | a) Yes, as it carries a result today. b) A shared folder that the limit of the tenant shows to the Scrum Master. | a. It needs no new part. b keeps the text away from the Orchestrator, but it changes the tenant limit. |
 
 ## What is not tested
 
