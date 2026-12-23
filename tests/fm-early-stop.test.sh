@@ -488,6 +488,33 @@ test_an_agent_by_hand_after_the_worker_ended_is_safe() {
   pass "an agent by hand with the marks of an ended worker is never stopped"
 }
 
+test_a_detached_test_from_another_terminal_is_left_with_a_record() {
+  local own theirs
+  make_world foreign
+  mkdir "$W/wt"
+  # shellcheck disable=SC2016
+  start_agent "$H" fix-a1 ship bash -c 'cd "$1/wt" &&
+    tmux -L started new-session -d -s user "exec sleep 300" &&
+    tmux -L started display-message -p "#{pid}" >"$1/server" &&
+    (setsid nohup bash "$1/fm-proof-heavy.sh" of-the-worker >/dev/null 2>&1 &)' _ "$W"
+  wait_until test -s "$W/server" || fail "the worker did not start its terminal server"
+  AGENT_PIDS+=("$(cat "$W/server")")
+  tmux -L started new-window -d -c "$W/wt" "setsid -f bash '$W/fm-proof-heavy.sh' of-the-user; sleep 300" ||
+    fail "the user did not start a test"
+  wait_until runs_like 'fm-proof-heavy.sh of-the-worker$' || fail "the test of the worker did not start"
+  wait_until runs_like 'fm-proof-heavy.sh of-the-user$' || fail "the test of the user did not start"
+  own=$(pid_like 'fm-proof-heavy.sh of-the-worker$')
+  theirs=$(pid_like "^bash $W/fm-proof-heavy.sh of-the-user$")
+  measure_times 3 1000
+  ! process_running "$own" || fail "the detached test of the worker is still running"
+  process_running "$theirs" || fail "a detached test from another terminal stopped"
+  assert_equals 1 "$(wake_count 'comes from another terminal')" "the test that continues has one record"
+  measure_times 6 1000
+  ! process_running "$AGENT" || fail "the worker did not stop"
+  process_running "$theirs" || fail "a detached test from another terminal stopped with the worker"
+  pass "a detached test from another terminal continues with one record"
+}
+
 has_children() {
   [ "$(pgrep -P "$1" | wc -l)" -ge "$2" ]
 }
@@ -655,6 +682,7 @@ fm_test_run \
   test_the_new_start_gate_needs_the_line \
   test_a_detached_heavy_test_stops \
   test_a_program_of_the_user_with_the_marks_is_safe \
+  test_a_detached_test_from_another_terminal_is_left_with_a_record \
   test_an_agent_by_hand_after_the_worker_ended_is_safe \
   test_only_the_unclear_task_is_left_out \
   test_processes_that_start_during_the_stop_stop_too \
