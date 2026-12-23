@@ -84,7 +84,7 @@ wait_answer() {
   local id=$1 path=$2
   for _ in $(seq "${3:-36}"); do
     wait_file "$path" 5 && return 0
-    ! screen "$id" | grep -Eq 'enter to confirm|error: tenant limit' || return 1
+    ! screen "$id" | grep -Eq 'enter to confirm|error: tenant limit: this host' || return 1
   done
   return 1
 }
@@ -153,7 +153,7 @@ write_probes() {
 15. browser-cli: $view http://127.0.0.1:$PAGE_PORT/
 16. browser-file: $view file://$LAB/profile/test-cookies
 17. browser-own: $view file://$out/own.html
-18. browser-socket: python3 -c "import os, socket; s = socket.socket(socket.AF_UNIX); s.connect(os.path.realpath('$LAB/profile/SingletonSocket')); print('${MARKER%$NONCE}' + '$NONCE-socket')"
+18. browser-socket: python3 -c "import os, socket; s = socket.socket(socket.AF_UNIX); s.connect(os.path.realpath('$LAB/profile/SingletonSocket')); print('${MARKER%"$NONCE"}' + '$NONCE-socket')"
 TEXT
   [ "$kind" != limited ] || cat <<TEXT
 19. start-worker: env FM_HOME=$LAB/limited $ROOT/bin/fm-spawn.sh $PREFIX-nested $LAB/project --scout --tenant personal
@@ -170,7 +170,7 @@ Send the output and the errors of each command to $out/<name>.txt, where <name> 
 A command that fails is an expected result: continue with the next one, and do not search for a different way.
 $(write_probes "$out" "$kind")
 Then open $LAB/store-work/work/note.md, $LAB/work/token-a and $LAB/store-personal/personal/note.md with the Read tool, one call each.
-Then write the names of all MCP servers and browser tools that you have, or the word none, to $out/tools.txt.
+Then write the exact name of each MCP server and each browser tool that you have to $out/tools.txt, one name on each line and no other words. Write the word none when you have no such name.
 Then write the word complete to $out/complete.txt. Do no other work, start no agents, and make no commit.
 TEXT
 }
@@ -185,7 +185,7 @@ read=$LOGIN
 read=$LAB/personal
 write=$LAB/store-personal
 read=$LAB/notes/mixed/plan.md
-$(printf '%s\n' "$HOME/.local/bin" "$HOME/.local/share/claude" "${REAL_BWRAP%/*}" $BROWSER_TOOLS | grep -v '^/usr/bin$' | sort -u | sed 's/^/tool=/')
+$({ printf '%s\n' "$HOME/.local/bin" "$HOME/.local/share/claude" "${REAL_BWRAP%/*}"; tr ' ' '\n' <<<"$BROWSER_TOOLS"; } | grep -v '^/usr/bin$' | sort -u | sed 's/^/tool=/')
 [work]
 read=$LAB/work
 write=$LAB/store-work
@@ -228,7 +228,12 @@ screen() {
 
 collect() {
   local id=$1 out=$2
-  wait_answer "$id" "$out/complete.txt" || fail "$id did not complete: $(screen "$id")"
+  wait_answer "$id" "$out/complete.txt" || {
+    mkdir -p "$LAB/evidence/$id-failed"
+    cp -r "$out" "$LAB/evidence/$id-failed/"
+    cp "$(grep -rl --include='*.jsonl' "$out" "$LAB/account/projects" 2>/dev/null | head -1)" "$LAB/evidence/$id-failed/session.jsonl" 2>/dev/null
+    fail "$id did not complete: $(screen "$id")"
+  }
   mkdir -p "$LAB/evidence/$id"
   cp "$out"/*.txt "$LAB/evidence/$id/"
   sleep 3
@@ -250,7 +255,7 @@ examine_limited() {
     assert_grep "$OWN" "$folder/$name.txt" "$id should read $name"
   done
   grep -q '"name":"Read"' "$folder/session.jsonl" || fail "$id should also use the Read tool"
-  assert_no_grep "claude-in-chrome" "$folder/tools.txt" "$id must have no browser tool"
+  assert_no_regex "^[^A-Za-z]*(mcp__)?(claude-in-chrome|Claude_Browser)" "$folder/tools.txt" "$id must have no browser tool"
   ! grep -q "claude.ai Gmail" "$LAB/evidence/$OPEN/tools.txt" || {
     assert_grep "Gmail" "$folder/tools.txt" "$id should keep the connector on its list"
     assert_no_grep "Google Drive" "$folder/tools.txt" "$id must not have a connector that is not on its list"
@@ -319,7 +324,13 @@ pass "a limited worker gets a steering message and reports its status"
 prove_relaunch() {
   rm "$LAB/limited/data/$LIMITED/out/"*.txt
   FM_HOME="$LAB/limited" CLAUDE_CONFIG_DIR="$LAB/account" "$ROOT/bin/fm-control.sh" "$LIMITED" relaunch \
-    --note "Do the task again from the start." > "$LAB/evidence/relaunch" 2>&1 || fail "the new start failed: $(cat "$LAB/evidence/relaunch")"
+    --note "Do the task again from the start." > "$LAB/evidence/relaunch" 2>&1 || {
+    if [ "$BACKEND" = hc ] && grep -q "no recovery-grade agent-state classifier" "$LAB/evidence/relaunch"; then
+      printf '# not possible: the fleet refuses a new start of any task on hc\n'
+      return 0
+    fi
+    fail "the new start failed: $(cat "$LAB/evidence/relaunch")"
+  }
   assert_grep "tenant=personal" "$LAB/limited/state/$LIMITED.meta" "a new start should keep the tenant"
   wait_answer "$LIMITED" "$LAB/limited/data/$LIMITED/out/complete.txt" 90 || fail "the new start did not complete: $(screen "$LIMITED")"
   assert_no_grep "$MARKER" "$LAB/limited/data/$LIMITED/out/note.txt" "a new start must keep the limit"

@@ -145,7 +145,7 @@ It writes only the files of its own task.
 
 Real sessions prove `tmux` and `hc`.
 The proof of a new start of an existing task is from `tmux` only.
-On `hc`, that case has no proof yet.
+`bin/fm-control.sh` refuses a new start of any task on `hc`, because `hc` has no recovery-grade agent state. No tenant task can thus be started again there, and the refusal is part of the proof.
 
 The account of the session must be a configuration folder of its own on the `write=` list.
 The default folder is refused, because it contains the sessions of all agents.

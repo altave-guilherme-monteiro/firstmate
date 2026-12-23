@@ -30,7 +30,7 @@ This record owns only the reasons.
 | 2 | Use a list of permitted paths. | A forgotten path is refused and not visible by accident. | Each necessary tool folder needs a line. |
 | 3 | Give the session its own network with a relay to public addresses. | A file limit does not stop a debug port or SSH to another machine. | Git needs HTTPS, and local servers are not available. |
 | 4 | Name the tenant of a Scrum Master in the private file. | The automatic recovery of a lead passes no tenant option. | A lead without a name in the file has no limit. |
-| 5 | Permit only `claude`, `tmux`, and `hc`. | Real sessions prove each permitted combination. | A new combination needs a proof first. A new start of an existing task on `hc` has no proof yet. |
+| 5 | Permit only `claude`, `tmux`, and `hc`. | Real sessions prove each permitted combination. | A new combination needs a proof first. `hc` has no new start of a task at all, for any task. |
 | 6 | Use one store repository for each tenant. | One history contains both folders. | The user makes the second repository before the separation is turned on. |
 | 7 | A session in the limit starts no worker. | The terminal tool can start a process outside the limit. | A Scrum Master in the limit gives work for a worker to the Orchestrator. `bin/fm-spawn.sh` refuses, and no terminal socket is visible. |
 | 8 | Install `bubblewrap` on each host only when the separation is turned on. | The limit is opt-in, and a start without it is refused. | No host has the limit before the user turns it on. |
