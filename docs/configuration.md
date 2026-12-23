@@ -1479,7 +1479,9 @@ With the file absent nothing changes.
   `pending` is an agent that was not present for less than two minutes.
 - The Orchestrator needs `config/machine-guard` also. The machine monitor then writes its line and a line of the machine each minute.
   Without that file, the Orchestrator is `unknown`.
+  After the update that adds this signal, remove `state/.machine-monitor` one time, so that a new monitor starts, and then examine that `show` does not give `unknown`.
 - When the Orchestrator does not run for two minutes, the channels in `config/wedge-alarm` tell the user one time.
+  Add the `command:` line to `config/wedge-alarm` before you make `config/uptime`, because a failure without a channel also uses its one call.
   To close it without this alarm, run `bin/fm-uptime.sh planned orchestrator <minutes>` first.
 - `bin/fm-uptime.sh planned <name> <minutes>` marks a planned stop before the stop, for 7 days at most.
   While the mark is active, the watcher does not start that lead again.
