@@ -313,6 +313,7 @@ Only the mutating, locked session-start bootstrap archives orphan status logs ol
 The scan is limited to the current home's records and is a report, not a general cleanup sweep.
 The shared report implementation is [`fm-record-hygiene-lib.sh`](../bin/fm-record-hygiene-lib.sh).
 A retired lead whose home is a pool slot leaves private files that the pool does not remove; cleanup clears them or reports the slot lost, and a spawn refuses a slot that still holds them ([`bin/fm-lead-residue-lib.sh`](../bin/fm-lead-residue-lib.sh) owns the paths and the test).
+A retirement deletes a lead's `data/` only after it saved a copy in the parent home, which the same library owns.
 Forced secondmate retirement stores descendant logs under the surviving parent's `data/<secondmate>/children/<child>/` tree.
 These archives are cold evidence: presentation, wake classification, and fleet snapshots consume live `state/` records and never read archived logs.
 Ordinary child teardown uses its own home's configuration; retiring a whole home still removes older archives stored inside that home.

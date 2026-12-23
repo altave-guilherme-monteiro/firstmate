@@ -697,6 +697,7 @@ bin/fm-teardown.sh <id>
 ```
 
 Retirement is executed on the configured host.
+It saves the lead's `data/` in `data/retired-leads/` of the code root on that host, prints the path, and deletes nothing when the copy fails.
 It refuses while any of these holds:
 
 - The remote home has child work.
