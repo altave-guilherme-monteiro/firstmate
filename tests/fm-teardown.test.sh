@@ -3580,7 +3580,7 @@ test_secondmate_home_teardown_delivers_a_contract_done_before_the_copy_moves() {
     fm_test_contract "$case_dir" task-x1 branch
     printf 'working: shipping\n' > "$case_dir/state/task-x1.status"
     fm_test_contract_result "$case_dir" task-x1 "$wt_head"
-    printf '#!/bin/sh\ngit -C "$3" checkout -q --detach HEAD~1\n' > "$case_dir/fakebin/treehouse"
+    printf $'#!/bin/sh\ngit -C "$3" checkout -q --detach HEAD~1\n' > "$case_dir/fakebin/treehouse"
     set +e
     FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
     rc=$?
