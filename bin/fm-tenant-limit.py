@@ -155,6 +155,7 @@ class Task:
     data: Path
     worktree: Path
     code: Path
+    code_seen: Path
     scratch: Path
     launch_dir: Path
     visible: tuple[Path, ...]
@@ -348,16 +349,22 @@ def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
     return readable + tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
 
 
+def code_files(task: Task) -> tuple[Path, ...]:
+    names = ("bin", ".agents", "docs", "AGENTS.md")
+    return tuple(dict.fromkeys(root / name for root in (task.code, task.code_seen) for name in names))
+
+
 def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     inbox = f"{task.identifier}.inbox"
-    code = tuple(task.code / name for name in ("bin", ".agents", "docs", "AGENTS.md"))
+    code = code_files(task)
+    shim_targets = {root / "bin/fm-busy-event.sh" for root in (task.code, task.code_seen)}
     mounts = (
         Mount(private / "state", task.state, Access.WRITE),
         Mount(task.state / inbox, task.state / inbox, Access.WRITE),
         Mount(task.scratch, task.scratch, Access.WRITE),
-        Mount(private / "busy-shim", task.code / "bin/fm-busy-event.sh", Access.READ),
+        *(Mount(private / "busy-shim", target, Access.READ) for target in shim_targets),
         Mount(task.worktree, task.worktree, Access.WRITE),
-        *(Mount(path, path, Access.READ) for path in (*code, *task.visible) if path.exists()),
+        *(Mount(path.resolve(), path, Access.READ) for path in (*code, *task.visible) if path.exists()),
     )
     if task.kind == "secondmate":
         return mounts
@@ -751,6 +758,11 @@ def real(value: str) -> Path:
     return Path(value).resolve()
 
 
+def session_path(value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else path.resolve()
+
+
 def task_from(options: argparse.Namespace) -> Task:
     return Task(
         identifier=options.id,
@@ -759,14 +771,40 @@ def task_from(options: argparse.Namespace) -> Task:
         data=real(options.data),
         worktree=real(options.worktree),
         code=real(options.code),
+        code_seen=session_path(options.code),
         scratch=real(options.scratch),
         launch_dir=real(options.launch_dir),
-        visible=tuple(real(path) for path in options.visible),
+        visible=tuple(session_path(path) for path in options.visible),
     )
 
 
+def links_on(path: Path) -> Iterator[Path]:
+    for step in (*reversed(path.parents), path):
+        if step.is_symlink():
+            yield step.parent.resolve() / step.name
+            yield from links_on(step.parent / os.readlink(step))
+
+
+def refuse_writable_links(tenants: Mapping[str, Tenant], task: Task, paths: Sequence[Path]) -> None:
+    writable = (
+        *(path for tenant in tenants.values() for path in tenant.write),
+        *(mount.source for mount in git_mounts(task.worktree) if mount.access is Access.WRITE),
+        task.worktree,
+        task.scratch,
+        task.data / task.identifier,
+        task.state / f"{task.identifier}.inbox",
+    )
+    for path in paths:
+        for link in links_on(path):
+            if covered(link, writable):
+                raise TenantError(f"task {task.identifier}: a session can change the link {link} on the path {path}")
+
+
 def validate_task(tenants: Mapping[str, Tenant], tenant: Tenant, task: Task) -> None:
+    seen = tuple(path for path in (*code_files(task), *task.visible) if path.exists())
+    refuse_writable_links(tenants, task, seen)
     granted = tuple(mount.source for mount in git_mounts(task.worktree)) + (task.worktree, task.data / task.identifier)
+    granted += tuple(path.resolve() for path in seen)
     for other in tenants.values():
         if other.name != tenant.name:
             refuse_overlap(granted, other, f"task {task.identifier}")

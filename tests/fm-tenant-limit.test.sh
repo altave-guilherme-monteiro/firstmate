@@ -202,10 +202,13 @@ mcp=name with spaces"
 }
 
 run_limited() {
+  local command=$1
+  shift
   env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
     "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
-    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" -- "$1" < /dev/null 2>&1
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" \
+    "${@/#/--visible=}" -- "$command" < /dev/null 2>&1
 }
 
 prepare_limited() {
@@ -386,6 +389,100 @@ test_the_terminal_is_separate() {
   pass "the session has its own terminal"
 }
 
+guard_in_session() {
+  local id=$1
+  spawn_ship "$id" --tenant personal > "$CASE/spawn.log" || fail "the start should succeed: $(cat "$CASE/spawn.log")"
+  cat > "$FAKEBIN/claude" <<'AGENT'
+#!/usr/bin/env bash
+hook=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' .claude/settings.local.json)
+printf '{"tool_input":{"command":"heavy-suite"}}' | sh -c "$hook" 2>&1
+echo "guard-exit=$?"
+AGENT
+  env -u TMUX PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" bash -c "$(cat "$CASE/launch.log")" < /dev/null 2>&1
+}
+
+prepare_guarded() {
+  new_case "$1"
+  rm "$FAKEBIN/bwrap"
+  cp -L "$(command -v jq)" "$FAKEBIN/jq"
+  write_tenants
+  printf '%s\n' protected 'warn-avail-gb 0' 'warn-disk-gb 0' 'heavy heavy-suite' > "$HOME_DIR/config/machine-guard"
+}
+
+assert_heavy_refused() {
+  local out
+  out=$(guard_in_session "$1")
+  assert_contains "$out" "guard-exit=2" "a heavy command must be refused with $2: $out"
+  assert_contains "$out" "this machine is protected" "the refusal should give its reason with $2"
+}
+
+test_the_guard_refuses_with_a_regular_file() {
+  prepare_guarded guard-regular
+  assert_heavy_refused guard-regular "a regular machine-guard"
+  pass "a heavy command in the limit is refused"
+}
+
+test_the_guard_refuses_with_a_linked_file() {
+  prepare_guarded guard-file
+  mv "$HOME_DIR/config/machine-guard" "$CASE/guard-target"
+  ln -s "$CASE/guard-target" "$HOME_DIR/config/machine-guard"
+  assert_heavy_refused guard-file "a linked machine-guard"
+  pass "a heavy command in the limit is refused with a linked machine-guard"
+}
+
+test_the_guard_refuses_with_a_linked_home() {
+  prepare_guarded guard-home
+  ln -s "$HOME_DIR" "$CASE/home-link"
+  HOME_DIR="$CASE/home-link"
+  assert_heavy_refused guard-home "a linked home path"
+  pass "a heavy command in the limit is refused with a linked home path"
+}
+
+test_the_guard_refuses_with_linked_code() {
+  local ROOT=$ROOT
+  prepare_guarded guard-code
+  : > "$HOME_DIR/config/keep-ai-trailers"
+  ln -s "$ROOT" "$CASE/code-link"
+  ROOT="$CASE/code-link"
+  assert_heavy_refused guard-code "a linked code folder"
+  pass "a heavy command in the limit is refused with a linked code folder"
+}
+
+test_a_link_cannot_show_a_different_file() {
+  local out
+  prepare_limited linked-visible
+  ln -s "$CASE/work/credential" "$CASE/operator-link"
+  out=$(run_limited "cat $CASE/operator-link" "$CASE/operator-link")
+  assert_contains "$out" "overlaps a private path of tenant work" "a link to the other tenant must be refused: $out"
+  assert_not_contains "$out" "$WORK_MARKER" "the other tenant must stay closed"
+  ln -s "$CASE/notes/digest.md" "$CASE/personal/account/guard"
+  ln -s "$CASE/personal/account/guard" "$CASE/chain-link"
+  for path in "$CASE/personal/account/guard" "$CASE/chain-link"; do
+    out=$(run_limited "cat $path" "$path")
+    assert_contains "$out" "a session can change the link" "a link in a write= folder must be refused: $out"
+    assert_not_contains "$out" "$WORK_MARKER" "a file on no list must stay closed"
+  done
+  ln -s "$CASE/notes/personal.md" "$CASE/operator-note"
+  out=$(run_limited "cat $CASE/operator-note; test -e $CASE/notes/digest.md || echo digest-closed" "$CASE/operator-note")
+  assert_contains "$out" "$PERSONAL_MARKER-plan" "a link that no session can change should be readable: $out"
+  assert_contains "$out" digest-closed "no additional file must be visible"
+  printf 'relative-marker\n' > "$CASE/relative"
+  out=$(cd "$CASE" && run_limited "cat $CASE/relative" relative)
+  assert_contains "$out" relative-marker "a relative path keeps its meaning: $out"
+  pass "a link that a session can change, or that goes to the other tenant, is refused"
+}
+
+test_the_busy_event_goes_to_the_record_with_linked_code() {
+  local gen
+  prepare_limited busy-code
+  ln -s "$ROOT" "$CASE/code-link"
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" limited)
+  local ROOT="$CASE/code-link"
+  run_limited "$ROOT/bin/fm-busy-event.sh apply $HOME_DIR/state limited idle --gen $gen --source claude-hook --event stop" > /dev/null
+  assert_contains "$(cat "$HOME_DIR"/state/limited.busy*)" "stop" "the busy event should get to the record"
+  pass "a busy event gets to its record with a linked code folder"
+}
+
 if [ "$#" -gt 0 ]; then
   for selected in "$@"; do "$selected"; done
   exit 0
@@ -407,6 +504,12 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record
   test_the_terminal_is_separate
+  test_the_guard_refuses_with_a_regular_file
+  test_the_guard_refuses_with_a_linked_file
+  test_the_guard_refuses_with_a_linked_home
+  test_the_guard_refuses_with_linked_code
+  test_a_link_cannot_show_a_different_file
+  test_the_busy_event_goes_to_the_record_with_linked_code
 else
   echo "skip: this host cannot run bwrap, so the limit itself is not examined"
 fi

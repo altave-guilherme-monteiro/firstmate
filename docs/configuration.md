@@ -583,6 +583,8 @@ tool=/home/me/.local/share/claude
 | `scrum_master=` | The identifier of the local lead that is the Scrum Master of the tenant. |
 
 A path must be absolute, must exist, and must have no symbolic link.
+The list of tools must include `jq` when it is not in a system folder.
+A tenant worker sees a new `machine-guard` file only after a relaunch.
 A path that is on no list is not visible to the session, so a new credential or a new note is refused until a line names it.
 Use a `write=` line for a folder and not for one file, because some programs replace a file when they write it.
 Each tenant has its own store repository, and each list names only its own.

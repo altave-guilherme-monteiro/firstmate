@@ -68,6 +68,9 @@ The launcher adds only these paths:
 - The task folder, the steering inbox, the launch message, and the scripts of the Orchestrator, which are read-only.
 - For a Scrum Master, its home.
 
+The session reads a script of the Orchestrator or a start file, such as `machine-guard`, at the same path as outside, also when that path has a symbolic link.
+The start is refused when such a link is in a folder that a session can write, or goes to a private path of the other tenant.
+
 A new credential that is on no list is therefore not visible to a session of either tenant.
 A new store folder and a new digest note in a folder that is not on the list are also not visible.
 
