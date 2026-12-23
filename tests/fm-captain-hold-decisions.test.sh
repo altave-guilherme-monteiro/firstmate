@@ -5,7 +5,7 @@
 # docs/decisions/0001-decisions-and-work-panels.md owns the design.
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-captain-hold-decisions)
 TASKS_AXI_BIN=$(command -v tasks-axi || true)
