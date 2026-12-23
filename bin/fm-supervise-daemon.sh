@@ -1157,7 +1157,7 @@ wedge_alarm_os_notifier_override() {  # <channel> <summary>
 # notification. Best-effort: logs and returns 1 on failure.
 wedge_alarm_via_osascript() {  # <summary>
   local summary=$1 rc sound=${WEDGE_ALARM_SOUND:-Basso}
-  local script='display notification (item 1 of argv) with title "firstmate: away-mode escalations WEDGED"'
+  local script="display notification (item 1 of argv) with title \"$WEDGE_ALARM_TITLE\""
   local -a args=("$summary")
   if [ "$sound" != off ]; then
     script="$script sound name (item 2 of argv)"
@@ -1190,7 +1190,7 @@ wedge_alarm_via_herdr() {  # <summary>
   esac
   command -v herdr >/dev/null 2>&1 || {
     log "wedge alarm: herdr not found; cannot post a herdr notification"; return 1; }
-  wedge_alarm_run_bounded herdr herdr notification show "firstmate: away-mode escalations WEDGED" \
+  wedge_alarm_run_bounded herdr herdr notification show "$WEDGE_ALARM_TITLE" \
     --body "$summary" --sound request >/dev/null 2>&1 && return 0
   log "wedge alarm: herdr notification failed"
   return 1
@@ -1202,6 +1202,7 @@ wedge_alarm_via_herdr() {  # <summary>
 # Used only when config/wedge-alarm names `rex`; `auto` never adds it. Needs the
 # supervisor backend to be rex. Best-effort: logs and returns 1 on failure.
 WEDGE_ALARM_REX_RAISED=0
+WEDGE_ALARM_TITLE='firstmate: away-mode escalations WEDGED'
 wedge_alarm_via_rex() {  # <summary>
   local summary=$1 rc backend target
   wedge_alarm_os_notifier_override rex "$summary"
@@ -1216,7 +1217,7 @@ wedge_alarm_via_rex() {  # <summary>
     log "wedge alarm: rex channel needs a Rex supervisor pane (supervisor backend is ${backend:-unset})"; return 1; }
   fm_backend_source rex >/dev/null 2>&1 || {
     log "wedge alarm: the rex adapter could not be loaded"; return 1; }
-  if wedge_alarm_run_bounded rex fm_backend_rex_alert "$target" "firstmate: away-mode escalations WEDGED" "$summary" >/dev/null 2>&1; then
+  if wedge_alarm_run_bounded rex fm_backend_rex_alert "$target" "$WEDGE_ALARM_TITLE" "$summary" >/dev/null 2>&1; then
     WEDGE_ALARM_REX_RAISED=1
     return 0
   fi
