@@ -734,6 +734,139 @@ test_claude_skill_gate_line_wires_the_gate() {
   pass "a claude ship task with a gate line gets the gate, and a refused end stays busy"
 }
 
+add_contract() {
+  : > "$HOME_DIR/config/worker-contract"
+  jq -n --arg worker "$1" '{schema: "fm-contract.v1", version: 1, worker: $worker, type: "worker@v1",
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"}' \
+    > "$HOME_DIR/data/$1/contract.json"
+}
+
+end_turn() {
+  printf '{"hook_event_name":"Stop","session_id":"s1"}' \
+    | PATH="$CASE_DIR:$PATH" sh -c "$(jq -r '.hooks.Stop[0].hooks[0].command' "$WT_DIR/.claude/settings.local.json")" 2>&1
+}
+
+send_result() {
+  local id=$1 head at summary="end $RANDOM"
+  head=$(git -C "$WT_DIR" rev-parse HEAD)
+  at=$(date +%s)
+  jq -n --arg worker "$id" --arg head "$head" --arg summary "$summary" --argjson at "$at" \
+    '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1, summary: $summary, at: $at, seen: 0,
+      delivery: "https://github.com/o/r/pull/1", head: $head,
+      success: {TEST_A: {state: "pass", proof: "log"}}, skills_used: [], open: []}' \
+    > "$HOME_DIR/data/$id/result.json"
+  printf 'done [at=%s]: %s\n' "$at" "$summary" >> "$HOME_DIR/state/$id.status"
+}
+
+test_claude_contract_has_one_end_command() {
+  local rec id=busy-wc-1 out state settings rc cmd
+  rec=$(make_spawn_case contract-end claude "$id")
+  read_case_record "$rec"
+  add_contract "$id"
+  add_skill_gate_line "$id" 'end=ponytail-review'
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR")
+  expect_code 0 $? "claude spawn with a contract should succeed: $out"
+  state="$HOME_DIR/state"
+  settings="$WT_DIR/.claude/settings.local.json"
+  jq -e '(.hooks.Stop | length) == 1 and (.hooks.Stop[0].hooks | length) == 1' "$settings" >/dev/null \
+    || fail "a task with a contract must have one end command: $(cat "$settings")"
+  cmd=$(jq -r '.hooks.Stop[0].hooks[0].command' "$settings")
+  assert_contains "$cmd" 'fm-worker-stop.sh' "the end command is not the worker stop script"
+  assert_not_contains "$cmd" 'fm-skill-gate.sh' "the skill gate must not have its own end command"
+  printf '#!/bin/sh\nprintf '\''%%s\\n'\'' '\''{"type":"system","subtype":"init","skills":["ponytail-review"]}'\''\n' \
+    > "$CASE_DIR/claude"
+  chmod +x "$CASE_DIR/claude"
+  printf '{"hook_event_name":"SessionStart","session_id":"s1"}' \
+    | PATH="$CASE_DIR:$PATH" sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$settings")" >/dev/null 2>&1
+  run_claude_hook "$settings" UserPromptSubmit </dev/null
+  rm -f "$state/$id.turn-ended"
+  printf 'x = 1\n' > "$WT_DIR/a.py"
+  git -C "$WT_DIR" add a.py
+  git -C "$WT_DIR" commit -qm change
+
+  rc=0; out=$(end_turn) || rc=$?
+  expect_code 2 "$rc" "an end with no message must be refused: $out"
+  assert_contains "$out" 'refused: no valid message covers this stop' "the refusal text is missing"
+  assert_absent "$state/$id.turn-ended" "a refused end must not wake the lead"
+  out=$(classify claude "$id" "$state")
+  [ "$out" = "busy claude-hook" ] || fail "a refused end must record busy, got '$out'"
+
+  printf '{"type":"question","summary":"ask","key":"k1","question":"q?","options":["a","b"],"recommendation":"a","waits":"w"}' \
+    > "$CASE_DIR/question.json"
+  out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-message.sh" "$id" "$CASE_DIR/question.json" 2>&1) \
+    || fail "the question was not sent: $out"
+  out=$(end_turn) || fail "a question must not need a review: $out"
+  [ -f "$state/$id.turn-ended" ] || fail "a permitted end must wake the lead"
+  out=$(classify claude "$id" "$state")
+  [ "$out" = "idle claude-hook" ] || fail "a permitted end must record idle, got '$out'"
+
+  rm -f "$state/$id.turn-ended"
+  run_claude_hook "$settings" UserPromptSubmit </dev/null
+  send_result "$id"
+  rc=0; out=$(end_turn) || rc=$?
+  expect_code 2 "$rc" "a result with no review must be refused: $out"
+  assert_contains "$out" 'ponytail-review' "the refusal does not name the skill"
+  assert_absent "$state/$id.turn-ended" "a refused result must not wake the lead"
+  out=$(classify claude "$id" "$state")
+  [ "$out" = "busy claude-hook" ] || fail "a refused result must record busy, got '$out'"
+
+  printf '{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Skill","tool_input":{"skill":"ponytail-review"}}' \
+    | PATH="$CASE_DIR:$PATH" sh -c "$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$settings")"
+  out=$(end_turn) || fail "a result after the review must pass: $out"
+  [ -f "$state/$id.turn-ended" ] || fail "a permitted result must wake the lead"
+  pass "a claude task with a contract has one end command, and a refused end stays busy"
+}
+
+test_claude_contract_end_uses_one_count() {
+  local rec id=busy-wc-2 out state rc n
+  rec=$(make_spawn_case contract-count claude "$id")
+  read_case_record "$rec"
+  add_contract "$id"
+  add_skill_gate_line "$id" 'end=ponytail-review'
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR")
+  expect_code 0 $? "claude spawn with a contract should succeed: $out"
+  state="$HOME_DIR/state"
+  printf '#!/bin/sh\nprintf '\''%%s\\n'\'' '\''{"type":"system","subtype":"init","skills":["ponytail-review"]}'\''\n' \
+    > "$CASE_DIR/claude"
+  chmod +x "$CASE_DIR/claude"
+  printf '{"hook_event_name":"SessionStart","session_id":"s1"}' | PATH="$CASE_DIR:$PATH" \
+    sh -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$WT_DIR/.claude/settings.local.json")" >/dev/null 2>&1
+  printf 'x = 1\n' > "$WT_DIR/a.py"
+  git -C "$WT_DIR" add a.py
+  git -C "$WT_DIR" commit -qm change
+  for n in 1 2; do
+    rc=0; out=$(end_turn) || rc=$?
+    expect_code 2 "$rc" "refusal $n with no message: $out"
+  done
+  send_result "$id"
+  rc=0; out=$(end_turn) || rc=$?
+  expect_code 2 "$rc" "the third refusal is from the skill gate: $out"
+  rm -f "$state/$id.turn-ended"
+  out=$(end_turn) || fail "the fourth end must be permitted: $out"
+  [ -f "$state/$id.turn-ended" ] || fail "the permitted end must wake the lead"
+  assert_grep 'blocked [key=contract-check]' "$state/$id.status" "the lead got no blocker"
+  pass "the checks at the end use one count of refusals"
+}
+
+test_claude_contract_end_permits_without_setting_or_after_a_usage_error() {
+  local rec id=busy-wc-3 out state rc
+  rec=$(make_spawn_case contract-off claude "$id")
+  read_case_record "$rec"
+  add_contract "$id"
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR")
+  expect_code 0 $? "claude spawn with a contract should succeed: $out"
+  state="$HOME_DIR/state"
+  rm -f "$HOME_DIR/config/worker-contract" "$state/$id.turn-ended"
+  out=$(end_turn) || fail "without the setting the end must be permitted: $out"
+  [ -f "$state/$id.turn-ended" ] || fail "without the setting the end must wake the lead"
+  out=$(classify claude "$id" "$state")
+  [ "$out" = "idle claude-hook" ] || fail "without the setting the end must record idle, got '$out'"
+  rc=0
+  out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-worker-stop.sh" hook .bad gen </dev/null 2>&1) || rc=$?
+  expect_code 0 "$rc" "a usage error of the check must not refuse the end: $out"
+  pass "a claude end is permitted without the setting, and a usage error of the check does not refuse"
+}
+
 test_skill_gate_needs_a_ship_task_and_claude() {
   local rec id=busy-sg-2 out
   rec=$(make_spawn_case skill-gate-none claude "$id")
@@ -1422,6 +1555,9 @@ test_opencode_plugin_v2_applies_events_in_emission_order
 test_claude_hooks_semantic_lifecycle
 test_claude_hooks_stale_incarnation_harmless
 test_claude_skill_gate_line_wires_the_gate
+test_claude_contract_has_one_end_command
+test_claude_contract_end_uses_one_count
+test_claude_contract_end_permits_without_setting_or_after_a_usage_error
 test_skill_gate_needs_a_ship_task_and_claude
 test_gemini_hooks_semantic_lifecycle
 test_gemini_hooks_stale_incarnation_harmless
