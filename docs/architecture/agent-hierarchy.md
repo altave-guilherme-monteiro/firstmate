@@ -209,7 +209,7 @@ A home connects them to its types in private configuration.
 | `contract-check` | Refuses a stop without a valid message | Planned |
 | `resource-guard` | Refuses heavy local work on a protected machine | Partial |
 | `skill-gate` | Refuses the first code edit until the required skills are open, and refuses the end until the review skill runs on the last change | Planned, prototype passed |
-| `commit-check` | Runs the format, lint, and fast test commands of the project | Partial |
+| `commit-check` | Runs the format, lint, and fast test commands of the project. A ship worker gets it from `config/commit-check`, and a type folder does not yet name it. `git commit --no-verify` skips it, so the PR check and the reviewer must find that. | Partial |
 | `product-design-gate` | Refuses a user interface write until the design skill is open | Active in the user configuration |
 | `slide-check` | Measures text size, overflow, contrast, and list length on each slide | Planned |
 | `named-host` | Permits only the host that the contract names | Planned |

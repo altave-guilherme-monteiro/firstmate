@@ -519,6 +519,170 @@ test_push_guard_install_runs_the_guard_before_chaining() {
   pass "install --push-guard writes a read-only pre-push that runs the guard before chaining"
 }
 
+
+CHECK="$ROOT/bin/fm-commit-check.sh"
+
+commit_check_repo() {  # <name> <project> <config-lines...> -> sets CC_REPO CC_HOOKS CC_CONFIG CC_MACHINE
+  local name=$1 project=$2
+  shift 2
+  CC_REPO="$TMP_ROOT/cc-$name"
+  CC_HOOKS="$TMP_ROOT/cc-hooks-$name"
+  CC_CONFIG="$TMP_ROOT/cc-config-$name"
+  CC_MACHINE="$TMP_ROOT/cc-machine-$name"
+  mkdir -p "$CC_CONFIG" "$CC_MACHINE"
+  make_repo "$CC_REPO"
+  printf '%s\n' "$@" >"$CC_CONFIG/commit-check"
+  "$STRIP" install --commit-check "$CC_CONFIG" "$project" "$CC_MACHINE" "$CC_HOOKS" "$CC_REPO" \
+    || fail "install with a commit-check should succeed for $name"
+}
+
+cc_commit() {  # <message>
+  with_hooks_env "$CC_HOOKS" git -C "$CC_REPO" commit -q -m "$1" 2>&1
+}
+
+test_commit_check_refuses_a_bad_commit_and_passes_after_the_fix() {
+  local out
+  commit_check_repo refuse demo 'project demo' 'timeout 30' 'run cat answer.txt | grep -qx good || { echo "bad line"; echo "answer is not good"; exit 3; }'
+  printf 'bad\n' >"$CC_REPO/answer.txt"
+  git -C "$CC_REPO" add answer.txt
+  out=$(cc_commit 'feat: bad answer') && fail "a commit that breaks a check was accepted"
+  assert_contains "$out" 'commit-check: refused' "the refusal is not named"
+  assert_contains "$out" 'grep -qx good' "the refusal does not name the command"
+  assert_contains "$out" 'answer is not good' "the refusal does not show the last output lines"
+  assert_contains "$out" 'status 3' "the refusal does not show the exit status"
+  [ "$(git -C "$CC_REPO" rev-list --count HEAD)" = 1 ] || fail "a refused commit moved HEAD"
+  printf 'good\n' >"$CC_REPO/answer.txt"
+  git -C "$CC_REPO" add answer.txt
+  out=$(cc_commit 'feat: good answer') || fail "the corrected commit was refused: $out"
+  [ "$(git -C "$CC_REPO" rev-list --count HEAD)" = 2 ] || fail "the corrected commit did not land"
+  pass "commit-check refuses a failing commit with the command and its last output, and passes after the fix"
+}
+
+test_commit_check_stops_a_long_check_and_all_its_processes() {
+  local out marker=fmccmarker$$ left
+  commit_check_repo timeout demo 'project demo' 'timeout 2' "run FM_CC_MARK=$marker; export FM_CC_MARK; (sleep 301 &) ; sleep 302"
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  out=$(cc_commit 'feat: slow') && fail "a check over its time limit was accepted"
+  assert_contains "$out" 'timed out after 2 s' "the refusal does not give the time limit reason"
+  sleep 1
+  left=$(pgrep -fl 'sleep 30[12]' || true)
+  [ -z "$left" ] || { pkill -f 'sleep 30[12]' 2>/dev/null; fail "a process of the timed out check still runs: $left"; }
+  pass "a check over its time limit is refused with that reason and none of its processes continue"
+}
+
+test_commit_check_sees_only_the_staged_content_and_changes_nothing() {
+  local out before after
+  commit_check_repo staged demo 'project demo' 'timeout 30' 'run grep -qx good answer.txt'
+  printf 'good\n' >"$CC_REPO/answer.txt"
+  git -C "$CC_REPO" add answer.txt
+  cc_commit 'feat: good answer' >/dev/null || fail "setup commit was refused"
+  printf 'bad\n' >"$CC_REPO/answer.txt"
+  git -C "$CC_REPO" add answer.txt
+  printf 'good\n' >"$CC_REPO/answer.txt"
+  printf 'loose\n' >"$CC_REPO/untracked.txt"
+  before=$(cd "$CC_REPO" && { git ls-files -s; git status --porcelain=v2; cksum answer.txt untracked.txt; git diff; } 2>&1)
+  out=$(cc_commit 'feat: staged bad') && fail "an unstaged fix made a bad staged commit pass"
+  assert_contains "$out" 'commit-check: refused' "the refusal is not named"
+  after=$(cd "$CC_REPO" && { git ls-files -s; git status --porcelain=v2; cksum answer.txt untracked.txt; git diff; } 2>&1)
+  [ "$before" = "$after" ] || fail "a refused commit changed the index, the working files, or the untracked files"
+  pass "the checks see only the staged content, and a refused commit leaves index, working files, and untracked files as they were"
+}
+
+test_commit_check_does_nothing_without_configuration_for_the_project() {
+  local out
+  commit_check_repo other other 'project other' 'timeout 30' 'run false'
+  "$CHECK" applies "$CC_CONFIG" demo && fail "applies named a project that has no section"
+  chmod -R u+w "$CC_HOOKS" && rm -rf "$CC_HOOKS"
+  "$STRIP" install "$CC_HOOKS" "$CC_REPO" || fail "plain install failed"
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  out=$(cc_commit 'feat: no check') || fail "a commit without configuration was refused: $out"
+  [ ! -e "$CC_HOOKS/chain" ] || fail "an install without configuration changed the pre-commit hook"
+  rm -f "$CC_CONFIG/commit-check"
+  "$CHECK" applies "$CC_CONFIG" demo
+  [ "$?" = 1 ] || fail "applies did not report an absent file as not configured"
+  pass "without configuration for a project the commit and the hooks are unchanged"
+}
+
+test_commit_check_runs_after_the_project_pre_commit_hook() {
+  local out order
+  commit_check_repo order demo 'project demo' 'timeout 30' "run echo check >>\"$TMP_ROOT/cc-order.log\""
+  mkdir -p "$CC_REPO/.git/hooks"
+  printf '#!/bin/sh\necho project >>"%s"\n' "$TMP_ROOT/cc-order.log" >"$CC_REPO/.git/hooks/pre-commit"
+  printf '#!/bin/sh\necho message >>"%s"\n' "$TMP_ROOT/cc-order.log" >"$CC_REPO/.git/hooks/commit-msg"
+  chmod +x "$CC_REPO/.git/hooks/pre-commit" "$CC_REPO/.git/hooks/commit-msg"
+  rm -f "$TMP_ROOT/cc-order.log"
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  out=$(cc_commit 'feat: order') || fail "the commit was refused: $out"
+  order=$(tr '\n' ' ' <"$TMP_ROOT/cc-order.log")
+  [ "$order" = 'project check message ' ] || fail "hook order is '$order', not project, check, message"
+  printf 'y\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  printf '#!/bin/sh\necho project >>"%s"\nexit 1\n' "$TMP_ROOT/cc-order.log" >"$CC_REPO/.git/hooks/pre-commit"
+  rm -f "$TMP_ROOT/cc-order.log"
+  cc_commit 'feat: refused by project' >/dev/null && fail "a refusing project hook was bypassed"
+  [ "$(cat "$TMP_ROOT/cc-order.log")" = project ] || fail "the check ran after a refusing project hook"
+  pass "the pre-commit hook of the project runs first and unchanged, then the check, then commit-msg"
+}
+
+test_commit_check_refuses_heavy_commands_on_a_protected_machine() {
+  local out
+  commit_check_repo heavy demo 'project demo' 'timeout 30' "run touch \"$TMP_ROOT/cc-heavy-ran\"; bin/fm-lint.sh"
+  printf 'protected\n' >"$CC_MACHINE/machine-guard"
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  out=$(cc_commit 'feat: heavy') && fail "a heavy check ran on a protected machine"
+  assert_contains "$out" 'commit-check: refused' "the refusal is not named"
+  assert_contains "$out" 'another machine or in CI' "the refusal does not say where the command must run"
+  [ ! -e "$TMP_ROOT/cc-heavy-ran" ] || fail "a command ran before the heavy command was refused"
+  rm -f "$CC_MACHINE/machine-guard"
+  out=$(cc_commit 'feat: heavy elsewhere') && fail "bin/fm-lint.sh does not exist in the snapshot, so the check must fail"
+  assert_not_contains "$out" 'another machine or in CI' "an unprotected machine refused a heavy command"
+  pass "a heavy check is refused on a protected machine with the place to run it, before any command runs"
+}
+
+test_commit_check_configuration_is_validated() {
+  local bad out
+  commit_check_repo valid demo 'project demo' 'timeout 30' 'run true'
+  for bad in 'run true' 'project demo' 'project demo
+timeout 0
+run true' 'project demo
+timeout 30' 'project demo
+timeout 30
+run true
+project demo
+timeout 30
+run true' 'project demo
+timeout 30
+link ../outside
+run true' 'project demo
+timeout 30
+verify true
+run true'; do
+    printf '%s\n' "$bad" >"$CC_CONFIG/commit-check"
+    "$CHECK" applies "$CC_CONFIG" demo 2>/dev/null
+    [ "$?" = 2 ] || fail "an invalid file was accepted: $bad"
+    out=$("$STRIP" install --commit-check "$CC_CONFIG" demo "$CC_MACHINE" "$CC_HOOKS" "$CC_REPO" 2>&1) \
+      && fail "install accepted an invalid file: $bad"
+    assert_contains "$out" "$CC_CONFIG/commit-check" "the error does not name the file"
+  done
+  pass "an invalid commit-check file makes the install refuse"
+}
+
+test_commit_check_link_gives_an_ignored_folder() {
+  local out
+  commit_check_repo link demo 'project demo' 'timeout 30' 'link deps' 'run test -f deps/lib.txt'
+  mkdir -p "$CC_REPO/deps"
+  printf 'lib\n' >"$CC_REPO/deps/lib.txt"
+  printf 'deps/\n' >"$CC_REPO/.gitignore"
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt .gitignore
+  out=$(cc_commit 'feat: linked') || fail "a check that needs a linked ignored folder failed: $out"
+  pass "a link line gives the check an ignored folder of the working copy"
+}
+
 test_cursor_trailer_does_not_reach_the_commit_object
 test_commandcode_trailer_is_stripped
 test_human_coauthor_is_kept
@@ -541,5 +705,14 @@ test_cortex_attribution_does_not_reach_the_commit_object
 test_strip_msgfile_alone_does_not_rewrite_author_fields
 test_no_strip_keeps_the_message_and_still_chains
 test_push_guard_install_runs_the_guard_before_chaining
+
+test_commit_check_refuses_a_bad_commit_and_passes_after_the_fix
+test_commit_check_stops_a_long_check_and_all_its_processes
+test_commit_check_sees_only_the_staged_content_and_changes_nothing
+test_commit_check_does_nothing_without_configuration_for_the_project
+test_commit_check_runs_after_the_project_pre_commit_hook
+test_commit_check_refuses_heavy_commands_on_a_protected_machine
+test_commit_check_configuration_is_validated
+test_commit_check_link_gives_an_ignored_folder
 
 echo "# all fm-git-strip-ai-trailers tests passed"

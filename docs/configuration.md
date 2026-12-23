@@ -1302,6 +1302,47 @@ It does not cover another harness, and `bin/fm-spawn.sh` gives a warning for suc
 It does not cover a session that `bin/fm-spawn.sh` did not start, such as the Orchestrator session.
 It is a guard against accidents, and not a security limit: a command inside a script file does not match.
 
+## Commit check (config/commit-check)
+
+The optional local, gitignored `config/commit-check` file names, for each project, the format, lint, and fast test commands that run before each commit of a ship worker.
+With the file absent, or without a section for the project, nothing changes.
+The commands come only from this file of the home.
+A file in the repository never supplies a command, because a worker can edit it.
+
+```text
+# A comment is a whole line.
+project web
+timeout 120
+link node_modules
+run npm run format:check
+run npm run lint
+run npm test -- --bail
+```
+
+| Line | Meaning | Without the line |
+| --- | --- | --- |
+| `project <name>` | Starts the section of the project that has this clone name. Each name appears once. | No check for that project |
+| `timeout <seconds>` | The time limit of each command, from 1 to 3600. | The section is invalid |
+| `link <path>` | A relative path of the working copy that the commands also see, such as `node_modules`. It can repeat. | Only the staged files |
+| `run <command>` | One command, run with `bash -c`, in the order of the file. It can repeat. | The section is invalid |
+
+An invalid line, or a section without `timeout` or without `run`, makes `bin/fm-spawn.sh` refuse the start of a ship, and names the file and the line.
+A running worker does not read the file again: `bin/fm-spawn.sh` copies the checks of its project into the hooks folder of the worker at each launch and relaunch.
+
+The `pre-commit` hook of the launch runs the `pre-commit` hook of the repository first, as before, and then the checks.
+The checks see only what the commit contains: they run in a temporary copy of the staged files, never in the working files.
+A refused commit leaves the index, the working files, and the untracked files as they were.
+The first command that fails refuses the commit, and the message names the command, its exit status, and the last 20 lines of its output.
+A command that runs longer than the limit is refused with that reason, and the process group of the command and its descendants are stopped.
+A command that detaches itself from its process group and its parent is not stopped.
+
+Before the first command runs, each command is matched against the heavy patterns of `config/machine-guard` (`resource-guard`).
+On a protected machine a heavy command refuses the commit, and the message says to run it on another machine or in CI.
+
+`git commit --no-verify` skips each hook, this one too, and Firstmate accepts that limit.
+The PR check and the reviewer must find a commit that skipped the check.
+`bin/fm-commit-check.sh` owns the mechanics and `bin/fm-git-strip-ai-trailers.sh` installs the hook.
+
 ## PR-ready line after green (config/ready-after-green)
 
 The optional local, gitignored `config/ready-after-green` presence flag opts a secondmate home into publishing its child's PR-ready parent line only after the child has reported checks green.
