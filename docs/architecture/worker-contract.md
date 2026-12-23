@@ -93,10 +93,16 @@ The start script puts the contract into the launch instructions, so the worker s
 | `quality` | No | `commit`, `pr`, and `proof`, each a text | Type |
 | `budget` | No | `minutes` and `tokens`, each a positive integer | Type |
 | `record` | No | Names with a text, a number, or a boolean | Start check |
+| `examines` | No | `task`, `head`, and `work`. Only the type `reviewer` can have it. | Lead |
 
 - A field without a source today is not necessary. The task that supplies its source makes it necessary.
 - An unknown field is refused, so a typing error does not disappear. The exception is a name in `record`.
-- When `limits`, `quality`, or `budget` exists, each of its members is necessary.
+- When `limits`, `quality`, `budget`, or `examines` exists, each of its members is necessary.
+- `examines` names the task, the commit, and the kind of work that the reviewer examines.
+  `task` is a task identifier that is different from `worker`.
+  `head` is a full commit, or `null` for work without a commit.
+  `work` is `back-end`, `front-end`, `devops`, `design`, or `requirements`.
+  [`proof-check.md`](proof-check.md#contract-field-examines) owns its purpose and its example.
 - A text has one or more characters that are not spaces.
 - `record` carries the later fields of D11. This design gives those names no meaning.
 - `success` has a text for each name. The list of names in the first design did not tell the worker what to check.
@@ -180,7 +186,7 @@ They can change the order of the text in the terminal.
 | Wait | Worker | `data/<id>/messages/<key>.json` | `paused [key=<key>]`, with `[wait=job]` for a job of the session |
 | Result, all criteria pass | Worker | `data/<id>/result.json` | `done` |
 | Result, one or more criteria fail | Worker | `data/<id>/result.json` | `failed` |
-| Proof | Reviewer | `data/<id>/result.json` | `done`, also for the verdict `fail` |
+| Proof | Reviewer | `data/<id>/result.json` | `done`, also for the verdict `fail` or `not-run` |
 | Answer | Lead | Inbox record | `resolved [key=<key>]`, through `--resolve-key` of `bin/fm-send.sh` |
 | Change | Lead | `data/<id>/contract.json` and an inbox record | - |
 | Fix list, stop | Lead | Inbox record | - |
@@ -221,6 +227,7 @@ They can change the order of the text in the terminal.
 | A criterion | `^[A-Za-z][A-Za-z0-9_-]*$` | - |
 | `type` of a contract | `^[a-z][a-z-]*@v[1-9][0-9]*$` | - |
 | `key` | `^[A-Za-z0-9][A-Za-z0-9._-]*$`, with 64 characters at most | The names in the list below are refused. |
+| The name of a run | `^[A-Za-z0-9][A-Za-z0-9._-]*$`, with 64 characters at most | It is a folder name, so it has no path separator and no leading dot or hyphen. |
 
 The end of a pattern is the end of the text.
 In `jq`, `$` also matches before a last line break, so the program uses `\z` and refuses a line break in each name.
@@ -430,11 +437,17 @@ Invalid `result`: one criterion of the contract is absent, and the other one has
 It is the final message of a `reviewer` type, in the place of a result.
 Only the type `reviewer` sends a proof, so `flow-reviewer` sends a result.
 It adds `of`, `head`, `verdict`, and `success` with the form of a result.
+A criterion of a proof can also have the state `not-run`, which has `why` and no `proof`.
 The names in `success` are those of the contract of the reviewer task.
 `of` is the task that did the work, and `head` is the commit that the reviewer ran, or `null`.
-`verdict` is `pass` only when each criterion passes.
-A verdict `fail` with all criteria `pass` is refused.
-The later check `proof-check` (D10) decides if the evidence is sufficient.
+`verdict` is `fail` when one or more criteria fail.
+It is `not-run` when none fails and one or more are `not-run`.
+It is `pass` only when each criterion passes.
+A verdict that does not agree with the criteria is refused.
+When the contract has `examines`, `of` and `head` are equal to `examines.task` and `examines.head`.
+The `proof` of each criterion with `pass` or `fail` is then [the name of a run](#names-and-keys).
+Without `examines`, `proof` can be any text.
+The later check [`proof-check`](proof-check.md#proof-check) (D10) examines the runs and decides if the evidence is sufficient.
 
 Valid `proof`:
 
