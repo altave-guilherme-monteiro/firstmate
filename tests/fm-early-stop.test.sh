@@ -88,6 +88,18 @@ has_child() {
   [ -n "$(child_of "$1" "$2")" ]
 }
 
+gen_for() {
+  printf 's%s.%s.1' "$((1700000000 + ${1//[^0-9]/}))" "$1"
+}
+
+start_of() {
+  local line=''
+  local -a fields
+  { IFS= read -r line <"/proc/$1/stat"; } 2>/dev/null || return 1
+  read -r -a fields <<<"${line##*) }"
+  printf '%s' "${fields[19]}"
+}
+
 write_record() {
   local home=$1 id=$2 kind=$3 gen=$4
   fm_write_meta "$home/state/$id.meta" "kind=$kind" "spawn_gen=$gen" "worktree=$W/wt" "window=fm:$PANE_NAME"
@@ -117,8 +129,8 @@ launch_agent() {
 start_agent() {
   local home=$1 id=$2 kind=$3
   shift 3
-  launch_agent "$home" "$id" "gen-$id" "$@"
-  write_record "$home" "$id" "$kind" "gen-$id"
+  launch_agent "$home" "$id" "$(gen_for "$id")" "$@"
+  write_record "$home" "$id" "$kind" "$(gen_for "$id")"
 }
 
 early_stop() {
@@ -311,9 +323,9 @@ test_similar_task_names_in_two_homes() {
   make_lead_home "$H" "$child"
   start_agent "$H" fix-a1 ship
   older=$AGENT
-  launch_agent "$child" fix-a1 gen-child
+  launch_agent "$child" fix-a1 s1700000001.child.1
   newer=$AGENT
-  write_record "$child" fix-a1 ship gen-child
+  write_record "$child" fix-a1 ship s1700000001.child.1
   measure_times 3 1000
   ! process_running "$newer" || fail "the newest worker of the lead home is still running"
   process_running "$older" || fail "the worker with the same name in the other home stopped"
@@ -388,8 +400,8 @@ test_a_stopped_git_command_leaves_the_copy_the_same() {
   printf 'changed\n' >>"$W/wt/README.md"
   printf 'new\n' >"$W/wt/untracked.txt"
   git -C "$W/wt" add README.md
-  launch_agent "$H" fix-a1 gen-fix-a1 git -C "$W/wt" commit -a -m interrupted
-  write_record "$H" fix-a1 ship gen-fix-a1
+  launch_agent "$H" fix-a1 "$(gen_for fix-a1)" git -C "$W/wt" commit -a -m interrupted
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
   wait_until has_child "$AGENT" commit || fail "git did not start"
   sleep 1
   assert_present "$W/project/.git/worktrees/wt/index.lock" "git holds its lock while the hook runs"
@@ -499,9 +511,9 @@ test_a_program_of_the_user_with_the_marks_is_safe() {
   wait_until test -s "$W/server" || fail "the worker did not start its terminal server"
   server=$(cat "$W/server")
   AGENT_PIDS+=("$server")
-  launch_agent "$H" fix-a1 gen-fix-a1
+  launch_agent "$H" fix-a1 "$(gen_for fix-a1)"
   hand=$AGENT
-  PANE_CWD="$W/wt" open_pane env FM_AGENT_LAUNCH=gen-fix-a1 FM_TASK_ID=fix-a1 \
+  PANE_CWD="$W/wt" open_pane env FM_AGENT_LAUNCH="$(gen_for fix-a1)" FM_TASK_ID=fix-a1 \
     FM_TASK_INBOX="$H/state/fix-a1.inbox" bash "$W/fm-proof-heavy.sh"
   heavy=$PANE_PID
   measure_times 3 1000
@@ -521,7 +533,7 @@ test_an_agent_by_hand_after_the_worker_ended_is_safe() {
   make_world ended
   start_agent "$H" fix-a1 ship
   kill -KILL "$AGENT"
-  launch_agent "$H" fix-a1 gen-fix-a1
+  launch_agent "$H" fix-a1 "$(gen_for fix-a1)"
   hand=$AGENT
   measure_times 3 1000
   process_running "$hand" || fail "an agent by hand stopped after the worker ended"
@@ -564,10 +576,10 @@ test_only_the_unclear_task_is_left_out() {
   local pane twins
   make_world unclear
   # shellcheck disable=SC2016
-  open_pane env FM_AGENT_LAUNCH=gen-fix-a1 FM_TASK_ID=fix-a1 FM_TASK_INBOX="$H/state/fix-a1.inbox" \
+  open_pane env FM_AGENT_LAUNCH="$(gen_for fix-a1)" FM_TASK_ID=fix-a1 FM_TASK_INBOX="$H/state/fix-a1.inbox" \
     bash -c '"$1" "$2" "$3" & "$1" "$2" "$4" & wait' _ "$W/bin/claude" "$W/agent.sh" "$W/one" "$W/two"
   pane=$PANE_PID
-  write_record "$H" fix-a1 ship gen-fix-a1
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
   wait_until has_children "$pane" 2 || fail "the two agents did not start"
   twins=$(pgrep -P "$pane" | tr '\n' ' ')
   start_agent "$H" fix-b2 ship
@@ -708,7 +720,7 @@ test_a_newer_worker_without_identification_protects_the_older_ones() {
   heavy=$(child_of "$older" fm-proof-heavy)
   start_agent "$H" fix-b2 ship
   newer=$AGENT
-  write_record "$H" old-c3 ship gen-old-c3
+  write_record "$H" old-c3 ship "$(gen_for old-c3)"
   sed -i 's/^window=.*/window=fm:gone/' "$H/state/old-c3.meta" "$H/state/fix-b2.meta"
   measure_times 3 1000
   ! process_running "$heavy" || fail "the heavy test of an identified worker is still running"
@@ -756,23 +768,59 @@ test_a_terminal_tool_without_an_answer_does_not_hold_the_step() {
   pass "a terminal tool without an answer is left with its true cause, and the step has a limit"
 }
 
-test_an_interrupted_stop_runs_again_when_memory_is_normal() {
-  local worker mine
+test_an_interrupted_stop_is_completed_also_with_normal_memory() {
+  local worker
   make_world resume
-  start_agent "$H" fix-a1 ship sleep 77
-  worker=$AGENT
-  wait_until has_child "$worker" 'sleep 77' || fail "the child did not start"
-  mine=$(child_of "$worker" 'sleep 77')
-  kill -STOP "$mine"
+  open_pane bash --norc --noprofile -i
+  sleep 0.3
+  tmux send-keys -t "fm:$PANE_NAME" "FM_AGENT_LAUNCH=$(gen_for fix-a1) FM_TASK_ID=fix-a1 FM_TASK_INBOX=$H/state/fix-a1.inbox $W/bin/claude $W/agent.sh $W/fix-a1.signals" Enter
+  wait_until has_child "$PANE_PID" agent.sh || fail "the fake agent did not start"
+  worker=$(child_of "$PANE_PID" agent.sh)
+  AGENT_PIDS+=("$worker")
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+  sleep 0.2
   interrupt_stop "$worker"
   measure 9000
-  ! frozen "$worker" || fail "the worker stayed frozen with normal memory"
-  process_running "$worker" || fail "the worker did not continue"
-  frozen "$mine" || fail "a process that the early stop did not freeze runs again"
-  kill -CONT "$mine"
-  assert_absent "$H/state/fix-a1.early-stop" "the record of a stop that did not happen is gone"
-  assert_grep "resolved [key=early-stop]" "$H/state/fix-a1.status" "the owner learns that the worker runs"
-  pass "an interrupted stop runs again when memory is normal, and nothing else does"
+  ! process_running "$worker" || fail "the frozen worker was not stopped"
+  assert_grep "blocked [key=early-stop]" "$H/state/fix-a1.status" "the owner learns of the stop"
+  assert_no_grep "resolved [key=early-stop]" "$H/state/fix-a1.status" "no record says that the worker runs"
+  assert_grep "stopped=1" "$H/state/fix-a1.early-stop" "the record stays for the new start"
+  assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the stop"
+  tmux send-keys -t "fm:$PANE_NAME" "echo ready >$W/shell" Enter
+  wait_until test -s "$W/shell" || fail "the shell of the terminal does not answer"
+  pass "an interrupted stop is completed also with normal memory"
+}
+
+test_an_unfinished_record_without_a_frozen_process_is_dropped() {
+  make_world drop
+  start_agent "$H" fix-a1 ship
+  printf '%s\n' epoch=1 worker=fix-a1 "spawn_gen=$(gen_for fix-a1)" 'reason=memory is low' values=old \
+    "agent=$AGENT:$(start_of "$AGENT")" >"$H/state/fix-a1.early-stop"
+  printf '3 %s 1000\n' "$(($(date +%s) - 7200))" >"$H/state/.early-stop"
+  measure 1000
+  process_running "$AGENT" || fail "one low measurement stopped a worker"
+  assert_absent "$H/state/fix-a1.early-stop" "the record of a stop that froze nothing is gone"
+  measure_times 2 1000
+  process_running "$AGENT" || fail "the count did not start again"
+  measure 1000
+  ! process_running "$AGENT" || fail "three low measurements did not stop the worker"
+  pass "an unfinished record without a frozen process is dropped, and the count starts again"
+}
+
+test_a_worker_that_started_again_is_not_reported_as_stopped() {
+  local newer
+  make_world again
+  start_agent "$H" fix-a1 ship
+  interrupt_stop "$AGENT"
+  kill -KILL "$AGENT"
+  launch_agent "$H" fix-a1 s1700000009.again.1
+  newer=$AGENT
+  write_record "$H" fix-a1 ship s1700000009.again.1
+  early_stop relaunched fix-a1
+  measure 9000
+  process_running "$newer" || fail "the new agent stopped"
+  assert_equals 0 "$(wake_count 'stopped worker fix-a1')" "no record of a stop after a new start"
+  pass "a task that started again is not reported as stopped"
 }
 
 test_an_interrupted_stop_is_completed_when_memory_is_low() {
@@ -795,6 +843,68 @@ test_an_interrupted_stop_is_completed_when_memory_is_low() {
   assert_present "$H/state/fix-a1.early-stop" "the record stays for the new start"
   assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the stop"
   pass "the next low measurement completes an interrupted stop"
+}
+
+test_a_newer_agent_outside_its_recorded_terminal_protects_the_older_ones() {
+  local older newer window
+  make_world outside
+  start_agent "$H" fix-a1 ship
+  older=$AGENT
+  start_agent "$H" fix-b2 ship
+  newer=$AGENT
+  window=$PANE_NAME
+  open_pane sleep 300
+  sed -i "s/^window=.*/window=fm:$PANE_NAME/" "$H/state/fix-b2.meta"
+  measure_times 3 1000
+  { process_running "$older" && process_running "$newer"; } ||
+    fail "a worker stopped while a newer agent is outside its recorded terminal"
+  assert_equals 1 "$(wake_count 'fix-b2 can be the newest worker')" "one record with the reason"
+  assert_equals 1 "$(wake_count 'not in the recorded terminal')" "one record with the reason"
+
+  sed -i "s/^window=.*/window=fm:$window/" "$H/state/fix-b2.meta"
+  tmux split-window -b -d -t "fm:$window" 'sleep 300'
+  measure_times 3 1000
+  ! process_running "$newer" || fail "a worker on the second pane of its window was not found"
+  process_running "$older" || fail "the older worker stopped"
+
+  make_world older
+  start_agent "$H" fix-a1 ship
+  older=$AGENT
+  open_pane sleep 300
+  sed -i "s/^window=.*/window=fm:$PANE_NAME/" "$H/state/fix-a1.meta"
+  start_agent "$H" fix-b2 ship
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "an older agent outside its terminal protected a newer worker"
+  process_running "$older" || fail "an agent outside its recorded terminal stopped"
+  pass "a newer agent outside its recorded terminal protects the older workers"
+}
+
+test_a_step_that_reaches_its_limit_is_told_once_in_each_period() {
+  local server watchdog
+  make_world slow
+  start_agent "$H" fix-a1 ship
+  server=$(tmux display-message -p '#{pid}')
+  (sleep 60; kill -CONT "$server") &
+  watchdog=$!
+  limited_step() {
+    next_measurement 1000
+    FM_EARLY_STOP_STEP_SECONDS=1 early_stop step 2>"$W/stderr" || true
+  }
+  measure_times 2 1000
+  kill -STOP "$server"
+  limited_step
+  limited_step
+  kill -CONT "$server"
+  assert_equals 1 "$(wake_count 'too slow')" "one record for one low memory period"
+  measure 9000
+  measure_times 2 1000
+  kill -STOP "$server"
+  limited_step
+  kill -CONT "$server"
+  kill "$watchdog" 2>/dev/null || true
+  assert_equals 2 "$(wake_count 'too slow')" "a later period tells again"
+  process_running "$AGENT" || fail "a slow step stopped a worker"
+  pass "a step that reaches its limit is told one time in each low memory period"
 }
 
 test_the_recorded_terminal_of_hc_and_herdr() {
@@ -832,5 +942,9 @@ fm_test_run \
   test_the_recorded_terminal_of_hc_and_herdr \
   test_a_newer_worker_without_identification_protects_the_older_ones \
   test_a_terminal_tool_without_an_answer_does_not_hold_the_step \
-  test_an_interrupted_stop_runs_again_when_memory_is_normal \
+  test_an_interrupted_stop_is_completed_also_with_normal_memory \
+  test_an_unfinished_record_without_a_frozen_process_is_dropped \
+  test_a_worker_that_started_again_is_not_reported_as_stopped \
+  test_a_newer_agent_outside_its_recorded_terminal_protects_the_older_ones \
+  test_a_step_that_reaches_its_limit_is_told_once_in_each_period \
   test_an_interrupted_stop_is_completed_when_memory_is_low
