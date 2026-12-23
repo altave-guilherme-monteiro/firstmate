@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 import os
 import re
 import subprocess
 import sys
 import unicodedata
-from dataclasses import dataclass, fields
+from collections import Counter
+from dataclasses import dataclass, fields, replace
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional, Sequence
 
@@ -200,6 +203,7 @@ def words_of(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+(?:[.:/_-][a-z0-9]+)*", fold(text))
 
 
+@lru_cache(maxsize=None)
 def normal_form(text: str) -> str:
     return " ".join(words_of(text))
 
@@ -214,8 +218,9 @@ def stem(word: str) -> str:
     return word.rstrip("aeo") if len(word) > MIN_STEM_LETTERS else word
 
 
-def content_words(text: str) -> list[str]:
-    return [stem(word) for word in words_of(text) if word not in STOP_WORDS]
+@lru_cache(maxsize=None)
+def content_words(text: str) -> tuple[str, ...]:
+    return tuple(stem(word) for word in words_of(text) if word not in STOP_WORDS)
 
 
 def similarity(first: str, second: str) -> float:
@@ -444,15 +449,18 @@ def read_tenant(root: Path, name: str) -> Tenant:
     return Tenant(root, name, tuple(claims), tuple(damaged), frozenset(claim.replaces for claim in claims))
 
 
-def require_subject(tenant: Tenant, subject: str) -> None:
-    require_clean("subject", subject)
+def listed_subjects(tenant: Tenant) -> frozenset[str]:
     refuse_links(tenant.root, f"{tenant.name}/subjects")
-    listed = {
+    return frozenset(
         match[1]
         for path in (tenant.root / tenant.name / "subjects").glob("*.md")
         if not path.is_symlink() and (match := SUBJECT_NOTE.fullmatch(path.name))
-    }
-    if subject not in listed:
+    )
+
+
+def require_subject(tenant: Tenant, subject: str) -> None:
+    require_clean("subject", subject)
+    if subject not in listed_subjects(tenant):
         raise Refusal(f"the subject is not in the list: {subject}")
 
 
@@ -497,13 +505,22 @@ def require_claim_form(kind: Kind, text: str, needs_reason: bool) -> None:
         raise Refusal('a decision gives its reason with "because"')
 
 
-def require_new_claim(tenant: Tenant, subject: str, text: str) -> None:
+def require_undamaged(tenant: Tenant, subject: str) -> None:
     damaged = damaged_in(tenant, subject)
     if damaged:
         raise Refusal(f"a note of the subject is damaged; correct it first: {', '.join(damaged)}")
-    for claim in current_claims(tenant, subject):
-        if normal_form(claim.text) == normal_form(text):
-            raise Refusal(f"the claim is already in the store\n  {tenant.name}/{describe(tenant, claim)}")
+
+
+def same_claim(tenant: Tenant, subject: str, text: str) -> Optional[Claim]:
+    matches = (claim for claim in current_claims(tenant, subject) if normal_form(claim.text) == normal_form(text))
+    return next(matches, None)
+
+
+def require_new_claim(tenant: Tenant, subject: str, text: str) -> None:
+    require_undamaged(tenant, subject)
+    present = same_claim(tenant, subject, text)
+    if present:
+        raise Refusal(f"the claim is already in the store\n  {tenant.name}/{describe(tenant, present)}")
     identifier = claim_id(subject, text)
     for claim in tenant.claims:
         if claim.id != identifier:
@@ -545,14 +562,18 @@ def require_not_similar(tenant: Tenant, subject: str, text: str, declared: dict[
         raise Refusal("different names a claim that is not similar")
 
 
-def new_claim(tenant: Tenant, subject: str, request: AddRequest) -> Claim:
+def checked_kind(text: str) -> Kind:
+    if text not in {kind.value for kind in Kind}:
+        raise Refusal(f"kind must be one of {', '.join(kind.value for kind in Kind)}")
+    return Kind(text)
+
+
+def new_claim(tenant: Tenant, subject: str, request: AddRequest, imported: bool = False) -> Claim:
     evidence = checked_evidence(request.how, request.origin, request.note, request.date)
     require_subject(tenant, subject)
-    if request.kind not in {kind.value for kind in Kind}:
-        raise Refusal(f"kind must be one of {', '.join(kind.value for kind in Kind)}")
-    kind = Kind(request.kind)
+    kind = checked_kind(request.kind)
     finished_task_lesson = kind is Kind.LESSON and evidence.origin.startswith("task:")
-    require_claim_form(kind, request.claim, needs_reason=not finished_task_lesson)
+    require_claim_form(kind, request.claim, needs_reason=not (imported or finished_task_lesson))
     require_new_claim(tenant, subject, request.claim)
     declared = declared_different(request.different)
     require_not_similar(tenant, subject, request.claim, declared)
@@ -669,15 +690,146 @@ def cut_to_limit(lines: Sequence[str], limit: int) -> list[str]:
     return [*shown, f"{len(lines) - len(shown)} more; use a higher limit"]
 
 
+ADD_FIELDS = frozenset(field.name for field in fields(AddRequest))
+
+
+def origin_is_absent(data_dir: str, origin: str) -> bool:
+    return origin.startswith("task:") and not os.path.exists(f"{data_dir}/{origin.removeprefix('task:')}")
+
+
 def command_add(arguments: Sequence[str]) -> None:
     root, git_dir, data_dir, name, subject, *pairs = arguments
-    request = AddRequest(**parse_fields(pairs, frozenset(field.name for field in fields(AddRequest))))
+    request = AddRequest(**parse_fields(pairs, ADD_FIELDS))
     tenant = read_tenant(Path(root), name)
     claim = new_claim(tenant, subject, request)
     write_claims(tenant.root, Path(git_dir), [claim], f"add {claim.key}")
-    if request.origin.startswith("task:") and not os.path.exists(f"{data_dir}/{request.origin[len('task:'):]}"):
+    if origin_is_absent(data_dir, request.origin):
         print(f"the origin is not in this home: {request.origin}", file=sys.stderr)
     print(f"added {name}/{describe(tenant, claim)}")
+
+
+def is_repeat(claim: Claim, evidence: Evidence) -> bool:
+    doubts = [index for index, line in enumerate(claim.evidence) if line.sign is Sign.AGAINST]
+    newest_doubt = max((claim.evidence[index].date for index in doubts), default="")
+    confirms_again = evidence.sign is Sign.FOR and bool(doubts) and evidence.date >= newest_doubt
+    source = (evidence.sign, evidence.how, source_of(evidence.origin))
+    return any(
+        (line.sign, line.how, source_of(line.origin)) == source
+        and (not confirms_again or (index > doubts[-1] and line.date >= newest_doubt))
+        for index, line in enumerate(claim.evidence)
+    )
+
+
+def joined_claim(tenant: Tenant, claim: Claim, request: AddRequest, evidence: Evidence) -> Optional[Claim]:
+    if checked_kind(request.kind) is not claim.kind:
+        raise Refusal(f"{tenant.name}/{claim.id} has the same words and the kind {claim.kind.value}")
+    if any(replace(line, note=evidence.note) == evidence for line in claim.evidence) or is_repeat(claim, evidence):
+        return None
+    if claim.kind is Kind.QUESTION:
+        raise Refusal(f"{tenant.name}/{claim.id} is a question; replace it with its answer")
+    review_by = request.review_by or (claim.review_by if evidence.how is How.HEARD else "")
+    added = replace(claim, evidence=(*claim.evidence, evidence), review_by=review_by)
+    was_disputed = claim_level(tenant, claim) is Level.DISPUTED
+    if was_disputed and claim_level(tenant, added) is not Level.DISPUTED:
+        raise Refusal(f"{tenant.name}/{claim.id} is disputed; only confirm or replace can close it")
+    return added
+
+
+def imported_claim(tenant: Tenant, subject: str, request: AddRequest) -> tuple[Optional[Claim], bool]:
+    evidence = checked_evidence(request.how, request.origin, request.note, request.date)
+    require_claim_form(checked_kind(request.kind), request.claim, needs_reason=False)
+    if request.review_by:
+        date_of("review_by", request.review_by)
+    if request.valid_from:
+        past_date("valid_from", request.valid_from)
+    require_undamaged(tenant, subject)
+    present = same_claim(tenant, subject, request.claim)
+    if present:
+        return joined_claim(tenant, present, request, evidence), False
+    return new_claim(tenant, subject, request, imported=True), True
+
+
+def parse_list_line(text: str) -> tuple[str, AddRequest]:
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError) as error:
+        raise Refusal("the line is not JSON") from error
+    known = ADD_FIELDS | {"subject"}
+    if not isinstance(data, dict) or set(data) - known or not all(isinstance(value, str) for value in data.values()):
+        raise Refusal("the line has an unknown field or a value that is not text")
+    missing = [name for name in ("subject", "kind", "claim", "how", "origin", "date") if not data.get(name)]
+    if missing:
+        raise Refusal(f"the line has no {', '.join(missing)}")
+    return data["subject"], AddRequest(**{name: value for name, value in data.items() if name != "subject"})
+
+
+def read_mapping(tenant: Tenant, path: Path) -> dict[str, str]:
+    subjects = listed_subjects(tenant)
+    mapping: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8-sig", errors="surrogateescape").splitlines():
+        if not line.strip():
+            continue
+        old_name, separator, subject = line.partition("\t")
+        require_clean("a name in the mapping", old_name)
+        require_clean("a subject in the mapping", subject)
+        if not separator or not old_name or subject not in subjects:
+            raise Refusal(f"the mapping has a line without a subject of the store: {line!r}")
+        if mapping.get(old_name, subject) != subject:
+            raise Refusal(f"the mapping gives two subjects for {old_name!r}")
+        mapping = {**mapping, old_name: subject}
+    return mapping
+
+
+def list_lines(path: Path) -> list[str]:
+    text = path.read_text(encoding="utf-8-sig", errors="surrogateescape")
+    return text.removesuffix("\n").split("\n") if text else []
+
+
+def command_import(arguments: Sequence[str]) -> int:
+    root, git_dir, data_dir, name, list_path, *mapping_path = arguments
+    tenant = read_tenant(Path(root), name)
+    mapping = read_mapping(tenant, Path(mapping_path[0])) if mapping_path else {}
+    subjects = listed_subjects(tenant)
+    lines = list_lines(Path(list_path))
+    changed: frozenset[str] = frozenset()
+    outcomes: Counter[str] = Counter()
+    unmapped: Counter[str] = Counter()
+    refusals: list[str] = []
+    for number, line in enumerate(lines, 1):
+        try:
+            old_name, request = parse_list_line(line)
+            require_clean("subject", old_name)
+            subject = mapping.get(old_name, old_name)
+            if subject not in subjects:
+                unmapped[old_name] += 1
+                continue
+            claim, is_new = imported_claim(tenant, subject, request)
+        except Refusal as error:
+            refusals.append(f"line {number}: {' '.join(str(error).splitlines())}")
+            continue
+        outcomes["accepted" if is_new else "joined"] += 1
+        outcomes["absent"] += origin_is_absent(data_dir, request.origin)
+        if claim is None:
+            outcomes["unchanged"] += 1
+            continue
+        changed = changed | {claim.key}
+        tenant = replace(tenant, claims=(*(other for other in tenant.claims if other.key != claim.key), claim))
+    refused = len(refusals) + sum(unmapped.values())
+    summary = f"lines {len(lines)} = accepted {outcomes['accepted']} + joined {outcomes['joined']} + refused {refused}"
+    if changed:
+        written = [claim for claim in tenant.claims if claim.key in changed]
+        write_claims(tenant.root, Path(git_dir), written, f"import {summary}")
+    print(summary)
+    print(f"joined without a change: {outcomes['unchanged']}")
+    if outcomes["absent"]:
+        print(f"origins not in this home: {outcomes['absent']}")
+    if unmapped:
+        print(f"subjects without a mapping: {len(unmapped)} names, {sum(unmapped.values())} lines")
+        for old_name, count in sorted(unmapped.items(), key=lambda item: (-item[1], item[0])):
+            print(f"  {count}\t{old_name}")
+    for refusal in refusals:
+        print(refusal)
+    return 1 if refused else 0
 
 
 def command_brief(arguments: Sequence[str]) -> None:
@@ -776,6 +928,7 @@ COMMANDS = {
     "add": command_add,
     "brief": command_brief,
     "find": command_find,
+    "import": command_import,
     "locate": command_locate,
     "defects": command_defects,
     "repair": command_repair,
@@ -784,11 +937,10 @@ COMMANDS = {
 
 def main(arguments: Sequence[str]) -> int:
     try:
-        COMMANDS[arguments[0]](arguments[1:])
+        return COMMANDS[arguments[0]](arguments[1:]) or 0
     except (Refusal, OSError) as error:
         print(f"fm-context: {error}", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":
