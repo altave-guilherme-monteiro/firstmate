@@ -1,6 +1,6 @@
 # Event record of a finished task
 
-Status: proposed on 2026-12-23. All parts of this design are planned.
+Status: proposed on 2026-12-23. The tasks R1 and R2 are built, and the other parts are planned.
 This document is the design of task D11 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the form and the source of each new field, the lesson, the token count, and the link to each KPI.
 [`../fleet-ledger.md`](../fleet-ledger.md) owns the event record that exists now, and it gets the new event when the build is complete.
@@ -473,7 +473,7 @@ A lesson that must change a public rule is written again in the PR, without priv
 
 ## Build tasks
 
-All tasks are planned.
+R1 and R2 are built, and the other tasks are planned.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|

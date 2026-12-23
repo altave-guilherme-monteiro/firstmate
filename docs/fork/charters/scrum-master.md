@@ -44,6 +44,7 @@ A Scrum Master gives its plan to the Orchestrator, which routes it to the correc
 Report only to the Orchestrator, on the parent channel.
 For each plan, write a document under `data/` of your home.
 The plan names the lead, the goal, the success criteria, the definition of done, and the exclusions.
+The success criteria of each plan include one for the lesson: the final message has a lesson with its evidence, or `none`.
 Report the path of the plan, and the Orchestrator routes it to the lead.
 The result and the proof come back to you through the Orchestrator.
 

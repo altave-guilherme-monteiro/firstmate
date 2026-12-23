@@ -97,12 +97,16 @@ result_draft() {
   draft --arg state "${1:-pass}" --arg head "${2:-$HEAD_X}" '{type: "result", summary: "PR https://example.com/pull/1",
     delivery: "https://example.com/pull/1", head: (if $head == "null" then null else $head end),
     success: {TEST_A: ({state: $state, proof: "p"} + (if $state == "fail" then {why: "w"} else {} end))},
-    skills_used: [], open: []}'
+    skills_used: [], open: [], lesson: "none"}'
 }
 
 proof_draft() {
   draft --arg head "$HEAD_X" '{type: "proof", summary: "One criterion fails", of: "worker-b", head: $head,
-    verdict: "fail", success: {TEST_A: {state: "fail", proof: "p", why: "w"}}}'
+    verdict: "fail", success: {TEST_A: {state: "fail", proof: "p", why: "w"}}, lesson: "none"}'
+}
+
+with_lesson() {
+  draft --argjson lesson "$2" --slurpfile base "$1" '$base[0] + {lesson: $lesson}'
 }
 
 document_home() {
@@ -209,6 +213,31 @@ test_each_type_gives_one_file_and_one_line() {
   assert_sent "$home" "$(proof_draft)" 'done' 'One criterion fails'
   assert_message "$home" "$home/data/$ID/result.json" '.type == "proof" and .worker == "worker-a"'
   pass "each of the five types gives one file and one correct status line"
+}
+
+test_a_final_message_needs_a_lesson() {
+  local home lesson
+  home=$(document_home)
+  assert_refused "a result without lesson" "$home" \
+    "$(draft --slurpfile base "$(report_draft)" '$base[0] | del(.lesson)')" 'message.lesson: is necessary'
+  assert_refused "a lesson without evidence" "$home" \
+    "$(with_lesson "$(report_draft)" '{"text": "The registry is slow"}')" 'message.lesson.evidence: is necessary'
+  lesson='{"text": "The install step needs a login", "evidence": "logs/build.log"}'
+  assert_refused "evidence that does not exist" "$home" "$(with_lesson "$(report_draft)" "$lesson")" \
+    'message.lesson.evidence: the path does not exist in the data folder of the task'
+  mkdir "$home/data/$ID/logs"
+  : > "$home/data/$ID/logs/build.log"
+  assert_sent "$home" "$(with_lesson "$(report_draft)" "$lesson")" 'done' 'PR https://example.com/pull/1'
+  assert_file_is_valid "$home" "$home/data/$ID/result.json"
+  jq -e '.lesson.evidence == "logs/build.log"' "$home/data/$ID/result.json" >/dev/null || fail "the lesson is not recorded"
+
+  home=$(new_home)
+  write_contract "$home" document reviewer@v1
+  assert_refused "a proof with absent evidence" "$home" "$(with_lesson "$(proof_draft)" "$lesson")" \
+    'message.lesson.evidence: the path does not exist in the data folder of the task'
+  assert_sent "$home" "$(with_lesson "$(proof_draft)" '{"text": "a", "evidence": "https://example.com/runs/2"}')" \
+    'done' 'One criterion fails'
+  pass "a final message needs a lesson, and its evidence path must exist"
 }
 
 test_status_line_uses_the_append_command() {
@@ -349,7 +378,7 @@ test_invalid_draft_writes_nothing() {
   assert_refused "a time that does not exist" "$home" "$(wait_draft w external 2030-02-30T00:00Z)" \
     'message.until: must be a UTC time'
   assert_refused "an empty record text" "$home" "$(draft '{type: "result", summary: "s", delivery: "d",
-    head: "'"$HEAD_X"'", success: {TEST_A: {state: "pass", proof: "p"}}, skills_used: [], open: [], record: {a: ""}}')" \
+    head: "'"$HEAD_X"'", success: {TEST_A: {state: "pass", proof: "p"}}, skills_used: [], open: [], record: {a: ""}, lesson: "none"}')" \
     'message.record:'
   assert_refused "a proof of a worker" "$home" "$(proof_draft)" 'message.type: only a reviewer sends a proof'
   [ ! -e "$home/state/$ID.status" ] || fail "a refusal wrote a status line"
@@ -862,7 +891,7 @@ evidence_draft() {
     def entry: if $state == "not-run" then {state: $state, why: "w"}
       else {state: $state, proof: $run} + (if $state == "fail" then {why: "w"} else {} end) end;
     {type: "proof", summary: "The price was examined", of: "worker-b", head: null,
-     verdict: $state, success: {TEST_A: entry, TEST_B: entry}}'
+     verdict: $state, success: {TEST_A: entry, TEST_B: entry}, lesson: "none"}'
 }
 
 test_proof_puts_the_verdict_into_the_status_line() {
@@ -957,6 +986,7 @@ test_the_limit_of_the_check_is_from_1_to_20() {
 }
 
 fm_test_run \
+  test_a_final_message_needs_a_lesson \
   test_each_type_gives_one_file_and_one_line \
   test_status_line_uses_the_append_command \
   test_status_line_rings_without_the_fleet_ledger \

@@ -306,6 +306,26 @@ test_each_value_and_pattern_end() {
   pass "each listed value passes, and each pattern holds at its two ends"
 }
 
+test_the_lesson_of_a_final_message() {
+  local name row rows=0
+  for name in result proof; do
+    assert_change "$name" 'del(.lesson)' 'message.lesson: is necessary'
+    assert_change "$name" '.lesson = "none"' ''
+    assert_change "$name" '.lesson = {"text": "The registry needs a login", "evidence": "https://example.com/runs/2"}' ''
+  done
+  while IFS= read -r row; do
+    rows=$((rows + 1))
+    assert_contains "$(check_example result "$(variant "$EXAMPLES/valid-result.json" refused ".lesson = $row")")" \
+      'message.lesson' "refused: $row"
+  done < <(sed -n 's/^| .* | `\({ "text".*}\)` |$/\1/p' "$ROOT/docs/architecture/event-record.md")
+  [ "$rows" -eq 13 ] || fail "the design has $rows refused examples, and this test expects 13"
+  assert_change result '.lesson = {"text": ("a" * 201), "evidence": "a.log"}' \
+    'message.lesson.text: must be one line of 200 characters at most, without control or direction characters or an email address'
+  assert_change result '.lesson = {"text": "a", "evidence": ("a" * 501)}' \
+    'message.lesson.evidence: must be an https URL or a path in the data folder, 500 characters at most, without space, .., or an email address'
+  pass "a result and a proof need a lesson or an explicit none"
+}
+
 test_direction_characters_are_refused() {
   local value
   for value in '\u061c' '\u200e' '\u200f' '\u202a' '\u202b' '\u202c' '\u202d' '\u202e' \
@@ -623,6 +643,7 @@ verdict_filter() {
 }
 
 fm_test_run \
+  test_the_lesson_of_a_final_message \
   test_document_has_each_example \
   test_valid_examples_pass \
   test_invalid_examples_are_refused_for_their_reason \
