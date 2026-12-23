@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # fm-crew-state.sh - deterministic read of a crew's CURRENT state.
 #
+# A task with data/<id>/contract.json reads done only when
+# bin/fm-contract-check.sh --read-only accepts its result or proof; otherwise it
+# reads blocked with the missing condition.
+#
 # Why this exists: state/<id>.status is an append-only, best-effort EVENT LOG.
 # Crews append only wake-worthy transitions (done/needs-decision/blocked/paused/failed)
 # and nothing when they silently resume, so `tail -1` of that log reports the
@@ -285,10 +289,26 @@ SEP=' · '
 
 # Emit the one canonical line and exit 0. Detail is optional.
 emit() {  # <state> <source> [detail]
-  local line="state: $1${SEP}source: $2"
-  [ -n "${3:-}" ] && line="$line${SEP}$3"
+  local state=$1 detail=${3:-} gap line
+  if [ "$state" = "done" ] && gap=$(contract_refusal); then
+    state=blocked
+    detail=$gap
+  fi
+  line="state: $state${SEP}source: $2"
+  [ -n "$detail" ] && line="$line${SEP}$detail"
   printf '%s\n' "$line"
   exit 0
+}
+
+contract_refusal() {
+  local contract="${FM_DATA_OVERRIDE:-$FM_HOME/data}/$ID/contract.json" verdict
+  [ -e "$contract" ] || [ -L "$contract" ] || return 1
+  verdict=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-contract-check.sh" --read-only "$ID" 2>&1)
+  case "$verdict" in
+    'permit: result'|'permit: proof'|'permit: off') return 1 ;;
+  esac
+  verdict=$(printf '%s\n' "$verdict" | sed -n 's/^missing: //p')
+  printf 'contract: %s' "${verdict:-no result covers this end}"
 }
 
 emit_run() {  # <state> <detail> [pr]
