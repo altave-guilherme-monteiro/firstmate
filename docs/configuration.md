@@ -13,6 +13,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [context store](#context-store-configcontext-store), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
+| Checks before a worker start | [Start check](#start-check-configstart-check) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
@@ -605,6 +606,26 @@ The host needs `bwrap` (package `bubblewrap`) and `/usr/bin/python3`.
 In the limit, Git needs HTTPS, and local servers and the terminal tool are not available.
 Secondmate homes inherit the file, because a lead starts workers for both tenants.
 [`bin/fm-tenant-limit.py`](../bin/fm-tenant-limit.py) owns the checks and the limit.
+
+## Start check (config/start-check)
+
+The optional local, gitignored `config/start-check` turns on the start check for the ship and scout starts of this home.
+Only the presence of the file counts.
+Without the file, each start is unchanged.
+Secondmate homes do not inherit the file.
+
+With the file present, `bin/fm-spawn.sh` does these things:
+
+- It refuses a start without the program of the runtime, before it creates a terminal or a copy.
+- It examines the stored login of the default account when the start names no account.
+  A negative result there does not refuse the start: it prints `start check: login unknown:` and the reason.
+  A [named account](#worker-account-pin-configclaude-account-configpi-account) without a login is refused, also without this file.
+- It writes the six answers `tenant`, `login`, `tools`, `search`, `memory`, and `place` into the task record as `start_check=`.
+
+The check examines no other program of the task, and it does no memory search.
+A new start of a present task does not run the check again.
+Delete the file to turn the check off.
+[`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
 
 ## Backlog backend (.tasks.toml / config/backlog-backend)
 

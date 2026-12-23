@@ -443,8 +443,9 @@ Some checks exist now.
 On the `hc` backend, it also refuses a start when the memory slice of the home is almost full.
 With `config/machine-guard`, it also refuses a start below the warning levels of the machine.
 [`../configuration.md`](../configuration.md) owns the format of both settings.
-The number of open lanes in `bin/fm-capacity.sh` is only a report, and it does not refuse a start.
-[`start-check.md`](start-check.md) owns the planned design of the check, and [`../decisions/0008-start-check.md`](../decisions/0008-start-check.md) owns its reasons.
+Without `admit-spawns` in `config/lane-capacity`, the number of open lanes in `bin/fm-capacity.sh` is only a report, and it does not refuse a start.
+With [`config/start-check`](../configuration.md#start-check-configstart-check), a start without the program of the runtime is also refused, and the task record holds the answers of the check.
+[`start-check.md`](start-check.md) owns the design of the check, also of the parts that do not exist now, and [`../decisions/0008-start-check.md`](../decisions/0008-start-check.md) owns its reasons.
 
 ### Memory fail-safes and early stops
 
