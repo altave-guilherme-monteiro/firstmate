@@ -6292,10 +6292,51 @@ test_review_record_refuses_auto_and_update_branch() {
   pass "fm-pr-merge refuses --auto and --update-branch for a task with a review record"
 }
 
+test_review_file_that_cannot_be_read_refuses() {
+  local case_dir label
+  for label in review-cut review-empty; do
+    case_dir=$(make_reviewed_case "$label" "$REVIEW_LIVE")
+    mkdir -p "$case_dir/home/data/review-a"
+    [ "$label" = review-empty ] || printf '{"examines":' > "$case_dir/home/data/review-a/contract.json"
+    [ "$label" = review-cut ] || : > "$case_dir/home/data/review-a/contract.json"
+    review_refuses "$case_dir" "$label" "the order file $case_dir/home/data/review-a/contract.json is not JSON" \
+      https://github.com/example/repo/pull/310
+  done
+
+  if [ "$(id -u)" != 0 ]; then
+    for label in review-a review-a/contract.json review-a/result.json; do
+      case_dir=$(make_reviewed_case "review-closed-${label##*/}" "$REVIEW_LIVE")
+      order_review "$case_dir" review-a "$REVIEW_LIVE"
+      send_proof "$case_dir" review-a "$REVIEW_LIVE"
+      chmod 000 "$case_dir/home/data/$label"
+      review_refuses "$case_dir" "closed $label" "cannot read $case_dir/home/data/$label for a review of this task" \
+        https://github.com/example/repo/pull/311
+      chmod 755 "$case_dir/home/data/$label"
+    done
+  fi
+  pass "fm-pr-merge refuses, and names the file, when it cannot read a review record"
+}
+
+test_review_record_on_a_merge_queue_base_names_no_auto_retry() {
+  local case_dir rc=0
+  case_dir=$(make_reviewed_case review-queue "$REVIEW_LIVE")
+  send_proof "$case_dir" review-a "$REVIEW_LIVE"
+  write_github_outcome "$case_dir" OPEN false false main
+  printf 'merge_method=MERGE\n' > "$case_dir/github-rules"
+  review_merge "$case_dir" https://github.com/example/repo/pull/312 || rc=$?
+  expect_code 1 "$rc" "review-queue: an unqueued merge must fail"
+  assert_grep 'base branch main requires the merge queue' "$case_dir/stderr" "review-queue: the queue is not named"
+  assert_grep 'no retry flags are named' "$case_dir/stderr" "review-queue: the refusal text"
+  assert_no_grep '--auto --merge' "$case_dir/stderr" "review-queue: --auto was proposed for a reviewed task"
+  pass "fm-pr-merge proposes no --auto retry for a task with a review record"
+}
+
 test_review_of_another_head_refuses_on_each_forge
 test_review_without_a_proof_of_the_live_head_refuses
 test_review_of_the_live_head_and_no_review_record_merge_as_before
 test_review_record_refuses_auto_and_update_branch
+test_review_file_that_cannot_be_read_refuses
+test_review_record_on_a_merge_queue_base_names_no_auto_retry
 test_squash_summary_uses_title_and_what_changed
 test_squash_summary_reads_crlf_bodies
 test_squash_summary_falls_back_to_repository_default

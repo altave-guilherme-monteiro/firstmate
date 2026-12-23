@@ -386,7 +386,10 @@ The contract gives no examined head, because it holds the order and not the revi
 | The proof or the order has `head: null` | It refuses, because no commit was examined. |
 
 - A `result.json` holds the latest message of its worker, so a later message of the reviewer replaces the proof.
-- A file that cannot be read or parsed gives no examined head.
+- A reviewer folder, a contract, or a result that cannot be read stops the merge, and the refusal names it.
+- A `contract.json` that is not JSON stops the merge also.
+- The script cannot know the task of such a file, so one damaged file stops each merge of the home until a person repairs it.
+- A `result.json` that is not JSON gives no examined head.
 - When the script cannot do the search, it refuses.
 
 The refusal has one line for each review record, and each line names both heads:
@@ -407,6 +410,7 @@ The reviewer then sends a proof for that head.
 - The script adds no write to a forge.
 - For a task with a review record, the script also refuses `--update-branch` before the update, and it refuses `--auto`.
   Each of them can merge a commit that no reviewer examined.
+- On a merge-queue base, the script names no `--auto` retry for such a task.
 
 ### Limits of this rule
 
@@ -414,6 +418,7 @@ The reviewer then sends a proof for that head.
 - It does not refuse a merge queue. Task G2 does that.
 - A session with the same user account can change or remove a review record.
 - A merge on the page of the forge does not use the script.
+- The script does not cancel an auto-merge that was on before the review.
 
 ## Private data in evidence
 
