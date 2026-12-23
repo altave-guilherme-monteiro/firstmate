@@ -3,6 +3,7 @@
 set -u
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/fixtures/fm-fake-claude-lists.sh"
 
 PROGRAM="$ROOT/bin/fm-worker-type.jq"
 DOCUMENT="$ROOT/docs/architecture/worker-types.md"
@@ -501,39 +502,7 @@ home_new() {
   }' > "$H/home/config/worker-types.json"
   printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo activity"}]}]}}\n' > "$H/start-hooks.json"
   printf '[]\n' > "$H/fake/plugins.json"
-  cat > "$H/bin/claude" <<'FAKE'
-printf '%s\n' "$*" >> "$FAKE/calls"
-if [ "$1" = plugin ]; then cat "$FAKE/plugins.json"; exit 0; fi
-[ ! -e "$FAKE/silent" ] || exit 1
-settings='' plugin='' tools=''
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --settings) settings=$2; shift ;;
-    --plugin-dir) plugin=$2; shift ;;
-    --tools=*) tools=${1#--tools=} ;;
-  esac
-  shift
-done
-cp "$settings" "$FAKE/asked.json"
-[ ! -e "$FAKE/during" ] || . "$FAKE/during"
-{
-  for dir in "$plugin"/skills/*/; do
-    [ -d "$dir" ] || continue
-    name=$(basename "$dir")
-    grep -q '^user-invocable: false' "$dir/SKILL.md" || [ -e "$FAKE/lose-$name" ] || printf 'worker-type:%s\n' "$name"
-  done
-  for name in $(ls .claude/skills 2>/dev/null) $(cat "$FAKE/bundled" 2>/dev/null); do
-    jq -e --arg name "$name" '.skillOverrides[$name] == "off"' "$settings" >/dev/null || printf '%s\n' "$name"
-  done
-  cat "$FAKE/stuck" 2>/dev/null
-} > "$FAKE/skills"
-jq -cn --rawfile skills "$FAKE/skills" --arg tools "$tools,$(cat "$FAKE/tools" 2>/dev/null)" \
-  --arg connectors "$(cat "$FAKE/connectors" 2>/dev/null)" --arg version "$(cat "$FAKE/version" 2>/dev/null || echo 2.1.357)" '
-  def lines: split("\n") | map(select(. != ""));
-  {type: "system", subtype: "init", claude_code_version: $version, skills: ($skills | lines),
-   tools: ($tools | split(",") | map(select(. != ""))), mcp_servers: ($connectors | lines | map({name: .}))}'
-FAKE
-  chmod +x "$H/bin/claude"
+  fm_test_fake_claude_lists "$H/bin/claude"
 }
 
 worker_type() {
@@ -739,7 +708,7 @@ test_a_hook_or_rule_of_the_user_needs_a_decision() {
   assert_contains "$OUTPUT" "include in claude.hooks.Stop, or drop in dropped.hooks.Stop" "the two choices"
   assert_contains "$OUTPUT" 'deny rule  "Bash(rm ...)"' "the deny rule of the user"
   assert_contains "$OUTPUT" "include in claude.permissions.deny, or drop in dropped.deny" "the choices for a rule"
-  assert_contains "$OUTPUT" "start it without --worker-type" "the step for a first start"
+  assert_contains "$OUTPUT" "start it with --worker-type none" "the step for a first start"
   assert_no_build "relaunch --worker-type none" back-end --relaunch
   assert_absent "$H/fake/calls" "the runtime was asked without a decision"
   cp "$H/home/config/worker-types.json" "$H/base.json"
@@ -790,6 +759,95 @@ test_rules_refuses_what_build_refuses() {
   assert_contains "$OUTPUT" "config/worker-types.json is absent" "the home file"
   assert_absent "$H/home/state/t1.status" "a refusal wrote a status line"
   pass "rules refuses what build refuses"
+}
+
+task_contract() {
+  mkdir -p "$H/home/data/t1"
+  jq -n --arg type "$1" '{type: $type}' > "$H/home/data/t1/contract.json"
+}
+
+assert_selected() {
+  local expected=$1
+  shift
+  OUTPUT=$(worker_type select t1 "$@") || fail "select ${*:-without an option} was refused: $OUTPUT"
+  [ "$OUTPUT" = "$expected" ] || fail "select ${*:-without an option} gave '$OUTPUT', want '$expected'"
+}
+
+assert_no_selection() {
+  local expected=$1
+  shift
+  OUTPUT=$(worker_type select t1 "$@") && fail "select ${*:-without an option} passed, want: $expected"
+  assert_contains "$OUTPUT" "$expected" "refusal of select ${*:-without an option}"
+}
+
+test_select_gives_the_type_of_a_task() {
+  home_new select
+  mkdir -p "$H/home/state"
+  assert_selected ''
+  assert_selected back-end@v1 back-end
+  assert_selected '' none
+  assert_no_selection "unknown type: nothing" nothing
+  printf 'worker_type=reviewer@v1\n' > "$H/home/state/t1.meta"
+  assert_selected reviewer@v1
+  assert_selected back-end@v1 back-end
+  task_contract worker@v1
+  assert_selected reviewer@v1
+  task_contract researcher@v1
+  assert_selected ''
+  assert_no_selection "the contract of this task has the type researcher" back-end
+  task_contract back-end@v1
+  assert_selected back-end@v1
+  assert_selected back-end@v1 back-end
+  assert_selected '' none
+  assert_no_selection "the contract of this task has the type back-end" reviewer
+  printf '{' > "$H/home/data/t1/contract.json"
+  assert_no_selection "cannot read the contract of this task"
+  task_contract back-end@v1
+  mv "$H/home/config/worker-types.json" "$H/away.json"
+  assert_no_selection "this home does not use worker types" back-end
+  assert_absent "$H/home/state/t1.status" "a status line without a lost type"
+  assert_selected ''
+  assert_contains "$(cat "$H/home/state/t1.status")" "starts without its worker type reviewer" "the report of the lost type"
+  pass "the option, the contract, the record, and the home give the type of a task"
+}
+
+assert_checked() {
+  OUTPUT=$(worker_type check "$1" t1 "$COPY" "$2") || fail "check $1 for $2 was refused: $OUTPUT"
+}
+
+assert_no_check() {
+  local expected=$3
+  OUTPUT=$(worker_type check "$1" t1 "$COPY" "$2") && fail "check $1 for $2 passed, want: $expected"
+  assert_contains "$OUTPUT" "$expected" "refusal of check $1 for $2"
+}
+
+test_check_examines_and_leaves_nothing() {
+  home_new examine
+  mkdir -p "$H/home/state"
+  assert_checked back-end claude
+  assert_present "$H/fake/calls" "check did not ask the runtime"
+  assert_absent "$SESSION" "check made a session folder"
+  assert_absent "$H/home/state/t1.status" "check wrote a status line"
+  assert_built
+  : > "$H/home/state/t1.status"
+  local before
+  before=$(cat "$SESSION/settings.json" "$SESSION/rules.md")
+  assert_checked back-end claude
+  [ "$(cat "$SESSION/settings.json" "$SESSION/rules.md")" = "$before" ] || fail "check changed the session folder of the task"
+  rm "$H/fake/calls"
+  assert_checked back-end codex
+  assert_no_check reviewer codex "must not write the copy"
+  assert_absent "$H/fake/calls" "a different runtime asked Claude Code"
+  printf 'tenant=personal\n' > "$H/home/state/t1.meta"
+  assert_no_check back-end claude "cannot be used with a tenant"
+  rm "$H/home/state/t1.meta"
+  mkdir -p "$H/home/data/t1"
+  printf 'Skill gate: first=ponytail\n' > "$H/home/data/t1/brief.md"
+  assert_no_check back-end claude "'Skill gate:' line"
+  rm "$H/home/data/t1/brief.md"
+  : > "$H/fake/silent"
+  assert_no_check back-end claude "did not answer with its lists"
+  pass "check refuses what a start refuses, and leaves nothing"
 }
 
 test_a_refusal_prints_no_secret_of_the_user() {
@@ -1022,6 +1080,8 @@ fm_test_run \
   test_a_type_prints_as_text \
   test_rules_gives_the_rules_to_a_runtime_without_limits \
   test_rules_refuses_what_build_refuses \
+  test_select_gives_the_type_of_a_task \
+  test_check_examines_and_leaves_nothing \
   test_document_has_each_example \
   test_valid_examples_pass \
   test_invalid_examples_are_refused_for_each_reason \

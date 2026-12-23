@@ -6,7 +6,18 @@
 # Usage:
 #   fm-worker-type.sh build <type> <task-id> <copy> <start-hooks.json> [--relaunch]
 #   fm-worker-type.sh rules <type> <task-id> [--relaunch]
+#   fm-worker-type.sh check <type> <task-id> <copy> <runtime> [--relaunch]
+#   fm-worker-type.sh select <task-id> [<type>|none|""] [--relaunch]
 #   fm-worker-type.sh text <type>
+#
+# select prints <type>@v<number>, or nothing for a task without a type. The order
+# is the option, the type of data/<task-id>/contract.json, and the task record.
+# The contract type "worker" means no type. A contract with a different type
+# refuses the option. "none" removes the type.
+#
+# check runs each refusal of build, or of rules for a runtime that is not Claude
+# Code, and also refuses a tenant and a 'Skill gate:' line. It changes nothing in
+# the state folder.
 #
 # rules prints the rules for a worker runtime that has no limits. It refuses what
 # build refuses about the home and the skills, and a type that must not write the
@@ -89,7 +100,7 @@ advice() {
   if [ "$RELAUNCH" = 1 ]; then
     printf '  To continue this task without a type: bin/fm-control.sh %s relaunch --worker-type none\n' "$ID"
   else
-    printf '  To continue this task without a type: start it without --worker-type\n'
+    printf '  To continue this task without a type: start it with --worker-type none\n'
   fi
 }
 
@@ -451,6 +462,53 @@ rules() {
   printf '%s\n' "$text"
 }
 
+select_type() {
+  local option=$1 recorded contract='' wanted file="$DATA/$ID/contract.json"
+  recorded=$(sed -n 's/^worker_type=//p' "$STATE/$ID.meta" 2> /dev/null | tail -n 1)
+  recorded=${recorded%@*}
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    contract=$(jq -r '.type // "" | sub("@[\\s\\S]*$"; "")' "$file" 2> /dev/null) \
+      || fail "cannot read the contract of this task: $file"
+    [ "$contract" != worker ] || contract=''
+  fi
+  [ "$option" != none ] || return 0
+  if [ ! -f "$HOME_FILE" ]; then
+    [ -z "$option" ] || fail "config/worker-types.json is absent, so this home does not use worker types"
+    [ -z "$recorded" ] \
+      || printf 'working [at=%s]: the task starts without its worker type %s, because config/worker-types.json is absent\n' \
+        "$(date +%s)" "$recorded" >> "$STATE/$ID.status" \
+      || fail "cannot write the status line"
+    return 0
+  fi
+  if [ -n "$contract" ]; then
+    [ -z "$option" ] || [ "$option" = "$contract" ] \
+      || fail "the contract of this task has the type $contract, so --worker-type $option is refused"
+    [ -n "$option" ] || [ -f "$TYPES/$contract/type.json" ] || return 0
+  fi
+  wanted=${option:-${contract:-$recorded}}
+  [ -n "$wanted" ] || return 0
+  load_type "$wanted"
+  printf '%s@v%s\n' "$TYPE" "$(jq -r .version "$TYPE_FILE")"
+}
+
+check_task() {
+  local copy=$1 harness=$2 work status
+  ! grep -q '^tenant=' "$STATE/$ID.meta" 2> /dev/null || fail "a worker type cannot be used with a tenant"
+  ! grep -q '^Skill gate:' "$DATA/$ID/brief.md" 2> /dev/null \
+    || fail "a brief of a task with a worker type must not have a 'Skill gate:' line"
+  work=$(mktemp -d) || fail "cannot make a temporary folder"
+  STATE=$work
+  START_HOOKS="$work/hooks.json"
+  printf '{"hooks":{"Stop":[]}}\n' > "$START_HOOKS" || fail "cannot write the hooks of the examination"
+  case $harness in
+    claude*) (build "$copy") > /dev/null ;;
+    *) (rules) > /dev/null ;;
+  esac
+  status=$?
+  rm -rf "$work"
+  return "$status"
+}
+
 build() {
   local common skill excluded no_section='' rc path
   check_home
@@ -540,6 +598,21 @@ case "${1:-}" in
     [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
     load_type "$2"
     rules
+    ;;
+  select)
+    [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage
+    ID=$2
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    [ "${4:-}" != --relaunch ] || RELAUNCH=1
+    select_type "${3:-}"
+    ;;
+  check)
+    [ "$#" = 5 ] || { [ "$#" = 6 ] && [ "$6" = --relaunch ]; } || usage
+    [ "$#" = 5 ] || RELAUNCH=1
+    ID=$3
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    load_type "$2"
+    check_task "$4" "$5"
     ;;
   *) usage ;;
 esac
