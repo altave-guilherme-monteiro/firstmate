@@ -8033,8 +8033,7 @@ case "$LAUNCH" in
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
-    claude_settings=$(shell_quote "{\"feedbackDrafts\":\"off\",${claude_grant}__CLAUDEATTRIBUTION__}")
+    claude_settings="'{\"feedbackDrafts\":\"off\",__CLAUDEGRANT____CLAUDEATTRIBUTION__}'"
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
   fi
   ;;
@@ -8153,6 +8152,13 @@ case "$LAUNCH" in
     exit 1
   }
   LAUNCH=${LAUNCH//__BRIEFDOORBELL__/"$(shell_quote "$brief_doorbell")"}
+  ;;
+esac
+case "$LAUNCH" in
+*__CLAUDEGRANT__*)
+  claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
+  claude_grant=$(shell_quote "$claude_grant")
+  LAUNCH=${LAUNCH//__CLAUDEGRANT__/${claude_grant:1:${#claude_grant}-2}}
   ;;
 esac
 # abacusai takes the same task-channel grants through its own --add-dir.
