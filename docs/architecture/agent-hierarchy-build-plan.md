@@ -91,7 +91,7 @@ C3 and the personal test path do not wait for that consent.
 |---|---|---|---|---|
 | D1 | Tracked | A2 | Measure memory, processor, and disk on each machine, and refuse starts at the warning level. Add `resource-guard`. | A test with controlled memory use causes a refusal. A lost measurement also causes a refusal. |
 | D2 | Tracked | D1 | Add the early stop, and give the permanent agents a protected allowance. | A test worker stops with all its files unchanged, and the permanent agents continue at the total limit |
-| D3 | Tracked | C1 | Add the contract schema, the message script, and `contract-check`. | A worker cannot stop without a valid message |
+| D3 | Tracked | C1, only for K5 to K9 | Add the contract schema, the message script, and `contract-check`. [`worker-contract.md`](worker-contract.md) owns the design and the split. | A worker cannot stop without a valid message |
 | D4 | Tracked | D3 | Add type folders and a start that loads only the selected skills, tools, and hooks. | A real session shows only the permitted skills and refuses a forbidden write |
 | D5 | Tracked | D4 | Add `skill-gate`, and use it for Ponytail and `product-design`. | A real session is refused before the skill opens and at the end without a review |
 | D6 | Private | D5 | Write the `presentation` skill with the reference decks from the user. | The user selects the new result in a blind comparison on two real decks |
