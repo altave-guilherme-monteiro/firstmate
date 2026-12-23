@@ -322,6 +322,14 @@ log_line() {  # <text>
   fi
 }
 
+branch_dispatch() {
+  local options=${NODE_OPTIONS:-} errors rc=0
+  [ -n "$(node -p 'process.features.typescript || ""' 2>/dev/null)" ] || options="$options --experimental-strip-types"
+  { errors=$(NODE_OPTIONS=$options node "$SCRIPT_DIR/fm-branch-dispatch.mjs" "$@" 2>&1 >&3 3>&-); rc=$?; } 3>&1
+  [ "$rc" -eq 0 ] || log_line "dispatch-error	$1	exit=$rc	$(printf '%s' "$errors" | tr '\t\n' '  ' | head -c 600)"
+  return "$rc"
+}
+
 identity_of() {  # <pid>
   _fm_engine_identity "$1" || true
 }
@@ -456,6 +464,7 @@ stop_engine_turn() {
 cleanup() {
   local rc=$? f
   trap - EXIT HUP TERM INT
+  fm_lock_wait_pending_mutation
   # A signal can land inside the handled-turn settle, which holds the queue and
   # marker locks; the grant release below needs the queue lock, so drop any of
   # them this process still owns first (fm_lock_release ignores foreign owners).
@@ -1087,7 +1096,7 @@ handle_wake() {  # <reason-lines>
   else
     set --
     case "$first" in heartbeat*) set -- --heartbeat ;; esac
-    if ! scope=$(node "$SCRIPT_DIR/fm-branch-dispatch.mjs" scope "$@" --afk 2>/dev/null); then
+    if ! scope=$(branch_dispatch scope "$@" --afk); then
       HANDLE_WHY="branch eligibility could not be computed"
       return 1
     fi
@@ -1165,7 +1174,7 @@ handle_wake() {  # <reason-lines>
   rm -f "$WAKE_FILE"
   rc=0
   printf '%s\n' "$reason" \
-    | (umask 077; exec node "$SCRIPT_DIR/fm-branch-dispatch.mjs" wake-prompt "$@" > "$WAKE_FILE" 2>/dev/null) || rc=$?
+    | (umask 077; branch_dispatch wake-prompt "$@" > "$WAKE_FILE") || rc=$?
   if [ "$rc" -ne 0 ]; then
     [ -z "$readback" ] || rm -f "$readback"
     rm -f "$TURN_FILE" "$mirror"
@@ -1269,7 +1278,7 @@ attended_acceptor() {  # <first-reason-line>
     ATTENDED_WHY="the main session could not be identified"
   elif health_cooling; then
     ATTENDED_WHY="the supervision session is cooling down after engine errors"
-  elif ! offer=$(printf '%s\n' "$1" | node "$SCRIPT_DIR/fm-branch-dispatch.mjs" offer 2>/dev/null); then
+  elif ! offer=$(printf '%s\n' "$1" | branch_dispatch offer); then
     ATTENDED_WHY="branch eligibility could not be computed"
   elif [ "$(printf '%s\n' "$offer" | sed -n 's/^eligible=//p')" != 1 ]; then
     ATTENDED_WHY="main-only"

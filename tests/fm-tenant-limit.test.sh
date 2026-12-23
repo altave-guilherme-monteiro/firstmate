@@ -319,7 +319,7 @@ test_the_session_gets_only_listed_tools() {
 
 test_the_limit_keeps_the_memory_settings_of_the_launch() {
   local out
-  command -v choom >/dev/null 2>&1 || { pass "skipped: the memory setting needs choom"; return; }
+  command -v choom >/dev/null 2>&1 || { echo "skip: live limit case: the memory setting needs choom"; return; }
   prepare_limited memory
   out=$(choom -n 500 -- env -u TMUX PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
     "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
@@ -729,18 +729,20 @@ if [ "$#" -gt 0 ]; then
   for selected in "$@"; do "$selected"; done
   exit 0
 fi
-test_the_launcher_is_recognized_as_an_agent
-test_no_configuration_changes_nothing
-test_starts_are_refused
-test_the_record_keeps_the_tenant
-test_a_limited_session_starts_no_worker
-test_selection_uses_the_record_and_the_scrum_master
-test_unsafe_configurations_are_refused
-test_a_linked_home_is_refused
-test_a_linked_credential_path_is_refused
-test_the_launcher_gives_one_tool_list
-test_the_session_folder_of_a_type_is_read_only
-test_the_sources_of_a_type_stay_outside_other_tenants
+if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
+  test_the_launcher_is_recognized_as_an_agent
+  test_no_configuration_changes_nothing
+  test_starts_are_refused
+  test_the_record_keeps_the_tenant
+  test_a_limited_session_starts_no_worker
+  test_selection_uses_the_record_and_the_scrum_master
+  test_unsafe_configurations_are_refused
+  test_a_linked_home_is_refused
+  test_a_linked_credential_path_is_refused
+  test_the_launcher_gives_one_tool_list
+  test_the_session_folder_of_a_type_is_read_only
+  test_the_sources_of_a_type_stay_outside_other_tenants
+fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
@@ -764,5 +766,5 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_a_link_in_a_visible_folder_stays_as_before
   test_the_limit_shows_the_session_folder
 else
-  echo "skip: this host cannot run bwrap, so the limit itself is not examined"
+  echo "skip: live limit cases: this host cannot run bwrap, so the limit itself is not examined"
 fi
