@@ -2058,7 +2058,7 @@ test_worker_contract_examples_are_accepted() {
   jq '.type = "reviewer@v1"' "$home/data/$id/contract.json" > "$home/reviewer.json"
   mv "$home/reviewer.json" "$home/data/$id/contract.json"
   send_draft "$home" "$id" proof
-  assert_grep '`"none"` when you know no lesson' "$brief" "the instructions do not explain the lesson"
+  assert_grep "\`\"none\"\` when you know no lesson" "$brief" "the instructions do not explain the lesson"
   pass "fm-brief.sh: each message example of the instructions is accepted"
 }
 
