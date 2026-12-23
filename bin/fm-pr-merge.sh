@@ -223,10 +223,11 @@
 # away-record read, or a captain hold.
 #
 # A task whose recorded yolo posture is not on (an absent yolo= counts as off)
-# merges only on a recorded user approval, in both postures: the release record
-# that `fm-captain-hold.sh answer <task-id> --decision-file <path> --release`
-# writes (`fm-captain-hold.sh released` owns the read). `answer --release` is
-# attended-only, so an approval for a merge under the away posture is recorded
+# merges only on a recorded user approval of this exact pull request, in both
+# postures: the newest release record, as `fm-captain-hold.sh answer <task-id>
+# --decision-file <path> --release` writes it, whose whole answer is the line
+# `Merge <pr-url>` (`fm-captain-hold.sh released --approves` owns the read).
+# `answer --release` is attended-only, so an approval for a merge under the away posture is recorded
 # before leaving. A task with yolo=on needs no such record.
 # --allow-red <check-name> additionally needs --instruction <hold-id>, the task
 # id of a hold released the same way whose recorded captain words contain that
@@ -1544,10 +1545,10 @@ require_recorded_merge_approval() {
   local yolo status=0
   yolo=$(grep '^yolo=' "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true)
   [ "$yolo" != on ] || return 0
-  require_release_record "$ID" || status=$?
+  require_release_record "$ID" --approves "$URL" || status=$?
   case "$status" in
     0) return 0 ;;
-    1) echo "error: task $ID has yolo off, so merging needs the user's recorded approval; hold the task for the captain and record the user's word with fm-captain-hold.sh answer $ID --decision-file <path> --release, then merge again" >&2 ;;
+    1) echo "error: task $ID has yolo off, so merging needs the user's recorded approval of this pull request: an answer that is exactly 'Merge $URL', as text or as the selected option of a question without a note; when the user gave it, hold the task for the captain and record it with fm-captain-hold.sh answer $ID --decision-file <path> --release, then merge again" >&2 ;;
     *) echo "error: could not read whether the user approved the merge of task $ID; refusing to merge" >&2 ;;
   esac
   return 1

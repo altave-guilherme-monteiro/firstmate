@@ -61,6 +61,10 @@
 #   fm_hold_spec_summary_is_automatic <summary-text>
 #       True when a line of that summary records an automatic decision.
 #       One decision line per question, for the record that closes the task.
+#   fm_hold_spec_every_answer_is <spec-json> <text>
+#       True when the spec has a question and the user answered every question
+#       with <text>, as the label of the selected option without a note or as
+#       the text of an answer without an option. Space at the end is ignored.
 #   fm_hold_spec_line <spec-json>
 #       The task body line that stores the spec.
 #   fm_hold_spec_extract <decoded-task-body>
@@ -282,6 +286,16 @@ fm_hold_spec_summary() {
     .questions[]
     | "\(.id): \(.decision // "none") (\(.mode // "none")\(if .veto_until then ", veto until \(.veto_until)" else "" end))"
   '
+}
+
+fm_hold_spec_every_answer_is() {
+  printf '%s' "$1" | jq -e --arg text "$2" '
+    (.questions | length) > 0 and all(.questions[];
+      .mode == "user"
+      and ((if (.note // "") == "" then (.decision as $d | first(.options[]? | select(.id == $d) | .label)) // ""
+            elif .decision == .note then .note
+            else "" end) | sub("\\s+$"; "")) == $text)
+  ' >/dev/null
 }
 
 fm_hold_spec_summary_is_automatic() {

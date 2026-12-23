@@ -38,7 +38,7 @@
 #   fm-captain-hold.sh complete <origin-id> (--none | <task-id>...)
 #   fm-captain-hold.sh verify <origin-id>
 #   fm-captain-hold.sh open <task-id> [--identity] [--distinguish-absent]
-#   fm-captain-hold.sh released <task-id> [--contains <text>]
+#   fm-captain-hold.sh released <task-id> [--contains <text>] [--approves <url>]
 #   fm-captain-hold.sh diverged
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
@@ -272,8 +272,14 @@
 # held, answered another way, or never answered. With `--contains <text>` the
 # newest record's captain decision must also contain that exact text, not as
 # part of a longer word; the decision is recovered through its recorded digest,
-# so a hold's own reason or an older record can never satisfy it. It prints
-# nothing and mutates nothing.
+# so a hold's own reason or an older record can never satisfy it. With
+# `--approves <url>` the whole answer in that record must be the line
+# `Merge <url>`, with only space or empty lines after it. The answer is the
+# whole decision; for a keyed answer it is the shown label, else the answer
+# value; for a typed record every question must have that answer
+# (fm_hold_spec_every_answer_is, bin/fm-hold-spec-lib.sh). The question text
+# and an option that was not selected never count. It prints nothing and
+# mutates nothing.
 #
 # `diverged` is the read-only guard over the seam between the two records of
 # one captain call. See "record divergence" beside command_diverged below.
@@ -2595,13 +2601,43 @@ EOF
   return 1
 }
 
+released_approves() {  # <decision> <task-body> <url>
+  local decision=$1 body spec answer
+  body=$(decode_shown_value "$2") || return 1
+  spec=$(fm_hold_spec_extract "$body")
+  if [ -n "$spec" ] && [ "$decision" = "$(fm_hold_spec_summary "$spec")" ]; then
+    fm_hold_spec_every_answer_is "$spec" "Merge $3"
+    return
+  fi
+  answer=$decision
+  case "$decision" in
+    "Captain answered this "*" through "*)
+      answer=${decision#*$'\n'}
+      answer=${answer#*$'\n'}
+      case "$answer" in "Answer: "*) answer=${answer#Answer: } ;; *) return 1 ;; esac
+      case "$answer" in
+        *$'\n'"Answer as shown to the captain: "*)
+          [[ ${answer#*$'\n'} == "Answer as shown to the captain: "* ]] || return 1
+          answer=${answer#*$'\n'"Answer as shown to the captain: "}
+          ;;
+      esac
+      ;;
+  esac
+  [ "${answer%"${answer##*[![:space:]]}"}" = "Merge $3" ]
+}
+
 command_released() {
-  local id='' needle='' show body decision
+  local id='' needle='' url='' show body decision
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --contains)
         [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
         needle=$2
+        shift
+        ;;
+      --approves)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
+        url=$2
         shift
         ;;
       -*) usage >&2; exit 2 ;;
@@ -2622,6 +2658,7 @@ command_released() {
   [ "$(recorded_resolution_mode "$body" || true)" = released ] || return 1
   decision=$(newest_recorded_decision "$body") || return 1
   ! fm_hold_spec_summary_is_automatic "$decision" || return 1
+  [ -z "$url" ] || released_approves "$decision" "$body" "$url" || return 1
   [ -n "$needle" ] || return 0
   case " $decision " in
     *[!A-Za-z0-9_-]"$needle"[!A-Za-z0-9_-]*) return 0 ;;
