@@ -727,7 +727,7 @@ test_a_newer_worker_without_identification_protects_the_older_ones() {
   measure_times 3 1000
   { process_running "$older" && process_running "$newer"; } ||
     fail "a worker stopped while a newer worker cannot be identified"
-  assert_equals 1 "$(wake_count 'fix-b2 can be the newest worker and cannot be identified, so no worker is stopped')" \
+  assert_equals 1 "$(wake_count 'fix-b2 can be the newest worker and cannot be identified because its recorded tmux terminal cannot be read, so no worker is stopped')" \
     "one record with the true reason"
   kill -KILL "$newer"
   sleep 0.5
