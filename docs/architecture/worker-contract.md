@@ -696,6 +696,9 @@ flowchart TD
 - An internal error of the check permits the end and opens the same blocker.
 - When the check cannot write the blocker line, a later end tries again.
 - When the contract is not readable, the message script accepts a `blocked` message, and it refuses each other type.
+- The start records `contract=1` in the task record.
+  When `contract.json` is then gone, the check refuses the end with the same count, and teardown refuses without `--force`.
+  In a lead home, teardown tells the parent of a `done` without a valid result, and it keeps the records until that line is written.
 - A hook that reaches its time limit gives [no decision](https://code.claude.com/docs/en/hooks#timeouts), so the end is permitted.
   The hook has a limit of 30 seconds, and the lead still sees the worker as stopped.
 

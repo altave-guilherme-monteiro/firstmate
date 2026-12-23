@@ -1336,6 +1336,10 @@ ORCA_PATH_MATCH_VERIFIED=0
 CLEANUP_RECOVERY=$TEARDOWN_CLEANUP_RECOVERY
 
 KIND=$TEARDOWN_META_KIND
+if [ "$FORCE" != --force ] && grep -qx 'contract=1' "$META" 2>/dev/null && [ ! -e "$DATA/$ID/contract.json" ]; then
+  echo "REFUSED: contract.json of $ID is gone, but the task started with a contract, so nothing was changed" >&2
+  exit 1
+fi
 TEARDOWN_POOL_SLOT_LOST=0
 EXPECTED_TREEHOUSE_PROJECT_LOCK=
 if [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] \

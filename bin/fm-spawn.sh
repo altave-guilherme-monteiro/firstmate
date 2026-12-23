@@ -7948,6 +7948,7 @@ preserve_relaunch_meta() {
   # screen read; written only for an abacusai task.
   [ -z "${ABACUSAI_VERSION:-}" ] || echo "abacusai_version=$ABACUSAI_VERSION"
   [ -z "${BUSY_GEN:-}" ] || echo "busy_gen=$BUSY_GEN"
+  [ -z "${CONTRACT:-}" ] || echo "contract=1"
   echo "spawn_gen=$SPAWN_GEN"
   # Default-off writes no traceparent= line.
   # backend= is written only for a non-default (non-tmux) backend, so the
