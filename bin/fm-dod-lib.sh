@@ -178,6 +178,23 @@ fm_contract_delivery() {
   esac
 }
 
+fm_contract_for_start() {
+  local file=$1 task_id=$2 delivery=$3 contract problem
+  fm_contract_target_ok "$file" || return 1
+  contract=$(cat -- "$file") || return 1
+  fm_contract_checked "$contract" "$task_id" >/dev/null || return 1
+  problem=$(jq -r --arg worker "$task_id" --arg delivery "$delivery" '
+    if .worker != $worker then "contract.worker: must be \($worker)"
+    elif .delivery != $delivery then "contract.delivery: must be \($delivery) for this delivery mode"
+    else empty
+    end' <<<"$contract") || return 1
+  [ -z "$problem" ] || {
+    printf 'error: %s: %s\n' "$file" "$problem" >&2
+    return 1
+  }
+  printf '%s\n' "$contract"
+}
+
 fm_contract_accept_done() {
   local state=$1 id=$2 verdict
   [ -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/worker-contract" ] || return 0
@@ -192,8 +209,12 @@ fm_contract_accept_done() {
 }
 
 fm_contract_target_ok() {
-  [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; } && return 0
-  echo "error: $1 must be a regular file" >&2
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+    echo "error: $1 must be a regular file" >&2
+    return 1
+  fi
+  [ ! -r "$1" ] || [ "$(LC_ALL=C tr -d '\0' < "$1" | wc -c)" -eq "$(wc -c < "$1")" ] && return 0
+  echo "error: $1 has a NUL byte" >&2
   return 1
 }
 
@@ -201,6 +222,10 @@ fm_contract_checked() {
   local contract=$1 task_id=$2 problems
   problems=$(jq -n --slurpfile contract <(printf '%s\n' "$contract") -f "$FM_DOD_LIB_DIR/fm-contract.jq" 2>&1) || {
     printf 'error: no worker contract for %s: %s\n' "$task_id" "$problems" >&2
+    return 1
+  }
+  [ "$(jq -c --stream . <<<"$contract")" = "$(jq -c . <<<"$contract" | jq -c --stream .)" ] || {
+    printf 'error: no worker contract for %s: a key is given two times\n' "$task_id" >&2
     return 1
   }
   printf '%s\n' "$contract"
