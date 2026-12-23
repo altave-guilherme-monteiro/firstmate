@@ -95,17 +95,21 @@ quote() {
 }
 
 install_hooks() {
-  local settings=$1 spec=$2 state_dir=$3 copy=$4 status=$5 command
+  local settings=$1 spec=$2 state_dir=$3 copy=$4 status=$5 list=${6-} command
   check_spec "$spec"
   rm -rf -- "$state_dir"
   command="$(quote "$SELF") hook $(quote "$state_dir") $(quote "$copy") $(quote "$status") $(quote "$spec")"
+  [ -z "$list" ] || command="$command $(quote "$list")"
   jq --arg command "$command" --arg tools "$EDIT_TOOLS" '
     def gate: {type: "command", command: $command};
     .hooks.SessionStart += [{hooks: [gate + {timeout: 60}]}]
     | .hooks.PreToolUse += [{matcher: $tools, hooks: [gate]}]
     | .hooks.PostToolUse += [{matcher: "Skill", hooks: [gate]}]
     | .hooks.UserPromptExpansion += [{hooks: [gate]}]
-    | .hooks.Stop[0].hooks[0].command |= ($command + "; [ $? -ne 2 ] || exit 2; " + .)
+    | if (.hooks.Stop[0].hooks[0].command | type) == "string"
+      then .hooks.Stop[0].hooks[0].command |= ($command + "; [ $? -ne 2 ] || exit 2; " + .)
+      else .hooks.Stop += [{hooks: [gate]}]
+      end
   ' "$settings" >"$settings.skill-gate" && mv "$settings.skill-gate" "$settings"
 }
 
@@ -180,15 +184,28 @@ require_present_skills() {
     report_at_start "this session does not have:$missing. The gate does not require a missing skill. Record it in the result."
 }
 
+available_skills() {
+  if [ -z "$LIST" ]; then
+    list_skills
+  elif [ -f "$LIST" ] && [ -r "$LIST" ]; then
+    cat "$LIST"
+  else
+    report_at_start "the skill list of this session folder cannot be read, so the gate requires each skill"
+    spec_names first
+    spec_names ui
+    spec_names end
+  fi
+}
+
 ensure_session() {
   local baseline
   [ -f "$SESSION/baseline" ] && return 0
   mkdir -p "$SESSION"
   : >"$SESSION/opened"
   : >"$SESSION/notice"
-  list_skills >"$SESSION/available"
+  available_skills >"$SESSION/available"
   baseline=$(tree_of) || baseline=unreadable
-  if [ ! -s "$SESSION/available" ]; then
+  if [ -z "$LIST" ] && [ ! -s "$SESSION/available" ]; then
     stand_down "the skill list of this session cannot be read"
   elif [ "$baseline" = unreadable ]; then
     stand_down "git cannot read the copy"
@@ -317,9 +334,9 @@ field() {
 }
 
 run_hook() {
-  [ "$#" -eq 4 ] || fail_usage "hook needs <state-dir> <copy> <status-file> <spec>"
+  [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || fail_usage "hook needs <state-dir> <copy> <status-file> <spec> [<skill-list>]"
   local state_dir=$1 session
-  COPY=$2 STATUS=$3 SPEC=$4
+  COPY=$2 STATUS=$3 SPEC=$4 LIST=${5-}
   COPY_REAL=$(cd "$COPY" && pwd -P) || return 0
   INPUT=$(cat)
   session=$(field .session_id | tr -cd 'A-Za-z0-9-')
@@ -343,7 +360,8 @@ case "${1:-}" in
 spec) brief_spec "${2:?brief}" ;;
 check) check_spec "${2-}" ;;
 install)
-  [ "$#" -eq 6 ] || fail_usage "install needs <settings.json> <spec> <state-dir> <copy> <status-file>"
+  [ "$#" -eq 6 ] || [ "$#" -eq 7 ] ||
+    fail_usage "install needs <settings.json> <spec> <state-dir> <copy> <status-file> [<skill-list>]"
   shift
   install_hooks "$@"
   ;;

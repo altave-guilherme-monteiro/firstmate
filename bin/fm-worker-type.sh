@@ -39,8 +39,7 @@
 # call, and "claude plugin list --json".
 #
 # docs/architecture/worker-types.md owns the design. bin/fm-worker-type.jq owns
-# the form of type.json and of config/worker-types.json. skill-gate is not part
-# of this script.
+# the form of type.json and of config/worker-types.json.
 set -u
 set -o pipefail
 unset CDPATH
@@ -142,6 +141,14 @@ load_type() {
   TYPE_FILE="$TYPES/$TYPE/type.json"
   problems=$(jq -n --arg folder "$TYPE" --slurpfile type "$TYPE_FILE" -f "$SCRIPT_DIR/fm-worker-type.jq" 2>&1) \
     || fail "the type $TYPE is not valid:"$'\n'"$problems"
+  GATE=$(jq -r '
+    select(any(.hooks[]; . == "skill-gate"))
+    | .skills as $skills
+    | [("first", "ui", "end") as $open
+      | [$skills[] | select(.open == $open) | .name]
+      | select(length > 0)
+      | "\($open)=\(join(","))"]
+    | join(" ")' "$TYPE_FILE") || fail "cannot read the skills of $TYPE"
 }
 
 print_text() {
@@ -150,14 +157,9 @@ print_text() {
     {first: "open first", ui: "open before user interface work", end: "open last", any: "open when necessary"} as $when
     | .skills as $skills
     | "\n#### Model, effort, and skills\n\nModel and effort: \(.model), \(.effort).\n",
-      ($skills[] | "- `\(.name)` (\(if .from == "home" then "external" else "repository" end)): \($when[.open])."),
-      (select(any(.hooks[]; . == "skill-gate"))
-        | [("first", "ui", "end") as $open
-          | [$skills[] | select(.open == $open) | .name]
-          | select(length > 0)
-          | "\($open)=\(join(","))"]
-        | select(length > 0)
-        | "\nGate value for `bin/fm-brief.sh --skill-gate`: `\(join(" "))`.")' "$TYPE_FILE"
+      ($skills[] | "- `\(.name)` (\(if .from == "home" then "external" else "repository" end)): \($when[.open]).")' \
+    "$TYPE_FILE"
+  [ -z "$GATE" ] || printf '\nGate value for `bin/fm-brief.sh --skill-gate`: `%s`.\n' "$GATE"
 }
 
 source_settings() {
@@ -493,6 +495,10 @@ write_rules() {
   fi
   [ -z "$MISSING" ] \
     || printf -- '- These skills of the type are absent: %s. Work without them, and record each one in your result.\n' "$MISSING"
+  if [ -n "$GATE" ]; then
+    printf -- '- Open the `first` skills with the Skill tool before your first edit, the `ui` skills before you edit a user interface file, and the `end` skills after your last change: `%s`.\n' "$GATE"
+    [ "${1:-}" != session ] || printf -- '- A hook refuses the edit and the end until you do.\n'
+  fi
   [ "${1:-}" = session ] || return 0
   printf -- '- The skills of this project are off. When a rule of the project needs one, read its file:\n'
   for skill in "$COPY"/.claude/skills/*/SKILL.md; do
@@ -593,6 +599,7 @@ rules() {
   copy_skills
   text=$(write_rules) || fail "cannot write the rules: a rule file is absent or not readable"
   [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
+  [ -z "$GATE" ] || report "has no skill gate, because this worker runtime has no hooks"
   printf '%s\n' "$text"
 }
 
@@ -713,6 +720,8 @@ build() {
     [ "$rc" != 2 ] || exit 1
     [ "$rc" != 1 ] || no_section=$(basename "$MAIN")
   fi
+  [ -z "$GATE" ] || "$SCRIPT_DIR/fm-skill-gate.sh" install "$NEW/settings.json" "$GATE" "$FINAL/gate" "$COPY" \
+    "$STATE/$ID.status" "$FINAL/skills.txt" || fail "cannot add the skill gate"
   rm -rf "$FINAL" || fail "cannot remove the old session folder"
   mv "$NEW" "$FINAL" || fail "cannot replace the session folder"
   [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
