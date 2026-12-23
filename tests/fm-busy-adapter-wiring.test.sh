@@ -904,6 +904,9 @@ test_claude_contract_end_refuses_an_unreviewed_change_after_a_new_record() {
     expect_code 2 "$rc" "refusal $n of a result with no review: $out"
   done
   out=$(end_turn) || fail "the fourth end must be permitted: $out"
+  out=$(end_turn) || fail "the fifth end must be permitted: $out"
+  assert_no_grep 'resolved [key=contract-check]' "$state/$id.status" \
+    "an end with no review closed the blocker of the lead"
   mkdir -p "$state/$id.inbox"
   printf 'a list of corrections\n' > "$state/$id.inbox/001.msg"
   commit_change b.py
@@ -935,12 +938,17 @@ test_claude_contract_end_records_idle_before_the_hook_limit() {
   send_result "$id"
   rm -f "$state/$id.turn-ended"
   began=$SECONDS
-  out=$(export FM_SKILL_GATE_LIST_SECS=40 FM_WORKER_STOP_SECONDS=3; end_turn) || fail "the end must be permitted: $out"
+  out=$(FM_SKILL_GATE_LIST_SECS=40 FM_WORKER_STOP_SECONDS=3 end_turn) || fail "the end must be permitted: $out"
   [ $((SECONDS - began)) -lt 20 ] || fail "the end command did not stop its check: $((SECONDS - began)) seconds"
   [ -f "$state/$id.turn-ended" ] || fail "the end must wake the lead"
   out=$(classify claude "$id" "$state")
   [ "$out" = "idle claude-hook" ] || fail "the end must record idle, got '$out'"
   assert_grep 'blocked [key=contract-check]' "$state/$id.status" "the lead does not see the check that did not finish"
+  rm -f "$HOME_DIR/config/worker-contract"
+  : > "$state/$id.status"
+  out=$(FM_SKILL_GATE_LIST_SECS=40 FM_WORKER_STOP_SECONDS=3 end_turn) || fail "the end must be permitted: $out"
+  assert_grep 'blocked [key=contract-check]' "$state/$id.status" \
+    "the lead does not see a gate that did not finish without the setting"
   pass "a check that does not finish ends before the hook limit, with idle and turn-ended"
 }
 

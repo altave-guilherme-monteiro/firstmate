@@ -274,7 +274,7 @@ gate_edit() {
 
 waiting() {
   local changed=$1 file
-  case "$(tail -n 1 "$STATUS" 2>/dev/null)" in
+  case "$(grep -vF '[key=contract-check]' "$STATUS" 2>/dev/null | tail -n 1)" in
   blocked* | needs-decision* | failed* | "${FM_CLASSIFY_PAUSED_VERB:-paused}"*) ;;
   *) return 1 ;;
   esac

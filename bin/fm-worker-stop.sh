@@ -19,8 +19,7 @@
 # state/<task-id>.turn-ended, and exits 0, also after an error of a check.
 # A check that does not finish in FM_WORKER_STOP_SECONDS seconds, from 1 to 25,
 # is stopped, so the record is written before the limit of the hook. The end is
-# then permitted, and a stopped contract check adds "blocked [key=contract-check]"
-# to the status file.
+# then permitted, and the status file gets "blocked [key=contract-check]".
 #
 # docs/architecture/worker-contract.md owns the rules.
 # shellcheck disable=SC1091
@@ -81,13 +80,13 @@ run_hook() {
   fi
   verdict=$(printf '%s' "$input" | fm_run_timed "$CHECK_SECONDS" "${check[@]}" 2>&1) || code=$?
   [ "$code" -ne 1 ] || refuse "$verdict"
-  [ "$code" -ne 124 ] || [ -L "$STATE/$ID.status" ] \
-    || printf 'blocked [key=contract-check] [at=%s]: the end check did not finish in %s seconds\n' \
-      "$(date +%s)" "$CHECK_SECONDS" >>"$STATE/$ID.status"
   if printf '%s\n' "$verdict" | grep -qx 'permit: off' && [ "${#gate[@]}" -gt 0 ]; then
     gap=$(printf '%s' "$input" | fm_run_timed "$CHECK_SECONDS" "${gate[@]}" 2>&1 >/dev/null) || gate_code=$?
     [ "$gate_code" -ne 2 ] || refuse "$gap"
   fi
+  [ "$code" -ne 124 ] && [ "$gate_code" -ne 124 ] || [ -L "$STATE/$ID.status" ] \
+    || printf 'blocked [key=contract-check] [at=%s]: the end check did not finish in %s seconds\n' \
+      "$(date +%s)" "$CHECK_SECONDS" >>"$STATE/$ID.status"
   touch "$STATE/$ID.turn-ended"
   record idle stop
   exit 0
