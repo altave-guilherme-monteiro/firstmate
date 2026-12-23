@@ -14,8 +14,9 @@
 # after the form check and before the script writes. Its status line starts
 # with "proof <verdict>:". A refusal of that check, and a check that did not
 # run, send nothing. The script holds no file lock during that check, and the
-# check has a limit of FM_PROOF_CHECK_SECONDS seconds, 20 by default. A check
-# that reaches the limit did not run.
+# check has a limit of FM_PROOF_CHECK_SECONDS seconds, from 1 to 20. Each other
+# value gives 20, so a wrong setting cannot remove or extend the limit, and it
+# does not block a correct proof. A check that reaches the limit did not run.
 # A worker message becomes a message file and then one status line.
 # A lead message becomes one inbox record through bin/fm-send.sh, and it needs
 # FM_HOME. An answer also closes its question or blocker with --resolve-key.
@@ -50,6 +51,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 PROGRAM="$SCRIPT_DIR/fm-contract.jq"
 REFUSAL_LINE_MAX=300
 EVIDENCE_SECONDS=${FM_PROOF_CHECK_SECONDS:-20}
+[[ "$EVIDENCE_SECONDS" =~ ^([1-9]|1[0-9]|20)$ ]] || EVIDENCE_SECONDS=20
 SAME_COMMAND='correct the draft, and run the same command again'
 
 # shellcheck source=bin/fm-classify-lib.sh
@@ -180,8 +182,12 @@ field() {
 }
 
 check_evidence() {
-  local output status=0
-  [ "$TYPE" = proof ] && jq -e 'has("examines")' "$WORK/contract.json" >/dev/null 2>&1 || return 0
+  local examined output status=0
+  [ "$TYPE" = proof ] || return 0
+  examined=$(jq 'has("examines")' "$WORK/contract.json" 2>/dev/null) \
+    || refuse 'send a blocked message that tells the lead that the evidence check did not run' \
+      'evidence: the check did not run, because the contract cannot be read'
+  [ "$examined" = true ] || return 0
   output=$(fm_run_timed "$EVIDENCE_SECONDS" env FM_DATA_OVERRIDE="$DATA" \
     "$SCRIPT_DIR/fm-proof.sh" check "$ID" "$WORK/message.json" 2>&1) || status=$?
   case "$status" in

@@ -4,6 +4,8 @@ set -u
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$ROOT/tests/fixtures/fm-prepared-defect.sh"
+# shellcheck source=tests/fixtures/fm-evidence-tools.sh
+. "$ROOT/tests/fixtures/fm-evidence-tools.sh"
 
 PROOF="$ROOT/bin/fm-proof.sh"
 REVIEWER=price-review
@@ -261,21 +263,6 @@ test_run_fails_when_it_cannot_record_the_files() {
     expect 'name with the replacement character' 0
   fi
   pass 'a run fails when it cannot record the files'
-}
-
-fault_tool() {
-  local tool=$1 real dir
-  real=$(command -v "$tool")
-  dir=$(mktemp -d "$TMP_ROOT/fault.XXXXXX")
-  printf '%s\n' '#!/usr/bin/env bash' \
-    'count=0' \
-    '[ ! -f "$FAULT_COUNT" ] || read -r count < "$FAULT_COUNT"' \
-    'count=$((count + 1))' \
-    'printf "%s\n" "$count" > "$FAULT_COUNT"' \
-    '[ "$count" -ne "$FAULT_AT" ] || exit 2' \
-    "exec '$real' \"\$@\"" > "$dir/$tool"
-  chmod +x "$dir/$tool"
-  printf '%s' "$dir"
 }
 
 assert_each_fault() {

@@ -681,9 +681,9 @@ flowchart TD
   Claude Code ends a turn after eight continuations in sequence, but [its count starts again at each tool call](https://code.claude.com/docs/en/hooks#stop-input).
 - When `jq` is absent, the contract is not readable, or the status file is a link or is not readable, the worker cannot correct the cause.
   The check permits the end immediately and opens the same blocker.
+  It writes no line through a link, and then only the present monitor of the status file tells the lead.
 - The same applies when `proof-check` did not run, for example because a tool is absent or the check reached its time limit.
   It is then not a refusal and not an acceptance.
-  It writes no line through a link, and then only the present monitor of the status file tells the lead.
 - A damaged or unreadable count is 0, and the check writes it again.
   A count file that is not a regular file is damaged, and so is a count for a different inbox number.
   When the check cannot write the count, it permits the end and opens the same blocker.

@@ -8,6 +8,8 @@ set -u
 . "$ROOT/bin/fm-classify-lib.sh"
 # shellcheck source=/dev/null
 . "$ROOT/bin/fm-task-inbox-lib.sh"
+# shellcheck source=tests/fixtures/fm-evidence-tools.sh
+. "$ROOT/tests/fixtures/fm-evidence-tools.sh"
 
 SCRIPT="$ROOT/bin/fm-message.sh"
 CHECK="$ROOT/bin/fm-contract-check.sh"
@@ -914,6 +916,46 @@ test_evidence_check_that_did_not_run() {
   pass "a check that did not run refuses the send and names the blocked message"
 }
 
+test_a_failed_jq_call_sends_no_wrong_proof() {
+  local home file before output dir count="$TMP_ROOT/jq-calls" path=$PATH at=1 calls code
+  home=$(reviewer_home)
+  file=$(evidence_draft pass gone-1)
+  before=$(snapshot "$home")
+  dir=$(fault_tool jq)
+  while :; do
+    printf '0\n' > "$count"
+    PATH="$dir:$path"
+    output=$(FAULT_COUNT="$count" FAULT_AT=$at FAULT_STATUS=1 send "$home" "$file")
+    code=$?
+    PATH=$path
+    read -r calls < "$count"
+    [ "$calls" -ge "$at" ] || break
+    [ "$code" -ne 0 ] && [ "$before" = "$(snapshot "$home")" ] \
+      || fail "a failed jq call $at accepted a proof without its run: $output"
+    at=$((at + 1))
+  done
+  [ "$at" -gt 1 ] || fail "no jq call was made to fail"
+  pass "a failed jq call sends no wrong proof"
+}
+
+test_the_limit_of_the_check_is_from_1_to_20() {
+  local home dir value want path=$PATH
+  command -v timeout >/dev/null 2>&1 || { pass "no timeout tool, so the limit is not observed"; return 0; }
+  dir=$(limit_tool)
+  for value in 7:7 20:20 0:20 0.0:20 21:20 40:20 05:20 abc:20 -5:20; do
+    want=${value#*:}
+    value=${value%:*}
+    home=$(reviewer_home)
+    record_run "$home" price-1 true
+    PATH="$dir:$path"
+    LIMIT_LOG="$home/limit" FM_PROOF_CHECK_SECONDS=$value \
+      assert_sent "$home" "$(evidence_draft pass price-1)" 'done' 'proof pass: The price was examined'
+    PATH=$path
+    assert_equals "$want" "$(cat "$home/limit")" "the limit for $value"
+  done
+  pass "the limit of the check is from 1 to 20 seconds"
+}
+
 fm_test_run \
   test_each_type_gives_one_file_and_one_line \
   test_status_line_uses_the_append_command \
@@ -948,4 +990,6 @@ fm_test_run \
   test_local_only_refuses_a_fix_list_and_a_change \
   test_proof_puts_the_verdict_into_the_status_line \
   test_refused_evidence_writes_nothing \
-  test_evidence_check_that_did_not_run
+  test_evidence_check_that_did_not_run \
+  test_a_failed_jq_call_sends_no_wrong_proof \
+  test_the_limit_of_the_check_is_from_1_to_20

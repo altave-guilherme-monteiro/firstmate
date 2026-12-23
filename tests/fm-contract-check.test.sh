@@ -5,6 +5,8 @@ set -u
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 . "$ROOT/bin/fm-classify-lib.sh"
 . "$ROOT/bin/fm-task-inbox-lib.sh"
+# shellcheck source=tests/fixtures/fm-evidence-tools.sh
+. "$ROOT/tests/fixtures/fm-evidence-tools.sh"
 
 SCRIPT="$ROOT/bin/fm-contract-check.sh"
 MESSAGE="$ROOT/bin/fm-message.sh"
@@ -674,6 +676,47 @@ test_evidence_check_that_did_not_run() {
   pass "a check that did not run permits the first end with a blocker"
 }
 
+test_a_failed_jq_call_permits_no_wrong_proof() {
+  local home dir count="$TMP_ROOT/jq-calls" path=$PATH mode at calls
+  home=$(proven_home)
+  mv "$home/data/$ID/proof" "$home/data/$ID/proof-gone"
+  dir=$(fault_tool jq)
+  for mode in --read-only ''; do
+    at=1
+    while :; do
+      printf '0\n' > "$count"
+      PATH="$dir:$path"
+      FAULT_COUNT="$count" FAULT_AT=$at FAULT_STATUS=1 check "$home" ${mode:+"$mode"}
+      PATH=$path
+      read -r calls < "$count"
+      [ "$calls" -ge "$at" ] || break
+      case "$OUTPUT" in
+        *'permit: proof'*) fail "a failed jq call $at permitted a proof without its run: $OUTPUT" ;;
+      esac
+      at=$((at + 1))
+    done
+    [ "$at" -gt 1 ] || fail "no jq call was made to fail"
+  done
+  pass "a failed jq call permits no wrong proof"
+}
+
+test_the_limit_of_the_check_is_from_1_to_20() {
+  local home dir value want path=$PATH
+  command -v timeout >/dev/null 2>&1 || { pass "no timeout tool, so the limit is not observed"; return 0; }
+  dir=$(limit_tool)
+  home=$(proven_home)
+  for value in 7:7 0:20 40:20 abc:20; do
+    want=${value#*:}
+    value=${value%:*}
+    : > "$home/limit"
+    PATH="$dir:$path"
+    LIMIT_LOG="$home/limit" FM_PROOF_CHECK_SECONDS=$value assert_permit "the limit $value" "$home" proof
+    PATH=$path
+    assert_equals "$want" "$(cat "$home/limit")" "the limit for $value"
+  done
+  pass "the limit of the check is from 1 to 20 seconds"
+}
+
 test_a_proof_without_examines_needs_no_tool() {
   local home path=$PATH
   home=$(new_home document reviewer@v1)
@@ -710,4 +753,6 @@ fm_test_run \
   test_the_line_with_the_verdict_covers \
   test_refused_evidence_refuses_three_ends \
   test_evidence_check_that_did_not_run \
+  test_a_failed_jq_call_permits_no_wrong_proof \
+  test_the_limit_of_the_check_is_from_1_to_20 \
   test_a_proof_without_examines_needs_no_tool

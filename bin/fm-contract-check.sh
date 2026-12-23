@@ -32,8 +32,10 @@
 # "bin/fm-proof.sh check" also accepts it. A refusal of that check is a refusal
 # of the end. A check that did not run is a cause that the worker cannot
 # correct. The script holds no file lock during that check, and the check has a
-# limit of FM_PROOF_CHECK_SECONDS seconds, 20 by default, below the limit of the
-# end hook. A check that reaches the limit did not run.
+# limit of FM_PROOF_CHECK_SECONDS seconds, from 1 to 20, below the limit of the
+# end hook. Each other value gives 20, so a wrong setting cannot remove or extend
+# the limit, and it does not block a correct proof. A check that reaches the
+# limit did not run.
 #
 # docs/architecture/worker-contract.md owns the rules.
 # shellcheck disable=SC1091,SC2329
@@ -52,6 +54,7 @@ REFUSAL_LIMIT=3
 COUNT_REPORTED=$((REFUSAL_LIMIT + 1))
 TEXT_MAX=300
 EVIDENCE_SECONDS=${FM_PROOF_CHECK_SECONDS:-20}
+[[ "$EVIDENCE_SECONDS" =~ ^([1-9]|1[0-9]|20)$ ]] || EVIDENCE_SECONDS=20
 NOT_COVERED=10
 UNCORRECTABLE=11
 INTERNAL_ERROR='contract-check failed with an internal error'
@@ -236,8 +239,14 @@ copy_matches() {
 }
 
 evidence_covers() {
-  local output status=0
-  jq -e 'has("examines")' "$CONTRACT" >/dev/null 2>&1 || return 0
+  local examined output status=0
+  examined=$(jq 'has("examines")' "$CONTRACT" 2>/dev/null) || examined=''
+  [ "$examined" != false ] || return 0
+  [ "$examined" = true ] || {
+    NOT_RUN='the evidence check of your proof did not run: the contract cannot be read'
+    GAP=$NOT_RUN
+    return 1
+  }
   output=$(fm_run_timed "$EVIDENCE_SECONDS" env FM_DATA_OVERRIDE="$DATA" \
     "$SCRIPT_DIR/fm-proof.sh" check "$ID" "$1" 2>&1) || status=$?
   case "$status" in
