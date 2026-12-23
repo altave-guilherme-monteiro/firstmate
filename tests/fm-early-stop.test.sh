@@ -472,6 +472,19 @@ test_a_program_of_the_user_with_the_marks_is_safe() {
   pass "an agent and a heavy test of the user with inherited marks are never stopped"
 }
 
+test_an_agent_by_hand_after_the_worker_ended_is_safe() {
+  local hand
+  make_world ended
+  start_agent "$H" fix-a1 ship
+  kill -KILL "$AGENT"
+  launch_agent "$H" fix-a1 gen-fix-a1
+  hand=$AGENT
+  measure_times 3 1000
+  process_running "$hand" || fail "an agent by hand stopped after the worker ended"
+  assert_equals 1 "$(wake_count 'not in the recorded terminal')" "the agent by hand has one record"
+  pass "an agent by hand with the marks of an ended worker is never stopped"
+}
+
 has_children() {
   [ "$(pgrep -P "$1" | wc -l)" -ge "$2" ]
 }
@@ -507,7 +520,7 @@ has_stragglers() {
 test_processes_that_start_during_the_stop_stop_too() {
   make_world stragglers
   # shellcheck disable=SC2016
-  printf '%s\n' 'trap "" TERM' 'n=0' \
+  printf '%s\n' 'trap "" TERM HUP' 'n=0' \
     'while [ "$n" -lt 600 ]; do bash -c '\''exec -a "$0" sleep 300'\'' "$1" & n=$((n + 1)); sleep 0.02; done' \
     'while :; do sleep 0.2; done' >"$W/spawner.sh"
   start_agent "$H" fix-a1 ship bash "$W/spawner.sh" "$W/straggler"
@@ -556,8 +569,8 @@ test_text_in_an_argument_is_not_a_heavy_command() {
     bash "$1" "$(printf "one\nshellcheck two")" &
     bash -c "exec -a shellcheck sleep 300.5" & wait' _ "$W/wait.sh"
   lead=$AGENT
-  wait_until has_child "$lead" . || fail "the commands did not start"
-  shell=$(child_of "$lead" .)
+  wait_until has_child "$lead" 'exec -a' || fail "the commands did not start"
+  shell=$(child_of "$lead" 'exec -a')
   wait_until has_child "$shell" '^shellcheck 300.5' || fail "the commands did not start"
   quoted=$(child_of "$shell" 'fix .shellcheck')
   lines=$(child_of "$shell" 'shellcheck two')
@@ -632,6 +645,7 @@ fm_test_run \
   test_the_new_start_gate_needs_the_line \
   test_a_detached_heavy_test_stops \
   test_a_program_of_the_user_with_the_marks_is_safe \
+  test_an_agent_by_hand_after_the_worker_ended_is_safe \
   test_only_the_unclear_task_is_left_out \
   test_processes_that_start_during_the_stop_stop_too \
   test_a_stop_runs_no_shell_trap_of_the_worker \
