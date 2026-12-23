@@ -531,7 +531,8 @@ fm_es_task_processes() {
 }
 
 fm_es_note_freeze() {
-  fm_es_stat "$1" && [ "$FM_ES_STAT_STATE" != T ] || return 0
+  fm_es_stat "$1" || return 0
+  [ "$FM_ES_STAT_STATE" != T ] || return 0
   printf 'frozen=%s:%s\n' "$1" "$FM_ES_STAT_START" >>"$2.early-stop"
 }
 
@@ -706,7 +707,8 @@ fm_es_recover() {
   fm_local_firstmate_state_dirs "$STATE" || return 1
   for state in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
     for record in "$state"/*.early-stop; do
-      grep -q '^agent=' "$record" 2>/dev/null && ! grep -q '^stopped=' "$record" || continue
+      grep -q '^agent=' "$record" 2>/dev/null || continue
+      ! grep -q '^stopped=' "$record" || continue
       id=${record##*/}
       id=${id%.early-stop}
       fm_es_lock_task "$state" "$id" || continue
