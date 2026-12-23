@@ -77,6 +77,8 @@ LOCK="$STATE/.fleet-ledger.lock"
 TEXT_MAX_CHARS=2000
 READ_SECONDS=10
 SOURCE_MAX_BYTES=1048576
+LIST_MAX_BYTES=262144
+LIST_MAX_LINES=1000
 
 usage() {
   echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
@@ -322,9 +324,21 @@ one_process_for_each_session() {
     { process[$2] = $1 }'
 }
 
+no_link_in_path() {
+  local part=$1
+  while [ -n "$part" ]; do
+    [ ! -L "$part" ] || return 1
+    part=${part%/*}
+  done
+}
+
+list_above_limit() {
+  [ "${#1}" -ge "$LIST_MAX_BYTES" ] || [ "$(printf '%s\n' "$1" | wc -l)" -gt "$LIST_MAX_LINES" ]
+}
+
 session_total() {
   local left=$((READ_DEADLINE - SECONDS))
-  [ -f "$1" ] && [ ! -L "$1" ] && [ "$left" -gt 0 ] || return 1
+  [ -f "$1" ] && no_link_in_path "$1" && [ "$left" -gt 0 ] || return 1
   fm_run_timed "$left" jq -n -r "$SESSION_PROGRAM" "$1" 2>/dev/null
 }
 
@@ -375,6 +389,7 @@ finished_record() {
   list="$STATE/$task.sessions"
   read_source "$list"
   sessions=$SOURCE_TEXT
+  ! list_above_limit "$sessions" || sessions=''
   paths=$(listed_paths "$sessions")
   if [ -n "$paths" ]; then
     account=$(session_account "$paths" "$labels")

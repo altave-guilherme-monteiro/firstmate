@@ -79,6 +79,9 @@ The process is a checksum that contains the start time of the process, or `unkno
 This occurs only while the flag exists, a session file that does not exist at the end is not recorded, and the cleanup deletes the list.
 A session file is the file `<account folder>/projects/<folder>/<session>.jsonl` that Claude Code writes, and its account is the folder in front of `/projects/`.
 `ordinary` is the folder `~/.claude`.
+A worker with a [tenant limit](configuration.md#tenant-separation-configtenants) cannot write the list: the limit sends the pair to the script outside, which accepts only a path in the account folder of that worker.
+The list has a limit of 1000 lines and of 262144 bytes, and the limit adds no line to a list that is above it.
+Known fault: the home layout skill, `.agents/skills/operational-home-layout/SKILL.md`, does not list `state/<id>.sessions` yet.
 
 The count of a session is the last total that Claude Code wrote to its file, and a session that was not used after `/clear` counts as zero.
 `tokens` is `null` when one of these conditions is true:
@@ -91,6 +94,8 @@ The count of a session is the last total that Claude Code wrote to its file, and
 - A number of a total is below the sum of the answers of that session, with each answer counted one time.
 - The list has more than one process, or `unknown`, for one session file.
 - The list or a session file is not a regular file, or the reads reach their limit of 10 seconds.
+- A session file, or a folder in its path, is a link.
+- The list is above its limit.
 
 A session that ended and then continued with `--resume` thus has no count, also when its total is correct.
 [The design](architecture/event-record.md#tokens) owns the evidence for these rules and the errors that stay open.

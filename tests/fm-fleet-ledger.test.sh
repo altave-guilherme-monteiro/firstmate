@@ -518,6 +518,33 @@ test_task_finished_counts_only_normal_files_inside_the_limit() {
   pass "task.finished counts only normal files, inside the limit of the reads"
 }
 
+test_task_finished_refuses_a_linked_parent_folder() {
+  local folder
+  for folder in user-home/.claude/projects/-work user-home/.claude; do
+    listed_case "linked-${folder##*/}"
+    mv "$HOME_DIR/$folder" "$HOME_DIR/elsewhere"
+    ln -s "$HOME_DIR/elsewhere" "$HOME_DIR/$folder"
+    expect_tokens null "a linked folder: $folder"
+  done
+  pass "task.finished refuses a link in each parent folder of a session file"
+}
+
+test_task_finished_has_null_tokens_for_a_list_above_the_limit() {
+  local i long
+  listed_case lines-at-limit
+  for ((i = 1; i < 1000; i++)); do list_session p1 s1; done
+  expect_tokens '{"input":1,"output":2,"cache_read":3,"cache_write":4}' "a list at the line limit"
+  listed_case lines-above-limit
+  for ((i = 1; i < 1001; i++)); do list_session p1 s1; done
+  expect_tokens null "a list above the line limit"
+  long=$(printf '1%.0s' $(seq 262144))
+  token_case bytes-above-limit
+  complete_session s1
+  list_session "$long" s1
+  expect_tokens null "a list above the byte limit"
+  pass "task.finished has null tokens for a list above the limit"
+}
+
 hook_command() {
   printf "printf '{\"transcript_path\":\"%%s\"}' '%s' | '%s' apply '%s' '%s' idle --gen '%s' --source claude-hook --event %s" \
     "$(session_path "$2")" "$ROOT/bin/fm-busy-event.sh" "$HOME_DIR/state" "$TASK" "$GEN" "$1"
@@ -824,6 +851,8 @@ test_a_failed_finished_event_does_not_stop_the_cleanup
 test_task_finished_sums_the_tokens_of_the_sessions
 test_task_finished_has_null_tokens_for_each_condition
 test_task_finished_counts_only_normal_files_inside_the_limit
+test_task_finished_refuses_a_linked_parent_folder
+test_task_finished_has_null_tokens_for_a_list_above_the_limit
 test_a_session_that_a_second_process_continued_has_no_tokens
 test_the_sessions_of_one_process_keep_their_tokens
 test_task_finished_takes_the_account_from_the_sessions

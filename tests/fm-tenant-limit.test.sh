@@ -209,7 +209,7 @@ run_limited() {
   env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
     "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
-    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" --account "$CASE/personal/account" \
     "${@/#/--visible=}" -- "$command" < /dev/null 2>&1
 }
 
@@ -442,7 +442,16 @@ test_a_session_path_outside_the_account_folder_is_refused() {
       "$HOME_DIR/state" "$GEN" "$path" "$HOME_DIR/state/tenant-busy-events"
   } | run_open_session) || fail "the session failed: $out"
   assert_equals '' "$(listed_sessions)" "no path outside the account folder is recorded: $out"
-  assert_contains "$out" "is on no write= line" "the refusal should give its reason"
+  assert_contains "$out" "the session is not recorded" "the refusal should give its reason"
+  out=$(hook_call user-prompt-submit "$CASE/store-personal/projects/-w/a.jsonl" | run_open_session) || fail "the session failed: $out"
+  assert_equals '' "$(listed_sessions)" "another write= folder of the tenant is not the account folder: $out"
+  for _ in $(seq 1001); do printf '1\t%s\n' "$path"; done > "$HOME_DIR/state/limited.sessions"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_equals 1001 "$(wc -l < "$HOME_DIR/state/limited.sessions" | tr -d ' ')" "a list above the line limit does not grow: $out"
+  { printf '1%.0s' $(seq 262144); printf '\t%s\n' "$path"; } > "$HOME_DIR/state/limited.sessions"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_equals 1 "$(wc -l < "$HOME_DIR/state/limited.sessions" | tr -d ' ')" "a list above the byte limit does not grow: $out"
+  rm "$HOME_DIR/state/limited.sessions"
   : > "$HOME_DIR/elsewhere"
   ln -s "$HOME_DIR/elsewhere" "$HOME_DIR/state/limited.sessions"
   out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
@@ -524,6 +533,14 @@ test_a_linked_guard_file_is_refused() {
   ln -s "$CASE/guard-target" "$HOME_DIR/config/machine-guard"
   assert_refused_in_session guard-file "$HOME_DIR/config/machine-guard"
   pass "a start with a linked machine-guard is refused"
+}
+
+test_the_start_gives_the_account_folder_to_the_limit() {
+  local wrapped
+  wrapped=$(CLAUDE_CONFIG_DIR=/personal/account bash -c 'shell_quote() { printf "%q" "$1"; }; . "$1/bin/fm-tenant-lib.sh"; shift; fm_tenant_wrap true "$@"' _ "$ROOT" \
+    config personal claude ship limited state data worktree code scratch launch)
+  assert_contains "$wrapped" "--account /personal/account -- " "the limit should know the account folder of the worker"
+  pass "a limited start gives the account folder of the worker to the limit"
 }
 
 test_a_dangling_start_link_is_refused() {
@@ -719,6 +736,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_a_linked_credential_path_is_refused
   test_a_limited_session_gives_its_sessions
   test_a_session_path_outside_the_account_folder_is_refused
+  test_the_start_gives_the_account_folder_to_the_limit
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
