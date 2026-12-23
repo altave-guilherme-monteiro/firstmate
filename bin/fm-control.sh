@@ -225,6 +225,7 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
 # shellcheck source=bin/fm-abacusai-lib.sh
 . "$SCRIPT_DIR/fm-abacusai-lib.sh"
+. "$SCRIPT_DIR/fm-dod-lib.sh"
 
 POLL=${FM_CONTROL_POLL:-0.5}
 SETTLE_WAIT=${FM_CONTROL_SETTLE_WAIT:-5}
@@ -1200,6 +1201,13 @@ resolve_relaunch_profile() {
   # transaction, where nothing has changed yet.
   fm_control_harness_supports_kind "$TARGET_HARNESS" "$KIND" \
     || die "'$TARGET_HARNESS' is not verified to run a $KIND task, so relaunching $ID onto it would stop the running agent for a launch that must be refused; choose an adapter verified for this kind"
+  local contract_file="$DATA/$ID/contract.json" contract
+  if [ "$KIND" != secondmate ] && { [ -e "$contract_file" ] || [ -L "$contract_file" ]; }; then
+    if ! { contract=$(fm_contract_for_start "$contract_file" "$ID" "$(fm_contract_delivery "$KIND" "$(fm_meta_get "$META" mode)")") \
+      && "$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$contract") "$ID" "$TARGET_HARNESS" >/dev/null; }; then
+      die "the contract of $ID cannot start a worker, so a relaunch would stop the running agent for a launch that must be refused; correct $contract_file"
+    fi
+  fi
   # A model or effort chosen for the previous harness does not transfer to a
   # different one, so an explicit harness change resets both axes unless the
   # caller names them too.

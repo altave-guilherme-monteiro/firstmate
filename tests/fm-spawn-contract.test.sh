@@ -59,6 +59,7 @@ test_a_valid_contract_is_shown_at_the_start() {
     expect_code 0 "$rc" "$kind: a valid contract must start: $out"
     assert_grep "$CONTRACT" "$LAUNCH_BRIEF" "$kind: the launch instructions do not name the contract"
     [ "$(shown_contract)" = "$(cat "$CONTRACT")" ] || fail "$kind: the launch instructions do not show the contract"
+    assert_grep 'contract=1' "$HOME_DIR/state/$ID.meta" "$kind: the task record does not say that a contract exists"
   done
   pass "fm-spawn.sh: a valid contract is in the launch instructions"
 }
@@ -109,6 +110,16 @@ test_an_invalid_contract_is_refused() {
   pass "fm-spawn.sh: an invalid contract is refused before any launch file"
 }
 
+test_a_contract_that_the_start_would_read_differently_is_refused() {
+  new_case nul-byte
+  { contract_json pr; printf '\0'; } > "$CONTRACT"
+  expect_refused direct-PR "has a NUL byte"
+  new_case key-twice
+  contract_json pr | sed 's/"delivery": "pr"/"delivery": "branch", "delivery": "pr"/' > "$CONTRACT"
+  expect_refused direct-PR "a key is given two times"
+  pass "fm-spawn.sh: a NUL byte or a key that is given two times is refused"
+}
+
 test_a_devops_contract_without_hosts_leaves_no_launch_file() {
   new_case devops-none
   contract_json pr | jq '.type = "devops@v1"' > "$CONTRACT"
@@ -120,4 +131,5 @@ test_a_valid_contract_is_shown_at_the_start
 test_a_start_without_a_contract_is_unchanged
 test_a_delivery_that_disagrees_is_refused
 test_an_invalid_contract_is_refused
+test_a_contract_that_the_start_would_read_differently_is_refused
 test_a_devops_contract_without_hosts_leaves_no_launch_file

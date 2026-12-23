@@ -33,6 +33,14 @@ On timeout or daemon shutdown, the notifier process group is terminated and the 
 AppleScript receives the summary as an argv item rather than interpolated source, so summary text cannot alter the script.
 See [`examples/wedge-alarm`](examples/wedge-alarm) for a copyable config.
 
+## Alarm for a stopped Orchestrator
+
+With `config/uptime` and `config/machine-guard`, the same channels tell the user one time that the Orchestrator does not run.
+The machine monitor calls them through `bin/fm-uptime.sh measure`, after two minutes without a session.
+This alarm does not need away mode. [`architecture/uptime-signal.md`](architecture/uptime-signal.md) owns its rules.
+The `rex` channel does not operate here, because it needs the pane of the away-mode supervisor.
+On Linux, only a `herdr` line or a `command:` line gives a notification.
+
 ## Test safety
 
 Every notifier routes through `FM_WEDGE_ALARM_EXEC` in `wedge_alarm_emit`.
