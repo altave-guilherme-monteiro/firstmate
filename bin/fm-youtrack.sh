@@ -203,6 +203,10 @@ cmd_post() {
     echo "fm-youtrack: post body is not valid JSON" >&2
     exit 2
   }
+  [[ ${1%%[?#]*} =~ ^[A-Za-z0-9/_-]+$ ]] || {
+    echo "fm-youtrack: a post path has only letters, digits, /, _, and -" >&2
+    exit 2
+  }
   if creates_card "$1"; then
     "$SCRIPT_DIR/fm-card-shape.sh" <<<"$2" || exit 2
   fi

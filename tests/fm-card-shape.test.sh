@@ -171,7 +171,72 @@ test_a_check_that_cannot_run_refuses() {
   pass "a check that cannot run refuses the card"
 }
 
+test_usual_layouts_are_sent() {
+  local sign card
+  for sign in '*' '+' '- [ ]' '1)' '>'; do
+    card=$(printf '%s\n' "$CARD" | sed "s/^  \(Given\|When\|Then\) /$sign \1 /")
+    assert_sent "steps with the list sign '$sign'" /api/issues "$(card_json Search "$card")"
+  done
+  assert_sent "a requirement that names its test" /api/issues \
+    "$(card_json Search "${CARD/"$REQUIREMENT"/"$REQUIREMENT (VAL_Demo_SearchFound)"}")"
+  assert_sent "a table at the end" /api/issues "$(card_json Search "$CARD
+
+| Requirement | Test |
+| --- | --- |
+| REQ_Demo_Search | VAL_Demo_SearchFound |")"
+  assert_sent "a step that names a requirement with shall" /api/issues \
+    "$(card_json Search "${CARD/the order shows/the system shall show the order (REQ_Demo_Search)}")"
+  assert_sent "a limit with a less-than sign" /api/issues "$(card_json Search "${CARD/show the order/show the order in <200 ms}")"
+  pass "usual layouts of a good card are sent"
+}
+
+test_an_unfilled_placeholder_is_refused() {
+  assert_refused "a requirement with placeholders" \
+    "$(card_json Search "${CARD/"$REQUIREMENT"/"REQ_Demo_Search: When <trigger>, the <system> shall show the order."}")" \
+    'requirement:' '<placeholder>'
+  assert_refused "a story with a placeholder inside a part" \
+    "$(card_json Search "${CARD/a support agent/a <persona> user}")" 'user story:'
+  pass "a story or a requirement with an unfilled placeholder is refused"
+}
+
+test_a_card_in_an_html_comment_is_refused() {
+  assert_refused "a card in a comment" "$(card_json Search "<!--
+$CARD
+-->")" 'user story:' 'requirement:' 'acceptance criteria:'
+  assert_refused "a card after an open comment" "$(card_json Search "<!--
+$CARD")" 'user story:'
+  assert_sent "a complete card with a comment" /api/issues "$(card_json Search "<!-- note
+for the writer -->
+$CARD")"
+  pass "text in an HTML comment does not count"
+}
+
+test_an_input_that_is_not_one_card_is_refused() {
+  local input out rc
+  for input in '' '{"summary":"x"} {"summary":"y"}' 'not json'; do
+    out=$(printf '%s' "$input" | "$ROOT/bin/fm-card-shape.sh" 2>&1); rc=$?
+    expect_code 2 "$rc" "the input '$input' must be refused: $out"
+    assert_contains "$out" "cannot be read" "the refusal should say why: $out"
+  done
+  pass "an input that is not one card is refused"
+}
+
+test_a_path_that_hides_the_create_path_is_refused() {
+  local path out rc
+  for path in /api/issues/. /api/./issues /api/x/../issues '/api/issue[s-s]' /api/%69ssues; do
+    out=$(post "$path" '{}'); rc=$?
+    expect_code 2 "$rc" "$path must be refused: $out"
+    [ ! -s "$CURL_LOG" ] || fail "$path must make no network call"
+  done
+  pass "a post path with other characters is refused"
+}
+
 test_a_complete_card_is_sent
+test_usual_layouts_are_sent
+test_an_unfilled_placeholder_is_refused
+test_a_card_in_an_html_comment_is_refused
+test_an_input_that_is_not_one_card_is_refused
+test_a_path_that_hides_the_create_path_is_refused
 test_a_summary_that_is_only_a_placeholder_is_refused
 test_the_story_is_necessary
 test_the_requirement_is_necessary

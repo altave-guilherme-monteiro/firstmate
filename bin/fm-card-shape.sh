@@ -2,23 +2,25 @@
 # card-shape: refuse a new tracker card that lacks the mandatory template.
 #
 # Usage: <card JSON on stdin> | fm-card-shape.sh
-#   The input is the body that creates a card: a JSON object with summary and
+#   The input is the body that creates a card: one JSON object with summary and
 #   description. Exit 0 permits. Exit 2 refuses, with one line on stderr for
-#   each missing part and the form that it needs. A card that cannot be read is
-#   refused. bin/fm-youtrack.sh calls this before it sends a new card.
+#   each missing part and the form that it needs. An input that cannot be read
+#   is refused. bin/fm-youtrack.sh calls this before it sends a new card.
 #
-# The template is what AGENTS.md section 7 states, and nothing more. Bold and
-# code marks of Markdown do not count.
+# The template is what AGENTS.md section 7 states, and nothing more. Text in an
+# HTML comment, and the bold and code marks of Markdown, do not count.
 #   summary              a title that is not only a placeholder.
 #   user story           "As a <persona>, I need <capability>, so that <value>",
-#                        in one paragraph, with each part filled.
+#                        in one paragraph, with each part filled and without a
+#                        <placeholder>.
 #   requirement          one line with REQ_{Product}_{Summary} and an EARS
-#                        sentence with "shall".
-#   acceptance criteria  Gherkin scenarios. A scenario starts at the line with
-#                        its VAL_{Product}_{TestCase} identifier and ends before
-#                        the next one, a requirement, or a heading. It has a
-#                        Given, a When, and a Then line with text, and names the
-#                        REQ_ of a requirement of the card.
+#                        sentence with "shall", without a <placeholder>.
+#   acceptance criteria  Gherkin scenarios. A scenario holds the lines from its
+#                        VAL_{Product}_{TestCase} identifier to the next one, a
+#                        heading, or a requirement that is not a step. Lines with
+#                        the same identifier join. It has a Given, a When, and a
+#                        Then line with text, and names the REQ_ of a requirement
+#                        of the card.
 #
 # docs/architecture/agent-hierarchy.md "Card shape" owns the routes that this
 # check does not see.
@@ -36,33 +38,36 @@ def filled:
     and (test("^(<[^>]*>|\\{[^}]*\\}|\\[[^\\]]*\\])$") | not)
     and (test("^(tbd|todo|tba|fixme|placeholder|summary|title|n/?a)$"; "i") | not);
 
+def has_placeholder: test("<[A-Za-z][^<>]*>");
+
 def has_story:
   [splits("\n[ \t]*\n") | gsub("\n"; " ")]
   | any(.[];
       [capture("As an?\\s+(?<persona>.+?),\\s*I need\\s+(?<capability>.+?),\\s*so that\\s+(?<value>.+)"; "i")]
-      | any(.[]; [.persona, .capability, .value] | all(.[]; filled)));
+      | any(.[]; [.persona, .capability, .value] | all(.[]; filled and (has_placeholder | not))));
 
 def requirement_of_line:
   select(test("\\bshall\\s"; "i"))
   | select([capture("\\bshall\\s+(?<response>.+)"; "i").response] | any(.[]; filled))
+  | select(has_placeholder | not)
   | match(requirement_id).string;
 
+def step_start: "^\\s*(?:[-+*>|]\\s*|\\[[ xX]\\]\\s*|[0-9]+[.)]\\s+)*";
+
 def scenario_blocks:
-  reduce .[] as $line ({blocks: [], open: false};
+  reduce .[] as $line ({blocks: {}, open: null};
     ([$line | match(scenario_id).string] | first) as $id
-    | if $id != null then
-        if .open and .blocks[-1].id == $id then .blocks[-1].lines += [$line]
-        else .blocks += [{id: $id, lines: [$line]}] | .open = true
-        end
-      elif ($line | test("^#{1,6}\\s") or ([requirement_of_line] != [])) then .open = false
-      elif .open then .blocks[-1].lines += [$line]
+    | if $id != null then .open = $id
+      elif ($line | test("^#{1,6}\\s")) then .open = null
+      elif ($line | (test(step_start + "(Given|When|Then|And|But)\\b") | not) and [requirement_of_line] != []) then .open = null
       else .
-      end)
-  | .blocks;
+      end
+    | if .open != null then .blocks[.open] += [$line] else . end)
+  | .blocks | to_entries | map({id: .key, lines: .value});
 
 def has_step($word):
   any(.[];
-    [capture("^\\s*(?:[-+>|]\\s*|[0-9]+\\.\\s+)?" + $word + "\\b(?<step>.*)$").step]
+    [capture(step_start + $word + "\\b(?<step>.*)$").step]
     | any(.[]; filled));
 
 def scenario_problems($requirements):
@@ -74,8 +79,9 @@ def scenario_problems($requirements):
     (select([.[] | match(requirement_id; "g").string] | any(.[]; IN($requirements[])) | not)
       | "\($id): needs the REQ_{Product}_{Summary} of a requirement of this card, on the line of the VAL_ identifier or after it");
 
-(if type == "object" then . else {} end)
-| (.description | text | gsub("\r"; "") | gsub("\\*\\*|`"; "")) as $description
+([inputs] | if length == 1 then .[0] else error("not one document") end)
+| (if type == "object" then . else {} end)
+| (.description | text | gsub("\r"; "") | gsub("<!--.*?(-->|\\z)"; ""; "m") | gsub("\\*\\*|`"; "")) as $description
 | ($description | split("\n")) as $lines
 | [$lines[] | requirement_of_line] as $requirements
 | ($lines | scenario_blocks) as $scenarios
@@ -84,7 +90,7 @@ def scenario_problems($requirements):
   (select($description | has_story | not)
     | "user story: needs \"As a <persona>, I need <capability>, so that <value>\" in the description, with each part filled"),
   (select($requirements == [])
-    | "requirement: needs a line with REQ_{Product}_{Summary} and an EARS sentence with \"shall\""),
+    | "requirement: needs a line with REQ_{Product}_{Summary} and an EARS sentence with \"shall\", without a <placeholder>"),
   (select($scenarios == [])
     | "acceptance criteria: needs a Gherkin scenario with VAL_{Product}_{TestCase}, its Given, When, and Then lines, and the REQ_ that it traces to"),
   ($scenarios[] | scenario_problems($requirements))
@@ -98,5 +104,5 @@ refuse() {
   exit 2
 }
 
-problems=$(jq -r "$FM_CARD_SHAPE_PROGRAM" 2>/dev/null) || refuse "the card cannot be read"
+problems=$(jq -rn "$FM_CARD_SHAPE_PROGRAM" 2>/dev/null) || refuse "the card cannot be read"
 [ -z "$problems" ] || refuse "$problems"

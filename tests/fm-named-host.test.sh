@@ -169,7 +169,7 @@ contract_json() {
 }
 
 test_the_start_reads_the_contract() {
-  local file="$TMP_ROOT/contract.json" out rc limits
+  local file="$TMP_ROOT/contract.json" out rc limits runtime
   spec() {
     "$GATE" spec "$1" task "$2" 2>&1
   }
@@ -180,11 +180,14 @@ test_the_start_reads_the_contract() {
   out=$(spec "$file" claude); rc=$?
   expect_code 0 "$rc" "without the list the start continues: $out"
   [ -z "$out" ] || fail "another type without the list gets no hook and no warning: $out"
-  contract_json devops@v1 '{"write": [], "hidden": [], "forbidden": []}' > "$file"
-  out=$(spec "$file" claude); rc=$?
-  expect_code 0 "$rc" "a devops task without the list is not refused: $out"
-  [ "$(printf '%s\n' "$out" | grep -c 'warning: named-host')" = 1 ] || fail "a devops task without the list gets one warning line: $out"
-  [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] || fail "a devops task without the list gets one line: $out"
+  for limits in null '{"write": [], "hidden": [], "forbidden": []}'; do
+    contract_json devops@v1 "$limits" > "$file"
+    for runtime in claude codex; do
+      out=$(spec "$file" "$runtime"); rc=$?
+      expect_code 2 "$rc" "a devops task without the list must be refused on $runtime: $limits: $out"
+      assert_contains "$out" "limits.hosts" "the refusal should name the field"
+    done
+  done
   contract_json devops@v1 '{"hosts": ["web-1.example.invalid"]}' > "$file"
   out=$(spec "$file" claude); rc=$?
   expect_code 0 "$rc" "a list asks for the hook: $out"
@@ -262,18 +265,29 @@ test_a_start_with_hosts_installs_the_hook() {
 }
 
 test_a_start_without_hosts_does_not_change() {
+  local out rc id contract
+  for id in named-without named-backend; do
+    new_case "$id"
+    contract=''
+    [ "$id" = named-without ] || contract=$(contract_json back-end@v1 null)
+    out=$(start "$id" "$contract"); rc=$?
+    expect_code 0 "$rc" "a start without the list should succeed: $id: $out"
+    assert_no_grep "fm-named-host.sh" "$WT/.claude/settings.local.json" "no hook without the list: $id"
+    assert_not_contains "$out" "named-host:" "no message without the list: $id"
+  done
+  pass "a start without hosts does not change for a task that is not devops"
+}
+
+test_a_devops_start_without_hosts_is_refused() {
   local out rc
-  new_case without
-  out=$(start named-without ''); rc=$?
-  expect_code 0 "$rc" "a start without a contract should succeed: $out"
-  assert_no_grep "fm-named-host.sh" "$WT/.claude/settings.local.json" "no hook without a contract"
-  assert_not_contains "$out" "warning: named-host" "no warning without a contract"
   new_case devops-none
   out=$(start named-devops "$(contract_json devops@v1 null)"); rc=$?
-  expect_code 0 "$rc" "a devops start without hosts should succeed: $out"
-  [ "$(printf '%s\n' "$out" | grep -c 'warning: named-host')" = 1 ] || fail "a devops start without hosts gets one warning line: $out"
-  assert_no_grep "fm-named-host.sh" "$WT/.claude/settings.local.json" "no hook without the list"
-  pass "a start without hosts does not change, and a devops task gets one warning line"
+  expect_code 1 "$rc" "a devops start without hosts must be refused: $out"
+  assert_contains "$out" "named-host: refused." "the refusal should name the check"
+  assert_contains "$out" "limits.hosts" "the refusal should name the field"
+  assert_absent "$HOME_DIR/state/named-devops.meta" "a refused start must not write a task record"
+  [ ! -s "$CASE/launch.log" ] || fail "a refused start must not start a worker"
+  pass "a devops start without hosts is refused"
 }
 
 test_a_start_with_a_bad_list_is_refused() {
@@ -299,4 +313,5 @@ test_the_start_reads_the_contract
 test_the_contract_form_accepts_the_list
 test_a_start_with_hosts_installs_the_hook
 test_a_start_without_hosts_does_not_change
+test_a_devops_start_without_hosts_is_refused
 test_a_start_with_a_bad_list_is_refused

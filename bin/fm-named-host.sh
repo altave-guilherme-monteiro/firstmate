@@ -4,9 +4,9 @@
 # Usage:
 #   fm-named-host.sh spec <contract.json> <task-id> <runtime>
 #       Print the hosts of the task as a JSON list, or nothing when the start
-#       adds no hook. A devops task without limits.hosts, and a runtime without
-#       this hook, get one warning line. A contract or a list that cannot be read
-#       exits 2.
+#       adds no hook. A devops task without limits.hosts exits 2, and so does a
+#       contract or a list that cannot be read. A runtime without this hook gets
+#       one warning line.
 #   fm-named-host.sh install <settings.json> <spec>
 #       Add the hook with this list to the Claude settings of the worker.
 #   <PreToolUse JSON> | fm-named-host.sh hook [<host> ...]
@@ -50,7 +50,7 @@ spec() {
   case "$verdict" in
   '') ;;
   bad) refuse "$id: the contract or its limits.hosts cannot be read; each host is one name or address, without a pattern" ;;
-  devops) warn "$id: the devops task has no limits.hosts, so no host check is active" ;;
+  devops) refuse "$id: a devops task needs limits.hosts in its contract; an empty list permits no host" ;;
   *)
     case "$runtime" in
     claude*) printf '%s\n' "$verdict" ;;
