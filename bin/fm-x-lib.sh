@@ -60,7 +60,7 @@ fi
 # fmx_env_get lives in bin/fm-env-lib.sh, the single owner of .env parsing.
 # shellcheck source=bin/fm-env-lib.sh
 . "$_FM_X_LIB_DIR/fm-env-lib.sh"
-. "$_FM_X_LIB_DIR/fm-check-lib.sh"
+. "${_FM_X_LIB_DIR%/*}/bin/fm-check-lib.sh"
 
 fmx_poll_shim_text() {
   printf '%s\n' \

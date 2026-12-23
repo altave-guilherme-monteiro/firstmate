@@ -3,7 +3,8 @@
 # own checks with its own code, and a check file from before that rule still runs.
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/wake-helpers.sh"
+TESTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "${TESTS%/*}/tests/wake-helpers.sh"
 
 unset FM_HOME FM_STATE_OVERRIDE FM_CONFIG_OVERRIDE FM_DATA_OVERRIDE FM_ROOT_OVERRIDE FM_TASK_ID FM_TASK_INBOX || :
 TMP_ROOT=$(cd "$(fm_test_tmproot fm-check-home)" && pwd -P)
