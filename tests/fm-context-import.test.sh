@@ -148,6 +148,9 @@ test_import_refuses_bad_lines_and_mappings() {
   printf '%s\t%s\n' 'Tools (old)' tools > "$MAP"
   refuses "the mapping has a line without a subject of the store" "unknown subject in the mapping" \
     import personal "$LIST" "$MAP"
+  printf 'Constru\347\343o\tbuild-tools\n' > "$MAP"
+  refuses "a name in the mapping has a control or direction character" "a mapping that is not UTF-8" \
+    import personal "$LIST" "$MAP"
   printf '%s\n' 'no tab here' > "$MAP"
   refuses "the mapping has a line without a subject of the store" "a mapping line without a tab" \
     import personal "$LIST" "$MAP"

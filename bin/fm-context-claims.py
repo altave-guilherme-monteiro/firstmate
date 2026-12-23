@@ -766,7 +766,7 @@ def parse_list_line(text: str) -> tuple[str, AddRequest]:
 def read_mapping(tenant: Tenant, path: Path) -> dict[str, str]:
     subjects = listed_subjects(tenant)
     mapping: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
+    for line in path.read_text(encoding="utf-8-sig", errors="surrogateescape").splitlines():
         if not line.strip():
             continue
         old_name, separator, subject = line.partition("\t")
