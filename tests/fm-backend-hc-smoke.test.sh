@@ -152,7 +152,6 @@ kill -CONT "$CORE_PID"
 assert_equals unreadable "$silent" "a stopped core reads unreadable within the call limit"
 pass "hc smoke: a stopped core ends the call"
 fm_backend_hc_send_text_line "$T" "exec $TMP_ROOT/bin/claude/claude 600" "$LABEL" || fail "agent launch send failed"
-is_alive() { [ "$(fm_backend_agent_state hc "$T")" = alive ]; }
 wait_for 10 is_alive || fail "agent_state did not report the agent-named foreground (got $(fm_backend_agent_state hc "$T"))"
 pass "hc smoke: agent_state reads dead for a shell and alive for an agent-named foreground"
 

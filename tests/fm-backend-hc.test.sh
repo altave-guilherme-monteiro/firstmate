@@ -509,6 +509,7 @@ start_terminal_shell() {  # <suspended-agent:0|1> -> sets SHELL_PID, JOB_PIDS, P
   mkdir -p "$D/bin"
   ln -sf "$standin" "$D/bin/claude"
   rm -f "$D/pids"
+  # shellcheck disable=SC2016
   python3 -c 'import os, sys
 pid, fd = os.forkpty()
 if pid == 0:
@@ -562,6 +563,7 @@ test_a_suspended_agent_is_neither_stopped_nor_replaced() {
     FM_SPAWN_NO_GUARD=1 "$FM_TEST_ROOT/bin/fm-spawn.sh" "$id" --relaunch 2>&1) || rc=$?
   expect_code 1 "$rc" "fm-spawn --relaunch must refuse a suspended agent"$'\n'"$out"
   assert_contains "$out" "Type fg" "fm-spawn --relaunch must say why"
+  # shellcheck disable=SC2016
   out=$(hc_shell 'STATE="'"$HOMEDIR/state"'"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-liveness-lib.sh"
     fm_secondmate_liveness_probe "$STATE/'"$id"'.meta" '"$id"' poll; printf %s "$FM_SM_LIVE_STATUS"')
   assert_equals alive "$out" "the lead recovery must count a suspended agent as alive"
