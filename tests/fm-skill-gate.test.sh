@@ -158,6 +158,74 @@ test_a_waiting_worker_can_end_its_turn() {
   pass "a worker that asks or waits can end its turn"
 }
 
+say() {
+  printf '%s [at=1]: %s\n' "$1" "${2:-why}" >> "$STATUS"
+}
+
+withdraw() {
+  say 'working [key=done-withdrawn]' 'the work is not done'
+}
+
+test_a_done_stays_open_until_the_review() {
+  local verb
+  make_case done-then-failed
+  session_start
+  printf 'x = 1\n' > "$WT/a.py"
+  touch -d '1 minute ago' "$WT/a.py"
+  say 'done'
+  say failed
+  allows "a failure after a done takes the done back" stop
+  for verb in needs-decision blocked paused; do
+    make_case "done-then-$verb"
+    session_start
+    printf 'x = 1\n' > "$WT/a.py"
+    touch -d '1 minute ago' "$WT/a.py"
+    say 'done'
+    say "$verb"
+    refuses "a $verb line after a done" done-withdrawn stop
+    withdraw
+    say "$verb"
+    allows "a done taken back and then a $verb line" stop
+  done
+  make_case done-taken-back-first
+  session_start
+  printf 'x = 1\n' > "$WT/a.py"
+  touch -d '1 minute ago' "$WT/a.py"
+  say 'done'
+  withdraw
+  refuses "a done taken back without a question" ponytail-review stop
+  assert_not_contains "$OUT" done-withdrawn "a done that is taken back is still named"
+  say needs-decision
+  allows "a done taken back and then a question" stop
+  pass "a done stays open until the review, also after a later line"
+}
+
+test_a_reviewed_done_is_closed() {
+  make_case done-reviewed
+  session_start
+  printf 'x = 1\n' > "$WT/a.py"
+  say 'done'
+  open_skill ponytail
+  open_skill ponytail-review
+  allows "a done with its review" stop
+  printf 'y = 1\n' > "$WT/b.py"
+  touch -d '1 minute ago' "$WT/a.py" "$WT/b.py"
+  say needs-decision
+  allows "a later change and a question" stop
+  pass "a done with its review does not block a later question"
+}
+
+test_an_older_done_is_not_of_this_session() {
+  make_case done-before
+  say 'done'
+  session_start
+  printf 'x = 1\n' > "$WT/a.py"
+  touch -d '1 minute ago' "$WT/a.py"
+  say needs-decision
+  allows "a question after a done of an earlier session" stop
+  pass "a done from before the session does not block"
+}
+
 test_the_end_gate_cannot_loop() {
   make_case loop
   session_start
@@ -416,6 +484,9 @@ fm_test_run \
   test_the_end_sees_a_change_that_no_hook_saw \
   test_shell_writes_are_edits \
   test_a_waiting_worker_can_end_its_turn \
+  test_a_done_stays_open_until_the_review \
+  test_a_reviewed_done_is_closed \
+  test_an_older_done_is_not_of_this_session \
   test_the_end_gate_cannot_loop \
   test_a_copy_that_changes_by_itself_cannot_loop \
   test_a_reviewed_end_resets_the_count \
