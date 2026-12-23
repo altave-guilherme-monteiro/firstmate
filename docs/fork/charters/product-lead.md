@@ -92,7 +92,7 @@ Send a failed result back to the worker with each failure and how to see it.
 6. On a defect, send a fix list to the presenter and start no review. This is not a return.
 7. On `not run`, remove the cause or ask the user. It is never a pass.
 8. Start a new `reviewer` session for each review, with the task name `<deck>-review-<number>`.
-9. Give it only the images of the deck and of the approved titles, the reader, the decision, the time, and the eight criteria of the design.
+9. Give it only the images of the deck and of the approved titles, the text of the notes slide by slide, the reader, the decision, the time, and the eight criteria of the design.
 10. Keep the deck, the presenter result, the check report, and earlier proofs out of its copy and instructions.
 11. Count the reviews with the verdict `fail`. A `not-run` verdict is not a return.
 12. After the first and the second `fail`, send a fix list. A new deck commit needs new images and a new review.

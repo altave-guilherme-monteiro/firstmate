@@ -269,7 +269,7 @@ The presenter follows these rules:
 2. The titles alone tell the story.
 3. Each slide has one message and one proof.
 4. Each number has a source, a period, and a sample.
-   They need no footnote on the slide: the notes of the slide, a last slide, or the result of the presenter can give them.
+   They are in the notes of the slide or on one last slide, with no footnote and no source line at the bottom of a slide.
 5. The smallest text is 28 px on a slide that is 1920 px wide, and body text is 36 px or more.
 6. A list has four items at most.
 7. Text has sufficient contrast, and nothing overflows.
@@ -284,7 +284,7 @@ flowchart TD
   A --> P[One proof for each title]
   P --> S[Three sample slides]
   S --> C[Automatic check]
-  C --> R[New reviewer session sees only images]
+  C --> R[New reviewer session sees only images and notes]
   R -->|returned, two times at most| P
   R -->|accepted| F([User accepts the deck])
 ```

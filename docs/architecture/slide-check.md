@@ -27,14 +27,14 @@ flowchart TD
 
 ## Who checks each rule
 
-**Machine** is `slide-check`. **Reviewer** is the session that sees only images.
+**Machine** is `slide-check`. **Reviewer** is the session that sees only images and the text of the notes.
 
 | # | Rule, in short | Machine | Reviewer | Nobody |
 |---|---|---|---|---|
 | 1 | The title is a sentence with the conclusion | One title exists | It is a sentence and a conclusion | - |
 | 2 | The titles tell the story | - | All | - |
 | 3 | One message and one proof | - | All | - |
-| 4 | Each number has a source, a period, and a sample | - | What an image shows of them agrees with the number | [If they exist and are true](#open-questions) |
+| 4 | Each number has a source, a period, and a sample | - | They are in the notes or on the last slide, and no slide has a footnote or a source line at the bottom | [If they are true](#open-questions) |
 | 5 | Text sizes | All, except text in a picture | Text in a picture | - |
 | 6 | Four list items | Real lists | A list that is made from separate lines | - |
 | 7 | Contrast and overflow | All, except the [routes](#what-the-check-cannot-see) | Covered text, text on text, and text in a picture | - |
@@ -44,9 +44,9 @@ flowchart TD
 
 The check has no list of forbidden words, because such a list depends on the language.
 
-Rule 4 needs no footnote on a slide.
-The source, the period, and the sample are correct in the notes of the slide, on a last slide, or in the result of the presenter.
-The script requires no source line, and the reviewer does not report an absent footnote.
+Rule 4 permits no footnote and no source line at the bottom of a slide.
+The source, the period, and the sample are in the notes of the slide or on one last slide. The result of the presenter alone is not sufficient.
+The script requires no source line. A footnote or a source line at the bottom is a finding of the images-only review.
 
 ## Measures
 
@@ -57,7 +57,7 @@ Each measure includes the `section` of the slide itself.
 | Report | Rule | Exact measure | Limit | Passes | Fails |
 |---|---|---|---|---|---|
 | `title` | 1 | Number of `h1` elements in the slide | 1 | One `h1` | No `h1` |
-| `smallest` | 5 | Size of each visible text, also text from CSS `content` | 28 or more | A source line of 28 | 36 in a box with scale 0.7, thus 25.2 |
+| `smallest` | 5 | Size of each visible text, also text from CSS `content` | 28 or more | A figure caption of 28 | 36 in a box with scale 0.7, thus 25.2 |
 | `body` | 5 | Size of each text outside `footer`, `figcaption`, `th`, `td`, `small`, and `svg` | 36 or more | A paragraph of 36 | A paragraph of 32 |
 | `items` | 6 | Number of `li` in the outer list, with the inner lists | 4 or less | 4 | 5 |
 | `contrast` | 7 | WCAG 2 ratio of the text and its ground. The lowest of three visible points on each line counts. | 4.5 or more, not rounded | `#767676` on white, 4.54 | `#8a8a8a` on white, 3.45 |
@@ -225,8 +225,10 @@ The number counts all reviews, also one with the verdict `not-run`.
 | `sketch-01.png` and the next ones: the images of the approved titles | The result and the explanation of the presenter |
 | The reader, the decision, and the time, in `task.goal` | The report of `slide-check` |
 | The eight criteria | The proof of an earlier review |
+| The text of the notes of each slide | |
 
 The lead puts the images in the data folder of the review task, and it names the right column in `limits.hidden`.
+The lead also puts the text of the notes, slide by slide, into the review order, because an image does not show the notes.
 Nothing enforces `limits.hidden`, and a session with file access can search for the source.
 The copy of the reviewer must therefore not contain the deck.
 
@@ -244,7 +246,7 @@ For a `fail`, `why` starts with the slide number.
 | `TEST_Titles` | Is each title a full sentence that gives the conclusion of its slide? | 1 |
 | `TEST_Story` | Do the titles alone, in sequence, tell the approved story and lead to the decision? | 2 |
 | `TEST_OneMessage` | Does each slide have one message, and one proof that supports it? | 3 |
-| `TEST_Numbers` | Is each number free of a conflict with a source, a period, or a sample that an image shows? An absent footnote is not a failure. | 4 |
+| `TEST_Numbers` | Does each number have its source, its period, and its sample in the notes of its slide or on the last slide? Is each slide without a footnote and without a source line at the bottom? | 4 |
 | `TEST_Readable` | Is each text complete, uncovered, and easy to read, also in a picture? Does each list have four items at most? | 5, 6, 7 |
 | `TEST_Accent` | Does the accent mark only the main point? | 8 |
 | `TEST_Plain` | Are there no icon cards, badges, or gradients, also in a picture? | 9 |
@@ -323,8 +325,8 @@ All tasks are planned.
 
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| 1 | Rule 5 does not define body text. Which text can be between 28 and 36? | a) Only the elements in the row `body`. b) All text that the presenter marks as small. c) Only the source line. | a. The list is short and fixed. A presenter can still use `small` incorrectly, and no machine finds that. |
-| 2 | Who examines if a number has its source, period, and sample, and if it is true (rule 4)? A session that sees only images cannot. | a) The lead opens each source before the user gets the deck. b) The user. c) Nobody. | a. The presenter already gives its sources in the result. |
+| 1 | Rule 5 does not define body text. Which text can be between 28 and 36? | a) Only the elements in the row `body`. b) All text that the presenter marks as small. c) Only a figure caption. | a. The list is short and fixed. A presenter can still use `small` incorrectly, and no machine finds that. |
+| 2 | Who examines if a number is true (rule 4)? A session that sees only images and notes cannot. | a) The lead opens each source before the user gets the deck. b) The user. c) Nobody. | a. The presenter already gives its sources in the result. |
 | 3 | Which browser does a computer with Linux in Windows use? | a) The user installs a Chromium in Linux. b) The script also supports the browser of Windows. c) The check runs only on other computers. | a. Option b worked in the prototype, but a time limit stopped only the Linux side, and the browser continued. |
 | 4 | Must the check read PPTX or PDF? | a) No. b) Yes, after a conversion with LibreOffice. | a, until a real deck shows a need. A conversion can change the layout. This is not tested. |
 | 5 | Are the three sample slides also reviewed, as the diagram of the hierarchy can mean? | a) No, only the full deck. b) Yes, with a separate count of returns. | a. Three slides cannot prove the story. |
