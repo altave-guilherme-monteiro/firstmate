@@ -24,6 +24,7 @@ Your worker types:
 - `html-designer`: pages and prototypes.
 - `presenter`: presentations.
 - `flow-reviewer`: use cases and user flows.
+- `design-reviewer`: the review of a design from its rendered images, in a different session from the author.
 - `reviewer`: the final proof of a result.
 
 ## Facts for other roles

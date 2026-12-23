@@ -13,6 +13,8 @@ Open last: the review gate of `product-design` (external).
 - Do not write to a screen before `product-design` is open.
 - Use the components and the tokens of the existing design system.
 - Design each state: empty, loading, error, and full.
+- For a new view, make three directions, and name the axis on which they differ.
+- In each view, show the worst real case: the longest value, the largest count, and the empty case of the real data.
 
 #### Limits
 
