@@ -1,7 +1,7 @@
 # Worker contract and `contract-check`
 
-Status: planned.
-No script does any part of this design yet.
+Status: the form check is active, and all other parts are planned.
+`bin/fm-contract.jq` checks the forms, and no script calls it yet.
 This document owns the exact form of the contract and of the messages, and the rules of `contract-check`.
 [`agent-hierarchy.md`](agent-hierarchy.md) owns the roles and the purpose of each field.
 [`../decisions/0003-worker-contract.md`](../decisions/0003-worker-contract.md) owns the reasons for the choices.
@@ -47,7 +47,22 @@ flowchart LR
 | Worker command at the end of a turn | `bin/fm-spawn.sh` | Replace, only for a task with a contract | Today it always permits the end. It also records idle, and a refused end must not record idle. |
 | Supervision check at the end of a turn | `bin/fm-turnend-guard.sh` | Keep | It protects a supervisor session, and it does nothing in a worker copy. |
 
-## Contract - Planned
+## Form check
+
+`bin/fm-contract.jq` checks the form of a contract, and of a message against its contract.
+It needs only `jq`.
+
+```sh
+jq -n --slurpfile contract <contract file> -f bin/fm-contract.jq
+jq -n --slurpfile contract <contract file> --slurpfile message <message file> -f bin/fm-contract.jq
+```
+
+A correct input gives the exit status 0 and no output.
+A refusal gives the exit status 1, and one line `<field>: <reason>` on standard error for each problem.
+An input that is not JSON gives a different exit status.
+When the contract is not readable, the caller gives a contract file that contains `null`, and only a `blocked` message can pass.
+
+## Contract
 
 The contract is `data/<id>/contract.json`.
 `task.source` names the instructions, so the long text has one owner.
@@ -126,7 +141,10 @@ Invalid `contract`: it has no success criterion, and the type has no version.
 }
 ```
 
-## Messages - Planned
+## Messages
+
+The [form check](#form-check) is active.
+The transport, and each script that sends a message, are planned.
 
 The **order** is the contract, and it has no second form.
 Each other message has these fields:
@@ -748,7 +766,7 @@ flowchart LR
 
 | # | Criterion | Proof in this document |
 |---|---|---|
-| 1 | Exact form, with a valid and an invalid example for each | [Contract](#contract---planned) and [Messages](#messages---planned) |
+| 1 | Exact form, with a valid and an invalid example for each | [Contract](#contract) and [Messages](#messages) |
 | 2 | Owner of each field, and the files of each part | The owner columns, and [Build tasks](#build-tasks---planned) |
 | 3 | Decision for each way to end | [Decision for each end](#decision-for-each-end) |
 | 4 | Present tasks and a step back | [Present tasks and the step back](#present-tasks-and-the-step-back---planned) |
