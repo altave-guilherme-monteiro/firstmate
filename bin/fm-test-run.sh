@@ -1484,6 +1484,9 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-read-repetition-live.test.sh
       printf '%s\n' __script__:fm-pi-primary-types.test.sh
       ;;
+    tests/fixtures/fm-context-pairs.tsv)
+      printf '%s\n' __script__:fm-context-claims.test.sh
+      ;;
     tests/fixtures/fm-claude-request-capture.py)
       printf '%s\n' __script__:fm-claude-tool-exclude-live.test.sh
       printf '%s\n' __script__:fm-claude-grant-live.test.sh

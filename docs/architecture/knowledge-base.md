@@ -1,6 +1,6 @@
 # Knowledge base
 
-Status: proposed on 2026-12-23. Tasks B6 and B7 are built. Each other part of this design is planned.
+Status: proposed on 2026-12-23. Tasks B6, B7, and B9 are built. Each other part of this design is planned.
 This document owns the form of a claim, its key, its level, the commands for claims, the import, and the move of the present notes.
 [`agent-hierarchy.md`](agent-hierarchy.md#context-store---partial) owns the place of the context store, its folders, and its other notes.
 [`tenant-separation.md`](tenant-separation.md#context-store) owns the separation of the two stores.
@@ -783,7 +783,7 @@ The third paper is the reason why `replace` is an act of the caller, and why no 
 
 ## Build tasks
 
-Tasks B6 and B7 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
+Tasks B6, B7, and B9 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|

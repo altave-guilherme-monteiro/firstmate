@@ -40,6 +40,14 @@ Usage:
   fm-context.sh add <tenant>/<subject> kind=<kind> claim=<sentence> how=<how>
       origin=<origin> [date=] [note=] [valid_from=] [review_by=] [different=]
       Write one claim as one note, in one Git commit.
+  fm-context.sh import <tenant> <list file> [<mapping file>]
+      Write the claims of a list in one commit, and print a report.
+      The list has one JSON object with text values on each line: subject, kind,
+      claim, how, origin and date, and optionally note, valid_from, review_by
+      and different. The mapping has one line for each old subject name: the
+      name, a tab, and a subject of the store. A claim that is in the store gets
+      the evidence of the line. A decision or lesson needs no reason here.
+      Exit 1 when a line was refused.
   fm-context.sh find <tenant> <word>... [limit=<tokens>] [replaced=yes]
       Print the current claims of all subjects with the most words of the
       question. The limit is 500 tokens without a value. replaced=yes also
@@ -67,7 +75,7 @@ Rules:
 
 Claims (docs/architecture/knowledge-base.md owns the form and the level):
   A claim is in <tenant>/claims/<subject>/<id>.md. <tenant> is work or
-  personal, and it is equal to scope= for add, brief, find and get.
+  personal, and it is equal to scope= for add, import, brief, find and get.
   <subject> has a note <tenant>/subjects/<subject>.md, which set makes.
   kind=   fact, decision, lesson ("When X, do Y, because Z") or question ("?").
   claim=  one sentence, 200 characters at most.
@@ -84,7 +92,7 @@ Claims (docs/architecture/knowledge-base.md owns the form and the level):
 Config, private and local, in $FM_HOME/config/context-store (or below
 FM_CONFIG_OVERRIDE). Blank lines and "#" lines are ignored:
   path=<absolute path of the store repository>
-  scope=<work|personal|kpi>    necessary for set, add, brief, find and a claim
+  scope=<work|personal|kpi>    necessary for set and each claim command
 
 Exit status: 0 success, 1 refusal or defects, 2 incorrect usage.
 USAGE
@@ -364,6 +372,17 @@ cmd_find() {
   claims find "$STORE" "$tenant" "$@"
 }
 
+cmd_import() {
+  local tenant git_dir
+  [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage_error
+  tenant=$1
+  shift
+  load_config
+  require_claim_tenant "$tenant"
+  lock_store
+  claims import "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
+}
+
 cmd_list() {
   local folder
   [ "$#" -le 1 ] || usage_error
@@ -447,7 +466,7 @@ cmd_check() {
 }
 
 case "${1:-}" in
-  get|set|add|brief|find|list|check)
+  get|set|add|brief|find|import|list|check)
     verb=$1
     shift
     "cmd_$verb" "$@"
