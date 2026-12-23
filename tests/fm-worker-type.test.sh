@@ -474,7 +474,435 @@ test_a_change_of_one_copy_is_found() {
   pass "a change of only one copy of a type is found"
 }
 
+home_new() {
+  H="$TMP_ROOT/$1"
+  ACCOUNT="$H/user/.claude"
+  PROJECT="$H/proj"
+  COPY="$H/copy"
+  SESSION="$H/home/state/t1.worker-type"
+  CODE="$ROOT"
+  mkdir -p "$ACCOUNT" "$H/home/config" "$H/skills" "$H/fake" "$H/bin"
+  git -C "$H" init -q -b main proj
+  mkdir -p "$PROJECT/.claude/skills/local-notes"
+  printf -- '---\nname: local-notes\n---\ntext\n' > "$PROJECT/.claude/skills/local-notes/SKILL.md"
+  git -C "$PROJECT" add -A
+  git -C "$PROJECT" -c user.name=t -c user.email=t@example.invalid commit -qm start
+  git -C "$PROJECT" worktree add -q "$COPY" -b work
+  local name
+  for name in ponytail ponytail-review playwright-cli; do
+    mkdir -p "$H/skills/$name"
+    printf -- '---\nname: %s\n---\ntext\n' "$name" > "$H/skills/$name/SKILL.md"
+  done
+  printf 'Rule of this home.\n' > "$H/rules.md"
+  jq -n --arg skills "$H/skills" --arg rules "$H/rules.md" '{
+    schema: "fm-worker-home.v1",
+    skills: (["ponytail", "ponytail-review", "playwright-cli"] | map({key: ., value: "\($skills)/\(.)"}) | from_entries),
+    rules: [$rules]
+  }' > "$H/home/config/worker-types.json"
+  printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo activity"}]}]}}\n' > "$H/start-hooks.json"
+  printf '[]\n' > "$H/fake/plugins.json"
+  cat > "$H/bin/claude" <<'FAKE'
+printf '%s\n' "$*" >> "$FAKE/calls"
+if [ "$1" = plugin ]; then cat "$FAKE/plugins.json"; exit 0; fi
+[ ! -e "$FAKE/silent" ] || exit 1
+settings='' plugin='' tools=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --settings) settings=$2; shift ;;
+    --plugin-dir) plugin=$2; shift ;;
+    --tools=*) tools=${1#--tools=} ;;
+  esac
+  shift
+done
+cp "$settings" "$FAKE/asked.json"
+[ ! -e "$FAKE/during" ] || . "$FAKE/during"
+{
+  for dir in "$plugin"/skills/*/; do
+    [ -d "$dir" ] || continue
+    name=$(basename "$dir")
+    grep -q '^user-invocable: false' "$dir/SKILL.md" || [ -e "$FAKE/lose-$name" ] || printf 'worker-type:%s\n' "$name"
+  done
+  for name in $(ls .claude/skills 2>/dev/null) $(cat "$FAKE/bundled" 2>/dev/null); do
+    jq -e --arg name "$name" '.skillOverrides[$name] == "off"' "$settings" >/dev/null || printf '%s\n' "$name"
+  done
+  cat "$FAKE/stuck" 2>/dev/null
+} > "$FAKE/skills"
+jq -cn --rawfile skills "$FAKE/skills" --arg tools "$tools,$(cat "$FAKE/tools" 2>/dev/null)" \
+  --arg connectors "$(cat "$FAKE/connectors" 2>/dev/null)" --arg version "$(cat "$FAKE/version" 2>/dev/null || echo 2.1.357)" '
+  def lines: split("\n") | map(select(. != ""));
+  {type: "system", subtype: "init", claude_code_version: $version, skills: ($skills | lines),
+   tools: ($tools | split(",") | map(select(. != ""))), mcp_servers: ($connectors | lines | map({name: .}))}'
+FAKE
+  chmod +x "$H/bin/claude"
+}
+
+worker_type() {
+  (
+    unset FM_STATE_OVERRIDE FM_DATA_OVERRIDE FM_CONFIG_OVERRIDE
+    HOME="$H/user" CLAUDE_CONFIG_DIR="$ACCOUNT" FM_HOME="$H/home" FAKE="$H/fake" PATH="$H/bin:$PATH" \
+      FM_ROOT_OVERRIDE="$CODE" "$ROOT/bin/fm-worker-type.sh" "$@" 2>&1
+  )
+}
+
+build() {
+  worker_type build "${1:-back-end}" t1 "$COPY" "$H/start-hooks.json" "${@:2}"
+}
+
+assert_built() {
+  OUTPUT=$(build "$@") || fail "build ${*:-back-end} was refused: $OUTPUT"
+}
+
+assert_no_build() {
+  local expected=$1
+  shift
+  OUTPUT=$(build "$@") && fail "build ${*:-back-end} passed, want: $expected"
+  assert_contains "$OUTPUT" "$expected" "refusal of build ${*:-back-end}"
+}
+
+setting() {
+  jq -c "$1" "$SESSION/settings.json"
+}
+
+home_set() {
+  jq "$@" "$H/home/config/worker-types.json" > "$H/changed.json" && cp "$H/changed.json" "$H/home/config/worker-types.json"
+}
+
+test_build_writes_the_session_folder() {
+  home_new whole
+  ln -s "$H/rules.md" "$H/skills/ponytail/linked.md"
+  assert_built
+  assert_contains "$OUTPUT" "--setting-sources
+project
+--tools=Bash,Edit,Read,Skill,WebFetch,WebSearch,Write
+--strict-mcp-config
+--plugin-dir
+$SESSION/plugin
+--append-system-prompt-file
+$SESSION/rules.md
+--settings
+$SESSION/settings.json" "the start options"
+  [ -f "$SESSION/plugin/skills/ponytail/linked.md" ] && [ ! -L "$SESSION/plugin/skills/ponytail/linked.md" ] \
+    || fail "a skill was not copied"
+  [ -d "$SESSION/plugin/skills/ponytail-review" ] || fail "the second skill is absent"
+  local rules
+  rules=$(cat "$SESSION/rules.md")
+  assert_contains "$rules" "### Global rules" "the global rules"
+  assert_contains "$rules" "### Worker type: back-end" "the type instructions"
+  assert_contains "$rules" "Rule of this home." "the home rules"
+  assert_contains "$rules" "engineering-standard" "the missing skill"
+  assert_contains "$rules" "$COPY/.claude/skills/local-notes/SKILL.md" "the project skill that is off"
+  assert_contains "$rules" 'send `blocked`' "the step for a refused write"
+  [ "$(setting keys)" = '["attribution","autoMemoryEnabled","disableAllHooks","disableBundledSkills","feedbackDrafts","hooks","permissions","skillOverrides","skipDangerousModePermissionPrompt"]' ] \
+    || fail "settings keys: $(setting keys)"
+  [ "$(setting '[.disableAllHooks, .disableBundledSkills, .skipDangerousModePermissionPrompt, .autoMemoryEnabled, .skillOverrides]')" \
+    = '[false,true,true,false,{"local-notes":"off"}]' ] || fail "session keys: $(setting .)"
+  [ "$(setting '.permissions.blockWritesOutsideWorkingDirectories')" = true ] || fail "no write limit"
+  local state="$H/home/state" data="$H/home/data"
+  [ "$(setting '.permissions.additionalDirectories')" \
+    = "[\"$state/operational-inbox\",\"$state/t1.inbox\",\"$data/t1\",\"$ROOT/.agents/skills\"]" ] \
+    || fail "working folders: $(setting .permissions.additionalDirectories)"
+  [ "$(setting '.permissions.deny')" = "[\"Edit(/$ROOT/.agents/skills/**)\",\"Edit(/$state/operational-inbox/**)\",\"Edit(/$data/t1/brief.md)\",\"Edit(/$data/t1/launch-brief.md)\",\"Edit(/$data/t1/contract.json)\"]" ] \
+    || fail "deny rules: $(setting .permissions.deny)"
+  [ "$(setting '.hooks.Stop[0].hooks[0].command')" = '"echo activity"' ] || fail "the start hooks are absent"
+  [ "$(LC_ALL=C sort "$SESSION/skills.txt")" = $'worker-type:ponytail\nworker-type:ponytail-review' ] \
+    || fail "skills.txt: $(cat "$SESSION/skills.txt")"
+  assert_grep "type back-end@v1 starts without these external skills: engineering-standard" \
+    "$state/t1.status" "no status line for the missing skill"
+  jq -e '.disableAllHooks' "$H/fake/asked.json" > /dev/null || fail "the runtime was asked with hooks on"
+  assert_grep "--no-session-persistence" "$H/fake/calls" "a conversation is saved"
+  assert_absent "$SESSION/settings.check.json" "the copy of the settings stays"
+  pass "a build writes the session folder with only the selected parts"
+}
+
+test_a_reviewer_cannot_write_the_copy() {
+  home_new reviewer-copy
+  : > "$H/home/config/keep-ai-trailers"
+  printf 'WebFetch\nRead\n' > "$H/home/config/crew-exclude-tools"
+  assert_built reviewer
+  assert_contains "$OUTPUT" "--tools=Bash,Skill,Write" "an excluded tool stays"
+  setting '.permissions.deny' | grep -qF "Edit(/$COPY/**)" || fail "the copy is writable"
+  [ "$(setting 'has("attribution")')" = false ] || fail "attribution does not follow the home"
+  pass "a type without a write limit of copy cannot write the copy"
+}
+
+required_type() {
+  CODE="$H/code"
+  mkdir -p "$CODE/docs/fork/worker-types/needs" "$CODE/.agents/skills/graph"
+  printf -- '---\nname: graph\nuser-invocable: false\n---\ntext\n' > "$CODE/.agents/skills/graph/SKILL.md"
+  printf 'Shared.\n' > "$CODE/docs/fork/worker-types/shared.md"
+  printf 'Needs.\n' > "$CODE/docs/fork/worker-types/needs/instructions.md"
+  jq '.name = "needs" | .skills = [
+    {name: "graph", from: "repo", open: "first", required: true},
+    {name: "ponytail", from: "home", open: "end", required: true}]' \
+    "$TYPES/back-end/type.json" > "$CODE/docs/fork/worker-types/needs/type.json"
+}
+
+test_a_missing_skill_gives_the_correct_result() {
+  home_new skills
+  required_type
+  assert_built needs
+  [ "$(cat "$SESSION/skills.txt")" = worker-type:ponytail ] || fail "a skill that no user opens is expected in the list"
+  [ -d "$SESSION/plugin/skills/graph" ] || fail "the repository skill is absent"
+  home_set 'del(.skills.ponytail)'
+  assert_no_build '"ponytail": "/absolute/path/of/the/skill/folder"' needs
+  home_set --arg dir "$H/nothing" '.skills.ponytail = $dir'
+  assert_no_build "\"ponytail\": \"$H/nothing\"" needs
+  CODE="$ROOT"
+  assert_no_build "\"ponytail\": \"$H/nothing\""
+  home_set 'del(.skills.ponytail)'
+  assert_built
+  pass "a missing skill refuses the start only when the type needs it or a line of the home is wrong"
+}
+
+test_a_list_that_differs_from_the_type() {
+  home_new lists
+  printf 'doctor\n' > "$H/fake/bundled"
+  assert_built
+  [ "$(setting '.skillOverrides.doctor')" = '"off"' ] || fail "an additional skill stays on"
+  [ "$(grep -c -- '-p /cost' "$H/fake/calls")" = 2 ] || fail "the runtime was not asked one more time"
+  : > "$H/fake/calls"
+  printf 'sticky\n' > "$H/fake/stuck"
+  assert_no_build "sticky"
+  [ "$(grep -c -- '-p /cost' "$H/fake/calls")" = 2 ] || fail "an additional skill: not two asks"
+  : > "$H/fake/stuck"
+  : > "$H/fake/lose-ponytail"
+  assert_no_build "worker-type:ponytail"
+  home_new tools
+  printf 'Agent' > "$H/fake/tools"
+  assert_no_build "Agent"
+  home_new connectors
+  printf 'mail\n' > "$H/fake/connectors"
+  assert_no_build "mail"
+  home_new versions
+  printf '2.1.313' > "$H/fake/version"
+  assert_no_build "2.1.314"
+  home_new silent
+  : > "$H/fake/silent"
+  assert_no_build "the runtime did not answer"
+  pass "a list that differs from the type refuses the start"
+}
+
+test_damaged_session_settings_are_refused() {
+  home_new damaged
+  assert_built
+  local before
+  before=$(cat "$SESSION/settings.json")
+  printf '%s\n' 'jq ".permisions = {}" "${settings%.check.json}.json" > "$FAKE/x" && cp "$FAKE/x" "${settings%.check.json}.json"' \
+    > "$H/fake/during"
+  assert_no_build "permisions"
+  printf '%s\n' 'printf "{" > "${settings%.check.json}.json"' > "$H/fake/during"
+  assert_no_build "settings.json is damaged"
+  [ "$(cat "$SESSION/settings.json")" = "$before" ] || fail "a refusal changed the present session folder"
+  assert_absent "$SESSION.new" "the refused folder stays"
+  pass "session settings that do not agree refuse the start, and the present folder stays"
+}
+
+test_a_damaged_source_of_the_user_is_refused() {
+  local file text number=0
+  for file in user/.claude/settings.json proj/.claude/settings.local.json; do
+    for text in '{' '' '{"hooks":[]}' '{"permissions":{"deny":"all"}}' '{"enabledPlugins":[1]}'; do
+      number=$((number + 1))
+      home_new "source-$number"
+      printf '%s' "$text" > "$H/$file"
+      assert_no_build "$H/$file"
+    done
+  done
+  home_new source-folder
+  mkdir "$ACCOUNT/settings.json"
+  assert_no_build "$ACCOUNT/settings.json"
+  home_new source-plugin
+  mkdir -p "$ACCOUNT/skills/kit/.claude-plugin"
+  printf '{' > "$ACCOUNT/skills/kit/.claude-plugin/plugin.json"
+  assert_no_build "$ACCOUNT/skills/kit/.claude-plugin/plugin.json"
+  assert_absent "$H/fake/calls" "the runtime was asked after a damaged source"
+  pass "a damaged source of the user refuses the start before the runtime is asked"
+}
+
+test_a_hook_or_rule_of_the_user_needs_a_decision() {
+  home_new decisions
+  printf '%s\n' '{"hooks":{"Stop":[{"matcher":"*","hooks":[{"url":"http://localhost:9/s","type":"http"}]}]},"permissions":{"deny":["Bash(rm *)"]}}' \
+    > "$ACCOUNT/settings.json"
+  local unit='{"hooks":[{"type":"http","url":"http://localhost:9/s"}],"matcher":"*"}'
+  assert_no_build "has no decision for 2 entries of the user settings"
+  assert_contains "$OUTPUT" 'Stop hook  {"matcher":"*","type":"http","url":"http://localhost:9"}' "the entry of the user"
+  assert_contains "$OUTPUT" "include in claude.hooks.Stop, or drop in dropped.hooks.Stop" "the two choices"
+  assert_contains "$OUTPUT" 'deny rule  "Bash(rm ...)"' "the deny rule of the user"
+  assert_contains "$OUTPUT" "include in claude.permissions.deny, or drop in dropped.deny" "the choices for a rule"
+  assert_contains "$OUTPUT" "start it without --worker-type" "the step for a first start"
+  assert_no_build "relaunch --worker-type none" back-end --relaunch
+  assert_absent "$H/fake/calls" "the runtime was asked without a decision"
+  cp "$H/home/config/worker-types.json" "$H/base.json"
+  home_set --argjson unit "$unit" '.claude = {hooks: {Stop: [$unit]}, permissions: {deny: ["Bash(rm *)"]}}'
+  assert_built
+  [ "$(setting '[.hooks.Stop[].hooks[0].type]')" = '["command","http"]' ] || fail "the included hook is absent"
+  setting '.permissions.deny' | grep -qF 'Bash(rm *)' || fail "the included deny rule is absent"
+  cp "$H/base.json" "$H/home/config/worker-types.json"
+  home_set --argjson unit "$unit" '.dropped = {hooks: {Stop: [$unit]}, deny: ["Bash(rm *)"]}'
+  assert_built
+  [ "$(setting '[.hooks.Stop[].hooks[0].type]')" = '["command"]' ] || fail "a dropped hook is in the session"
+  home_set '.dropped.hooks.Stop[0].matcher = "Bash"'
+  assert_no_build "has no decision for 1 entry of the user settings"
+  pass "a hook or a deny rule of the user needs a decision of the home"
+}
+
+test_a_refusal_prints_no_secret_of_the_user() {
+  home_new secrets
+  local token="sk-$RANDOM$RANDOM" at
+  at=$(printf '\100')
+  jq -n --arg t "$token" --arg at "$at" '"https://user:\($t)" as $login | {
+    hooks: {Stop: [{matcher: "*", hooks: [
+      {type: "http", url: "\($login)\($at)hooks.example.invalid:8443/p/\($t)?key=\($t)", headers: {Authorization: "Bearer \($t)"}},
+      {type: "http", url: "\($login)/broken\($at)hooks.example.invalid/p"},
+      {type: "command", command: "notify --token \($t)"},
+      {type: "command", command: "KEY=\($t) notify"},
+      {type: "command", command: "notify;KEY=\($t)"}
+    ]}]},
+    permissions: {deny: ["Bash(curl -H \($t) *)", "Bash(KEY=\($t) curl)"]},
+    enabledPlugins: {"guard@example": true}
+  }' > "$ACCOUNT/settings.json"
+  mkdir -p "$H/plugin/hooks"
+  jq -n --arg t "$token" '{hooks: {PreToolUse: [{matcher: "Write", hooks: [{type: "command", command: "scan --key \($t)"}]}]}}' \
+    > "$H/plugin/hooks/hooks.json"
+  jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
+  assert_no_build "has no decision for 8 entries of the user settings"
+  assert_not_contains "$OUTPUT" "$token" "a secret in the refusal for a missing decision"
+  assert_contains "$OUTPUT" '{"matcher":"*","type":"http","headers":["Authorization"],"url":"https://hooks.example.invalid:8443"}' "the HTTP hook"
+  assert_contains "$OUTPUT" '{"matcher":"*","type":"http","url":"https://..."}' "an address that cannot be read"
+  assert_contains "$OUTPUT" '{"matcher":"*","type":"command","command":"notify"}' "the command hook"
+  assert_contains "$OUTPUT" '{"matcher":"Write","type":"command","command":"scan"}' "the hook of the plugin"
+  home_set --arg t "$token" '.claude = {pluginHooks: {"guard@example": {PreToolUse: [{matcher: "Write", hooks:
+    [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/absent.sh --key \($t)"}]}]}}} | .dropped = {plugins: ["guard@example"]}'
+  printf '{"enabledPlugins":{"guard@example":true}}\n' > "$ACCOUNT/settings.json"
+  assert_no_build "hooks/absent.sh is absent"
+  assert_not_contains "$OUTPUT" "$token" "a secret in the refusal for a kept hook"
+  pass "a refusal prints no secret of the user"
+}
+
+folder_plugin() {
+  mkdir -p "$1/.claude-plugin"
+  jq -n --arg name "$2" '{name: $name}' > "$1/.claude-plugin/plugin.json"
+}
+
+test_a_plugin_of_the_user_needs_a_decision() {
+  home_new plugins
+  printf '{"enabledPlugins":{"guard@example":true,"off@example":false,"muted@skills-dir":false}}\n' > "$ACCOUNT/settings.json"
+  printf '{"enabledPlugins":{"notes@example":true}}\n' > "$PROJECT/.claude/settings.local.json"
+  folder_plugin "$ACCOUNT/skills/dir" status
+  folder_plugin "$ACCOUNT/skills/muted" muted
+  folder_plugin "$ACCOUNT/plugins/synced/one" shared
+  mkdir -p "$ACCOUNT/plugins/synced/bare"
+  assert_no_build "has no decision for 5 entries of the user settings"
+  local name
+  for name in guard@example notes@example status@skills-dir shared@synced bare@synced; do
+    assert_contains "$OUTPUT" "drop, in dropped.plugins:  \"$name\"" "the line for $name"
+  done
+  home_set '.dropped = {plugins: ["guard@example", "notes@example", "status@skills-dir", "shared@synced", "bare@synced"]}'
+  assert_built
+  pass "each plugin of the user that is on needs a decision"
+}
+
+guard_plugin() {
+  local dir="$H/cache/guard/$1"
+  mkdir -p "$dir/hooks"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}]}]}}' \
+    > "$dir/hooks/hooks.json"
+  [ -z "${2:-}" ] || printf 'true\n' > "$dir/hooks/scan.sh"
+  jq -n --arg dir "$dir" --arg version "$1" \
+    '[{id: "guard@example", version: $version, enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
+}
+
+test_a_kept_hook_of_a_plugin_follows_an_update() {
+  home_new kept
+  printf '{"enabledPlugins":{"guard@example":true}}\n' > "$ACCOUNT/settings.json"
+  guard_plugin 1.0.0 with-file
+  local unit='{"hooks":[{"command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh","type":"command"}],"matcher":"Write"}'
+  assert_no_build 'drop, in dropped.plugins:  "guard@example"'
+  local shown='{"matcher":"Write","type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}'
+  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PreToolUse:  $shown" "the line that keeps the hook"
+  home_set --argjson unit "$unit" \
+    '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}} | .dropped = {plugins: ["guard@example"]}'
+  assert_built
+  local command
+  command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SESSION/settings.json")
+  [ "$command" = "export CLAUDE_PLUGIN_ROOT='$H/cache/guard/1.0.0'; \"$H/cache/guard/1.0.0\"/hooks/scan.sh" ] \
+    || fail "the kept hook: $command"
+  guard_plugin 2.0.0 with-file
+  assert_built
+  assert_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/2.0.0" "the folder after an update"
+  assert_not_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/1.0.0" "the old folder stays"
+  guard_plugin 3.0.0
+  assert_no_build "the hook PreToolUse of guard@example cannot run: hooks/scan.sh is absent in version 3.0.0"
+  assert_contains "$OUTPUT" "$shown" "the line to change"
+  printf '[]\n' > "$H/fake/plugins.json"
+  assert_no_build "the plugin is absent or off"
+  guard_plugin 4.0.0 with-file
+  jq '.[0].enabled = false' "$H/fake/plugins.json" > "$H/changed.json" && cp "$H/changed.json" "$H/fake/plugins.json"
+  assert_no_build "the plugin is absent or off"
+  home_set '.claude.pluginHooks["guard@example"].PreToolUse[0].hooks[0] = {type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh", args: ["-q"]}'
+  guard_plugin 5.0.0 with-file
+  assert_built
+  [ "$(setting '.hooks.PreToolUse[0].hooks[0] | [.command, .args]')" \
+    = "[\"env\",[\"CLAUDE_PLUGIN_ROOT=$H/cache/guard/5.0.0\",\"$H/cache/guard/5.0.0/hooks/scan.sh\",\"-q\"]]" ] \
+    || fail "a hook with arguments: $(setting .hooks.PreToolUse)"
+  pass "a kept hook of a plugin runs from the present folder, and the start is refused when it cannot run"
+}
+
+test_a_start_that_cannot_use_a_type_is_refused() {
+  home_new refused
+  assert_no_build "unknown type" ../back-end
+  assert_no_build "unknown type" absent
+  OUTPUT=$(worker_type build back-end ../t1 "$COPY" "$H/start-hooks.json") && fail "an incorrect task id passed"
+  printf '{}\n' > "$H/start-hooks.json"
+  assert_no_build "start-hooks.json"
+  home_new refused-home
+  home_set '.claude = {permissions: {allow: ["Bash"]}}'
+  assert_no_build "is not a field"
+  home_new refused-absent
+  mv "$H/home/config/worker-types.json" "$H/away.json"
+  assert_no_build "config/worker-types.json is absent"
+  assert_absent "$H/fake/calls" "the runtime was asked for a refused start"
+  assert_absent "$SESSION" "a refused start wrote a session folder"
+  pass "an incorrect type, task, hook file, or home file refuses the start"
+}
+
+test_commit_check_without_a_section_is_reported() {
+  home_new commits
+  printf 'project other\ntimeout 60\nrun true\n' > "$H/home/config/commit-check"
+  local code=0
+  "$ROOT/bin/fm-commit-check.sh" applies "$H/home/config" proj || code=$?
+  expect_code 1 "$code" "the commit-check file of the test"
+  assert_built
+  assert_grep "no section for proj" "$H/home/state/t1.status" "no report for the project without a section"
+  pass "a project without a commit-check section is reported"
+}
+
+test_a_type_prints_as_text() {
+  home_new text
+  mv "$H/home/config/worker-types.json" "$H/away.json"
+  OUTPUT=$(worker_type text back-end) || fail "text was refused: $OUTPUT"
+  assert_contains "$OUTPUT" "$(cat "$TYPES/back-end/instructions.md")" "the instructions"
+  assert_contains "$OUTPUT" "Model and effort: sonnet, low." "the model line"
+  assert_contains "$OUTPUT" '- `ponytail` (external): open first.' "a skill line"
+  assert_contains "$OUTPUT" 'Gate value for `bin/fm-brief.sh --skill-gate`: `first=ponytail end=ponytail-review`.' "the gate value"
+  OUTPUT=$(worker_type text reviewer) || fail "text was refused: $OUTPUT"
+  assert_not_contains "$OUTPUT" "Gate value" "a type without a gate"
+  pass "a type prints as text without a home file"
+}
+
 fm_test_run \
+  test_build_writes_the_session_folder \
+  test_a_reviewer_cannot_write_the_copy \
+  test_a_missing_skill_gives_the_correct_result \
+  test_a_list_that_differs_from_the_type \
+  test_damaged_session_settings_are_refused \
+  test_a_damaged_source_of_the_user_is_refused \
+  test_a_hook_or_rule_of_the_user_needs_a_decision \
+  test_a_refusal_prints_no_secret_of_the_user \
+  test_a_plugin_of_the_user_needs_a_decision \
+  test_a_kept_hook_of_a_plugin_follows_an_update \
+  test_a_start_that_cannot_use_a_type_is_refused \
+  test_commit_check_without_a_section_is_reported \
+  test_a_type_prints_as_text \
   test_document_has_each_example \
   test_valid_examples_pass \
   test_invalid_examples_are_refused_for_each_reason \

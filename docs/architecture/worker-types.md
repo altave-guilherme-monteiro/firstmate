@@ -280,13 +280,22 @@ The start then compares each entry with the home file:
 | A plugin that a settings file does not turn off | Its name with its source | The name in `dropped.plugins`, because a plugin can contain a hook |
 
 The start is **refused** for each other entry.
-The error prints one line for each choice, and the home can copy a line without a change:
+A refusal never prints a secret of the user. It therefore prints no complete entry:
+
+| Entry | What the error prints |
+|---|---|
+| A hook | The event, the matcher, the type, and the names of the header fields without values |
+| The address of an HTTP hook | The scheme and the host, without the user, the path, and the query |
+| The command of a command hook | Only the first word, without the arguments |
+| A deny rule | The tool and the first word of its content |
+
+The home copies a complete entry from its source file:
 
 ```text
 error: config/worker-types.json has no decision for 1 entry of the user settings
-  Stop hook
-    include, in claude.hooks.Stop:  {"hooks":[{"type":"http","url":"http://localhost:9000/sound"}],"matcher":"*"}
-    drop, in dropped.hooks.Stop:    {"hooks":[{"type":"http","url":"http://localhost:9000/sound"}],"matcher":"*"}
+  Stop hook  {"matcher":"*","type":"http","url":"http://localhost:9000"}
+    include in claude.hooks.Stop, or drop in dropped.hooks.Stop
+  This output shows no complete entry. Copy a complete entry from its source file.
   The home decides. A worker does not change this file.
   To continue this task without a type: bin/fm-control.sh <task> relaunch --worker-type none
 ```
@@ -304,10 +313,10 @@ The home keeps one of its hooks with an entry in `claude.pluginHooks`, below the
 The error prints both lines:
 
 ```text
-error: config/worker-types.json has no decision for the plugin guard@example-plugins
-  drop, in dropped.plugins:  "guard@example-plugins"
-  To keep its hook, add this line also
-    include, in claude.pluginHooks["guard@example-plugins"].PreToolUse:  {"hooks":[{"command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh","type":"command"}],"matcher":"Write"}
+error: config/worker-types.json has no decision for 1 entry of the user settings
+  plugin guard@example-plugins
+    drop, in dropped.plugins:  "guard@example-plugins"
+    To keep its hook, add it also in claude.pluginHooks["guard@example-plugins"].PreToolUse:  {"matcher":"Write","type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh"}
 ```
 
 - The start reads the hooks from `hooks/hooks.json` and from `plugin.json`, where they are inline or in a named file.
@@ -320,12 +329,12 @@ error: config/worker-types.json has no decision for the plugin guard@example-plu
 
 The start is **refused** when the plugin is absent or off, or when its folder is absent.
 It is also refused when a file that the entry names is absent.
-The error names the hook and the line to change:
+The error names the hook and the entry to change:
 
 ```text
 error: the hook PreToolUse of guard@example-plugins cannot run: hooks/scan.sh is absent in version 2.0.0
-  Change this line of config/worker-types.json, in claude.pluginHooks["guard@example-plugins"].PreToolUse:
-    {"hooks":[{"command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh","type":"command"}],"matcher":"Write"}
+  Change this entry of config/worker-types.json, in claude.pluginHooks["guard@example-plugins"].PreToolUse:
+    {"matcher":"Write","type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh"}
   The home decides. A worker does not change this file.
   To continue this task without a type: bin/fm-control.sh <task> relaunch --worker-type none
 ```
@@ -481,7 +490,7 @@ A deny rule then closes a part of them:
 
 - The refusal names the path and the permitted folders, so the worker can select a correct path.
 - `rules.md` says what to do when the work needs a different folder: send `blocked`, with the path and the reason.
-- The file tools cannot write to the temporary folder of the task. `rules.md` names the session folder for temporary files, which stays available.
+- The file tools cannot write to the temporary folder of the task. `rules.md` names the scratchpad folder of the session for temporary files, which stays writable.
 - The status file and the inbox stay available in both layers, so the worker can always report.
 - A refused write does not stop the turn and does not start a count.
 
