@@ -163,7 +163,12 @@ The worker writes a draft with its own fields, and the script adds the others.
 - The status line uses the present append command of the instructions, with its fleet record and its notification.
 - A new question or blocker with an open key replaces the old one, and the script writes a new status line.
   The worker thus confirms that the question is still open, also after a change of the contract.
-- When the question went to the user, the script replaces the file and writes no line, so the decision does not open two times.
+- The script accepts a used key only while `status_open_decisions` in `bin/fm-classify-lib.sh` gives it as open.
+  It refuses a key after an answer, a transfer to the user, or a result, and the worker takes a new key.
+  Thus each accepted question writes a line that the lead sees.
+- A transfer to the user is complete at the next inbox record.
+  Until then, the stored question covers the end, and the worker sends nothing.
+  After that record, the worker continues, or it sends a question with a new key or an external wait.
 - A wait cannot use the key of an open question or blocker.
 - A new result replaces the old one, because a new result answers a fix list or a change.
   The mode `local-only` has [a different rule](#corrections-in-the-local-only-mode).
@@ -179,7 +184,11 @@ The worker writes a draft with its own fields, and the script adds the others.
 |---|---|---|
 | `worker`, `of` | `^[A-Za-z0-9][A-Za-z0-9._-]*$` | - |
 | A criterion | `^[A-Za-z][A-Za-z0-9_-]*$` | - |
+| `type` of a contract | `^[a-z][a-z-]*@v[1-9][0-9]*$` | - |
 | `key` | `^[A-Za-z0-9][A-Za-z0-9._-]*$`, with 64 characters at most | The names in the list below are refused. |
+
+The end of a pattern is the end of the text.
+In `jq`, `$` also matches before a last line break, so the program uses `\z` and refuses a line break in each name.
 
 A key is a file name and a status tag, so a worker cannot use the key of a script:
 
@@ -193,7 +202,11 @@ In this mode, the first accepted `done` records its commit in the task record as
 The approval of the user and the local merge apply to that commit only.
 `fm_dod_accept_ship_done` writes that record, and it refuses a `done` for each other commit.
 
-- The review comes before the result. The worker sends an external wait for the review, and a fix list can answer that wait.
+- The review comes before the result. The worker sends a question with the key `review` and the options `accept` and `correct`.
+  Its line reaches the lead at once, and a `paused` line does not.
+- After a fix list, the worker corrects the work and sends the question again with the same key.
+  After the answer `accept`, it sends the result.
+- The present instructions tell the worker to write `done` when the work is ready. K6 changes that text for a task with a contract.
 - After the task record has `local_done_head`, the script refuses a fix list and a change.
   It tells the lead to open a new task that starts from the recorded commit.
 - A result with a failure records no commit, so a fix list can answer it.
@@ -573,7 +586,7 @@ flowchart TD
 | End | Permit | Refuse |
 |---|---|---|
 | Result or proof | The message is valid. Its `done` or `failed` line is the newest worker line. No inbox record has a higher number than `seen`. For a change, `head` is the commit of the copy, and the copy has no uncommitted file. | A condition is false. An example is an old result after a fix list. |
-| Question | The message is valid. No inbox record has a higher number than `seen`. Its key is open or went to the user, and no `done` or `failed` line follows its line. | A condition is false. Examples are an answer, a normal text, a stop message, or a later result. |
+| Question | The message is valid. No inbox record has a higher number than `seen`. The newest line of its key is its own line or a `captain-held` line, and no `done` or `failed` line follows. | A condition is false. Examples are an answer, a normal text, a stop message, or a later result. |
 | Blocker | The same rule as for a question | The same rule as for a question |
 | Wait for a job of the session | The message is valid, and its line is the present declared wait. No inbox record has a higher number than `seen`, and `until` is in the future. The runtime reports a running job, or it cannot report jobs. | `until` is in the past, or the runtime reports that no job runs. |
 | External wait | The same rule, without the job report | `until` is in the past, or an inbox record has a higher number than `seen`. |
@@ -585,7 +598,8 @@ flowchart TD
 
 - `last_crew_status_line` in `bin/fm-classify-lib.sh` gives the newest worker line, without `resolved` and `captain-held` lines.
   The check also leaves out the keys `early-stop` and `contract-check`, because a script writes them.
-- `status_key_closing_verb` in the same file tells if a key is open or went to the user.
+- The check reads the newest line of a key itself. `status_key_closing_verb` is not sufficient.
+  It continues to give `captain-held` after a later answer.
 - A `done` or `failed` line closes all keys of a change or an investigation, so an old question never covers a later end.
 - After an early stop, a new start gives the same contract. The old messages stay valid only by the rules above.
 - After an interrupt, the next normal end has the same rules.
@@ -680,18 +694,21 @@ A full return is the revert of the PR, because a task without a contract uses no
 | Task | Files | Work | Main check | Before C1 |
 |---|---|---|---|---|
 | K1 | `bin/fm-contract.jq`, `tests/fm-contract.test.sh` | The forms of the contract and of all messages | Each valid example of this document passes, and each invalid one is refused | Yes |
-| K2 | `bin/fm-message.sh`, `tests/fm-message.test.sh` | Send question, blocked, wait, result, and proof | A valid message gives one file and one correct status line. An invalid one writes nothing. | Yes, after K1 |
+| K2 | `bin/fm-message.sh`, `tests/fm-message.test.sh` | Send question, blocked, wait, result, and proof | A valid message gives one file and one correct status line. An invalid one, or one with a closed key, writes nothing. | Yes, after K1 |
 | K3 | `bin/fm-contract-check.sh`, `bin/fm-classify-lib.sh`, `tests/fm-contract-check.test.sh` | The decision and the count of refusals | One test for each row of the decision table and for each sequence below | Yes, after K2 |
 | K4 | `bin/fm-message.sh`, `tests/fm-message.test.sh` | Send answer, change, fix list, and stop through `bin/fm-send.sh` | An answer closes its question, and a fix list makes the old result insufficient. In `local-only`, a fix list and a change are refused after an accepted result. | Yes, after K3 |
 | K5 | `bin/fm-worker-stop.sh`, `bin/fm-spawn.sh`, `tests/fm-busy-adapter-wiring.test.sh` | One end command, only for a task with a contract | A refused end records busy and does not wake the lead | No |
-| K6 | `bin/fm-brief.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh` | Write the contract, and add `config/worker-contract` | With the setting, the written contract is valid. Without it, no contract exists. | No |
+| K6 | `bin/fm-brief.sh`, `bin/fm-dod-lib.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh`, `tests/fm-dod-lib.test.sh` | Write the contract, and add `config/worker-contract`. Tell the worker to use the message script, and in `local-only` to ask for the review before the result. | With the setting, the written contract is valid. Without it, no contract exists. | No |
 | K7 | `bin/fm-spawn.sh`, `tests/fm-spawn-contract.test.sh` | Examine the contract at the start, and show it in the launch instructions | A start with an invalid contract is refused, and a start without a contract is unchanged | No, after K6 |
 | K8 | `bin/fm-crew-state.sh`, `tests/fm-crew-state.test.sh` | The lead check | A `done` line without a valid result gives the state `blocked` | No, after K6 |
 | K9 | `tests/fm-contract-check-live-e2e.test.sh`, `docs/verification/runtime-backends.md` | Prove D3 with a real Claude worker, and turn on the first home | The worker cannot stop without a valid message, and it is free after three refusals | No, last |
 
-K1 also tests each pattern and each refused key.
+K1 also tests each pattern, each refused key, and a line break at the end of each name.
 K2 also tests a passing `local-only` result for a commit that is not the recorded one.
 The result is refused, and a `blocked` message is then accepted.
+K2 and K3 both test this sequence: question, transfer to the user, answer, new question.
+With the same key, K2 refuses the question and K3 refuses the end.
+With a new key, the lead has an open question, and the end is permitted.
 K3 tests these sequences, and each last end has the given decision:
 
 | Sequence | Decision |
@@ -702,6 +719,8 @@ K3 tests these sequences, and each last end has the given decision:
 | Question, normal text, the same question again, end | Permit |
 | Question, change of the contract, the same question again, end | Permit |
 | Question, transfer to the user, end | Permit |
+| Question, transfer to the user, answer, end | Refuse |
+| Question, transfer to the user, answer, question with a new key, end | Permit |
 | Four ends without a message | Refuse three times, then permit with a blocker |
 
 ```mermaid
