@@ -35,7 +35,8 @@ Usage:
       Print the note, or only the value of one field. For a claim, print
       "level: <level>" above the note. A claim also has the short key
       <tenant>/<id>. For a note below facts/ or decisions/, get and move show a
-      line with a possible secret as a notice, without its text.
+      line with a possible secret as a notice, without its text, and get of such
+      a note needs python3.
   fm-context.sh set <key> source=<source> [<field>=<value>...]
       Create the note, or replace the named fields. Other fields and the body
       stay. Each write makes one Git commit.

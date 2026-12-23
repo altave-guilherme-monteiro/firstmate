@@ -495,12 +495,13 @@ test_move_and_get_do_not_show_a_secret_of_an_old_note() {
   for text in "$(context move "$key")" "$(context get "$key")"; do
     assert_not_contains "$text" "kq777zm77" "the secret is shown"
     assert_not_contains "$text" "qqqq/wwww" "a line of the private key is shown"
-    assert_contains "$text" "password: possible secret (named secret); the text is not shown" "the field is not named"
+    assert_contains "$text" "password: possible secret (named secret); the text is not shown; read the file" \
+      "the field is not named"
     assert_contains "$text" "Router" "a clean line is not shown"
     assert_contains "$text" "After the key." "a line after the key is not shown"
   done
   out=$(context get "$key" password) || fail "get of the field"
-  assert_equals "possible secret (named secret); the text is not shown" "$out" "get of a secret field"
+  assert_equals "possible secret (named secret); the text is not shown; read the file" "$out" "get of a secret field"
   assert_equals "Router" "$(context get "$key" title)" "get of a clean field"
   old_note clean '---\ntitle: Clean\n---\nThe text has no line break at the end.'
   assert_equals "$(cat "$STORE/personal/facts/clean.md")" "$(context get personal/facts/clean)" "a clean note changed"

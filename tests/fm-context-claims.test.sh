@@ -1019,6 +1019,8 @@ test_replace_refuses_an_end_before_the_start() {
   local key
   new_world ended-order
   key=$(key_of kind=fact "claim=$OLD_PACKER" how=told origin=user)
+  refuses "is before the valid_from $(days_from_today 0); leave out date, or give a later valid_from for a new claim" \
+    "the refusal tells what to do" replace "$key" "claim=$NEW_PACKER" how=told origin=user date=2026-01-01
   refuses "is before the valid_from" "an old valid_from" \
     replace "$key" "claim=$NEW_PACKER" how=told origin=user valid_from=2026-01-01
   write_note "$CLAIMS_DIR/bbbbbbbb" fact "$NEW_PACKER" "" '+ 2026-01-01 told user'

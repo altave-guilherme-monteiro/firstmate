@@ -841,7 +841,10 @@ def has_line(claim: Claim, evidence: Evidence) -> bool:
 
 def require_end_after_start(tenant: Tenant, claim: Claim, ended: str) -> None:
     if ended < claim.valid_from:
-        raise Refusal(f"{tenant.name}/{claim.id}: the end date {ended} is before the valid_from {claim.valid_from}")
+        raise Refusal(
+            f"{tenant.name}/{claim.id}: the end date {ended} is before the valid_from {claim.valid_from}; "
+            "leave out date, or give a later valid_from for a new claim"
+        )
 
 
 def duplicate_successor(
@@ -970,7 +973,7 @@ def read_pieces(path: Path, key: str) -> tuple[list[tuple[str, str]], list[str]]
 
 
 def hidden_line(line: str, secret: str) -> str:
-    notice = f"possible secret ({secret}); the text is not shown"
+    notice = f"possible secret ({secret}); the text is not shown; read the file"
     field = PIECE_FIELD.fullmatch(line)
     return f"{field[1]}: {notice}" if field and not secret_in(field[1]) else notice
 
