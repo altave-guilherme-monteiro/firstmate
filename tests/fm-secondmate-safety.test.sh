@@ -2142,6 +2142,94 @@ test_retirement_of_landed_or_forced_standalone_homes_is_unchanged() {
   pass "a retirement of a landed home, or with --force, is as before"
 }
 
+make_submodule_lead() {
+  local library="$TMP_ROOT/unlanded-$1/library"
+  make_standalone_lead "$1"
+  fm_git_init_commit "$library"
+  fm_git_add_origin "$library" "$library.git"
+  git -C "$LEAD_SUB/projects/alpha" -c protocol.file.allow=always submodule add -q "file://$library.git" library \
+    || fail "$1: could not add the submodule"
+  lead_git -C "$LEAD_SUB/projects/alpha" commit -qm 'add library'
+  git -C "$LEAD_SUB/projects/alpha" push -q origin main || fail "$1: could not push alpha"
+}
+
+test_retirement_examines_the_submodules_of_a_project_copy() {
+  local label library expected out
+  for label in sub-untracked sub-new-commit sub-unpushed sub-other-branch sub-stash; do
+    make_submodule_lead "$label"
+    library="$LEAD_SUB/projects/alpha/library"
+    : > "$LEAD_PARENT/tmux.log"
+    expected="commits on no remote: 1"
+    case "$label" in
+      sub-untracked) echo new > "$library/new.txt"; expected="uncommitted or untracked files: 1" ;;
+      sub-new-commit) lead_git -C "$library" commit -q --allow-empty -m local ;;
+      sub-unpushed)
+        lead_git -C "$library" commit -q --allow-empty -m local
+        lead_git -C "$LEAD_SUB/projects/alpha" commit -qam 'move library'
+        git -C "$LEAD_SUB/projects/alpha" push -q origin main || fail "$label: could not push alpha"
+        ;;
+      sub-other-branch)
+        git -C "$library" switch -q -c side && lead_git -C "$library" commit -q --allow-empty -m local && git -C "$library" switch -q main
+        ;;
+      sub-stash)
+        echo more >> "$library/README.md" && lead_git -C "$library" stash -q
+        expected="stash entries: 1"
+        ;;
+    esac
+    assert_retirement_refused "$label" "projects/alpha/library: $expected"
+  done
+
+  make_submodule_lead sub-clean
+  out=$(retire_standalone_lead) || fail "sub-clean: the retirement must proceed: $out"
+  [ ! -d "$LEAD_SUB" ] || fail "sub-clean: the home was not removed"
+  pass "a retirement examines the submodules of a project copy"
+}
+
+make_linked_lead() {
+  local name=$1 copy
+  make_standalone_lead "$name"
+  LEAD_POOL="$TMP_ROOT/unlanded-$name/pool"
+  shift
+  for copy in "$@"; do
+    git -C "$LEAD_SUB/projects/alpha" worktree add -q -b "$copy" "$LEAD_POOL/$copy" \
+      || fail "$name: could not add the linked copy $copy"
+  done
+  : > "$LEAD_PARENT/tmux.log"
+}
+
+test_retirement_examines_the_linked_copies_of_a_project_copy() {
+  local out label
+
+  make_linked_lead linked-untracked one
+  echo new > "$LEAD_POOL/one/new.txt"
+  assert_retirement_refused linked-untracked "linked-untracked/pool/one: uncommitted or untracked files: 1"
+
+  make_linked_lead linked-two one two
+  echo new > "$LEAD_POOL/one/new.txt"
+  echo more >> "$LEAD_POOL/two/README.md"
+  assert_retirement_refused linked-two "linked-two/pool/one: uncommitted or untracked files: 1" \
+    "linked-two/pool/two: uncommitted or untracked files: 1"
+
+  make_linked_lead linked-broken one
+  echo broken > "$LEAD_POOL/one/.git"
+  assert_retirement_refused linked-broken "linked-broken/pool/one: cannot be examined"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    make_linked_lead linked-closed one
+    chmod 000 "$LEAD_POOL"
+    assert_retirement_refused linked-closed "linked-closed/pool/one: cannot be examined"
+    chmod 700 "$LEAD_POOL"
+  fi
+
+  for label in linked-clean linked-gone; do
+    make_linked_lead "$label" one two
+    [ "$label" != linked-gone ] || rm -rf "${LEAD_POOL:?}/one"
+    out=$(retire_standalone_lead) || fail "$label: the retirement must proceed: $out"
+    [ ! -d "$LEAD_SUB" ] || fail "$label: the home was not removed"
+  done
+  pass "a retirement examines the linked copies of a project copy"
+}
+
 test_secondmate_force_teardown_discards_child_work() {
   local home subhome childproj childwt fakebin log
   home="$TMP_ROOT/force-teardown-home"
@@ -3307,6 +3395,8 @@ test_retirement_refuses_unlanded_work_in_a_standalone_home
 test_retirement_names_each_place_with_unlanded_work
 test_retirement_refuses_a_copy_that_cannot_be_examined
 test_retirement_of_landed_or_forced_standalone_homes_is_unchanged
+test_retirement_examines_the_submodules_of_a_project_copy
+test_retirement_examines_the_linked_copies_of_a_project_copy
 test_secondmate_force_teardown_discards_child_work
 test_secondmate_force_teardown_refuses_duplicated_child_slot
 test_secondmate_force_teardown_preserves_child_on_unproven_lock

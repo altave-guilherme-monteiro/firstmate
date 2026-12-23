@@ -3054,9 +3054,9 @@ t3code_secondmate_home_shutdown_barrier() {  # <home> <task-id>
 }
 
 project_copy_unlanded_work() {  # <copy>
-  local copy=$1 top changes stashes commits
+  local copy=$1 top changes stashes commits submodules submodule worktrees linked
   if ! top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) || [ ! "$top" -ef "$copy" ] \
-    || ! changes=$(git --no-optional-locks -C "$copy" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) \
+    || ! changes=$(LC_ALL=C git --no-optional-locks -C "$copy" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) \
     || [[ $'\n'$changes == *$'\n'warning:* ]] \
     || ! stashes=$(git -C "$copy" stash list 2>/dev/null) \
     || ! commits=$(git -C "$copy" rev-list --exclude=refs/stash --all --not --remotes -- 2>/dev/null); then
@@ -3066,6 +3066,19 @@ project_copy_unlanded_work() {  # <copy>
   [ -z "$changes" ] || printf '%s: uncommitted or untracked files: %s\n' "$copy" "$(grep -c '' <<< "$changes")"
   [ -z "$stashes" ] || printf '%s: stash entries: %s\n' "$copy" "$(grep -c '' <<< "$stashes")"
   [ -z "$commits" ] || printf '%s: commits on no remote: %s\n' "$copy" "$(grep -c '' <<< "$commits")"
+  submodules=$(git -C "$copy" submodule --quiet foreach 'printf "%s\n" "$PWD"' 2>/dev/null) \
+    || printf '%s: submodules cannot be examined\n' "$copy"
+  while IFS= read -r submodule; do
+    [ -z "$submodule" ] || project_copy_unlanded_work "$submodule"
+  done <<< "$submodules"
+  [ "${2:-}" != linked ] || return 0
+  worktrees=$(git -C "$copy" worktree list --porcelain 2>/dev/null) \
+    || printf '%s: linked copies cannot be examined\n' "$copy"
+  while IFS= read -r linked; do
+    [ -n "$linked" ] && [ ! "$linked" -ef "$copy" ] || continue
+    [[ $(LC_ALL=C stat -- "$linked" 2>&1) != *'No such file or directory' ]] || continue
+    project_copy_unlanded_work "$linked" linked
+  done <<< "$(sed -n 's/^worktree //p' <<< "$worktrees" | sed 1d)"
 }
 
 refuse_unlanded_standalone_home() {  # <home> <task-id>
