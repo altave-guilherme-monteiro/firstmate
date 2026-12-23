@@ -304,7 +304,7 @@ contract_refusal() {
   local contract="${FM_DATA_OVERRIDE:-$FM_HOME/data}/$ID/contract.json" verdict
   [ -e "$contract" ] || [ -L "$contract" ] || return 1
   verdict=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-contract-check.sh" --read-only "$ID" 2>&1)
-  case "$verdict" in
+  case "$(printf '%s\n' "$verdict" | grep '^permit: ')" in
     'permit: result'|'permit: proof'|'permit: off') return 1 ;;
   esac
   verdict=$(printf '%s\n' "$verdict" | sed -n 's/^missing: //p')
@@ -375,6 +375,9 @@ fi
 # a read after it sees the fetched head.
 emit_ship_status_done() {  # [extra-detail]
   local extra=${1:-} reason
+  if reason=$(contract_refusal); then
+    emit blocked status-log "$reason"
+  fi
   if reason=$(fm_dod_accept_ship_done "$KIND" "$(meta_value mode)" "$WT" "$(meta_value project)" \
     "$LOG_LINE" "$STATE" "$ID" "$META" '' "${FM_CREW_STATE_PINNED_META_COPY:-}"); then
     emit "done" status-log "$(status_line_note "$LOG_LINE")${extra:+${SEP}$extra}"
@@ -1675,6 +1678,9 @@ if [ "$KIND" != secondmate ]; then
           if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ] \
             || [ "$(awk 'NF { l = $0 } END { print l }' "$LOG" 2>/dev/null)" != "$LOG_LINE" ]; then
             emit unknown pane "harness state unavailable ($BUSY_VERDICT)${SEP}work resumed after done"
+          fi
+          if DONE_REFUSAL=$(contract_refusal); then
+            emit blocked status-log "$DONE_REFUSAL"
           fi
           if DONE_REFUSAL=$(fm_dod_accept_ship_done "$KIND" "$(meta_value mode)" "$WT" "$(meta_value project)" \
             "$LOG_LINE" "$STATE" "$ID" "$META" '' "${FM_CREW_STATE_PINNED_META_COPY:-}"); then
