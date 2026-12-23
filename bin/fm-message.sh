@@ -195,7 +195,7 @@ check_readings() {
   [ "$TYPE" = wait ] || return 0
   until_read=$(status_paused_until "$LINE")
   until_drafted=$(fm_utc_iso_to_epoch "$(field '.until')")
-  ! status_is_job_wait "$LINE" || job=session-job
+  ! status_is_job_wait "$LINE" || job='session-job'
   [ "$until_read" = "$until_drafted" ] && [ "$job" = "$(field '.on')" ] \
     || refuse 'remove the time and the tag from the summary, and run the same command again' \
       'message.summary: the status readers read a different time or wait type from it'

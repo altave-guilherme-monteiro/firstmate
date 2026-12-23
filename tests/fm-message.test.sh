@@ -2,7 +2,9 @@
 # shellcheck disable=SC1091,SC2016
 set -u
 
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=/dev/null
 . "$ROOT/bin/fm-classify-lib.sh"
 
 SCRIPT="$ROOT/bin/fm-message.sh"
