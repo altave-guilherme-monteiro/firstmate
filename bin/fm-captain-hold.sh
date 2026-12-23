@@ -2611,8 +2611,9 @@ released_approves() {  # <decision> <task-body> <url>
   fi
   answer=$decision
   case "$decision" in
-    "Captain answered this "*" through "*)
+    "Captain answered this call through "* | "Captain answered this decision through "*)
       answer=${decision#*$'\n'}
+      case "$answer" in "Task: "* | "Decision key: "*) ;; *) return 1 ;; esac
       answer=${answer#*$'\n'}
       case "$answer" in "Answer: "*) answer=${answer#Answer: } ;; *) return 1 ;; esac
       case "$answer" in

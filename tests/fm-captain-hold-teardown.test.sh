@@ -1258,7 +1258,7 @@ test_merge_entrypoints_serialize_forced_teardown_before_task_reads() {
   printf 'done: merge ready\n' > "$home/state/$id.status"
   run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the PR teardown-race fixture"
-  printf 'Merge the released pull request.\n' > "$home/race-answer.txt"
+  printf 'Merge %s\n' "$pr" > "$home/race-answer.txt"
   run_captain "$home" answer "$id" --release --decision-file "$home/race-answer.txt" \
     >/dev/null || fail "could not release the PR teardown-race fixture"
 
@@ -1427,7 +1427,7 @@ test_released_merge_passes_the_entrypoint_and_lands() {
   printf 'done: merge ready\n' > "$home/state/$id.status"
   run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the released merge fixture"
-  printf 'Merge the approved pull request.\n' > "$home/merge-answer.txt"
+  printf 'Merge %s\n' "$pr" > "$home/merge-answer.txt"
   run_captain "$home" answer "$id" --release \
     --decision-file "$home/merge-answer.txt" >/dev/null \
     || fail "could not release the approved merge"
