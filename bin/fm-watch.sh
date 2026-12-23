@@ -1330,6 +1330,7 @@ secondmate_liveness_tick() {
     fi
   done
   if [ -e "$CONFIG/uptime" ]; then
+    start_daily_note
     if uptime_alarm=$(uptime_command alarm); then
       [ -n "$first_reason" ] || first_reason=$uptime_alarm
     else
@@ -1342,6 +1343,13 @@ secondmate_liveness_tick() {
 
 uptime_command() {
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-uptime.sh" "$@"
+}
+
+start_daily_note() {
+  local detach=()
+  command -v setsid >/dev/null 2>&1 && detach=(setsid)
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG FM_DATA_OVERRIDE=$DATA \
+    nohup ${detach[@]+"${detach[@]}"} "$SCRIPT_DIR/fm-kpi-note.sh" daily </dev/null >/dev/null 2>&1 &
 }
 
 uptime_record() {

@@ -289,6 +289,25 @@ test_watcher_does_not_start_a_planned_stop() {
   pass "watcher: a planned stop is not started again until the mark ends"
 }
 
+test_watcher_starts_the_daily_note() {
+  local dir i=0
+  dir=$(make_watch_home watch-note)
+  mkdir "$dir/store"
+  git -C "$dir/store" init -q
+  git -C "$dir/store" config user.name test
+  git -C "$dir/store" config user.email test@example.invalid
+  printf 'path=%s\nscope=kpi\n' "$dir/store" > "$dir/config/context-store"
+  start_watch "$dir" TZ=UTC FM_KPI_NOTE_NOW=1773188100 FM_FAKE_REMOTE_REPLY=alive
+  while [ ! -e "$dir/state/uptime/last-note" ] && [ "$i" -lt 200 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  kill -TERM "$WATCH_PID" 2>/dev/null || true
+  wait_for_exit "$WATCH_PID" 50 >/dev/null || true
+  assert_present "$dir/store/kpi/2026-03-10.md" "the watcher did not start the note of the day before"
+  pass "watcher: the first pass after 00:10 writes the note of the day before"
+}
+
 test_watcher_without_the_flag_is_unchanged() {
   local dir i=0
   dir=$(make_watch_home watch-off)
@@ -427,6 +446,7 @@ test_alarm_is_not_marked_when_the_queue_fails
 test_watcher_alarms_one_time_for_each_failure
 test_watcher_writes_the_success_of_an_automatic_start
 test_watcher_does_not_start_a_planned_stop
+test_watcher_starts_the_daily_note
 test_watcher_without_the_flag_is_unchanged
 
 echo "# all fm-uptime tests passed"
