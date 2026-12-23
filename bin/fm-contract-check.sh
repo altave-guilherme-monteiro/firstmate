@@ -403,7 +403,8 @@ main() {
   [ -e "$CONTRACT" ] || [ -L "$CONTRACT" ] || contract_is_hidden || permit off
   trap fail_open EXIT
   load_libraries || exit
-  next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") || exit
+  next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") \
+    || { [ "$?" -eq 1 ] || exit; permit_uncovered 'the inbox is not readable'; }
   NEWEST_RECORD=$((10#$next - 1))
   outcome=$(examine)
   code=$?
