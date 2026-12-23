@@ -735,6 +735,7 @@ test_claude_skill_gate_line_wires_the_gate() {
 }
 
 add_contract() {
+  fm_git_identity
   : > "$HOME_DIR/config/worker-contract"
   jq -n --arg worker "$1" '{schema: "fm-contract.v1", version: 1, worker: $worker, type: "worker@v1",
     task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"}' \
