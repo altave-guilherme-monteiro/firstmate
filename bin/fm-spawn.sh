@@ -100,8 +100,14 @@
 #   is what makes a harness switch one ordinary relaunch. It refuses unless the
 #   recorded endpoint is positively agent-free on a backend with both a
 #   recovery-grade agent-state classifier and replacement-agent support
-#   (tmux or herdr), and clears the previous harness's per-task wiring
-#   before arming the new incarnation. T3 Code has the classifier but refuses
+#   (the relaunch answer of bin/fm-backend.sh's capability table), and clears
+#   the previous harness's per-task wiring before arming the new incarnation.
+#   With an early-stop line in config/machine-guard, a ship or scout relaunch
+#   is deferred with exit 75 below the machine warning levels, git lock files
+#   that an early stop left are moved aside through bin/fm-early-stop.sh.
+#   Each launch on hc, and each launch with an early-stop line, marks its agent
+#   command with FM_AGENT_LAUNCH=<spawn_gen>. A compound raw command, or one
+#   that starts with a parenthesis, carries no mark. T3 Code has the classifier but refuses
 #   relaunch because a thread keeps its conversation across turns and provider
 #   changes. Two verdicts are agent-free: a `dead`
 #   endpoint is ADOPTED as-is, while an endpoint PROVEN gone is RE-CREATED in the recorded
@@ -2722,6 +2728,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: secondmate $ID's recorded endpoint is gone; its recovery is owned by the secondmate respawn path, not by relaunch (run bin/fm-spawn.sh $ID --secondmate, or let the session-start liveness sweep do it)" >&2
     exit 1
   fi
+  if [ "$KIND" != secondmate ]; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+      "$SCRIPT_DIR/fm-capacity.sh" --relaunch-gate </dev/null || exit $?
+  fi
   MODE=$(fm_meta_get "$RELAUNCH_META" mode)
   YOLO=$(fm_meta_get "$RELAUNCH_META" yolo)
   UPSTREAM_CONSENT=$(fm_meta_get "$RELAUNCH_META" upstream_consent)
@@ -2741,6 +2751,9 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in" >&2
     exit 1
   }
+  if [ "$KIND" != secondmate ]; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-early-stop.sh" clear-locks "$ID" "$RELAUNCH_WT" </dev/null || exit 1
+  fi
   if [ "$KIND" = secondmate ]; then
     FIRSTMATE_HOME=$(fm_meta_get "$RELAUNCH_META" home)
     [ -n "$FIRSTMATE_HOME" ] || FIRSTMATE_HOME=$RELAUNCH_WT
@@ -4589,13 +4602,15 @@ if [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
 fi
 SPAWN_LIMITS_HOME=$FM_HOME
 SPAWN_LIMITS_CONFIG=$CONFIG
+SPAWN_LIMITS_ROLE=worker
 if [ "$KIND" = secondmate ]; then
   SPAWN_LIMITS_HOME=$PROJ_ABS
   SPAWN_LIMITS_CONFIG=$PROJ_ABS/config
+  SPAWN_LIMITS_ROLE=permanent
 fi
 if [ "$BACKEND" = hc ] && [ "$RELAUNCH" -eq 0 ]; then
   SPAWN_LIMITS_RC=0
-  fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" || SPAWN_LIMITS_RC=$?
+  fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE" || SPAWN_LIMITS_RC=$?
   case "$SPAWN_LIMITS_RC" in
     0) ;;
     75) echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once the slice has free memory" >&2; exit 75 ;;
@@ -5737,7 +5752,7 @@ EOF
       validate_spawn_worktree "treehouse get --lease" "$WT (leased to $ID)"
       HC_CWD=$WT
     fi
-    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$HC_CWD" "$PROJ_ABS" "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG") || exit 1
+    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$HC_CWD" "$PROJ_ABS" "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE") || exit 1
     T="$HC_SES:$HC_TERMINAL"
     ;;
   orca)
@@ -8213,7 +8228,7 @@ if [ -n "$WORKER_ACCOUNT" ]; then
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
 fi
-if [ "$BACKEND" = hc ]; then
+if [ "$BACKEND" = hc ] || { fm_machine_guard_read "$SPAWN_MACHINE_CONFIG" && [ "$FM_MG_EARLY_STOP" = 1 ]; }; then
   if [ "$RAW_LAUNCH" -eq 0 ] && [ "$HARNESS" = polytoken ]; then
     LAUNCH=${LAUNCH/done; env /done; FM_AGENT_LAUNCH=$SPAWN_GEN env }
   elif [ "$RAW_LAUNCH" -eq 0 ]; then
@@ -8847,5 +8862,8 @@ SPAWN_ACCOUNT=
 [ ! -e "$CONFIG/herdr-project-groups" ] || [ "$BACKEND" != herdr ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync "$ID" || true
 if [ "$BACKEND" = rex ] && [ "$HARNESS" = claude ] && rex_claude_resume_enabled; then
   record_claude_session_id "$T" "$WT" "$STATE/$ID.meta" || true
+fi
+if [ "$RELAUNCH" -eq 1 ]; then
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-early-stop.sh" relaunched "$ID" </dev/null || true
 fi
 echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$META_WINDOW worktree=$WT$SPAWN_ACCOUNT"

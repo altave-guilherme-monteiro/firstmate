@@ -117,6 +117,9 @@
 #              the prior durable record in place and reports the concrete
 #              state; it never leaves a half-transitioned task claiming to be
 #              running.
+#              With an early-stop line in config/machine-guard, a ship or scout
+#              relaunch below the machine warning levels is refused before the
+#              running agent is touched.
 #
 # Teardown and discard are NOT verbs here and never will be. `exit` stops an
 # agent and preserves everything else; removing a worktree, killing an
@@ -1386,6 +1389,10 @@ do_relaunch() {
 
   case "$KIND" in
     ship|scout)
+      local gate_config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
+      FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$gate_config \
+        "$SCRIPT_DIR/fm-capacity.sh" --relaunch-gate </dev/null \
+        || die "task $ID was not started again; the running agent, if any, is untouched"
       RELAUNCH_BRIEF="$DATA/$ID/brief.md"
       [ -f "$RELAUNCH_BRIEF" ] \
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
