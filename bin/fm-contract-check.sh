@@ -2,9 +2,13 @@
 # fm-contract-check.sh - does a valid message cover this end of a worker turn?
 #
 # Usage:
-#   FM_HOME=<home> fm-contract-check.sh [--read-only] [--no-running-job] <task-id>
+#   FM_HOME=<home> fm-contract-check.sh [--read-only] [--no-running-job] <task-id> [-- <command>...]
 #   fm-contract-check.sh -h | --help
 #
+#   -- <command>      a further check of a valid result, with the standard input
+#                     of this call. Exit status 2 of the command refuses the end
+#                     with the same count, and its standard error is the missing
+#                     condition. Each other status accepts.
 #   --read-only       write nothing: no count of refusals, no blocker, and no
 #                     close of a blocker. For a supervisor that examines a task.
 #   --no-running-job  the runtime reports that no job of the session runs.
@@ -49,7 +53,8 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 PROGRAM="$SCRIPT_DIR/fm-contract.jq"
 BLOCKER_KEY=contract-check
-SCRIPT_KEYS="early-stop|$BLOCKER_KEY"
+SCRIPT_KEYS="early-stop|$BLOCKER_KEY|skill-gate"
+REFUSAL_HEAD='no valid message covers this stop'
 REFUSAL_LIMIT=3
 COUNT_REPORTED=$((REFUSAL_LIMIT + 1))
 TEXT_MAX=300
@@ -111,7 +116,7 @@ report_internal_error() {
 
 print_refusal() {
   {
-    printf 'refused: no valid message covers this stop\n'
+    printf 'refused: %s\n' "$REFUSAL_HEAD"
     printf 'missing: %s\n' "$(printable "$1")"
     printf 'contract: %q\n' "$CONTRACT"
     printf 'send: FM_HOME=%q %q %q <draft.json>\n' "$FM_HOME" "$SCRIPT_DIR/fm-message.sh" "$ID"
@@ -181,12 +186,24 @@ settle_refused() {
   refuse "$reason"
 }
 
+end_check() {
+  local gap code=0
+  gap=$("$@" 2>&1 >/dev/null) || code=$?
+  [ "$code" -eq 2 ] || return 0
+  REFUSAL_HEAD='a check at the end did not pass'
+  settle_refused "$gap"
+}
+
 settle_covered() {
   if [ -z "$READ_ONLY" ]; then
     [ ! -e "$COUNT_FILE" ] || write_count 0
     ! blocker_is_open || append_status "resolved [key=$BLOCKER_KEY]: a valid message covers the stop"
   fi
   permit "$1"
+}
+
+contract_is_hidden() {
+  { [ -d "$DATA" ] && [ ! -x "$DATA" ]; } || { [ -d "$DATA/$ID" ] && [ ! -x "$DATA/$ID" ]; }
 }
 
 contract_is_readable() {
@@ -351,6 +368,7 @@ parse_arguments() {
       -h|--help) usage; DECIDED=1; exit 0 ;;
       --read-only) READ_ONLY=1 ;;
       --no-running-job) NO_RUNNING_JOB=1 ;;
+      --) shift; END_CHECK=("$@"); break ;;
       -*) usage_error ;;
       *) [ -z "$ID" ] || usage_error; ID=$1 ;;
     esac
@@ -374,21 +392,27 @@ main() {
   DECIDED=''
   READ_ONLY=''
   NO_RUNNING_JOB=''
+  END_CHECK=()
   parse_arguments "$@"
   CONTRACT="$DATA/$ID/contract.json"
   STATUS="$STATE/$ID.status"
   META="$STATE/$ID.meta"
   COUNT_FILE="$STATE/$ID.contract-refusals"
   NEWEST_RECORD=0
-  { [ -e "$CONTRACT" ] || [ -L "$CONTRACT" ]; } && [ -e "$CONFIG/worker-contract" ] || permit off
+  [ -e "$CONFIG/worker-contract" ] || permit off
+  [ -e "$CONTRACT" ] || [ -L "$CONTRACT" ] || contract_is_hidden || permit off
   trap fail_open EXIT
   load_libraries || exit
-  next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") || exit
+  next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") \
+    || { [ "$?" -eq 1 ] || exit; permit_uncovered 'the inbox is not readable'; }
   NEWEST_RECORD=$((10#$next - 1))
   outcome=$(examine)
   code=$?
   case "$code" in
-    0) settle_covered "$outcome" ;;
+    0)
+      [ "$outcome" != result ] || [ "${#END_CHECK[@]}" -eq 0 ] || end_check "${END_CHECK[@]}"
+      settle_covered "$outcome"
+      ;;
     "$NOT_COVERED") settle_refused "$outcome" ;;
     "$UNCORRECTABLE") permit_uncovered "$outcome" ;;
     *) exit ;;

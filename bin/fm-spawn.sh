@@ -7116,6 +7116,10 @@ BUSY_GEN=
         "$SKILL_GATE" "$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" || exit 1
       [ -z "$NAMED_HOSTS" ] ||
         "$FM_ROOT/bin/fm-named-host.sh" install "$WT/.claude/settings.local.json" "$NAMED_HOSTS" || exit 1
+      [ -z "${CONTRACT:-}" ] ||
+        FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE_REAL" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+          "$FM_ROOT/bin/fm-worker-stop.sh" install "$WT/.claude/settings.local.json" "$ID" "$BUSY_GEN" \
+          ${SKILL_GATE:+"$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" "$SKILL_GATE"} || exit 1
     fi
     ;;
   devin)
