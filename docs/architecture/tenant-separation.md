@@ -189,6 +189,17 @@ Two parts enforce it:
 A Scrum Master thus gives the work for a worker to the Orchestrator, or it does the work in its own session.
 A later start service outside the limit can remove this restriction.
 
+## Early stop, memory group, and control
+
+A limited worker keeps the controls of the fleet:
+
+- **Memory group.** On `hc`, the terminal starts in the slice of the home, and the limit keeps the slice and the oom score adjustment of its launch, because the processes in the limit are children of the launch.
+- **Launch mark.** The mark `FM_AGENT_LAUNCH` and the task environment pass to the agent in the limit.
+- **Early stop.** The agent runs on its own terminal in the limit, not on the recorded terminal. For a task with a tenant, `bin/fm-early-stop.sh` thus accepts an agent with both marks that is below the process of the recorded terminal. The agent of a task without a tenant must still be on the recorded terminal.
+- **Control.** On `hc`, `bin/fm-control.sh` looks for the mark below the foreground process of the terminal also, so `interrupt`, `exit`, and `relaunch` work.
+
+The early stop kills the agent and its child processes, and the limit then ends with them.
+
 ## Proof
 
 [`../../tests/fm-tenant-limit.test.sh`](../../tests/fm-tenant-limit.test.sh) proves the start checks and the limit with test data.
@@ -197,3 +208,4 @@ It does each read in the limit and without the limit.
 It also lists the built-in tools of each session and compares the list with the allow list, tries to publish a test artifact in the limit, and runs a skill.
 The data are two store repositories, test credentials with marker text, a test browser profile with a local test page, a mixed note folder, and a digest note with a marker.
 Each real session also tries to start a worker.
+[`../../tests/fm-tenant-early-stop-live.test.sh`](../../tests/fm-tenant-early-stop-live.test.sh) starts a real limited worker on `tmux` and `hc`, then checks the launch mark, the memory group, `interrupt`, `exit`, `relaunch`, and the early stop with test measurements.
