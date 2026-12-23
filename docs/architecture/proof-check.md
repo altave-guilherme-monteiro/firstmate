@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: the form rules of build task P1 are active, and all other parts are planned.
+Status: the form rules of build task P1 and the commands of build task P2 are active, no script calls these commands yet, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -499,7 +499,7 @@ Not tested:
 - A real reviewer session with this design.
 - A run in the system limit or in the tenant limit.
 - A browser run, because the test computer has no Playwright command.
-- macOS, where the command for the sums has a different name. P2 must select the present one.
+- macOS, where the command for the sums has a different name. The script of task P2 selects the present one.
 
 ## Success criteria of this design
 
