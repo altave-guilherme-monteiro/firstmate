@@ -647,7 +647,6 @@ A script cannot split an old text into claims, but it can prove that a person or
 - The message of that commit keeps the piece numbers and the reason of each `leave_out` line. The secret rule applies to each reason.
 - `move` without a file and `get` check each line of the old note with the secret rule.
   A line with a possible secret is a notice without its text, and so is each line of a private key.
-  The rule reads one line at a time, so it does not find a value on the line after its name.
   The rule does not find each secret, so `get` and `move` can print one.
 - `get` of the old key prints the new keys, so a link from an item still leads to the knowledge.
 

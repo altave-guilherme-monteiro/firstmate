@@ -508,7 +508,22 @@ test_move_and_get_do_not_show_a_secret_of_an_old_note() {
   pass "move and get do not show a possible secret of an old note"
 }
 
+test_move_and_get_use_each_form_of_the_secret_rule() {
+  local key=personal/facts/server text value
+  new_move_world move-secret-forms
+  old_note server "---\ntitle: Server\nsecret: none\n---\npassword:\n\nkq111zm11\n| password | kq222zm22 |\nThe lamp uses pin: GPIO17.\n**Password**: kq333zm33\n"
+  for text in "$(context move "$key")" "$(context get "$key")"; do
+    for value in kq111zm11 kq222zm22 kq333zm33; do
+      assert_not_contains "$text" "$value" "the secret is shown: $value"
+    done
+    assert_contains "$text" "secret: none" "a normal field is not shown"
+    assert_contains "$text" "pin: GPIO17" "a normal line is not shown"
+  done
+  pass "move and get use each form of the secret rule"
+}
+
 fm_test_run \
+  test_move_and_get_use_each_form_of_the_secret_rule \
   test_move_keeps_the_reason_of_each_left_out_line \
   test_move_and_get_do_not_show_a_secret_of_an_old_note \
   test_import_gives_the_report_of_the_design \

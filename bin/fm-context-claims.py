@@ -19,7 +19,7 @@ from enum import Enum
 from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
-from typing import Iterator, Optional, Sequence, Union
+from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
 
 MAX_CLAIM_CHARACTERS = 200
 MIN_CLAIM_WORDS = 3
@@ -989,9 +989,11 @@ def parse_list_line(text: str) -> tuple[str, AddRequest]:
     return claim_line(load_line(text))
 
 
-def read_pieces(path: Path, key: str) -> tuple[list[tuple[str, str]], list[str]]:
+def read_pieces(
+    path: Path, key: str, view: Callable[[list[str]], Iterable[str]] = iter
+) -> tuple[list[tuple[str, str]], list[str]]:
     try:
-        lines = path.read_text(encoding="utf-8").split("\n")
+        lines = list(view(path.read_text(encoding="utf-8").split("\n")))
     except UnicodeDecodeError as error:
         raise Refusal(f"{key} is not UTF-8 text; correct the note first") from error
     if lines[0] != "---" or "---" not in lines[1:]:
@@ -1019,8 +1021,8 @@ def hidden_line(line: str, secret: str) -> str:
 
 def masked(lines: Sequence[str]) -> Iterator[str]:
     in_private_key = False
-    for line in lines:
-        secret = "private key" if in_private_key else secret_in(line)
+    for line, found in zip(lines, secrets_of(lines)):
+        secret = "private key" if in_private_key else found
         if secret == "private key":
             in_private_key = not PRIVATE_KEY_END.search(line)
         yield hidden_line(line, secret) if secret else line
@@ -1033,9 +1035,9 @@ def command_mask(arguments: Sequence[str]) -> None:
 
 def command_pieces(arguments: Sequence[str]) -> None:
     root, key = arguments
-    pieces, empty = read_pieces(Path(root) / f"{key}.md", key)
-    for number, line in enumerate(masked([f"{name}: {value}" for name, value in pieces]), 1):
-        print(f"{number} {line}")
+    pieces, empty = read_pieces(Path(root) / f"{key}.md", key, masked)
+    for number, (name, value) in enumerate(pieces, 1):
+        print(f"{number} {name}: {value}")
     print(f"empty fields: {', '.join(empty) or 'none'}")
 
 
