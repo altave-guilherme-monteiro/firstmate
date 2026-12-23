@@ -869,7 +869,7 @@ test_promotion_writes_the_next_contract_version() {
       || fail "$mode: the old contract is not kept"
     assert_grep '"head":"<full commit of your copy>"' "$home/data/$id/ship-instructions.md" "$mode: the ship instructions give no ship result example"
   done
-  assert_grep 'send a question with the key `review`' "$home/data/promote-contract-local-only/ship-instructions.md" \
+  assert_grep "send a question with the key \`review\`" "$home/data/promote-contract-local-only/ship-instructions.md" \
     "a promoted local-only task is not told to ask for the review"
 
   id=promote-contract-bad

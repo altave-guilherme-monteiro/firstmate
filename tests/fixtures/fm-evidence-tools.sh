@@ -12,13 +12,17 @@ fault_tool() {
   local tool=$1 real dir
   real=$(command -v "$tool")
   dir=$(mktemp -d "$TMP_ROOT/fault.XXXXXX")
-  printf '%s\n' '#!/usr/bin/env bash' \
-    'count=0' \
-    '[ ! -f "$FAULT_COUNT" ] || read -r count < "$FAULT_COUNT"' \
-    'count=$((count + 1))' \
-    'printf "%s\n" "$count" > "$FAULT_COUNT"' \
-    '[ "$count" -ne "$FAULT_AT" ] || exit "${FAULT_STATUS:-2}"' \
-    "exec '$real' \"\$@\"" > "$dir/$tool"
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    cat <<'SH'
+count=0
+[ ! -f "$FAULT_COUNT" ] || read -r count < "$FAULT_COUNT"
+count=$((count + 1))
+printf "%s\n" "$count" > "$FAULT_COUNT"
+[ "$count" -ne "$FAULT_AT" ] || exit "${FAULT_STATUS:-2}"
+SH
+    printf '%s\n' "exec '$real' \"\$@\""
+  } > "$dir/$tool"
   chmod +x "$dir/$tool"
   printf '%s' "$dir"
 }
@@ -27,9 +31,13 @@ limit_tool() {
   local real dir
   real=$(command -v timeout)
   dir=$(mktemp -d "$TMP_ROOT/limit.XXXXXX")
-  printf '%s\n' '#!/usr/bin/env bash' \
-    'case "$*" in *fm-proof.sh*) printf "%s\n" "$3" >> "$LIMIT_LOG" ;; esac' \
-    "exec '$real' \"\$@\"" > "$dir/timeout"
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    cat <<'SH'
+case "$*" in *fm-proof.sh*) printf "%s\n" "$3" >> "$LIMIT_LOG" ;; esac
+SH
+    printf '%s\n' "exec '$real' \"\$@\""
+  } > "$dir/timeout"
   chmod +x "$dir/timeout"
   printf '%s' "$dir"
 }

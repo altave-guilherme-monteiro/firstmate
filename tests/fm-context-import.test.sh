@@ -170,18 +170,21 @@ test_import_refuses_bad_lines_and_mappings() {
     printf '[%.0s' $(seq 1 100000)
     printf '\n'
     printf '{"subject":"a\\u001bb","kind":"fact","claim":"The linter is small.","how":"told","origin":"user","date":"2026-01-01"}\n'
+    printf '{"subject":"build-tools","kind":"fact","claim":"The linter is lost.",%s\n' \
+      '"claim":"The linter is kept.","how":"told","origin":"user","date":"2026-01-01"}'
     line_of 'The linter is slow today.' told user 2099-01-01
     line_of 'The linter is old today.' told task:absent-study/a.log
   } > "$LIST"
   out=$(context import personal "$LIST")
   rc=$?
   expect_code 1 "$rc" "refused lines"
-  assert_contains "$out" "lines 6 = accepted 1 + joined 0 + refused 5" "the sum"
+  assert_contains "$out" "lines 7 = accepted 1 + joined 0 + refused 6" "the sum"
+  assert_contains "$out" "line 5: the line gives a field two times" "a repeated field"
   assert_contains "$out" "line 1: the line has no origin" "no origin"
   assert_contains "$out" "line 2: the line has an unknown field or a value that is not text" "a number"
   assert_contains "$out" "line 3: the line is not JSON" "deep JSON"
   assert_contains "$out" "line 4: subject has a control or direction character" "a control character in a name"
-  assert_contains "$out" "line 5: date is in the future" "a future date"
+  assert_contains "$out" "line 6: date is in the future" "a future date"
   assert_contains "$out" "origins not in this home: 1" "an absent origin"
   pass "import refuses each bad line and a bad mapping"
 }
@@ -236,6 +239,226 @@ test_a_stopped_import_is_repaired() {
   pass "a stopped import is repaired"
 }
 
+new_move_world() {
+  new_world "$1"
+  context set personal/subjects/house source=user || fail "cannot make the subject house"
+}
+
+old_note() {
+  mkdir -p "$STORE/personal/facts"
+  printf '%b' "$2" > "$STORE/personal/facts/$1.md"
+  commit_store
+}
+
+claim_line() {
+  local pieces=$1 claim=$2
+  printf '{"pieces":[%s],"subject":"house","kind":"fact","claim":"%s","how":"told","origin":"note:old-notes","date":"2026-11-02"}\n' \
+    "$pieces" "$claim"
+}
+
+left_line() {
+  printf '{"pieces":[%s],"leave_out":"%s"}\n' "$1" "${2:-the title repeats the subject}"
+}
+
+HEATING='---\ntitle: Heating of the house\nswitch_off: 23:00\nchannel:\nsource: note of 2026-11-02\n---\nThe heating uses gas. The boiler is in the kitchen.\n'
+
+test_move_gives_the_lines_of_the_design() {
+  local out key=personal/facts/heating keys
+  new_move_world move-design
+  old_note heating "$HEATING"
+  out=$(context move "$key") || fail "the pieces"
+  [ "$out" = "1 title: Heating of the house
+2 switch_off: 23:00
+3 source: note of 2026-11-02
+4 body: The heating uses gas. The boiler is in the kitchen.
+empty fields: channel" ] || fail "$out"
+
+  claim_line 2,3 'The heating of the house switches off at 23:00.' > "$LIST"
+  refuses "$key: pieces without a line: 1 (title), 4 (body); nothing changed" "a piece without a line" move "$key" "$LIST"
+
+  {
+    left_line 1
+    claim_line 2,3 'The heating of the house switches off at 23:00.'
+    claim_line 4 'Gas is the fuel of the house heating.'
+    claim_line 4 'The boiler of the house is in the kitchen.'
+  } > "$LIST"
+  out=$(context move "$key" "$LIST") || fail "move"
+  [ "$out" = "moved $key: 4 pieces = all named; 3 new claims, 0 joined, 1 left out" ] || fail "$out"
+  [ ! -e "$STORE/$key.md" ] || fail "the old note must be removed"
+  assert_contains "$(git -C "$STORE" log -1 --format=%s)" "move $key" "one commit that starts with move"
+  [ -z "$(git -C "$STORE" status --porcelain --untracked-files=all)" ] || fail "a clean store"
+  assert_contains "$(git -C "$STORE" show "HEAD~1:$key.md")" "switch_off: 23:00" "the old note stays in the history"
+  keys=$(grep -l "^replaces: $key$" "$STORE"/personal/claims/house/*.md | sed 's|.*/|personal/|; s|\.md$||' | sort | tr '\n' ' ')
+  out=$(context get "$key" 2>&1) && fail "get of a moved key must fail"
+  [ "$out" = "fm-context: no note for the key: $key; moved to ${keys% }" ] || fail "$out"
+  [ "$(printf '%s' "$keys" | wc -w)" = 3 ] || fail "three claims: $keys"
+  pass "move gives the lines of the design, and get of the old key names the claims"
+}
+
+test_each_form_of_an_old_note_moves_with_equal_counts() {
+  local name pieces out before others
+  new_move_world move-forms
+  mkdir -p "$STORE/personal/items"
+  printf -- '---\nsource: user\n---\n' > "$STORE/personal/items/keep.md"
+  old_note only-source '---\nsource: user\n---\n'
+  old_note colon '---\nlink: https://example.com/a: b\nsource: user\n---\n'
+  old_note repeated '---\ntag: a\ntag: b\n  - list\nempty:\nsource: user\n---\n'
+  old_note body '---\nsource: user\n---\n# Heading\n\n- one\n- two\n---\nlast\n'
+  old_note open-end '---\nsource: user\n---\nThe text has no line break at the end.'
+  others=$(git -C "$STORE" rev-parse HEAD:personal/items)
+  before=$(commit_count)
+  for name in only-source:1 colon:2 repeated:4 body:6 open-end:2; do
+    pieces=$(context move "personal/facts/${name%:*}" | grep -c '^[0-9]')
+    [ "$pieces" = "${name#*:}" ] || fail "${name%:*}: $pieces pieces"
+    left_line "$(seq -s , 1 "$pieces")" > "$LIST"
+    out=$(context move "personal/facts/${name%:*}" "$LIST") || fail "move ${name%:*}"
+    [ "$out" = "moved personal/facts/${name%:*}: $pieces pieces = all named; 0 new claims, 0 joined, 1 left out" ] \
+      || fail "$out"
+  done
+  [ "$(commit_count)" = $((before + 5)) ] || fail "one commit for each note"
+  [ -z "$(context list personal/facts)" ] || fail "no old note stays"
+  [ "$(git -C "$STORE" rev-parse HEAD:personal/items)" = "$others" ] || fail "other folders must not change"
+
+  old_note plain 'No front matter here.\n'
+  refuses "no front matter in personal/facts/plain" "a note without front matter" move personal/facts/plain
+  old_note unclosed '---\nsource: user\n'
+  refuses "no front matter in personal/facts/unclosed" "front matter that is not closed" move personal/facts/unclosed
+  pass "each form of an old note moves with equal counts"
+}
+
+test_move_changes_nothing_on_a_refusal() {
+  local key=personal/facts/heating title
+  new_move_world move-refusals
+  old_note heating "$HEATING"
+  title=$(left_line 1)
+  refused_line() {
+    local message=$1 label=$2
+    printf '%s\n%s\n' "$title" "$3" > "$LIST"
+    refuses "$message" "$label" move "$key" "$LIST"
+  }
+  refused_line "line 2: the claim has two sentences; make two claims; nothing changed" "a refused claim" \
+    "$(claim_line 2,3,4 'It is off. It is cold.')"
+  refused_line "line 2: claim has a possible secret" "a secret" \
+    "$(claim_line 2,3,4 "The heating pass""word: kq777zm77 is set.")"
+  refused_line "line 2: $key has no piece 9; nothing changed" "an absent piece" \
+    "$(claim_line 2,3,4,9 'The heating of the house uses gas.')"
+  refused_line "line 2: pieces is a list of piece numbers" "pieces as text" \
+    '{"pieces":"2,3,4","leave_out":"not useful any more"}'
+  refused_line "line 2: leave_out needs a reason of three words or more" "a short reason" "$(left_line 2,3,4 'old data')"
+  refused_line "line 2: a line with leave_out has no other field" "leave_out and a claim" \
+    '{"pieces":[2,3,4],"leave_out":"not useful any more","claim":"x"}'
+  refused_line "line 2: the line gives a field two times" "a repeated field" \
+    '{"pieces":[2,3,4],"pieces":[1],"leave_out":"not useful any more"}'
+  refused_line "line 2: the subject is not in the list: build-tool" "an unknown subject" \
+    '{"pieces":[2,3,4],"subject":"build-tool","kind":"fact","claim":"The heating uses gas.","how":"told","origin":"user","date":"2026-01-01"}'
+  refuses "move takes a note below facts/ or decisions/" "an item" move personal/items/x
+  refuses "outside the scope" "the other tenant" move work/facts/x
+  refuses "no note for the key: personal/facts/absent" "an absent note" move personal/facts/absent
+  printf 'A new line.\n' >> "$STORE/$key.md"
+  left_line 1,2,3,4,5 > "$LIST"
+  refuses "$key has a change without a commit" "a changed note" move "$key" "$LIST"
+  pass "move changes nothing on a refusal"
+}
+
+test_move_joins_a_claim_that_is_in_the_store() {
+  local out key=personal/facts/heating id
+  new_move_world move-join
+  old_note heating "$HEATING"
+  out=$(context add personal/house kind=fact claim='The boiler of the house is in the kitchen.' how=told origin=user) \
+    || fail "seed"
+  id=${out#added }
+  id=${id%% *}
+  {
+    left_line 1,2,3
+    claim_line 4 'The boiler of the house is in the kitchen.'
+  } > "$LIST"
+  out=$(context move "$key" "$LIST") || fail "move"
+  [ "$out" = "moved $key: 4 pieces = all named; 0 new claims, 1 joined, 1 left out" ] || fail "$out"
+  assert_contains "$(context get "$id")" "+ 2026-11-02 told note:old-notes" "the claim gets the evidence"
+  out=$(context get "$key" 2>&1)
+  [ "$out" = "fm-context: no note for the key: $key; moved to $id" ] || fail "$out"
+  pass "move joins a claim that is in the store"
+}
+
+assert_moved_to() {
+  local out
+  out=$(context get "$1" 2>&1)
+  [ "$out" = "fm-context: no note for the key: $1; moved to $2" ] || fail "$3: $out"
+}
+
+test_move_keeps_each_link_of_a_claim() {
+  local out name id old next boiler='The boiler of the house is in the kitchen.'
+  local shed='The garden gate code hangs in the shed.'
+  new_move_world move-links
+  for name in first second; do
+    old_note "$name" "$HEATING"
+    {
+      left_line 1,2,3
+      claim_line 4 "$boiler"
+    } > "$LIST"
+    context move "personal/facts/$name" "$LIST" >/dev/null || fail "move the $name note"
+  done
+  id=$(context get personal/facts/first 2>&1)
+  id=${id##* }
+  assert_moved_to personal/facts/first "$id" "the first note keeps its link"
+  assert_moved_to personal/facts/second "$id" "the second note gets a link to the same claim"
+
+  out=$(context add personal/house kind=fact claim='The garden gate code hangs in the hall.' how=told origin=user) \
+    || fail "seed"
+  old=${out#added }
+  old=${old%% *}
+  out=$(context replace "$old" claim="$shed" how=told origin=user) || fail "replace"
+  next=${out#"$old replaced by "}
+  next=${next%% *}
+  old_note third "$HEATING"
+  {
+    left_line 1,2,3
+    claim_line 4 "$shed"
+  } > "$LIST"
+  context move personal/facts/third "$LIST" >/dev/null || fail "move to a claim that replaced one"
+  assert_moved_to personal/facts/third "$next" "a claim that replaced one gets the link"
+  assert_contains "$(context get "$old")" "level: replaced" "the replaced claim stays replaced"
+  pass "move keeps each link of a claim"
+}
+
+test_a_stopped_move_is_repaired() {
+  local at out key=personal/facts/heating
+  for at in add commit; do
+    new_move_world "move-stop-$at"
+    old_note heating "$HEATING"
+    {
+      left_line 1,2,3
+      claim_line 4 'The boiler of the house is in the kitchen.'
+    } > "$LIST"
+    mkdir -p "$WORLD/stop"
+    printf '%s\n' '#!/usr/bin/env bash' \
+      "for arg in \"\$@\"; do [ \"\$arg\" != $at ] || { kill -9 \"\$PPID\"; exit 1; }; done" \
+      "exec \"$REAL_GIT\" \"\$@\"" > "$WORLD/stop/git"
+    chmod +x "$WORLD/stop/git"
+    PATH="$WORLD/stop:$PATH" context move "$key" "$LIST" >/dev/null 2>&1 && fail "the stopped move must not succeed"
+    out=$(context move "$key" "$LIST" 2>&1) || fail "the move after a stop at $at: $out"
+    assert_contains "$out" "an earlier write was interrupted" "stop at $at prints one line"
+    assert_contains "$out" "1 new claims, 0 joined, 1 left out" "stop at $at: the move runs again"
+    [ -z "$(git -C "$STORE" status --porcelain --untracked-files=all)" ] || fail "stop at $at: a clean store"
+  done
+  pass "a stopped move is repaired"
+}
+
+test_set_refuses_facts_and_decisions() {
+  local folder
+  new_world set-refuses
+  for folder in facts decisions; do
+    refuses "set does not write facts/ or decisions/; use add: personal/$folder/x" "set below $folder" \
+      set "personal/$folder/x" source=user
+  done
+  mkdir -p "$STORE/personal/facts"
+  printf -- '---\nsource: user\n---\n' > "$STORE/personal/facts/old.md"
+  commit_store
+  context check >/dev/null || fail "check accepts an old note"
+  [ "$(context get personal/facts/old source)" = user ] || fail "get reads an old note"
+  pass "set refuses facts/ and decisions/, and old notes stay readable"
+}
+
 test_find_in_1000_claims_is_fast() {
   local index started seconds
   new_world speed
@@ -256,4 +479,11 @@ fm_test_run \
   test_import_refuses_bad_lines_and_mappings \
   test_import_adds_evidence_and_closes_no_contradiction \
   test_a_stopped_import_is_repaired \
+  test_move_gives_the_lines_of_the_design \
+  test_each_form_of_an_old_note_moves_with_equal_counts \
+  test_move_changes_nothing_on_a_refusal \
+  test_move_joins_a_claim_that_is_in_the_store \
+  test_move_keeps_each_link_of_a_claim \
+  test_a_stopped_move_is_repaired \
+  test_set_refuses_facts_and_decisions \
   test_find_in_1000_claims_is_fast

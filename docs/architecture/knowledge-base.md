@@ -1,6 +1,6 @@
 # Knowledge base
 
-Status: proposed on 2026-12-23. Tasks B6, B7, and B9 are built. Each other part of this design is planned.
+Status: proposed on 2026-12-23. Tasks B6 to B12 are built. Each other part of this design is planned.
 This document owns the form of a claim, its key, its level, the commands for claims, the import, and the move of the present notes.
 [`agent-hierarchy.md`](agent-hierarchy.md#context-store---partial) owns the place of the context store, its folders, and its other notes.
 [`tenant-separation.md`](tenant-separation.md#context-store) owns the separation of the two stores.
@@ -86,7 +86,7 @@ ended: 2026-12-23 193810ec
 | `subject` | Yes | A name from the subject list. It is equal to the folder. |
 | `claim` | Yes | One sentence in English, with 120 characters or fewer when possible, and 200 at most |
 | `valid_from` | Yes | The date from which the claim is true. It is not after today. Without a value, it is the date of the evidence. |
-| `replaces` | No | The id of the claim that this one replaces, or the full key of a moved note |
+| `replaces` | No | The id of the claim that this one replaces, and the full key of each moved note that gave this claim. A space separates two values. |
 | `review_by` | No | The date to examine the claim again |
 | `ended` | No | The end date and the id of the successor. Only `replace` writes it. |
 
@@ -517,7 +517,7 @@ exit 0
 
 | Command | Decision |
 |---|---|
-| `set` | It stays for items, projects, recurring tasks, subjects, and `kpi/`. It refuses a key below `claims/`. After B10 it also refuses `facts/` and `decisions/`. |
+| `set` | It stays for items, projects, recurring tasks, subjects, and `kpi/`. It refuses a key below `claims/`. It also refuses `facts/` and `decisions/`. |
 | `get` | It stays, and it also accepts the short key of a claim. |
 | `list` | It stays. It does not print claims of a tenant that is not the scope of the home. Task B6 builds this. |
 | `check` | It stays, with the same output and exit status. For a claim, it examines the claim form in the place of `source`. |
@@ -600,6 +600,8 @@ The first line always adds up to the lines of the file, also for an empty line a
 
 The complete import is one commit. An import never replaces a claim and never changes the text of a claim.
 A second run of the same file changes nothing and makes no commit: the accepted lines are then joined without a change.
+One exception: the first run refuses a line whose `different` names a claim of a later line, and the second run accepts it.
+A later check from a source that the claim already has adds no line, so the date of the last check does not change.
 The exit status is 0 when no line was refused, and 1 in all other cases.
 
 ```console
@@ -786,7 +788,7 @@ The third paper is the reason why `replace` is an act of the caller, and why no 
 
 ## Build tasks
 
-Tasks B6, B7, and B9 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
+Tasks B6 to B12 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|

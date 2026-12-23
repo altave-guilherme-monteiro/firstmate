@@ -159,6 +159,7 @@ A lead copies them into the worker instructions, and only the skill gate blocks 
 | Product | HTML designer | Pages and prototypes | sonnet, medium | `product-design`, `dataviz` | `product-design-gate` |
 | Product | Presenter | Presentations | opus, medium | `presentation`, `dataviz` | `skill-gate`, `slide-check` |
 | Product | Flow reviewer | Use cases and user flows | opus, medium | `product-design`, product UX, `playwright-cli` | `proof-check` |
+| Product | Design reviewer | Review of a design from its images. It never edits. | opus, medium | `product-design` | Common hooks only |
 | Technical | Front end | Screens from an approved design | sonnet, low | `ponytail`, `product-design`, engineering standard | `skill-gate`, `commit-check`, `product-design-gate` |
 | Technical | Back end | Services and contracts | sonnet, low | `ponytail`, engineering standard | `skill-gate`, `commit-check` |
 | Technical | DevOps | Continuous integration, images, and hosts | sonnet, medium | `ponytail`, engineering standard, programme knowledge | `skill-gate`, `commit-check`, `named-host` |
@@ -361,7 +362,7 @@ Depends on [[schemas-package]].
 - Only one script writes to the store. `bin/fm-context.sh` is that script, and its `--help` owns the commands and the rules.
 - The script refuses a value without a source and a state that is not in the list.
 - [`knowledge-base.md`](knowledge-base.md) owns the planned form of a claim, its level, and its commands. [`../decisions/0009-knowledge-base.md`](../decisions/0009-knowledge-base.md) owns the reasons.
-- Until task B10, facts are in `facts/` and decisions are in `decisions/`, in the form of the other notes.
+- Facts and decisions are claims. `set` does not write `facts/` or `decisions/`, and `move` changes each old note there into claims.
 - The states are `next`, `doing`, `waiting`, `proof`, `done`, and `dropped`.
 - The Scrum Master of a tenant is the only writer of that tenant.
 - The Orchestrator is the only writer of `kpi/`.

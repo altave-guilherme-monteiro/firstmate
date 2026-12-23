@@ -262,7 +262,7 @@ test_the_limit_permits_its_own_tenant() {
     git -C $WT config core.fsmonitor evil || echo git-config-kept
     echo report > $HOME_DIR/data/limited/report.md && echo report-written
     printf 'path=$CASE/store-personal\nscope=personal\n' > $CASE/scratch/context-store
-    FM_HOME=$HOME_DIR FM_CONFIG_OVERRIDE=$CASE/scratch $ROOT/bin/fm-context.sh set personal/facts/new source=test && echo context-written")
+    FM_HOME=$HOME_DIR FM_CONFIG_OVERRIDE=$CASE/scratch $ROOT/bin/fm-context.sh set personal/items/new source=test && echo context-written")
   assert_contains "$out" "$PERSONAL_MARKER-credential" "the own credential should be readable: $out"
   assert_contains "$out" "$PERSONAL_MARKER-note" "the own note should be readable"
   assert_contains "$out" "$PERSONAL_MARKER-plan" "the listed note of the mixed folder should be readable"
