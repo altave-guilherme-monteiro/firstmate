@@ -259,6 +259,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
@@ -795,6 +796,55 @@ note_expected_head() {
   fi
 }
 
+FM_PR_REVIEW_REFUSAL=
+REVIEW_PROOF_HEAD='select(.type == "proof" and .of == $task) | .head'
+REVIEW_ORDERED_HEAD='.examines | objects | select(.task == $task) | .head'
+REVIEW_COMMIT='if type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$") then . else "none" end'
+
+review_head() {
+  [ -f "$1" ] || return 0
+  jq -rs --arg task "$ID" "select(length == 1) | .[0] | objects | $2 | $REVIEW_COMMIT" "$1" 2>/dev/null || true
+}
+
+review_record_files() {
+  local file files=()
+  for file in "$DATA"/*/contract.json "$DATA"/*/result.json; do
+    [ ! -f "$file" ] || files+=("$file")
+  done
+  [ "${#files[@]}" -eq 0 ] || grep -lF -- "\"$ID\"" "${files[@]}" 2>/dev/null || true
+}
+
+note_examined_head() {
+  local live=$1 file folder seen=$'\n' proof ordered lines='' examined=false
+  FM_PR_REVIEW_REFUSAL=
+  if [ -d "$DATA" ] && { [ ! -r "$DATA" ] || [ ! -x "$DATA" ]; }; then
+    FM_PR_REVIEW_REFUSAL="  - cannot search $DATA for a review of this task"$'\n'
+    return 0
+  fi
+  while IFS= read -r file; do
+    folder=${file%/*}
+    case "$seen" in *$'\n'"$folder"$'\n'*) continue ;; esac
+    seen+="$folder"$'\n'
+    proof=$(review_head "$folder/result.json" "$REVIEW_PROOF_HEAD")
+    ordered=$(review_head "$folder/contract.json" "$REVIEW_ORDERED_HEAD")
+    if [ -n "$proof" ]; then
+      [ "$proof" != "$live" ] || examined=true
+      lines+="  - the live head is $live, not the examined head $proof of the review ${folder##*/}"$'\n'
+    elif [ -n "$ordered" ]; then
+      lines+="  - the live head is $live, and the review ${folder##*/} of $ordered has sent no proof"$'\n'
+    fi
+  done < <(review_record_files)
+  [ -n "$lines" ] || return 0
+  [ "$examined" = false ] || lines=''
+  if [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] || [ "$FM_PR_GITLAB_ASYNC_REQUESTED" = true ]; then
+    lines+="  - the task has a review record, so --auto is refused, because a later commit can merge without a review"$'\n'
+  fi
+  if [ "$UPDATE_BRANCH" = true ]; then
+    lines+="  - the task has a review record, so --update-branch is refused, because no review examined the new head"$'\n'
+  fi
+  FM_PR_REVIEW_REFUSAL=$lines
+}
+
 gitlab_verify_mergeable() {
   local json fields line pipeline_waived
   local total=0 named=0 refusals=''
@@ -898,6 +948,8 @@ FIELDS
     refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
 "
   fi
+  note_examined_head "$live_head"
+  refusals="$refusals$FM_PR_REVIEW_REFUSAL"
 
   if [ -n "$refusals" ]; then
     printf 'error: refusing to merge %s\n' "$URL" >&2
@@ -1040,6 +1092,8 @@ FIELDS
     refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
 "
   fi
+  note_examined_head "$live_head"
+  refusals="$refusals$FM_PR_REVIEW_REFUSAL"
 
   if [ -n "$refusals" ]; then
     printf 'error: refusing to merge %s\n' "$URL" >&2
@@ -1257,6 +1311,11 @@ EOF
     FM_PR_GITHUB_OTHER_REFUSAL=true
     refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
 "
+  fi
+  note_examined_head "$live_head"
+  if [ -n "$FM_PR_REVIEW_REFUSAL" ]; then
+    FM_PR_GITHUB_OTHER_REFUSAL=true
+    refusals="$refusals$FM_PR_REVIEW_REFUSAL"
   fi
 
   if [ -n "$mergeable_refusal" ]; then

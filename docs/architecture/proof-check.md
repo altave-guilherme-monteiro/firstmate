@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, the texts of build task P4, and the written contract of build task P5 are active, and all other parts are planned.
+Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, the texts of build task P4, the written contract of build task P5, and the [examined head at the merge](#examined-head-at-the-merge) are active, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -359,7 +359,7 @@ The message script and the end check give the call of `proof-check` a time limit
 
 ## Examined head at the merge
 
-This part is planned.
+This rule is active.
 `proof-check` examines one commit, and it does not see a later commit of the examined branch.
 This rule makes `bin/fm-pr-merge.sh` compare the head of the PR with the examined commit.
 It is the first part of the [reviewer proof at the merge](delivery-path.md#reviewer-proof-at-the-merge).

@@ -6143,6 +6143,158 @@ test_squash_summary_ignores_headings_inside_code_fences() {
   pass "fm-pr-merge ignores headings inside fenced code, and treats a backtick run holding a backtick as inline code, when reading the What Changed section"
 }
 
+REVIEW_OLD=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+REVIEW_LIVE=dddddddddddddddddddddddddddddddddddddddd
+
+order_review() {
+  local case_dir=$1 reviewer=$2 head=$3
+  mkdir -p "$case_dir/home/data/$reviewer"
+  printf '{"type":"reviewer@v1","examines":{"task":"task-x1","head":"%s","work":"back-end"}}\n' "$head" \
+    > "$case_dir/home/data/$reviewer/contract.json"
+}
+
+send_proof() {
+  local case_dir=$1 reviewer=$2 head=$3
+  mkdir -p "$case_dir/home/data/$reviewer"
+  printf '{"type":"proof","of":"task-x1","head":"%s","verdict":"pass"}\n' "$head" \
+    > "$case_dir/home/data/$reviewer/result.json"
+}
+
+make_reviewed_case() {
+  local case_dir
+  case_dir=$(make_case "$1")
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" "$2"
+  : > "$case_dir/gh-axi.log"
+  printf '%s\n' "$case_dir"
+}
+
+review_merge() {
+  local case_dir=$1 rc
+  shift
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$@" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  return "$rc"
+}
+
+review_refuses() {
+  local case_dir=$1 label=$2 text=$3 rc=0
+  shift 3
+  review_merge "$case_dir" "$@" || rc=$?
+  expect_code 1 "$rc" "$label: the merge must be refused: $(cat "$case_dir/stderr")"
+  assert_grep "$text" "$case_dir/stderr" "$label: the refusal text"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "$label: gh pr merge ran"
+  assert_no_grep 'update-branch' "$case_dir/gh.log" "$label: the branch was updated"
+}
+
+test_review_of_another_head_refuses_on_each_forge() {
+  local case_dir rc=0
+  case_dir=$(make_reviewed_case review-gh "$REVIEW_LIVE")
+  order_review "$case_dir" review-a "$REVIEW_OLD"
+  send_proof "$case_dir" review-a "$REVIEW_OLD"
+  review_refuses "$case_dir" review-gh \
+    "the live head is $REVIEW_LIVE, not the examined head $REVIEW_OLD of the review review-a" \
+    https://github.com/example/repo/pull/301
+
+  case_dir=$(make_gitlab_case review-gl)
+  send_proof "$case_dir" review-a "$REVIEW_OLD"
+  review_merge "$case_dir" "$MR_URL" || rc=$?
+  expect_code 1 "$rc" "review-gl: the merge must be refused"
+  assert_grep "the live head is $MR_HEAD, not the examined head $REVIEW_OLD of the review review-a" \
+    "$case_dir/stderr" "review-gl: the refusal text"
+  [ -z "$(glab_merge_line "$case_dir/glab.log")" ] || fail "review-gl: glab mr merge ran"
+
+  rc=0
+  case_dir=$(make_forgejo_case review-fj)
+  send_proof "$case_dir" review-a "$REVIEW_OLD"
+  review_merge "$case_dir" "$FJ_URL" || rc=$?
+  expect_code 1 "$rc" "review-fj: the merge must be refused"
+  assert_grep "the live head is $FJ_HEAD, not the examined head $REVIEW_OLD of the review review-a" \
+    "$case_dir/stderr" "review-fj: the refusal text"
+  [ -z "$(tea_merge_line "$case_dir/tea.log")" ] || fail "review-fj: a Forgejo merge ran"
+  pass "fm-pr-merge refuses a head that the review did not examine, on each forge"
+}
+
+test_review_without_a_proof_of_the_live_head_refuses() {
+  local case_dir
+  case_dir=$(make_reviewed_case review-open "$REVIEW_LIVE")
+  order_review "$case_dir" review-a "$REVIEW_LIVE"
+  review_refuses "$case_dir" review-open \
+    "the live head is $REVIEW_LIVE, and the review review-a of $REVIEW_LIVE has sent no proof" \
+    https://github.com/example/repo/pull/302
+
+  case_dir=$(make_reviewed_case review-null "$REVIEW_LIVE")
+  mkdir -p "$case_dir/home/data/review-a"
+  printf '{"type":"proof","of":"task-x1","head":null}\n' > "$case_dir/home/data/review-a/result.json"
+  review_refuses "$case_dir" review-null \
+    "the live head is $REVIEW_LIVE, not the examined head none of the review review-a" \
+    https://github.com/example/repo/pull/303
+
+  case_dir=$(make_reviewed_case review-replaced "$REVIEW_LIVE")
+  order_review "$case_dir" review-a "$REVIEW_LIVE"
+  printf '{"type":"blocked","head":"%s","of":"task-x1"}\n' "$REVIEW_LIVE" \
+    > "$case_dir/home/data/review-a/result.json"
+  review_refuses "$case_dir" review-replaced "the review review-a of $REVIEW_LIVE has sent no proof" \
+    https://github.com/example/repo/pull/304
+
+  if [ "$(id -u)" != 0 ]; then
+    case_dir=$(make_reviewed_case review-search "$REVIEW_LIVE")
+    chmod 111 "$case_dir/home/data"
+    review_refuses "$case_dir" review-search "cannot search $case_dir/home/data for a review of this task" \
+      https://github.com/example/repo/pull/305
+    chmod 755 "$case_dir/home/data"
+  fi
+  pass "fm-pr-merge refuses a review that has no proof of the live head"
+}
+
+test_review_of_the_live_head_and_no_review_record_merge_as_before() {
+  local case_dir
+  case_dir=$(make_reviewed_case review-match "$REVIEW_LIVE")
+  send_proof "$case_dir" review-a "$REVIEW_OLD"
+  send_proof "$case_dir" review-b "$REVIEW_LIVE"
+  review_merge "$case_dir" https://github.com/example/repo/pull/306 \
+    || fail "review-match: the examined head must merge: $(cat "$case_dir/stderr")"
+  assert_grep 'pr merge' "$case_dir/gh.log" "review-match: gh pr merge did not run"
+
+  case_dir=$(make_reviewed_case review-none "$REVIEW_LIVE")
+  mkdir -p "$case_dir/home/data/review-other" "$case_dir/home/data/review-damaged"
+  printf '{"type":"proof","of":"task-x10","head":"%s"}\n' "$REVIEW_OLD" \
+    > "$case_dir/home/data/review-other/result.json"
+  printf '{"type":"proof","of":"task-x1",' > "$case_dir/home/data/review-damaged/result.json"
+  review_merge "$case_dir" https://github.com/example/repo/pull/307 \
+    || fail "review-none: a task without a review record must merge: $(cat "$case_dir/stderr")"
+  assert_no_grep 'review' "$case_dir/stderr" "review-none: the script must print nothing about a review"
+  pass "fm-pr-merge merges an examined head, and a task without a review record"
+}
+
+test_review_record_refuses_auto_and_update_branch() {
+  local case_dir rc=0
+  case_dir=$(make_reviewed_case review-auto "$REVIEW_LIVE")
+  send_proof "$case_dir" review-a "$REVIEW_LIVE"
+  review_refuses "$case_dir" review-auto "the task has a review record, so --auto is refused" \
+    https://github.com/example/repo/pull/308 --attended-override -- --auto --squash
+
+  case_dir=$(make_reviewed_case review-update "$REVIEW_LIVE")
+  send_proof "$case_dir" review-a "$REVIEW_LIVE"
+  review_refuses "$case_dir" review-update "the task has a review record, so --update-branch is refused" \
+    https://github.com/example/repo/pull/309 --update-branch
+
+  case_dir=$(make_gitlab_case review-gl-auto)
+  send_proof "$case_dir" review-a "$MR_HEAD"
+  review_merge "$case_dir" "$MR_URL" --attended-override -- --auto-merge || rc=$?
+  expect_code 1 "$rc" "review-gl-auto: the merge must be refused"
+  assert_grep "the task has a review record, so --auto is refused" "$case_dir/stderr" \
+    "review-gl-auto: the refusal text"
+  [ -z "$(glab_merge_line "$case_dir/glab.log")" ] || fail "review-gl-auto: glab mr merge ran"
+  pass "fm-pr-merge refuses --auto and --update-branch for a task with a review record"
+}
+
+test_review_of_another_head_refuses_on_each_forge
+test_review_without_a_proof_of_the_live_head_refuses
+test_review_of_the_live_head_and_no_review_record_merge_as_before
+test_review_record_refuses_auto_and_update_branch
 test_squash_summary_uses_title_and_what_changed
 test_squash_summary_reads_crlf_bodies
 test_squash_summary_falls_back_to_repository_default
