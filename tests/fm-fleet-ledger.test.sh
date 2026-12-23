@@ -195,6 +195,9 @@ test_task_finished_takes_a_result_only_from_a_current_message_of_the_task() {
   done <<'CASES'
 one-fail~.success.B = {state: "fail"}~["fail","none"]
 one-not-run~.success.B = {state: "not-run"}~["not-run","none"]
+damaged-text~.success.B = "fail"~["not-run","none"]
+damaged-null~.success.B = null~["not-run","none"]
+damaged-list~.success.B = []~["not-run","none"]
 no-criterion~.success = {}~[null,"none"]
 shared-form~del(.contract)~["pass","none"]
 old-contract~.contract = 1~[null,null]
@@ -268,6 +271,38 @@ test_a_read_that_does_not_end_stops_at_the_limit() {
   [ "$((SECONDS - started))" -lt 30 ] || fail "the reads passed the limit"
   assert_equals '[null,null,null]' "$(finished '[.type, .result, .lesson]')" "stopped reads"
   pass "all reads of the sources together stop at the limit"
+}
+
+dispatch_task() {
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" dispatched "$TASK" ship sample claude '' || fail "dispatched failed"
+}
+
+test_a_result_from_before_the_last_start_is_not_used() {
+  local fields='[.result, .of, .lesson, .type]'
+  finished_case reused
+  contract_file
+  result_file '.lesson = "none"'
+  touch -t 202001010000 "$HOME_DIR/data/$TASK/result.json"
+  dispatch_task
+  clean_up
+  assert_equals '["not-run",null,null,"back-end@v1"]' "$(finished "$fields")" "a message of an earlier run"
+  finished_case current
+  contract_file
+  dispatch_task
+  result_file '.lesson = "none"'
+  touch -t 203001010000 "$HOME_DIR/data/$TASK/result.json"
+  clean_up
+  assert_equals '["pass",null,"none","back-end@v1"]' "$(finished "$fields")" "a message of this run"
+  pass "task.finished gives not-run for a message from before the last start of the task"
+}
+
+test_an_event_after_a_torn_line_starts_on_its_own_line() {
+  finished_case torn
+  printf '{"v":1,"torn' > "$HOME_DIR/state/fleet-ledger.jsonl"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" cleaned_up "$TASK" || fail "cleaned_up failed"
+  assert_equals $'task.finished\ntask.cleaned_up' \
+    "$(tail -n +2 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -r .event)" "the events after a torn line"
+  pass "an event after a torn line starts on its own line"
 }
 
 test_a_lead_gets_no_task_finished() {
@@ -494,5 +529,7 @@ test_task_finished_refuses_incorrect_values
 test_a_damaged_source_does_not_stop_the_cleanup
 test_a_pipe_or_a_link_is_not_read
 test_a_read_that_does_not_end_stops_at_the_limit
+test_a_result_from_before_the_last_start_is_not_used
+test_an_event_after_a_torn_line_starts_on_its_own_line
 test_a_lead_gets_no_task_finished
 test_a_failed_finished_event_does_not_stop_the_cleanup

@@ -157,6 +157,7 @@ append() {
   line=$(jq -cn --arg event "$event" --arg task "$task" "$@" \
     "def n: if . == \"\" then null else . end; {v: 1, ts: (now | floor), event: \$event, task: \$task} + ($extra)") \
     || return 1
+  [ ! -s "$LEDGER" ] || [ -z "$(tail -c 1 "$LEDGER")" ] || printf '\n' >> "$LEDGER" || return 1
   printf '%s\n' "$line" >> "$LEDGER"
 }
 
@@ -250,7 +251,7 @@ def final_message($version):
     and ((has("contract") | not) or $version == null or .contract == $version));
 def outcome:
   if .type == "proof" then .verdict
-  else [.success | objects | .[] | objects | .state]
+  else [.success | objects | .[] | if type == "object" then .state else null end]
     | if length == 0 then null elif any(. == "fail") then "fail" elif all(. == "pass") then "pass" else "not-run" end
   end
   | valid(one_of(["pass", "fail", "not-run"]));
@@ -264,14 +265,25 @@ def outcome:
     machine: ($machine | valid(word)),
     account: ($account | valid(tenant_name)),
     tokens: null,
-    result: ($final | outcome),
+    result: (if $stale == "" then $final | outcome else "not-run" end),
     of: (if $final.type == "proof" then $final.of | valid(task_name) else null end),
     lesson: ($final.lesson | if [lesson_problems("lesson")] == [] then . else null end)
   }
 JQ
 
+from_an_earlier_start() {
+  local line written
+  [ -f "$LEDGER" ] || return 1
+  line=$(grep -F -- "\"event\":\"task.dispatched\",\"task\":\"$1\"," "$LEDGER" | tail -n 1)
+  line=${line##*'"ts":'}
+  line=${line%%,*}
+  case "$line" in ''|*[!0-9]*) return 1 ;; esac
+  written=$(fm_path_mtime "$2") || return 1
+  [ "$written" -le "$line" ]
+}
+
 finished_record() {
-  local task=$1 account='' labels='' contract message machine
+  local task=$1 account='' labels='' contract message machine stale=''
   [ "$(meta_value "$task" kind)" != secondmate ] || return 0
   READ_DEADLINE=$((SECONDS + READ_SECONDS))
   read_source "$CONFIG/account-labels"
@@ -282,11 +294,16 @@ finished_record() {
   contract=$SOURCE_TEXT
   read_source "$DATA/$task/result.json"
   message=$SOURCE_TEXT
+  if [ -n "$message" ] && from_an_earlier_start "$task" "$DATA/$task/result.json"; then
+    message=''
+    stale=yes
+  fi
   machine=$(hostname 2>/dev/null) || machine=''
   jq -cn -L "$SCRIPT_DIR" --arg task "$task" --rawfile contract <(printf '%s' "$contract") \
     --rawfile message <(printf '%s' "$message") \
     --arg worker_type "$(meta_value "$task" worker_type)" --arg tenant "$(meta_value "$task" tenant)" \
     --arg effort "$(meta_value "$task" effort)" --arg machine "${machine%%.*}" --arg account "$account" \
+    --arg stale "$stale" \
     "$FINISHED_PROGRAM"
 }
 

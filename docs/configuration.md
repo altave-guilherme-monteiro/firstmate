@@ -906,6 +906,7 @@ personal ordinary
 The first word is the label, of letters, digits, and hyphens.
 The rest of the line is the account, `ordinary` or an absolute path, written exactly as in [`config/claude-accounts`](#several-claude-accounts-configclaude-accounts).
 An incorrect line gives a warning and no label, and it never stops a cleanup.
+The file is read only when it is a regular file and not a link, at most 1 MiB of it is read, and its lines end with a line feed alone.
 An account with no label, or with two different labels, gives `null`.
 
 ## Firstmate role (config/firstmate-role)
