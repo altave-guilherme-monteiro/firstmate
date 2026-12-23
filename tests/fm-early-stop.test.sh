@@ -494,12 +494,12 @@ test_a_detached_test_from_another_terminal_is_left_with_a_record() {
   mkdir "$W/wt"
   # shellcheck disable=SC2016
   start_agent "$H" fix-a1 ship bash -c 'cd "$1/wt" &&
-    tmux -L started new-session -d -s user "exec sleep 300" &&
-    tmux -L started display-message -p "#{pid}" >"$1/server" &&
+    tmux -L another new-session -d -s user "exec sleep 300" &&
+    tmux -L another display-message -p "#{pid}" >"$1/server" &&
     (setsid nohup bash "$1/fm-proof-heavy.sh" of-the-worker >/dev/null 2>&1 &)' _ "$W"
   wait_until test -s "$W/server" || fail "the worker did not start its terminal server"
   AGENT_PIDS+=("$(cat "$W/server")")
-  tmux -L started new-window -d -c "$W/wt" "setsid -f bash '$W/fm-proof-heavy.sh' of-the-user; sleep 300" ||
+  tmux -L another new-window -d -c "$W/wt" "setsid -f bash '$W/fm-proof-heavy.sh' of-the-user; sleep 300" ||
     fail "the user did not start a test"
   wait_until runs_like 'fm-proof-heavy.sh of-the-worker$' || fail "the test of the worker did not start"
   wait_until runs_like 'fm-proof-heavy.sh of-the-user$' || fail "the test of the user did not start"
