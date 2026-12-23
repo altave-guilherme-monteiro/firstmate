@@ -14,7 +14,9 @@
 # FM_FAKE_TMUX_WINDOW, capture-pane echoes FM_FAKE_TMUX_CAPTURE) plus a fake
 # treehouse (durable lease of FM_FAKE_TREEHOUSE_HOME, recording the lease holder
 # to FM_FAKE_TREEHOUSE_LEASE_FILE; `return` removes the target and lease unless
-# FM_FAKE_TREEHOUSE_RETURN_FAIL is set). Echoes the fakebin dir.
+# FM_FAKE_TREEHOUSE_RETURN_FAIL is set, and keeps the target like a pool slot
+# when FM_FAKE_TREEHOUSE_RETURN_KEEP is set, making it unwritable too when
+# FM_FAKE_TREEHOUSE_RETURN_READONLY is set). Echoes the fakebin dir.
 make_fake_tmux() {
   local dir=$1 fakebin capture
   fakebin=$(fm_fakebin "$dir")
@@ -162,6 +164,10 @@ case "${1:-}" in
     done
     [ -z "${FM_FAKE_TREEHOUSE_RETURN_FAIL:-}" ] || exit 17
     [ -n "${FM_FAKE_TREEHOUSE_LEASE_FILE:-}" ] && rm -f "$FM_FAKE_TREEHOUSE_LEASE_FILE"
+    if [ -n "${FM_FAKE_TREEHOUSE_RETURN_KEEP:-}" ]; then
+      [ -z "${FM_FAKE_TREEHOUSE_RETURN_READONLY:-}" ] || chmod a-w "$target"
+      exit 0
+    fi
     [ -n "$target" ] && rm -rf -- "$target"
     exit 0
     ;;

@@ -38,6 +38,7 @@
 #   fm-captain-hold.sh complete <origin-id> (--none | <task-id>...)
 #   fm-captain-hold.sh verify <origin-id>
 #   fm-captain-hold.sh open <task-id> [--identity] [--distinguish-absent]
+#   fm-captain-hold.sh released <task-id> [--contains <text>] [--approves <url>]
 #   fm-captain-hold.sh diverged
 #   fm-captain-hold.sh reconcile list
 #   fm-captain-hold.sh reconcile close <task-id> --evidence-file <path>
@@ -261,6 +262,24 @@
 # crew task reaches a due stale alarm - its open backlog hold need not appear in
 # the task's last status line - and on a 0 bounds repeated alarms from new pane
 # hashes for the decision.
+#
+# `released` is the read-only predicate bin/fm-pr-merge.sh asks for a recorded
+# user approval: exit 0 means the task is not held for the captain, is open or
+# is a decision row the release closed, and its newest resolution record has
+# mode `released`, which only `answer --release` writes. A record whose text
+# holds an automatic decision (`decide --auto`) is not the user's and does not
+# count. Exit 1 means it is not released, whether the task is absent, still
+# held, answered another way, or never answered. With `--contains <text>` the
+# newest record's captain decision must also contain that exact text, not as
+# part of a longer word; the decision is recovered through its recorded digest,
+# so a hold's own reason or an older record can never satisfy it. With
+# `--approves <url>` the whole answer in that record must be the line
+# `Merge <url>`, with only space or empty lines after it. The answer is the
+# whole decision; for a keyed answer it is the shown label, else the answer
+# value; for a typed record every question must have that answer
+# (fm_hold_spec_every_answer_is, bin/fm-hold-spec-lib.sh). The question text
+# and an option that was not selected never count. It prints nothing and
+# mutates nothing.
 #
 # `diverged` is the read-only guard over the seam between the two records of
 # one captain call. See "record divergence" beside command_diverged below.
@@ -2561,6 +2580,94 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
   exit 2
 }
 
+newest_recorded_decision() {
+  local shown=$1 digest body candidate='' line count=0
+  digest=$(recorded_decision_digest "$shown") || return 1
+  body=$(decode_shown_value "$shown") || return 1
+  case "$body" in
+    *"Captain decision:"$'\n'*) body=${body#*"Captain decision:"$'\n'} ;;
+    *) return 1 ;;
+  esac
+  while IFS= read -r line && [ "$count" -lt "$RELEASED_DECISION_LINE_MAX" ]; do
+    if [ "$count" -eq 0 ]; then candidate=$line; else candidate="$candidate"$'\n'"$line"; fi
+    count=$((count + 1))
+    if [ "$(sha256_text "$candidate")" = "$digest" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done <<EOF
+$body
+EOF
+  return 1
+}
+
+released_approves() {  # <decision> <task-body> <url>
+  local decision=$1 body spec answer
+  body=$(decode_shown_value "$2") || return 1
+  spec=$(fm_hold_spec_extract "$body")
+  if [ -n "$spec" ] && [ "$decision" = "$(fm_hold_spec_summary "$spec")" ]; then
+    fm_hold_spec_every_answer_is "$spec" "Merge $3"
+    return
+  fi
+  answer=$decision
+  case "$decision" in
+    "Captain answered this call through "* | "Captain answered this decision through "*)
+      answer=${decision#*$'\n'}
+      case "$answer" in "Task: "* | "Decision key: "*) ;; *) return 1 ;; esac
+      answer=${answer#*$'\n'}
+      case "$answer" in "Answer: "*) answer=${answer#Answer: } ;; *) return 1 ;; esac
+      case "$answer" in
+        *$'\n'"Answer as shown to the captain: "*)
+          [[ ${answer#*$'\n'} == "Answer as shown to the captain: "* ]] || return 1
+          answer=${answer#*$'\n'"Answer as shown to the captain: "}
+          ;;
+      esac
+      ;;
+  esac
+  [ "${answer%"${answer##*[![:space:]]}"}" = "Merge $3" ]
+}
+
+command_released() {
+  local id='' needle='' url='' show body decision
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --contains)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
+        needle=$2
+        shift
+        ;;
+      --approves)
+        [ "$#" -ge 2 ] && [ -n "$2" ] || { usage >&2; exit 2; }
+        url=$2
+        shift
+        ;;
+      -*) usage >&2; exit 2 ;;
+      *)
+        [ -z "$id" ] || { usage >&2; exit 2; }
+        id=$1
+        ;;
+    esac
+    shift
+  done
+  validate_slug task-id "$id"
+  fm_tasks_axi_compatible || fail "compatible tasks-axi is required"
+  task_show "$id" || return 1
+  show=$TASK_SHOW_OUTPUT
+  [ "$(show_field_value "$show" hold_kind)" != captain ] || return 1
+  [ "$(show_field "$show" state)" != "done" ] || [ "$(show_field_value "$show" kind)" = captain ] || return 1
+  body=$(show_field "$show" body)
+  [ "$(recorded_resolution_mode "$body" || true)" = released ] || return 1
+  decision=$(newest_recorded_decision "$body") || return 1
+  ! fm_hold_spec_summary_is_automatic "$decision" || return 1
+  [ -z "$url" ] || released_approves "$decision" "$body" "$url" || return 1
+  [ -n "$needle" ] || return 0
+  case " $decision " in
+    *[!A-Za-z0-9_-]"$needle"[!A-Za-z0-9_-]*) return 0 ;;
+  esac
+  return 1
+}
+
+RELEASED_DECISION_LINE_MAX=256
 HOLD_SPEC_TITLE_MAX=80
 HOLD_SPEC_FILE_MAX_BYTES=65536
 HOLD_LIST_LIMIT=500
@@ -2869,7 +2976,7 @@ close_decided_task() {
 }
 
 announce_answer() {  # <task-id> <question-id> <option-id|-> <note> <spec-after-answer>
-  local id=$1 question=$2 option=$3 note=$4 spec=$5 label origin status_file line main_home='' main_state key payload rc
+  local id=$1 question=$2 option=$3 note=$4 spec=$5 label origin status_file line main_home='' key payload rc
   label=$(printf '%s' "$spec" | jq -r --arg q "$question" --arg o "$option" '
     [.questions[] | select(.id == $q)][0] as $question
     | if $o == "-" then "comment only" else ([$question.options[] | select(.id == $o) | .label][0] // $o) end')
@@ -2884,13 +2991,15 @@ announce_answer() {  # <task-id> <question-id> <option-id|-> <note> <spec-after-
   [ -n "$main_home" ] || return 0
   key="decision-answered:$FM_HOME:$id:$question"
   payload="decision answered: $FM_HOME $id $question -> $label"
-  (
-    STATE="$main_home/state"
-    FM_WAKE_QUEUE="$STATE/.wake-queue"
-    FM_WAKE_QUEUE_LOCK="$STATE/.wake-queue.lock"
-    fm_wake_append check "$key" "$payload"
-  ) || rc=$?
+  (append_wake_to_home "$main_home" "$key" "$payload") || rc=$?
   [ "${rc:-0}" -eq 0 ] || printf 'actionable: the answer to %s %s could not queue its wake in %s\n' "$id" "$question" "$main_home" >&2
+}
+
+append_wake_to_home() {
+  local STATE="$1/state"
+  local FM_WAKE_QUEUE="$STATE/.wake-queue"
+  local FM_WAKE_QUEUE_LOCK="$STATE/.wake-queue.lock"
+  fm_wake_append check "$2" "$3"
 }
 
 answer_main_home() {
@@ -3072,6 +3181,7 @@ case "${1:-}" in
   complete) shift; command_complete "$@" ;;
   verify) shift; command_verify "$@" ;;
   open) shift; command_open "$@" ;;
+  released) shift; command_released "$@" ;;
   diverged) shift; command_diverged "$@" ;;
   reconcile) shift; command_reconcile "$@" ;;
   pr-policy) shift; command_pr_policy "$@" ;;

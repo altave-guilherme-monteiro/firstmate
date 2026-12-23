@@ -207,11 +207,27 @@
 # secondmate retirement, every parent pending-reply record for that id (resolved
 # leftovers included) and its delivery confirmation is removed so retired mates
 # cannot leave durable reply expectations behind. Non-forced retirement refuses
-# while any of those records is still unresolved. Teardown then discards child
+# while any of those records is still unresolved. Without --force, retirement of
+# a standalone home also refuses, before the first change, while a project copy
+# in its projects/ has uncommitted or untracked files, a stash, or a commit on no
+# remote-tracking branch, or cannot be examined, and it names each one. Ignored
+# files and symbolic links are not examined, and a treehouse pool home does not
+# get this check. Teardown then discards child
 # work, kills child runtime endpoints, and removes the retired home. Removing a
 # leased home releases its durable treehouse lease so the pool slot is freed,
 # never left leased forever. If the treehouse return fails, teardown leaves the
-# leased home and state in place instead of hiding a still-held lease.
+# leased home and state in place instead of hiding a still-held lease. After a
+# successful return it clears the lead's private material from the slot.
+# A slot it cannot clear keeps each path and the lead's child pool, names each
+# path, and is reported lost (bin/fm-lead-residue-lib.sh owns the paths and the
+# test).
+# Before the first step that changes a lead home, retirement saves a copy of
+# its data/ in retired-leads/ of the running home (of FM_HOME/data when the
+# record folder is inside the lead home), prints that path, and compares the
+# copy again directly before the delete. A failed or different copy deletes
+# nothing from data/, also with --force; --force proves that each lead home in
+# the tree can be copied before it discards child work
+# (bin/fm-lead-residue-lib.sh owns the rule).
 # Usage: fm-teardown.sh <task-id> [--force] [--legacy-record]
 #   --force skips ordinary-task dirty and landed-work checks, skips scout report
 #   checks and closes the scout as discarded with no report recorded, and
@@ -410,7 +426,8 @@ for _teardown_source in \
   fm-dod-lib.sh \
   fm-wake-lib.sh \
   fm-path-lib.sh \
-  fm-lease-lib.sh
+  fm-lease-lib.sh \
+  fm-lead-residue-lib.sh
 do
   teardown_require_source "$SCRIPT_DIR/$_teardown_source"
 done
@@ -439,6 +456,7 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+. "${SCRIPT_DIR%/bin}/bin/fm-lead-residue-lib.sh"
 # The bounded remote-ref refresh is shared with the done-claim gate.
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
@@ -1212,6 +1230,7 @@ remote_secondmate_teardown() {
   if [ "$rc" -eq "$TEARDOWN_LOST_SLOT_EXIT" ]; then
     printf '%s\n' "$out" | grep -E '^(warning: treehouse return left pool slot |  )' >&2 || true
   fi
+  printf '%s\n' "$out" | grep '^saved the data folder of lead ' || true
   teardown_export_records "$STATE" "$ID" || return 1
   remote_recovery_paths_validate recheck || {
     echo "error: remote home retired but local recovery paths changed; preserving the local route for retry" >&2
@@ -1236,7 +1255,7 @@ remote_secondmate_teardown() {
   fm_backlog_atomic_transition remove "$STATE/$ID.meta" "task record" "$STATE" || return 1
   rm -f -- "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
     "$(fm_wake_signal_seen_path "$STATE" "$STATE/$ID.turn-ended")" \
-    "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID"
+    "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" "$STATE/.secondmate-suspended-$ID"
   printf 'teardown %s complete (remote %s:%s)\n' "$ID" "$remote_host" "$remote_home"
   return "$rc"
 }
@@ -2168,6 +2187,16 @@ teardown_note_dirty_return() {
   printf '%s\n' "$residue" | sed 's/^/  /' >&2
 }
 
+teardown_clear_lead_residue() {
+  local slot=$1 saved=$2 refused
+  [ -d "$slot" ] || return 0
+  refused=$(fm_lead_residue_clear "$slot" "$saved") && return 0
+  TEARDOWN_POOL_SLOT_LOST=1
+  echo "warning: returned pool slot $slot still holds a retired lead home's private paths; a person must check them, so the pool lost this slot. Remaining paths:" >&2
+  printf '%s\n' "$refused" | sed 's/^/  /' >&2
+  return 1
+}
+
 print_discard_hold_hint() {
   local spec spec_file
   spec_file="\${TMPDIR:-/tmp}/$ID-discard.json"
@@ -3048,12 +3077,94 @@ t3code_secondmate_home_shutdown_barrier() {  # <home> <task-id>
   reap_task_worktree_processes "secondmate home" "$1"
 }
 
+refuse_unsaved_lead_data() {  # <label> <reason>
+  printf 'REFUSED: the data folder of %s has no complete saved copy, so it was not deleted:\n  %s\n' "$1" "$2" >&2
+}
+
+preflight_lead_data_copies() {  # <home> <task-id>
+  local home=$1 id=$2 reason child_meta child_home
+  [ -d "$home" ] || return 0
+  reason=$(fm_lead_residue_trial "$home" "$LEAD_COPY_PARENT" "$id") || {
+    refuse_unsaved_lead_data "lead $id" "$reason"
+    return 1
+  }
+  for child_meta in "$home/state"/*.meta; do
+    [ -e "$child_meta" ] || continue
+    [ "$(meta_value "$child_meta" kind)" = secondmate ] || continue
+    child_home=$(meta_value "$child_meta" home)
+    [ -n "$child_home" ] || child_home=$(meta_value "$child_meta" worktree)
+    preflight_lead_data_copies "$child_home" "$(basename "$child_meta" .meta)" || return 1
+  done
+}
+
+project_copy_unlanded_work() {  # <copy>
+  local copy=$1 top changes stashes commits submodules submodule records record linked count=0
+  if ! top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) || [ ! "$top" -ef "$copy" ] \
+    || ! changes=$(LC_ALL=C git --no-optional-locks -C "$copy" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) \
+    || [[ $'\n'$changes == *$'\n'warning:* ]] \
+    || ! stashes=$(git -C "$copy" stash list 2>/dev/null) \
+    || ! commits=$(git -C "$copy" rev-list --exclude=refs/stash --all --not --remotes -- 2>/dev/null); then
+    printf '%s: cannot be examined\n' "$copy"
+    return
+  fi
+  [ -z "$changes" ] || printf '%s: uncommitted or untracked files: %s\n' "$copy" "$(grep -c '' <<< "$changes")"
+  [ -z "$stashes" ] || printf '%s: stash entries: %s\n' "$copy" "$(grep -c '' <<< "$stashes")"
+  [ -z "$commits" ] || printf '%s: commits on no remote: %s\n' "$copy" "$(grep -c '' <<< "$commits")"
+  submodules=$(git -C "$copy" submodule --quiet foreach pwd 2>/dev/null) \
+    || printf '%s: submodules cannot be examined\n' "$copy"
+  while IFS= read -r submodule; do
+    [ -z "$submodule" ] || project_copy_unlanded_work "$submodule"
+  done <<< "$submodules"
+  [ "${2:-}" != linked ] || return 0
+  records=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/worktrees
+  if [ -e "$records" ]; then
+    while IFS= read -r -d '' record; do
+      [ -r "$record/gitdir" ] && [ -s "$record/gitdir" ] || printf '%s: linked copies cannot be examined\n' "$copy"
+    done < <(find -H "$records" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null || printf '\0')
+  fi
+  while IFS= read -r -d '' linked; do
+    case "$linked" in
+      unreadable) printf '%s: linked copies cannot be examined\n' "$copy" ;;
+      'worktree '*)
+        linked=${linked#worktree }
+        [ "$((count += 1))" -gt 1 ] && [ ! "$linked" -ef "$copy" ] || continue
+        [[ $(LC_ALL=C stat -- "$linked" 2>&1) != *'No such file or directory' ]] || continue
+        project_copy_unlanded_work "$linked" linked
+        ;;
+    esac
+  done < <(git -C "$copy" worktree list --porcelain -z 2>/dev/null || printf 'unreadable\0')
+}
+
+refuse_unlanded_standalone_home() {  # <home> <task-id>
+  local home=$1 copies copy work=''
+  [ -d "$home/projects" ] || return 0
+  ! firstmate_home_has_treehouse_slot "$home" || return 0
+  if copies=$(find -H "$home/projects" -mindepth 1 -maxdepth 1 -type d 2>/dev/null); then
+    while IFS= read -r copy; do
+      [ -z "$copy" ] || work+=$(project_copy_unlanded_work "$copy")$'\n'
+    done <<< "$copies"
+  else
+    work="$home/projects: cannot be examined"
+  fi
+  work=$(sed '/^$/d' <<< "$work")
+  [ -n "$work" ] || return 0
+  printf 'REFUSED: secondmate %s has unlanded project work, so nothing was changed:\n' "$2" >&2
+  printf '%s\n' "$work" | sed 's/^/  /' >&2
+  echo "Push or remove that work. --force discards it; use it only when the captain says to discard it." >&2
+  return 1
+}
+
 remove_firstmate_home() {  # <home> <label> <task-id> <backend>
-  local home=$1 label=$2 expected_id=${3:-} backend=${4:-} abs_home_path process_event_backup pool_root
+  local home=$1 label=$2 expected_id=${3:-} backend=${4:-} abs_home_path process_event_backup pool_root saved reason
   [ -n "$home" ] || return 0
   [ -e "$home" ] || return 0
   abs_home_path=$(validate_firstmate_home_for_removal "$home" "$label" "$expected_id") || return 1
   [ -n "$abs_home_path" ] || return 0
+  saved=$(fm_lead_residue_save "$abs_home_path" "$LEAD_COPY_PARENT" "$expected_id") || {
+    refuse_unsaved_lead_data "$label" "$saved"
+    return 1
+  }
+  [ -z "$saved" ] || printf 'saved the data folder of lead %s to %s\n' "$expected_id" "$saved"
   pool_root=$(fm_treehouse_spawn_root "$abs_home_path") || pool_root=
   # A T3 secondmate's home carries the environment its spawn wrote there.
   # Remove it after home validation and before returning its pooled Git index.
@@ -3073,6 +3184,11 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend>
   # Read-only strip dirs sit at state/<id>.git-hooks, and a remote secondmate's
   # own one under state/parent-route/, so search the whole state tree.
   find "$abs_home_path/state" -type d -name '*.git-hooks' -exec chmod u+w {} + 2>/dev/null || true
+  reason=$(fm_lead_residue_verify "$abs_home_path" "$saved") || {
+    refuse_unsaved_lead_data "$label" "$reason"
+    restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
+    return 1
+  }
   if firstmate_home_has_treehouse_slot "$abs_home_path"; then
     command -v treehouse >/dev/null 2>&1 || {
       echo "error: treehouse command not found; cannot return $label $abs_home_path" >&2
@@ -3085,7 +3201,9 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend>
       return 1
     }
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
-    remove_secondmate_treehouse_pool "$pool_root"
+    if teardown_clear_lead_residue "$abs_home_path" "$saved"; then
+      remove_secondmate_treehouse_pool "$pool_root"
+    fi
     return 0
   fi
   if safe_rm_rf "$abs_home_path" "$label"; then
@@ -3791,6 +3909,12 @@ if [ "$KIND" = secondmate ]; then
   handoff_wake_retire_validate || exit 1
   pending_replies_recovery_validate initial || exit 1
   validate_firstmate_home_for_removal "$HOME_PATH" "secondmate home" "$ID" >/dev/null || exit 1
+  [ "$FORCE" = "--force" ] || refuse_unlanded_standalone_home "$HOME_PATH" "$ID" || exit 1
+  LEAD_COPY_PARENT=$DATA
+  if [ -d "$HOME_PATH" ] && [ -d "$DATA" ] \
+    && path_is_ancestor_of "$(removal_target_abs_path "$HOME_PATH")" "$(removal_target_abs_path "$DATA")"; then
+    LEAD_COPY_PARENT=$FM_HOME/data
+  fi
   if [ "$FORCE" = "--force" ]; then
     validate_firstmate_home_children_removal "$HOME_PATH" || exit 1
     preflight_descendant_task_locks "$HOME_PATH" || exit 1
@@ -3821,6 +3945,7 @@ if [ "$KIND" = secondmate ]; then
 fi
 
 if [ "$KIND" = secondmate ] && [ "$FORCE" = "--force" ]; then
+  preflight_lead_data_copies "$HOME_PATH" "$ID" || exit 1
   cleanup_firstmate_home_children "$HOME_PATH" || exit $?
 fi
 
@@ -4314,7 +4439,7 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
   "$STATE/$ID.review-park" "$STATE/.review-park-closed-$ID" \
   "$STATE/$ID.pr-register-timed-out" \
   "$STATE/.$ID.branch-outcome-index" "$STATE/.parked-gate-wake-$ID" \
-  "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID"
+  "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" "$STATE/.secondmate-suspended-$ID"
 # kiro's per-task home is a directory (its relocated KIRO_HOME holds the hook
 # agent config, the trust setting, and this task's sessions), so it needs a
 # recursive removal rather than the file rm above.

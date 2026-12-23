@@ -28,6 +28,15 @@
 #   closes that blocker.
 # With --read-only, only a covered end and "off" give the exit status 0.
 #
+# A proof of a contract with "examines" covers an end only when
+# "bin/fm-proof.sh check" also accepts it. A refusal of that check is a refusal
+# of the end. A check that did not run is a cause that the worker cannot
+# correct. The script holds no file lock during that check, and the check has a
+# limit of FM_PROOF_CHECK_SECONDS seconds, from 1 to 20, below the limit of the
+# end hook. Each other value gives 20, so a wrong setting cannot remove or extend
+# the limit, and it does not block a correct proof. A check that reaches the
+# limit did not run.
+#
 # docs/architecture/worker-contract.md owns the rules.
 # shellcheck disable=SC1091,SC2329
 set -u
@@ -44,6 +53,8 @@ SCRIPT_KEYS="early-stop|$BLOCKER_KEY"
 REFUSAL_LIMIT=3
 COUNT_REPORTED=$((REFUSAL_LIMIT + 1))
 TEXT_MAX=300
+EVIDENCE_SECONDS=${FM_PROOF_CHECK_SECONDS:-20}
+[[ "$EVIDENCE_SECONDS" =~ ^([1-9]|1[0-9]|20)$ ]] || EVIDENCE_SECONDS=20
 NOT_COVERED=10
 UNCORRECTABLE=11
 INTERNAL_ERROR='contract-check failed with an internal error'
@@ -201,7 +212,8 @@ read_message() {
     read -r UNTIL
     read -r ON
     IFS= read -r SUMMARY
-  } < <(jq -r '.type, .at, .seen, .key // "", .head // "", .until // "", .on // "", .summary' "$1")
+  } < <(jq -r -L "$SCRIPT_DIR" --slurpfile contract "$CONTRACT" 'include "fm-form";
+    .type, .at, .seen, .key // "", .head // "", .until // "", .on // "", status_note($contract[0])' "$1")
 }
 
 is_own_line() {
@@ -226,6 +238,28 @@ copy_matches() {
     || { GAP='the copy has an uncommitted file: commit or remove it, then send the result again'; return 1; }
 }
 
+evidence_covers() {
+  local examined output status=0
+  examined=$(jq 'has("examines")' "$CONTRACT" 2>/dev/null) || examined=''
+  [ "$examined" != false ] || return 0
+  [ "$examined" = true ] || {
+    NOT_RUN='the evidence check of your proof did not run: the contract cannot be read'
+    GAP=$NOT_RUN
+    return 1
+  }
+  output=$(fm_run_timed "$EVIDENCE_SECONDS" env FM_DATA_OVERRIDE="$DATA" \
+    "$SCRIPT_DIR/fm-proof.sh" check "$ID" "$1" 2>&1) || status=$?
+  case "$status" in
+    0) return 0 ;;
+    1) GAP="the evidence of your proof is refused: $(printf '%s\n' "$output" | grep -m 1 'refused: ')" ;;
+    *)
+      NOT_RUN="the evidence check of your proof did not run: ${output:-status $status}"
+      GAP=$NOT_RUN
+      ;;
+  esac
+  return 1
+}
+
 evaluation_covers() {
   local line verb
   line=$(last_crew_status_line "$STATUS" "$SCRIPT_KEYS")
@@ -234,7 +268,8 @@ evaluation_covers() {
     GAP="the line of your $TYPE is not the newest line of the status file: send the $TYPE again"
     return 1
   fi
-  [ "$TYPE" != result ] || [ -z "$HEAD" ] || copy_matches
+  [ "$TYPE" != result ] || [ -z "$HEAD" ] || copy_matches || return 1
+  [ "$TYPE" != proof ] || evidence_covers "$1"
 }
 
 open_key_covers() {
@@ -279,7 +314,7 @@ message_covers() {
     return 1
   }
   case "$TYPE" in
-    result|proof) evaluation_covers ;;
+    result|proof) evaluation_covers "$1" ;;
     question|blocked) open_key_covers ;;
     wait) wait_covers ;;
     *) GAP="${1##*/}: is not a worker message"; return 1 ;;
@@ -288,6 +323,7 @@ message_covers() {
 
 examine() {
   local file newest_at=-1 reason='no message covers this stop: send a result, a question, a blocked, or a wait message'
+  NOT_RUN=''
   status_is_safe || { printf 'the status file is a link or is not readable'; return "$UNCORRECTABLE"; }
   command -v jq >/dev/null 2>&1 || { printf 'jq is not installed'; return "$UNCORRECTABLE"; }
   contract_is_readable || {
@@ -303,6 +339,7 @@ examine() {
     [[ "$AT" =~ ^[0-9]{1,12}$ ]] || AT=0
     [ "$AT" -le "$newest_at" ] || { newest_at=$AT; reason=$GAP; }
   done
+  [ -z "$NOT_RUN" ] || { printf '%s' "$NOT_RUN"; return "$UNCORRECTABLE"; }
   printf '%s' "$reason"
   return "$NOT_COVERED"
 }
@@ -328,6 +365,7 @@ load_libraries() {
   . "$SCRIPT_DIR/fm-classify-lib.sh" \
     && . "$SCRIPT_DIR/fm-dod-lib.sh" \
     && . "$SCRIPT_DIR/fm-watch-doorbell.sh" \
+    && . "$SCRIPT_DIR/fm-timeout-lib.sh" \
     && . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
 }
 

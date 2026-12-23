@@ -5,7 +5,7 @@
 # docs/decisions/0001-decisions-and-work-panels.md owns the design.
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-captain-hold-decisions)
 TASKS_AXI_BIN=$(command -v tasks-axi || true)
@@ -53,7 +53,8 @@ EOF
 }
 
 hold_plan() {
-  local home=$1 spec="$home/spec.json"
+  local home=$1
+  local spec="$home/spec.json"
   write_spec "$spec"
   tasks_in "$home" add ship-x "Ship X" --kind ship --repo sample >/dev/null || return 1
   captain "$home" "$T0" hold sauron-merge-plan --spec "$spec" --repo sample
@@ -191,6 +192,21 @@ test_veto_refuses_after_the_window_ends() {
   pass "veto refuses after the window and the question moves to decided for you"
 }
 
+test_an_automatic_decision_is_not_a_recorded_approval() {
+  local home
+  home=$(make_home auto-release)
+  tasks_in "$home" add ship-auto "Ship it" --kind ship --repo sample >/dev/null
+  tasks_in "$home" add ship-user "Ship it too" --kind ship --repo sample >/dev/null
+  printf '%s' '{"kind":"question","questions":[{"id":"d6","text":"Which log format?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"recommendation":"b","class":"none","undo_cost":"hours"}]}' > "$home/one.json"
+  captain "$home" "$T0" hold ship-auto --spec "$home/one.json" --repo sample >/dev/null || fail "hold refused"
+  captain "$home" "$T0" hold ship-user --spec "$home/one.json" --repo sample >/dev/null || fail "hold refused"
+  captain "$home" "$T1" decide ship-auto d6 --auto >/dev/null || fail "auto decision refused"
+  captain "$home" "$T1" released ship-auto && fail "an automatic decision read as the user's approval"
+  captain "$home" "$T1" decide ship-user d6 --option b >/dev/null || fail "user decision refused"
+  captain "$home" "$T1" released ship-user || fail "the user's decision did not read as released"
+  pass "released refuses a release that an automatic decision wrote"
+}
+
 test_adopt_holds_a_status_line_and_closes_its_key() {
   local home
   home=$(make_home adopt)
@@ -313,10 +329,9 @@ test_re_hold_never_reopens_an_answered_question() {
 }
 
 test_answer_reaches_the_lead_status_and_the_main_wake() {
-  local main lead out home
+  local main lead out
   main=$(make_home answer-main)
   lead=$(make_home answer-lead)
-  home=$lead
   printf 'sample-lead\n' > "$lead/.fm-secondmate-home"
   printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$main" > "$lead/.fm-secondmate-parent"
   printf 'working [at=1]: building\n' > "$lead/state/origin-ship.status"
@@ -363,4 +378,5 @@ fm_test_run \
   test_list_reports_answered_by_events \
   test_list_legacy_hold_without_spec_shows_in_this_week \
   test_list_all_homes_reads_registered_leads_and_flags_stale_summaries \
-  test_release_of_a_captain_row_removes_it_from_queued
+  test_release_of_a_captain_row_removes_it_from_queued \
+  test_an_automatic_decision_is_not_a_recorded_approval

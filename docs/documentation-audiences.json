@@ -430,6 +430,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/delivery-path.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/event-record.md",
       "audience": "maintainer-architecture"
     },
@@ -438,7 +442,15 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/named-host-and-card-shape.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/proof-check.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/architecture/slide-check.md",
       "audience": "maintainer-architecture"
     },
     {
@@ -491,6 +503,14 @@
     },
     {
       "path": "docs/decisions/0009-knowledge-base.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0010-delivery-path.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0011-slide-check.md",
       "audience": "maintainer-architecture"
     },
     {
@@ -866,6 +886,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": "docs/fork/worker-types/back-end/instructions.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": "docs/fork/worker-types/devops.md",
       "audience": "agent-runtime"
     },
@@ -903,6 +927,10 @@
     },
     {
       "path": "docs/fork/worker-types/reviewer.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/fork/worker-types/reviewer/instructions.md",
       "audience": "agent-runtime"
     },
     {

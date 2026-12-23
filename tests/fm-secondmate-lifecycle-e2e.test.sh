@@ -225,7 +225,7 @@ phase_recovery() {
 }
 
 phase_teardown() {
-  local teardown_out corr rec leftover leftover_rec other_corr
+  local teardown_out corr rec leftover leftover_rec other_corr refusal
   corr=$(FM_HOME="$HOME_DIR" bash -c '
     . "$1"
     fm_pending_reply_create "$2" "$2/state" design "New routed work is in your backlog."
@@ -252,6 +252,19 @@ phase_teardown() {
     done
   ' _ "$ROOT/bin/fm-pending-reply-lib.sh" "$HOME_DIR" \
     || fail "could not settle pending-replies before retirement"
+  assert_equals $'?? .no-mistakes-doctor\n?? .no-mistakes-init' \
+    "$(git -C "$SUB/projects/gamma" status --porcelain --untracked-files=all)" \
+    "gamma should hold only the two no-mistakes marks"
+  if refusal=$(PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_CAPTURE="$PANE" \
+    "$ROOT/bin/fm-teardown.sh" design 2>&1); then
+    fail "retirement accepted untracked files in gamma: $refusal"
+  fi
+  assert_contains "$refusal" "projects/gamma: uncommitted or untracked files: 2" \
+    "the refusal did not name gamma and its two files"
+  assert_present "$SUB" "the refused retirement removed the secondmate home"
+  assert_present "$HOME_DIR/state/design.meta" "the refused retirement removed parent metadata"
+  assert_grep '- design ' "$HOME_DIR/data/secondmates.md" "the refused retirement removed the registry route"
+  rm -f -- "$SUB/projects/gamma/.no-mistakes-init" "$SUB/projects/gamma/.no-mistakes-doctor"
   mkdir -p "$TMP_ROOT/external-pending"
   printf 'task_id=design\nphase=resolved\n' > "$TMP_ROOT/external-pending/escape"
   mv "$HOME_DIR/state/pending-replies" "$HOME_DIR/state/pending-replies.safe"

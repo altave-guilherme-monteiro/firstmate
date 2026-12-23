@@ -841,4 +841,54 @@ test_external_review_done_with_backup_needs_the_copy
 
 test_worker_role_names_skill_and_fallback_file
 
+promote_contract_fixture() {
+  local home=$1 id=$2
+  mkdir -p "$home/state" "$home/data/$id"
+  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$home/state/$id.meta"
+  printf '%s\n' '# Task' "## Captain's intent" 'Fix the bug.' '' '## Firstmate spec' 'Reproduce it.' > "$home/data/$id/brief.md"
+}
+
+test_promotion_writes_the_next_contract_version() {
+  local home id mode delivery out status contract
+  home="$TMP_ROOT/promote-contract-home"
+  for mode in no-mistakes:pr direct-PR:pr local-only:branch; do
+    delivery=${mode#*:}
+    mode=${mode%:*}
+    id="promote-contract-$mode"
+    contract="$home/data/$id/contract.json"
+    promote_contract_fixture "$home" "$id"
+    jq -n --arg worker "$id" '{schema: "fm-contract.v1", version: 1, worker: $worker, type: "worker@v1",
+      task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "document"}' > "$contract"
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-promote.sh" "$id" --mode "$mode" --yolo off 2>&1)
+    status=$?
+    expect_code 0 "$status" "promotion with a contract should succeed"$'\n'"$out"
+    jq -n --slurpfile contract "$contract" -f "$ROOT/bin/fm-contract.jq" || fail "$mode: the new contract is not valid"
+    [ "$(jq -r '"\(.version) \(.delivery) \(.success.TEST_A)"' "$contract")" = "2 $delivery a check" ] \
+      || fail "$mode: wrong next contract: $(cat "$contract")"
+    [ "$(jq -r '"\(.version) \(.delivery)"' "$home/data/$id/contract.v1.json")" = '1 document' ] \
+      || fail "$mode: the old contract is not kept"
+    assert_grep '"head":"<full commit of your copy>"' "$home/data/$id/ship-instructions.md" "$mode: the ship instructions give no ship result example"
+  done
+  assert_grep "send a question with the key \`review\`" "$home/data/promote-contract-local-only/ship-instructions.md" \
+    "a promoted local-only task is not told to ask for the review"
+
+  id=promote-contract-bad
+  promote_contract_fixture "$home" "$id"
+  printf '{' > "$home/data/$id/contract.json"
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-promote.sh" "$id" --mode direct-PR --yolo off 2>&1)
+  status=$?
+  [ "$status" -ne 0 ] || fail "promotion accepted a contract that is not readable"
+  assert_grep 'kind=scout' "$home/state/$id.meta" "a refused promotion changed the task record"
+  assert_absent "$home/data/$id/ship-instructions.md" "a refused promotion wrote instructions"
+
+  id=promote-contract-none
+  promote_contract_fixture "$home" "$id"
+  out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-promote.sh" "$id" --mode local-only --yolo off 2>&1) \
+    || fail "promotion without a contract failed: $out"
+  assert_absent "$home/data/$id/contract.json" "promotion made a contract for a task that had none"
+  assert_no_grep 'fm-message.sh' "$home/data/$id/ship-instructions.md" "a task without a contract got the message text"
+  pass "promotion writes the next contract version only for a task with a contract"
+}
+test_promotion_writes_the_next_contract_version
+
 echo "all fm-dod-lib tests passed"
