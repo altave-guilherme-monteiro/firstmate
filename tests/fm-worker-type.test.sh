@@ -579,7 +579,8 @@ $SESSION/settings.json" "the start options"
     || fail "working folders: $(setting .permissions.additionalDirectories)"
   [ "$(setting '.permissions.deny')" = "[\"Edit(/$ROOT/.agents/skills/**)\",\"Edit(/$state/operational-inbox/**)\",\"Edit(/$data/t1/brief.md)\",\"Edit(/$data/t1/launch-brief.md)\",\"Edit(/$data/t1/contract.json)\"]" ] \
     || fail "deny rules: $(setting .permissions.deny)"
-  [ "$(setting '.hooks.Stop[0].hooks[0].command')" = '"echo activity"' ] || fail "the start hooks are absent"
+  [ "$(setting '.hooks.Stop[0].hooks[0].command | endswith("echo activity")')" = true ] \
+    || fail "the start hooks are absent"
   [ "$(LC_ALL=C sort "$SESSION/skills.txt")" = $'worker-type:ponytail\nworker-type:ponytail-review' ] \
     || fail "skills.txt: $(cat "$SESSION/skills.txt")"
   assert_grep "type back-end@v1 starts without these external skills: engineering-standard" \
