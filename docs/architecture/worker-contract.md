@@ -1,6 +1,6 @@
 # Worker contract and `contract-check`
 
-Status: the form check, the worker messages, and the decision of `contract-check` are active, and all other parts are planned.
+Status: the form check, the worker messages, the lead messages, and the decision of `contract-check` are active, and all other parts are planned.
 `bin/fm-contract.jq` checks the forms, and `bin/fm-message.sh` and `bin/fm-contract-check.sh` call it.
 No worker instructions name the message script yet, and no end of a turn and no supervisor calls the check yet.
 This document owns the exact form of the contract and of the messages, and the rules of `contract-check`.
@@ -149,8 +149,7 @@ Invalid `contract`: it has no success criterion, and the type has no version.
 ## Messages
 
 The [form check](#form-check) is active.
-`bin/fm-message.sh` sends the question, blocked, wait, result, and proof messages, and its header owns the call form.
-The messages of the lead are planned.
+`bin/fm-message.sh` sends the messages of the worker and of the lead, and its header owns the call form.
 
 The **order** is the contract, and it has no second form.
 Each other message has these fields:
@@ -512,6 +511,7 @@ Invalid `answer`: it does not name the question.
 It adds `reason` and the names of the `changed` fields.
 `contract` is the new version.
 The script writes the new contract before it sends the message.
+The script computes `changed` from the two contracts.
 
 Valid `change`:
 

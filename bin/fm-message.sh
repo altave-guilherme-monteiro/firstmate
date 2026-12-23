@@ -1,29 +1,42 @@
 #!/usr/bin/env bash
-# fm-message.sh - send one worker message of a task contract.
+# fm-message.sh - send one message of a task contract.
 #
 # Usage:
 #   FM_HOME=<home> fm-message.sh <task-id> <draft.json>
 #   fm-message.sh -h | --help
 #
-# The draft is one JSON object with "type" (question, blocked, wait, result, or
-# proof), "summary", and the fields of that type.
-# The script adds schema, worker, contract, at, and seen, checks the message with
-# bin/fm-contract.jq, writes the message file, and then writes one status line.
+# The draft is one JSON object with "type" and the fields of that type.
+#   worker: question, blocked, wait, result, or proof, each with "summary"
+#   lead:   answer, change, fix-list, or stop
+# The script adds schema, worker, and contract, and for a worker message at and
+# seen, and it checks the message with bin/fm-contract.jq.
+# A worker message becomes a message file and then one status line.
+# A lead message becomes one inbox record through bin/fm-send.sh, and it needs
+# FM_HOME. An answer also closes its question or blocker with --resolve-key.
+# A change also has "new_contract", the complete new contract. The script sets
+# its version, computes "changed", keeps the old contract as
+# data/<task-id>/contract.v<number>.json, and writes the new one before it
+# sends the record.
 # docs/architecture/worker-contract.md owns the forms and the rules.
 #
 # The first output line shows the result:
-#   sent: <status line>   exit 0
-#   refused: ...          exit 1, no file and no status line changed
+#   sent: <status line>   exit 0, a worker message
+#   sent: inbox record N  exit 0, a lead message
+#   refused: ...          exit 1, nothing written
 #   failed: ...           exit 1, a write did not complete
 # A usage error exits 2.
 #
-# After a stop between the message file and the status line, run the same command
-# again with the same draft. A key without a status line is not used, so the
-# script accepts it, writes the file again, and writes the line.
+# After a stop between two writes, run the same command again with the same
+# draft. A worker message writes its file and its line again. A change does not
+# increase the version again. A lead message that an inbox record holds is not
+# sent again; for a fix list and a stop, only a record that the worker did not
+# confirm counts. When an answer is recorded and its question is still open, the
+# line "close: <command>" gives the command that closes it.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+HOME_GIVEN=${FM_HOME:-}
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
@@ -86,25 +99,31 @@ load_draft() {
   cat -- "$1" > "$WORK/draft.json" 2>/dev/null || refuse 'give the path of your draft file' 'draft: cannot be read'
   jq -es 'length == 1 and (.[0] | type == "object")' "$WORK/draft.json" >/dev/null 2>&1 \
     || refuse "$SAME_COMMAND" 'draft: is not one JSON object'
-  owned=$(jq -r '. as $draft | ["schema", "worker", "contract", "at", "seen"][]
+  owned=$(jq -r '. as $draft
+    | (["schema", "worker", "contract", "at", "seen"] + (if .type == "change" then ["changed"] else [] end))[]
     | select(. as $name | $draft | has($name)) | "draft.\(.): the script adds this field"' "$WORK/draft.json")
   [ -z "$owned" ] || refuse 'remove that field, and run the same command again' "$owned"
   TYPE=$(jq -r '.type | tostring' "$WORK/draft.json")
   case "$TYPE" in
-    question|blocked|wait|result|proof) ;;
-    *) refuse "$SAME_COMMAND" 'draft.type: must be question, blocked, wait, result, or proof' ;;
+    question|blocked|wait|result|proof|answer|change|fix-list|stop) ;;
+    *) refuse "$SAME_COMMAND" 'draft.type: must be question, blocked, wait, result, proof, answer, change, fix-list, or stop' ;;
   esac
 }
 
-load_contract() {
-  local contract="$DATA/$ID/contract.json" status=0
-  CONTRACT_PROBLEMS=$(jq -n --slurpfile contract "$contract" -f "$PROGRAM" 2>&1) || status=$?
+contract_problems() {
+  local problems status=0
+  problems=$(jq -n --slurpfile contract "$1" -f "$PROGRAM" 2>&1) || status=$?
   case "$status" in
-    0) [ "$(jq -r '.worker' "$contract")" = "$ID" ] \
-         || CONTRACT_PROBLEMS='contract.worker: is not the task of this message' ;;
+    0) [ "$(jq -r '.worker' "$1")" = "$ID" ] || problems='contract.worker: is not the task of this message' ;;
     1) ;;
-    *) CONTRACT_PROBLEMS='contract: is absent, or is not JSON' ;;
+    *) problems='contract: is absent, or is not JSON' ;;
   esac
+  printf '%s' "$problems"
+}
+
+load_contract() {
+  local contract="$DATA/$ID/contract.json"
+  CONTRACT_PROBLEMS=$(contract_problems "$contract")
   if [ -z "$CONTRACT_PROBLEMS" ]; then
     cp -- "$contract" "$WORK/contract.json"
     VERSION=$(jq '.version' "$contract")
@@ -131,6 +150,12 @@ build_message() {
     "$WORK/draft.json" > "$WORK/message.json"
 }
 
+build_lead_message() {
+  jq --arg worker "$ID" --argjson contract "$VERSION" \
+    '. + {schema: "fm-message.v1", worker: $worker, contract: $contract}' \
+    "$WORK/draft.json" > "$WORK/message.json"
+}
+
 check_form() {
   local problems status=0
   problems=$(jq -n --slurpfile contract "$WORK/contract.json" --slurpfile message "$WORK/message.json" \
@@ -150,19 +175,25 @@ message_target() {
   printf '%s/%s/result.json' "$DATA" "$ID"
 }
 
-check_targets() {
-  local correction='remove the link or the folder, or tell the lead in the status file'
-  [ -z "$KEY" ] || [ ! -L "$DATA/$ID/messages" ] || refuse "$correction" 'message folder: is a link'
-  [ ! -d "$(message_target)" ] || refuse "$correction" 'message file: is a folder'
+check_status_file() {
   [ ! -L "$STATUS" ] || refuse 'tell the lead' 'status file: is a link'
   [ ! -e "$STATUS" ] || { [ -f "$STATUS" ] && [ -r "$STATUS" ]; } \
     || refuse 'tell the lead' 'status file: is not a readable file'
 }
 
+check_targets() {
+  local correction='remove the link or the folder, or tell the lead in the status file'
+  [ -z "$KEY" ] || [ ! -L "$DATA/$ID/messages" ] || refuse "$correction" 'message folder: is a link'
+  [ ! -d "$(message_target)" ] || refuse "$correction" 'message file: is a folder'
+  check_status_file
+}
+
+key_is_open() {
+  _fm_open_set_has "$(status_open_decisions "$STATUS")" "$KEY"
+}
+
 check_key() {
-  local open
-  open=$(status_open_decisions "$STATUS")
-  if _fm_open_set_has "$open" "$KEY"; then
+  if key_is_open; then
     [ "$TYPE" != wait ] || refuse 'use a different key' 'message.key: is the key of an open question or blocker'
   elif [ "$TYPE" != wait ] && [ -n "$(status_key_closing_verb "$STATUS" "$KEY")" ]; then
     refuse 'use a new key' 'message.key: is closed'
@@ -238,15 +269,13 @@ check_done() {
   refuse "$correction" "done: $reason"
 }
 
-write_message() {
-  local target
-  target=$(message_target)
+publish() {
   {
-    mkdir -p "${target%/*}" \
-      && STAGED=$(mktemp "${target%/*}/.staging.XXXXXX") \
-      && cat "$WORK/message.json" > "$STAGED" \
-      && mv -f "$STAGED" "$target"
-  } 2>/dev/null || stop_incomplete 'the message file is not written.'
+    mkdir -p "${2%/*}" \
+      && STAGED=$(mktemp "${2%/*}/.staging.XXXXXX") \
+      && cat "$1" > "$STAGED" \
+      && mv -f "$STAGED" "$2"
+  } 2>/dev/null || stop_incomplete "$3"
 }
 
 remove_temporary_files() {
@@ -254,12 +283,172 @@ remove_temporary_files() {
   rm -rf -- "$WORK"
 }
 
+end_last_status_line() {
+  [ -z "$(tail -c 1 "$STATUS" 2>/dev/null)" ] || { printf '\n' >> "$STATUS"; } 2>/dev/null
+}
+
 write_status_line() {
+  end_last_status_line
   { printf '%s\n' "$LINE" >> "$STATUS"; } 2>/dev/null \
     || stop_incomplete 'the message file is written, and the status line is not.'
   [ ! -e "$CONFIG/fleet-ledger" ] \
     || "$SCRIPT_DIR/fm-fleet-ledger.sh" appended "$CONFIG" "$STATUS" >/dev/null 2>&1 || true
   fm_watcher_ring_doorbell "$STATE" "$CONFIG"
+}
+
+send_worker_message() {
+  build_message
+  check_form
+  KEY=$(field '.key // empty')
+  check_targets
+  [ -z "$KEY" ] || check_key
+  LINE=$(status_line)
+  check_readings
+  check_head
+  check_done
+  publish "$WORK/message.json" "$(message_target)" 'the message file is not written.'
+  write_status_line
+  printf 'sent: %s\n' "$LINE"
+}
+
+same_terms() {
+  jq -en --slurpfile one "$1" --slurpfile other "$2" '($one[0] | del(.version)) == ($other[0] | del(.version))' \
+    >/dev/null 2>&1
+}
+
+check_contract_file() {
+  local correction='remove the link or the folder, and run the same command again'
+  [ ! -L "$1" ] || refuse "$correction" "${1##*/}: is a link"
+  [ ! -d "$1" ] || refuse "$correction" "${1##*/}: is a folder"
+}
+
+prepare_change() {
+  local current="$DATA/$ID/contract.json" version=$VERSION base="$WORK/contract.json" problems
+  check_contract_file "$current"
+  jq -e '.new_contract | type == "object"' "$WORK/draft.json" >/dev/null 2>&1 \
+    || refuse "$SAME_COMMAND" 'draft.new_contract: must be the complete new contract'
+  jq '.new_contract' "$WORK/draft.json" > "$WORK/requested.json"
+  if same_terms "$WORK/requested.json" "$base"; then
+    base="$DATA/$ID/contract.v$((version - 1)).json"
+    { [ -z "$(contract_problems "$base")" ] && ! same_terms "$WORK/requested.json" "$base"; } \
+      || refuse "$SAME_COMMAND" 'draft.new_contract: does not differ from the contract'
+  else
+    KEPT="$DATA/$ID/contract.v$version.json"
+    check_contract_file "$KEPT"
+    [ ! -e "$KEPT" ] || cmp -s "$KEPT" "$current" \
+      || refuse 'move that file away, and run the same command again' "${KEPT##*/}: holds a different contract"
+    VERSION=$((version + 1))
+  fi
+  jq --argjson version "$VERSION" '. + {version: $version}' "$WORK/requested.json" > "$WORK/next.json"
+  problems=$(contract_problems "$WORK/next.json")
+  [ -z "$problems" ] || refuse "$SAME_COMMAND" "$problems"
+  jq --slurpfile old "$base" --slurpfile new "$WORK/next.json" \
+    'del(.new_contract) + {changed: [($old[0] + $new[0] | keys[])
+      | select(. != "version" and $old[0][.] != $new[0][.])]}' \
+    "$WORK/draft.json" > "$WORK/change.json"
+  mv -f "$WORK/change.json" "$WORK/draft.json"
+  cp -- "$WORK/next.json" "$WORK/contract.json"
+}
+
+write_contract_change() {
+  local current="$DATA/$ID/contract.json"
+  publish "$current" "$KEPT" 'the old contract is not written.'
+  publish "$WORK/next.json" "$current" 'the new contract is not written.'
+}
+
+recorded_number() {
+  local record filter=". == \$message[0]"
+  local -a records=("$(fm_task_inbox_dir "$STATE" "$ID")"/*.msg)
+  case "$TYPE" in
+    change) filter=".type == \"change\" and .contract == \$message[0].contract" ;;
+  esac
+  case "$TYPE" in
+    answer|change) records+=("$(fm_task_inbox_handled_dir "$STATE" "$ID")"/*.msg) ;;
+  esac
+  for record in "${records[@]}"; do
+    [ -f "$record" ] || continue
+    fm_task_inbox_body "$record" 2>/dev/null \
+      | jq -e --slurpfile message "$WORK/message.json" "$filter" >/dev/null 2>&1 || continue
+    record=${record##*/}
+    printf '%s' "${record%.msg}"
+    return 0
+  done
+}
+
+check_lead_rules() {
+  local head
+  case "$TYPE" in
+    answer)
+      key_is_open || refuse 'give the key of an open question or blocker' 'message.key: is not open'
+      ;;
+    change|fix-list)
+      recorded_local_head || return 0
+      head=$(fm_dod_local_done_head "$META") || head='that the task record names'
+      refuse "open a new task that starts from the commit $head" \
+        "message.type: the result of this task is accepted, so a $TYPE is refused"
+      ;;
+  esac
+}
+
+fail_recorded() {
+  printf 'failed: inbox record %s holds the message. Do not send it again.\n' "$1" >&2
+  if [ "$TYPE" = answer ] && key_is_open; then
+    printf 'the question with the key %s is still open. Close it with this command:\n' "$KEY" >&2
+    printf "close: printf '%%s\\\\n' 'resolved [key=%s]: answered' >> %q\n" "$KEY" "$STATUS" >&2
+  fi
+}
+
+fail_unrecorded() {
+  local written=''
+  [ "$TYPE" != change ] \
+    || written=" The contract version $VERSION is written, and contract.v$((VERSION - 1)).json holds the old one."
+  printf 'failed: no inbox record holds the message.%s Correct the cause, and run the same command again.\n' \
+    "$written" >&2
+}
+
+deliver() {
+  local output number status=0
+  local -a options=()
+  if [ "$TYPE" = answer ]; then
+    options=(--resolve-key "$KEY")
+    end_last_status_line
+  fi
+  output=$("$SCRIPT_DIR/fm-send.sh" "$ID" ${options[@]+"${options[@]}"} "$(jq -ac . "$WORK/message.json")" 2>&1) \
+    || status=$?
+  number=$(recorded_number)
+  if [ "$status" -eq 0 ]; then
+    printf 'sent: inbox record %s\n' "${number:-that the worker confirmed}"
+  elif [ -n "$number" ]; then
+    fail_recorded "$number"
+  else
+    fail_unrecorded
+  fi
+  [ -z "$output" ] || printf '%s\n' "$output" | printable >&2
+  [ "$status" -eq 0 ] || exit 1
+}
+
+send_lead_message() {
+  local number=''
+  [ -n "$HOME_GIVEN" ] || refuse 'set FM_HOME to the home of the task' 'FM_HOME: a lead message needs it'
+  [ -z "$CONTRACT_PROBLEMS" ] \
+    || refuse 'correct the contract file, and run the same command again' "$CONTRACT_PROBLEMS"
+  check_status_file
+  [ "$TYPE" != change ] || prepare_change
+  build_lead_message
+  check_form
+  KEY=$(field '.key // empty')
+  [ -n "$KEPT" ] || number=$(recorded_number)
+  if [ -n "$number" ]; then
+    if [ "$TYPE" = answer ] && key_is_open; then
+      fail_recorded "$number"
+      exit 1
+    fi
+    printf 'sent: inbox record %s already holds this message\n' "$number"
+    return 0
+  fi
+  check_lead_rules
+  [ -z "$KEPT" ] || write_contract_change
+  deliver
 }
 
 main() {
@@ -275,21 +464,14 @@ main() {
   . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
   WORK=$(mktemp -d 2>/dev/null) || stop_incomplete 'no temporary folder is available.'
   STAGED=''
+  KEPT=''
   trap remove_temporary_files EXIT
   load_draft "$2"
   load_contract
-  build_message
-  check_form
-  KEY=$(field '.key // empty')
-  check_targets
-  [ -z "$KEY" ] || check_key
-  LINE=$(status_line)
-  check_readings
-  check_head
-  check_done
-  write_message
-  write_status_line
-  printf 'sent: %s\n' "$LINE"
+  case "$TYPE" in
+    answer|change|fix-list|stop) send_lead_message ;;
+    *) send_worker_message ;;
+  esac
 }
 
 main "$@"
