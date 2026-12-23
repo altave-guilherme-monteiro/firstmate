@@ -104,9 +104,10 @@
 #   the previous harness's per-task wiring before arming the new incarnation.
 #   With an early-stop line in config/machine-guard, a ship or scout relaunch
 #   is deferred with exit 75 below the machine warning levels, git lock files
-#   that an early stop left are moved aside through bin/fm-early-stop.sh, and
-#   each launch marks its agent command with FM_AGENT_LAUNCH=<spawn_gen>.
-#   A compound raw command carries no mark. T3 Code has the classifier but refuses
+#   that an early stop left are moved aside through bin/fm-early-stop.sh.
+#   Each launch on hc, and each launch with an early-stop line, marks its agent
+#   command with FM_AGENT_LAUNCH=<spawn_gen>. A compound raw command, or one
+#   that starts with a parenthesis, carries no mark. T3 Code has the classifier but refuses
 #   relaunch because a thread keeps its conversation across turns and provider
 #   changes. Two verdicts are agent-free: a `dead`
 #   endpoint is ADOPTED as-is, while an endpoint PROVEN gone is RE-CREATED in the recorded
@@ -2701,7 +2702,12 @@ if [ "$RELAUNCH" -eq 1 ]; then
     esac
   fi
   case "$RELAUNCH_STATE" in
-    dead) ;;
+    dead)
+      ! suspended=$(fm_backend_agent_suspended "$BACKEND" "$RELAUNCH_META") || {
+        echo "error: task $ID: $suspended. Nothing is started" >&2
+        exit 1
+      }
+      ;;
     missing) RELAUNCH_REBIND=1 ;;
     *)
       echo "error: task $ID's endpoint reads '$RELAUNCH_STATE'; a relaunch requires a positively agent-free endpoint (stop the agent first with bin/fm-control.sh $ID exit)" >&2
@@ -8203,14 +8209,14 @@ if [ -n "$WORKER_ACCOUNT" ]; then
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
 fi
-if fm_machine_guard_read "$SPAWN_MACHINE_CONFIG" && [ "$FM_MG_EARLY_STOP" = 1 ]; then
+if [ "$BACKEND" = hc ] || { fm_machine_guard_read "$SPAWN_MACHINE_CONFIG" && [ "$FM_MG_EARLY_STOP" = 1 ]; }; then
   if [ "$RAW_LAUNCH" -eq 0 ] && [ "$HARNESS" = polytoken ]; then
     LAUNCH=${LAUNCH/done; env /done; FM_AGENT_LAUNCH=$SPAWN_GEN env }
   elif [ "$RAW_LAUNCH" -eq 0 ]; then
     LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH"
   else
     case "$RAW_COMMAND" in
-      *[\;\&\|]* | *$'\n'*) ;;
+      *[\;\&\|]* | *$'\n'* | \(*) ;;
       *) LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH" ;;
     esac
   fi
