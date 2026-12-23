@@ -1,6 +1,6 @@
 # 0009 - Knowledge base of single claims
 
-Status: proposed on 2026-12-23. Task B6 is built, and the other build tasks are planned.
+Status: proposed on 2026-12-23. Tasks B6 and B7 are built, and the other build tasks are planned.
 [`../architecture/knowledge-base.md`](../architecture/knowledge-base.md) owns the design, the measurements, and the points that the user decided.
 This record owns only the reasons.
 

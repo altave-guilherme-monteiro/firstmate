@@ -22,7 +22,24 @@ MIN_CLAIM_WORDS = 3
 UNVERIFIED_DAYS = 30
 TODAY = dt.date.today()
 BRIEF_TOKENS = 1500
+FIND_TOKENS = 500
 BYTES_PER_TOKEN = 3
+SIMILAR_VALUE = 0.55
+LEAD_WORDS = 2
+MIN_WORDS_FOR_SHORTER_SHARE = 3
+SHORTER_SHARE_WEIGHT = 0.9
+LONG_WORD_LETTERS = 5
+MIN_STEM_LETTERS = 4
+MIN_REASON_WORDS = 3
+STOP_WORDS = frozenset(
+    "a an the is are was were be been of in on at to for from by with and or as it its this that these those has "
+    "have had do does did will can must may which who what "
+    "o os as um uma uns umas de do da dos das no na nos nas em por para com e ou que se ao aos foi sao ser esta "
+    "estao era tem deve pode pelo pela seu sua".split()
+)
+WORD_ENDINGS = tuple(
+    "coes cao mente ments ment ings ing ados adas ado ada idos idas ido ida ed es s ar er ir ou am".split()
+)
 PENDING_WRITE = "fm-context.pending"
 USER_ORIGIN = "user"
 
@@ -155,6 +172,7 @@ class AddRequest:
     note: str = ""
     valid_from: str = ""
     review_by: str = ""
+    different: str = ""
 
 
 def fold(text: str) -> str:
@@ -168,6 +186,33 @@ def words_of(text: str) -> list[str]:
 
 def normal_form(text: str) -> str:
     return " ".join(words_of(text))
+
+
+def stem(word: str) -> str:
+    if len(word) < LONG_WORD_LETTERS or any(mark.isdigit() for mark in word):
+        return word
+    for ending in WORD_ENDINGS:
+        if word.endswith(ending) and len(word) - len(ending) >= MIN_STEM_LETTERS:
+            word = word[: -len(ending)]
+            break
+    return word.rstrip("aeo") if len(word) > MIN_STEM_LETTERS else word
+
+
+def content_words(text: str) -> list[str]:
+    return [stem(word) for word in words_of(text) if word not in STOP_WORDS]
+
+
+def similarity(first: str, second: str) -> float:
+    first_words, second_words = content_words(first), content_words(second)
+    all_first, all_second = set(first_words), set(second_words)
+    if not all_second & set(first_words[:LEAD_WORDS]) or not all_first & set(second_words[:LEAD_WORDS]):
+        return 0.0
+    common = len(all_first & all_second)
+    both_share = 2 * common / (len(all_first) + len(all_second))
+    shorter = min(len(all_first), len(all_second))
+    if shorter < MIN_WORDS_FOR_SHORTER_SHARE:
+        return both_share
+    return max(both_share, SHORTER_SHARE_WEIGHT * common / shorter)
 
 
 def claim_id(subject: str, text: str) -> str:
@@ -455,6 +500,35 @@ def require_new_claim(tenant: Tenant, subject: str, text: str) -> None:
         )
 
 
+def declared_different(text: str) -> dict[str, str]:
+    declared: dict[str, str] = {}
+    for part in filter(None, (piece.strip() for piece in text.split("|"))):
+        require_clean("different", part)
+        identifier, _, reason = part.partition(": ")
+        if not re.fullmatch("[0-9a-f]{8}", identifier) or len(reason.split()) < MIN_REASON_WORDS:
+            raise Refusal('different needs "<id>: <reason of three words or more>"')
+        declared = {**declared, identifier: reason}
+    return declared
+
+
+def require_not_similar(tenant: Tenant, subject: str, text: str, declared: dict[str, str]) -> None:
+    scored = [(similarity(text, claim.text), claim) for claim in current_claims(tenant, subject)]
+    similar = [
+        claim
+        for score, claim in sorted(scored, key=lambda pair: (-pair[0], pair[1].id))
+        if score >= SIMILAR_VALUE
+    ]
+    unnamed = [claim for claim in similar if claim.id not in declared]
+    if unnamed:
+        printed = "".join(f"\n  {tenant.name}/{describe(tenant, claim)}" for claim in unnamed)
+        raise Refusal(
+            "similar claims exist; confirm, contradict or replace one, "
+            f'or give different="<id>: <reason>" for each{printed}'
+        )
+    if set(declared) - {claim.id for claim in similar}:
+        raise Refusal("different names a claim that is not similar")
+
+
 def new_claim(tenant: Tenant, subject: str, request: AddRequest) -> Claim:
     evidence = checked_evidence(request.how, request.origin, request.note, request.date)
     require_subject(tenant, subject)
@@ -464,6 +538,8 @@ def new_claim(tenant: Tenant, subject: str, request: AddRequest) -> Claim:
     finished_task_lesson = kind is Kind.LESSON and evidence.origin.startswith("task:")
     require_claim_form(kind, request.claim, needs_reason=not finished_task_lesson)
     require_new_claim(tenant, subject, request.claim)
+    declared = declared_different(request.different)
+    require_not_similar(tenant, subject, request.claim, declared)
     review_by = request.review_by
     if review_by:
         date_of("review_by", review_by)
@@ -477,6 +553,7 @@ def new_claim(tenant: Tenant, subject: str, request: AddRequest) -> Claim:
         valid_from=past_date("valid_from", request.valid_from or evidence.date),
         evidence=(evidence,),
         review_by=review_by,
+        differences=tuple(f"~ {TODAY.isoformat()} {identifier} {reason}" for identifier, reason in declared.items()),
     )
 
 
@@ -542,8 +619,8 @@ def parse_fields(pairs: Sequence[str], known: frozenset[str]) -> dict[str, str]:
     return values
 
 
-def parse_limit(pairs: Sequence[str], default: int) -> int:
-    text = parse_fields(pairs, frozenset({"limit"})).get("limit", str(default))
+def limit_of(values: dict[str, str], default: int) -> int:
+    text = values.get("limit", str(default))
     if not re.fullmatch("[1-9][0-9]*", text):
         raise Refusal("limit must be a number of tokens, 1 or more")
     return int(text)
@@ -583,7 +660,7 @@ def command_add(arguments: Sequence[str]) -> None:
 
 def command_brief(arguments: Sequence[str]) -> None:
     root, name, subject, *pairs = arguments
-    limit = parse_limit(pairs, BRIEF_TOKENS)
+    limit = limit_of(parse_fields(pairs, frozenset({"limit"})), BRIEF_TOKENS)
     tenant = read_tenant(Path(root), name)
     require_subject(tenant, subject)
     claims = sorted(
@@ -599,6 +676,44 @@ def command_brief(arguments: Sequence[str]) -> None:
     room = limit - sum(token_cost(line) for line in (header, *notes))
     claim_lines = cut_to_limit([describe(tenant, claim) for claim in shown], room)
     print("\n".join([header, *claim_lines, *notes]))
+
+
+def find_claims(tenant: Tenant, question: str, with_replaced: bool) -> tuple[list[Claim], int]:
+    wanted = set(content_words(question))
+    ranked: list[tuple[int, int, str, Claim]] = []
+    hidden = 0
+    for claim in tenant.claims:
+        level = claim_level(tenant, claim)
+        common = len(wanted & set(content_words(f"{claim.text} {claim.subject.replace('-', ' ')}")))
+        if not common or (level is Level.REPLACED and not with_replaced):
+            continue
+        if level is Level.UNVERIFIED and is_past_review(claim) and not with_replaced:
+            hidden += 1
+            continue
+        ranked.append((-common, LEVEL_ORDER.index(level), claim.key, claim))
+    return [entry[-1] for entry in sorted(ranked, key=lambda entry: entry[:-1])], hidden
+
+
+def command_find(arguments: Sequence[str]) -> None:
+    root, name, *words = arguments
+    options = [word for word in words if re.match("[a-z_]+=", word)]
+    question = " ".join(word for word in words if word not in options)
+    values = parse_fields(options, frozenset({"limit", "replaced"}))
+    limit = limit_of(values, FIND_TOKENS)
+    if values.get("replaced", "yes") != "yes":
+        raise Refusal("replaced takes only yes")
+    if not question:
+        raise Refusal("find needs one or more words")
+    tenant = read_tenant(Path(root), name)
+    matches, hidden = find_claims(tenant, question, "replaced" in values)
+    lines = [f"{describe(tenant, claim)} [{claim.subject}]" for claim in matches]
+    shown = within_limit(lines, limit)
+    if len(shown) < len(lines):
+        shown = [*shown, f"{len(lines) - len(shown)} more; use other words or a higher limit"]
+    if hidden:
+        shown = [*shown, f"hidden unverified claims past the review date: {hidden}; use replaced=yes"]
+    for line in shown:
+        print(line)
 
 
 def command_locate(arguments: Sequence[str]) -> None:
@@ -638,6 +753,7 @@ def command_repair(arguments: Sequence[str]) -> None:
 COMMANDS = {
     "add": command_add,
     "brief": command_brief,
+    "find": command_find,
     "locate": command_locate,
     "defects": command_defects,
     "repair": command_repair,
