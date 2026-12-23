@@ -6,6 +6,7 @@ set -u
 
 PROGRAM="$ROOT/bin/fm-worker-type.jq"
 DOCUMENT="$ROOT/docs/architecture/worker-types.md"
+TYPES="$ROOT/docs/fork/worker-types"
 TMP_ROOT=$(fm_test_tmproot fm-worker-type-tests)
 EXAMPLES="$TMP_ROOT/examples"
 mkdir -p "$EXAMPLES"
@@ -387,6 +388,92 @@ test_absent_or_broken_input_is_refused() {
   pass "an empty, double, broken, or absent input is refused"
 }
 
+expected_instructions() {
+  awk '
+    /^Model and effort: / { next }
+    sub(/^Open last: no closing skill, but /, "") { kept = toupper(substr($0, 1, 1)) substr($0, 2) }
+    /^#### / {
+      skills = $0 == "#### Skills"
+      if (!skills && kept != "") { print kept "\n"; kept = "" }
+    }
+    !skills
+  ' "$1"
+}
+
+stated_skills() {
+  sed -n -e 's/^Open first: //p' -e 's/^Open last: //p' "$1" \
+    | grep -v '^no closing skill' \
+    | sed 's/\.$//' | tr ',' '\n' | tr -d '`' \
+    | sed -e 's/^ *//' -e 's/ (external)$/|home/' -e '/|home$/!s/$/|repo/' -e 's/ /-/g' \
+    | LC_ALL=C sort
+}
+
+type_gate() {
+  jq -r '.skills as $skills
+    | [("first", "ui", "end") as $open
+      | [$skills[] | select(.open == $open) | .name]
+      | select(length > 0)
+      | "\($open)=\(join(","))"]
+    | join(" ")' "$1"
+}
+
+type_differences() {
+  local old=$1 folder=$2 type="$2/type.json" gate
+  gate=$(type_gate "$type")
+  cmp -s <(expected_instructions "$old") "$folder/instructions.md" || echo instructions
+  [ "$(sed -n 's/^Model and effort: \(.*\)\.$/\1/p' "$old")" = "$(jq -r '"\(.model), \(.effort)"' "$type")" ] \
+    || echo model
+  [ "$(stated_skills "$old")" = "$(jq -r '.skills[] | "\(.name)|\(.from)"' "$type" | LC_ALL=C sort)" ] \
+    || echo skills
+  [ "$(sed -n 's/^Gate value for .*: `\(.*\)`\.$/\1/p' "$old")" = "$gate" ] || echo gate
+  jq -e --arg gate "$gate" '(.hooks | index("skill-gate") != null) == ($gate != "")' "$type" > /dev/null \
+    || echo hooks
+}
+
+assert_difference() {
+  local name=$1 file=$2 edit=$3 expected=$4 copy="$TMP_ROOT/copies" output
+  rm -rf "$copy"
+  mkdir -p "$copy"
+  cp -R "$TYPES/$name.md" "$TYPES/$name" "$copy/"
+  case "$file" in
+    *.json) jq "$edit" "$TYPES/$file" > "$copy/$file" || fail "cannot edit $file" ;;
+    *) sed "$edit" "$TYPES/$file" > "$copy/$file" || fail "cannot edit $file" ;;
+  esac
+  output=$(type_differences "$copy/$name.md" "$copy/$name")
+  [ "$output" = "$expected" ] || fail "$file after '$edit': got '$output' want '$expected'"
+}
+
+test_type_folders_agree_with_their_old_files() {
+  local name output
+  for name in back-end reviewer; do
+    assert_valid "$name/type.json" check_type "$TYPES/$name/type.json" "$name"
+    output=$(type_differences "$TYPES/$name.md" "$TYPES/$name")
+    [ -z "$output" ] || fail "$name and $name.md disagree in: $output"
+  done
+  pass "each type folder passes the form check and agrees with its old file"
+}
+
+test_a_change_of_one_copy_is_found() {
+  assert_difference back-end back-end.md 's/layer boundaries/borders/' instructions
+  assert_difference back-end back-end.md 's/^Work: .*/Work: other./' instructions
+  assert_difference back-end back-end.md 's/sonnet, low/sonnet, high/' model
+  assert_difference back-end back-end.md 's/engineering standard/other standard/' skills
+  assert_difference back-end back-end.md 's/end=ponytail-review/end=other/' gate
+  assert_difference back-end back-end/instructions.md 's/in the same PR/later/' instructions
+  assert_difference back-end back-end/type.json '.model = "opus"' model
+  assert_difference back-end back-end/type.json '.skills[1].name = "other"' skills
+  assert_difference back-end back-end/type.json '.skills[1].from = "repo"' skills
+  assert_difference back-end back-end/type.json '.skills[0].open = "any"' gate
+  assert_difference back-end back-end/type.json '.hooks -= ["skill-gate"]' hooks
+  assert_difference reviewer reviewer.md 's/Never edit/Edit/' instructions
+  assert_difference reviewer reviewer.md 's/examine each piece/examine one piece/' instructions
+  assert_difference reviewer reviewer.md 's/^Open first: `playwright-cli` (external), /Open first: /' skills
+  assert_difference reviewer reviewer/instructions.md '/^- Run a security scan\.$/d' instructions
+  assert_difference reviewer reviewer/type.json '.effort = "high"' model
+  assert_difference reviewer reviewer/type.json '.skills[0].open = "first"' $'gate\nhooks'
+  pass "a change of only one copy of a type is found"
+}
+
 fm_test_run \
   test_document_has_each_example \
   test_valid_examples_pass \
@@ -402,4 +489,6 @@ fm_test_run \
   test_hook_content_has_no_hidden_character \
   test_plugin_folder_rules \
   test_plugin_with_a_kept_hook_is_dropped \
-  test_absent_or_broken_input_is_refused
+  test_absent_or_broken_input_is_refused \
+  test_type_folders_agree_with_their_old_files \
+  test_a_change_of_one_copy_is_found

@@ -1,0 +1,19 @@
+{
+  "schema": "fm-worker-type.v1",
+  "name": "reviewer",
+  "version": 1,
+  "model": "opus",
+  "effort": "medium",
+  "delivery": ["document"],
+  "skills": [
+    { "name": "playwright-cli", "from": "home", "open": "any", "required": false },
+    { "name": "ponytail-review", "from": "home", "open": "any", "required": false },
+    { "name": "engineering-standard", "from": "home", "open": "any", "required": false }
+  ],
+  "tools": ["Bash", "Read", "Skill", "Write"],
+  "hooks": [],
+  "limits": {
+    "write": ["task"],
+    "forbidden": ["Edit the work"]
+  }
+}
