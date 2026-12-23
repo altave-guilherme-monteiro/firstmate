@@ -382,8 +382,7 @@ test_the_busy_event_goes_to_the_record() {
 
 prepare_open_session() {
   prepare_limited "$1"
-  printf '%s\n' '#!/usr/bin/env bash' "case \" \$* \" in *\" --die-with-parent \"*) ;; *) exit 0 ;; esac" \
-    "while [ \"\$1\" != inner ]; do shift; done" "while [ \"\$1\" != -- ]; do shift; done" "exec bash -c \"\$2\"" > "$FAKEBIN/bwrap"
+  cp "$ROOT/tests/fixtures/fm-open-bwrap.sh" "$FAKEBIN/bwrap"
   chmod +x "$FAKEBIN/bwrap"
   : > "$HOME_DIR/config/fleet-ledger"
   ln -s "$(command -v bash)" "$CASE/claude"

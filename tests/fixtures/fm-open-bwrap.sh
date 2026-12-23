@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+case " $* " in *" --die-with-parent "*) ;; *) exit 0 ;; esac
+while [ "$1" != inner ]; do shift; done
+while [ "$1" != -- ]; do shift; done
+exec bash -c "$2"
