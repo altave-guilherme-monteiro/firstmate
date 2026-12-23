@@ -8,6 +8,7 @@ set -u
 
 # shellcheck source=tests/fixtures.sh
 . "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+. "$ROOT/tests/fixtures/fm-fake-claude-lists.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-start-check)
 
@@ -24,6 +25,7 @@ new_case() {
   printf '%s\n' "$CASE/account" >"$HOME_DIR/config/claude-account"
   cat >"$FAKEBIN/claude" <<SH
 #!/usr/bin/env bash
+[ "\${1:-}" = auth ] || [ ! -e '$CASE/claude-lists' ] || . '$CASE/claude-lists'
 [ "\${1:-} \${2:-}" != 'auth status' ] || printf 'asked\n' >>'$CASE/sign-in-checks'
 [ "\${1:-} \${2:-}" != 'auth status' ] || [ ! -e '$CASE/signed-out' ]
 SH
@@ -43,7 +45,7 @@ SH
 
 spawn_ship() {
   FM_FAKE_LAUNCH_LOG="$CASE/launch.log" \
-    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$1" "$PROJ" --mode no-mistakes --yolo off
+    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$1" "$PROJ" --mode no-mistakes --yolo off "${@:2}"
 }
 
 assert_no_terminal_and_no_copy() {
@@ -157,6 +159,53 @@ test_a_permitted_start_records_all_six_answers() {
   pass "a permitted start records all six answers"
 }
 
+make_back_end_worker_type() {
+  local name
+  fm_test_fake_claude_lists "$CASE/claude-lists"
+  mkdir -p "$CASE/asked" "$CASE/skills"
+  printf '[]\n' >"$CASE/asked/plugins.json"
+  for name in ponytail ponytail-review playwright-cli; do
+    mkdir -p "$CASE/skills/$name"
+    printf -- '---\nname: %s\n---\ntext\n' "$name" >"$CASE/skills/$name/SKILL.md"
+  done
+  jq -n --arg skills "$CASE/skills" '{schema: "fm-worker-home.v1",
+    skills: (["ponytail", "ponytail-review", "playwright-cli"] | map({key: ., value: "\($skills)/\(.)"}) | from_entries)}' \
+    >"$HOME_DIR/config/worker-types.json"
+}
+
+test_a_typed_start_gets_the_same_start_check() {
+  local out rc record id=start-typed
+  new_case typed
+  turn_on_start_check
+  make_back_end_worker_type
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(FAKE="$CASE/asked" spawn_ship "$id" --worker-type back-end); rc=$?
+  expect_code 0 "$rc" "a typed start with the check should succeed: $out"
+  assert_grep "worker_type=back-end@v1" "$HOME_DIR/state/$id.meta" "fixture: the start must be typed"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e '.answers | keys == ["login", "memory", "place", "search", "tenant", "tools"]' >/dev/null ||
+    fail "a typed start must record all six answers: $record"
+  pass "a typed start gets the same start check"
+}
+
+test_a_lane_budget_without_a_machine_guard_records_unknown_memory() {
+  local out rc record id=start-lane
+  new_case lane
+  turn_on_start_check
+  printf 'auto\nadmit-spawns\nmax-lanes 8\n' >"$HOME_DIR/config/lane-capacity"
+  mkdir -p "$CASE/proc"
+  printf '0.10 0.10 0.10 1/100 9\n' >"$CASE/proc/loadavg"
+  printf 'MemTotal: 33554432 kB\nMemAvailable: 29360128 kB\n' >"$CASE/proc/meminfo"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(FM_PROC_ROOT_OVERRIDE="$CASE/proc" spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "a start in an open lane should succeed: $out"
+  assert_contains "$out" "start check: memory unknown:" "the start reports the unknown memory"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e '.answers.memory.state == "unknown" and .answers.place == {state: "yes"}' >/dev/null ||
+    fail "the record must hold the lane answers: $record"
+  pass "a lane budget without a machine guard records unknown memory and a place"
+}
+
 test_an_account_without_a_name_and_without_a_login_is_unknown_and_starts() {
   local out rc record id=start-unnamed
   new_case unnamed
@@ -191,6 +240,8 @@ test_an_invalid_commit_check_file_is_refused_before_a_terminal_and_a_copy
 test_a_home_without_the_start_check_file_starts_as_before
 test_a_start_without_the_runtime_program_is_refused
 test_a_permitted_start_records_all_six_answers
+test_a_typed_start_gets_the_same_start_check
+test_a_lane_budget_without_a_machine_guard_records_unknown_memory
 test_an_account_without_a_name_and_without_a_login_is_unknown_and_starts
 
 echo "# all fm-start-check tests passed"

@@ -3846,6 +3846,56 @@ TENANT_RECORDED=
 [ "$RELAUNCH" -eq 0 ] || TENANT_RECORDED=$(fm_meta_get "$RELAUNCH_META" tenant)
 TENANT=$(fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}") || exit 1
 
+START_CHECK_ON=0
+if [ -e "$CONFIG/start-check" ] && [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
+  START_CHECK_ON=1
+fi
+
+start_check_program() {
+  case "$HARNESS" in
+    cursor) printf 'cursor-agent\n' ;;
+    kiro) printf 'kiro-cli\n' ;;
+    *) printf '%s\n' "$HARNESS" ;;
+  esac
+}
+
+start_check_program_present() {
+  case "$HARNESS" in
+    claude | codex | grok | gemini) command -v "$HARNESS" >/dev/null 2>&1 ;;
+    opencode) resolve_pi_executable opencode >/dev/null 2>&1 ;;
+    *) return 0 ;;
+  esac
+}
+
+start_check_login() {
+  local provider='' root=''
+  if [ -n "$WORKER_ACCOUNT" ]; then
+    printf 'yes\n'
+    return 0
+  fi
+  [[ $MODEL != */* ]] || provider=${MODEL%%/*}
+  case "$HARNESS" in
+    claude) root=${CLAUDE_CONFIG_DIR:-} ;;
+    codex) root=${CODEX_HOME:-} ;;
+  esac
+  if [ "$(fm_worker_account_unnamed "$HARNESS" "$root" "${PI_BIN:-$HARNESS}" "$provider")" = yes ]; then
+    printf 'yes\n'
+  else
+    printf 'unknown|no stored login of the default account was found, or %s has no sign-in check\n' "$HARNESS"
+  fi
+}
+
+START_CHECK_TOOLS='{"state":"unknown","why":"a raw launch command names its own program","programs":[]}'
+START_CHECK_LOGIN='unknown|a raw launch command names its own account'
+if [ "$START_CHECK_ON" -eq 1 ] && [ "$RAW_LAUNCH" = 0 ]; then
+  start_check_program_present || {
+    echo "error: this start needs $(start_check_program), and this machine does not have it" >&2
+    exit 1
+  }
+  START_CHECK_TOOLS=$(jq -cn --arg program "$(start_check_program)" '{state: "yes", programs: [$program]}') || exit 1
+  START_CHECK_LOGIN=$(start_check_login)
+fi
+
 secondmate_registry_value() {
   secondmate_registry_field "$DATA/secondmates.md" "$1" "$2"
 }
@@ -4722,6 +4772,45 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ -e "$CONFIG/lane-capa
       ;;
   esac
 fi
+start_check_memory() {
+  if [ "$SPAWN_LANE_ADMISSION_LOCK_HELD" != 1 ] ||
+    ! grep -Eq '^[[:space:]]*auto([[:space:]#]|$)' "$CONFIG/lane-capacity"; then
+    printf 'off|no lane budget calculates the memory after the start\n'
+  elif [ -e "$SPAWN_MACHINE_CONFIG/machine-guard" ]; then
+    printf 'yes\n'
+  else
+    printf 'unknown|the lane budget had no machine guard\n'
+  fi
+}
+
+start_check_place() {
+  if [ "$SPAWN_LANE_ADMISSION_LOCK_HELD" = 1 ] || [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
+    printf 'yes\n'
+  else
+    printf 'off|no limit of workers is configured\n'
+  fi
+}
+
+start_check_record() {
+  local tenant='off|this home has no config/tenants'
+  [ -z "$TENANT" ] || tenant=yes
+  jq -cn --argjson at "$(date +%s)" --argjson tools "$START_CHECK_TOOLS" \
+    --arg tenant "$tenant" --arg login "$START_CHECK_LOGIN" \
+    --arg search 'off|this start has no memory search' \
+    --arg memory "$(start_check_memory)" --arg place "$(start_check_place)" '
+    def answer: split("|") | if .[1] then {state: .[0], why: .[1]} else {state: .[0]} end;
+    {schema: "fm-start-check.v1", at: $at, answers: {
+      tenant: ($tenant | answer), login: ($login | answer), tools: $tools,
+      search: ($search | answer), memory: ($memory | answer), place: ($place | answer)}}'
+}
+
+START_CHECK=
+if [ "$START_CHECK_ON" -eq 1 ]; then
+  START_CHECK=$(start_check_record) || exit 1
+  jq -r '.answers | to_entries[] | select(.value.state == "unknown") |
+    "start check: \(.key) unknown: \(.value.why)"' <<<"$START_CHECK" >&2
+fi
+
 [ -f "$BRIEF" ] || {
   echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
   exit 1
@@ -8008,6 +8097,7 @@ preserve_relaunch_meta() {
   [ -z "$WORKER_ACCOUNT" ] || echo "account=$WORKER_ACCOUNT_DECLARED"
   [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
   [ -z "$TENANT" ] || echo "tenant=$TENANT"
+  [ -z "$START_CHECK" ] || echo "start_check=$START_CHECK"
   [ -z "$WORKER_TYPE" ] || echo "worker_type=$WORKER_TYPE"
   [ -z "$WORKER_TYPE_TEXT" ] || echo "worker_type_limits=text"
   # The per-secondmate omp profile pin, only when one applies, so every other
