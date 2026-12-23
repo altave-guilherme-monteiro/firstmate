@@ -778,6 +778,69 @@ test_a_hook_of_the_user_before_a_tool_stays() {
   pass "a hook of the user before a tool stays, and only its name removes it"
 }
 
+test_a_removed_name_selects_one_hook() {
+  home_new one-hook
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"bash /opt/first/run-example.sh"}]}]}}' \
+    > "$ACCOUNT/settings.json"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"bash /opt/second/run-example.sh"}]}]}}' \
+    > "$PROJECT/.claude/settings.local.json"
+  home_set '.dropped.preToolUse = ["run-example"]'
+  assert_no_build '"run-example" fits more than one hook: local:PreToolUse[0][0], user:PreToolUse[0][0]'
+  assert_contains "$OUTPUT" "Use the place of one hook" "the refusal does not say how to name one hook"
+  home_set '.dropped.preToolUse = ["user:PreToolUse[0][0]", "no-such-hook"]'
+  assert_built
+  assert_not_contains "$(session_guards)" /opt/first/ "the hook at the named place is in the session"
+  assert_contains "$(session_guards)" /opt/second/ "a removal by place removed another hook"
+  assert_contains "$OUTPUT" "without these hooks of the user: user:PreToolUse[0][0] (run-example)" \
+    "the start does not print the removed hook"
+  assert_contains "$OUTPUT" "no hook of the user has these names of dropped.preToolUse: no-such-hook" \
+    "the start does not name a removal that fits no hook"
+  pass "a removed name selects exactly one hook"
+}
+
+test_a_hook_name_is_not_the_text_of_a_command() {
+  home_new hook-names
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[
+    {"type":"command","command":"AUTH=\"Kind invented-value-77\" guard-one x"},
+    {"type":"command","command":"guard-two --file /path/secretclient.sh"},
+    {"type":"command","command":"command -v secretword && secretword"},
+    {"type":"command","command":"KEY=a/secretword;guard-three"},
+    {"type":"http","url":"https://hooks.example.invalid/secretword"}]}]}}' > "$ACCOUNT/settings.json"
+  assert_built
+  local said
+  said="$OUTPUT $(cat "$H/home/state/t1.status")"
+  assert_contains "$said" "guard-two" "the program of a command does not name its hook"
+  assert_contains "$said" "user:PreToolUse[0][0]" "a hook without a clear program has no place name"
+  assert_contains "$said" "user:PreToolUse[0][4]" "an HTTP hook has no place name"
+  for said in invented-value-77 secretclient secretword; do
+    assert_not_contains "$OUTPUT $(cat "$H/home/state/t1.status")" "$said" "a name shows text of a command"
+  done
+  printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"A=\\"x y-invented\\" notify"}]}]}}\n' > "$ACCOUNT/settings.json"
+  assert_no_build '{"type":"command"}'
+  assert_not_contains "$OUTPUT" invented "a refusal shows text of a command"
+  pass "a hook name is never the text of a command"
+}
+
+test_an_env_block_of_the_user_needs_each_key_by_name() {
+  home_new env-block
+  printf '%s\n' '{"env":{"GUARD_ON":"value-one-77","OTHER_KEY":"value-two-77"}}' > "$ACCOUNT/settings.json"
+  printf '%s\n' '{"env":{"LOCAL_KEY":"value-three-77"}}' > "$PROJECT/.claude/settings.local.json"
+  assert_no_build "has no decision for 3 entries of the user settings"
+  local key
+  for key in GUARD_ON OTHER_KEY LOCAL_KEY; do
+    assert_contains "$OUTPUT" "env key \"$key\"" "the refusal does not name a key"
+  done
+  assert_not_contains "$OUTPUT" "value-" "the refusal shows a value"
+  home_set '.dropped.env = ["GUARD_ON", "OTHER_KEY"]'
+  assert_no_build "env key \"LOCAL_KEY\""
+  home_set '.dropped.env = ["GUARD_ON", "OTHER_KEY", "LOCAL_KEY"]'
+  assert_built
+  assert_no_grep "value-" "$SESSION/settings.json" "the session has a value of the env block"
+  printf '{"env":"text"}\n' > "$ACCOUNT/settings.json"
+  assert_no_build "$ACCOUNT/settings.json"
+  pass "an env block of the user needs each key by name"
+}
+
 test_user_settings_that_cannot_be_read_refuse_the_start() {
   home_new unreadable
   assert_built
@@ -795,6 +858,13 @@ test_user_settings_that_cannot_be_read_refuse_the_start() {
   printf '{' > "$H/plugin/hooks/hooks.json"
   jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
   home_set '.dropped = {plugins: ["guard@example"]}'
+  assert_no_build "cannot read the hooks of the plugin guard@example"
+  printf '{"hooks":{"PreToolUse":"text"}}\n' > "$H/plugin/hooks/hooks.json"
+  assert_no_build "cannot read the hooks of the plugin guard@example"
+  : > "$H/plugin/hooks/hooks.json"
+  assert_no_build "cannot read the hooks of the plugin guard@example"
+  rm "$H/plugin/hooks/hooks.json"
+  ln -s "$H/plugin/absent.json" "$H/plugin/hooks/hooks.json"
   assert_no_build "cannot read the hooks of the plugin guard@example"
   pass "user settings or plugin hooks that cannot be read refuse the start"
 }
@@ -1099,7 +1169,7 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   local unit='{"hooks":[{"command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh","type":"command"}],"matcher":"Write"}'
   assert_no_build 'drop, in dropped.plugins:  "guard@example"'
   local shown='{"matcher":"Write","type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}'
-  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PostToolUse:  ${shown/scan.sh/log.sh}" \
+  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PostToolUse, with the complete entry of its hook file:  {\"matcher\":\"Write\",\"type\":\"command\",\"command\":\"log\"}" \
     "the line that keeps the hook"
   assert_not_contains "$OUTPUT" "].PreToolUse:" "a hook before a tool needs no decision"
   home_set '.dropped = {plugins: ["guard@example"]}'
@@ -1118,7 +1188,7 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   assert_not_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/1.0.0" "the old folder stays"
   guard_plugin 3.0.0
   assert_no_build "the hook PreToolUse of guard@example cannot run: hooks/scan.sh is absent in version 3.0.0"
-  assert_contains "$OUTPUT" "$shown" "the line to change"
+  assert_contains "$OUTPUT" '{"matcher":"Write","type":"command","command":"scan"}' "the entry to change"
   printf '[]\n' > "$H/fake/plugins.json"
   assert_no_build "the plugin is absent or off"
   guard_plugin 4.0.0 with-file
@@ -1186,6 +1256,9 @@ fm_test_run \
   test_the_session_has_each_deny_rule_of_the_user \
   test_the_session_has_each_ask_rule_of_the_user \
   test_a_hook_of_the_user_before_a_tool_stays \
+  test_a_removed_name_selects_one_hook \
+  test_a_hook_name_is_not_the_text_of_a_command \
+  test_an_env_block_of_the_user_needs_each_key_by_name \
   test_user_settings_that_cannot_be_read_refuse_the_start \
   test_a_refusal_prints_no_secret_of_the_user \
   test_a_link_that_leaves_the_skill_folder_is_refused \

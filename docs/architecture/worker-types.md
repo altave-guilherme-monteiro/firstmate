@@ -259,8 +259,9 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 
 - `claude` permits only `hooks`, `pluginHooks`, and `permissions.deny`. These can add a refusal, and they cannot remove one.
 - `dropped` contains each hook or plugin of the user that a worker does not get.
-  `dropped.preToolUse` names each hook of the user that runs before a tool and that a worker does not get.
+  `dropped.preToolUse` selects each hook of the user that runs before a tool and that a worker does not get.
   A different dropped hook has its event and its complete content, so a reader of the file sees what is dropped.
+  `dropped.env` lists by name each key of an `env` block that the home accepts as absent.
   No entry drops a deny rule.
 - The file contains no secret. The login stays in the account folder, and the present account settings select it.
 - A user with a login in the user settings, for example in `apiKeyHelper` or `env`, cannot use a type at first. See [Limits of this design](#limits-of-this-design).
@@ -283,7 +284,7 @@ Two entries go into the session without a decision of the home:
 |---|---|
 | Each deny rule of the user settings and of the local settings | The rule, also when the home file does not name it |
 | Each ask rule of these two files | The rule, as an ask rule |
-| Each `PreToolUse` hook of these two files, and of each plugin that is on | The hook, unless `dropped.preToolUse` names it |
+| Each `PreToolUse` hook of these two files, and of each plugin that is on | The hook, unless `dropped.preToolUse` selects it |
 
 A rule of the user settings such as `Read(/x)` names a path below the account folder.
 A rule of the local settings such as `Read(/x)` names a path below the copy.
@@ -295,18 +296,25 @@ An ask rule holds also when the worker runs without permission prompts.
 Claude Code 2.1.357 did not run a matched command with `--dangerously-skip-permissions` and with `--permission-mode auto`.
 A worker in a terminal waits at the prompt until a person answers it.
 
-A hook gets its name from its command, never from an argument:
+A hook gets its name from the program of its command, never from an argument, a quoted value, or an assignment:
 
 | Hook | Name |
 |---|---|
-| A command with a script file | The file name of the first script, without folder and extension: `secret-scan` for `bash /home/me/hooks/secret-scan.sh` |
-| A different command | The program name: `guard` for `guard --mode bash` |
-| An HTTP hook | The host and the port |
-| A different hook | Its type, for example `prompt` |
+| A command whose program is a script file | The file name without folder and extension: `secret-scan` for `/home/me/hooks/secret-scan.sh` |
+| A shell or interpreter before a script file | The file name of the script: `secret-scan` for `bash /home/me/hooks/secret-scan.sh` |
+| A different program | The program name: `guard` for `guard --mode bash` |
+| A command without a clear program, and each hook that is not a command | Its place: the source, the event, and the two positions, for example `user:PreToolUse[0][0]` |
 | A hook of a plugin | The plugin and the name above: `guard@example-plugins:scan` |
 
-A name in `dropped.preToolUse` removes each hook with that name.
+A program is not clear when the command starts with a shell word such as `cd` or `command`, or with an assignment that has a quote or a substitution.
+The sources are `user`, `local`, and the name of a plugin.
+
+Each entry of `dropped.preToolUse` must select exactly one hook.
+An entry is a name or a place, and each hook has a place.
+When a name fits two hooks, the start and the relaunch are refused, and the error gives the place of each one.
 The start prints the names of the hooks that run and of the hooks that it removes, and writes them to the status file.
+It also prints each entry that fits no hook.
+No output and no status line has the text of a hook command.
 
 The start compares each other entry with the home file:
 
@@ -314,6 +322,9 @@ The start compares each other entry with the home file:
 |---|---|---|
 | A hook of a different event, also without a command | Event, matcher, and the complete entry of one hook, with sorted keys | The same unit in `claude.hooks` or in `dropped.hooks` |
 | A plugin that a settings file does not turn off | Its name with its source | The name in `dropped.plugins`, because a plugin can contain a hook |
+| Each key of an `env` block of these two settings files | The name of the key | The name in `dropped.env`, which accepts that the session does not get the key |
+
+The session gets no value of an `env` block, and the start prints no value.
 
 The start is **refused** for each entry without a decision.
 A refusal never prints a secret of the user. It therefore prints no complete entry:
@@ -322,7 +333,8 @@ A refusal never prints a secret of the user. It therefore prints no complete ent
 |---|---|
 | A hook | The event, the matcher, the type, and the names of the header fields without values |
 | The address of an HTTP hook | The scheme and the host, without the user, the path, and the query |
-| The command of a command hook | Only the first word, without the arguments |
+| The command of a command hook | Only the name of the hook, when it has one |
+| A key of an `env` block | The name, without the value |
 
 The home copies a complete entry from its source file:
 
@@ -346,7 +358,7 @@ error: config/worker-types.json has no decision for 1 entry of the user settings
 #### Hooks of a plugin
 
 A session with a type loads no plugin of the user, so each plugin needs its name in `dropped.plugins`.
-Its `PreToolUse` hooks stay in the session, unless `dropped.preToolUse` names them.
+Its `PreToolUse` hooks stay in the session, unless `dropped.preToolUse` selects them.
 The home keeps a hook of a different event with an entry in `claude.pluginHooks`, below the name of the plugin with its source.
 The error prints both lines:
 
@@ -354,7 +366,7 @@ The error prints both lines:
 error: config/worker-types.json has no decision for 1 entry of the user settings
   plugin guard@example-plugins
     drop, in dropped.plugins:  "guard@example-plugins"
-    To keep its hook, add it also in claude.pluginHooks["guard@example-plugins"].PostToolUse:  {"matcher":"Write","type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/log.sh"}
+    To keep its hook, add it also in claude.pluginHooks["guard@example-plugins"].PostToolUse, with the complete entry of its hook file:  {"matcher":"Write","type":"command","command":"log"}
 ```
 
 - The start reads the hooks from `hooks/hooks.json` and from `plugin.json`, where they are inline or in a named file.
@@ -776,9 +788,11 @@ They are decisions of the Orchestrator, and not the word of the user.
 - A type is no protection for the shell before task T8. A shell command can write outside the folders and use the network.
 - A private rule file or skill that the home does not name is absent without a report, when no type names it.
 - An update can change or add a hook of a plugin, and only the names at the start show it. A hook of a different event than `PreToolUse` is not reported.
-- A hook of the user that needs a value of the `env` block of the user settings does not get it.
-- Managed settings are not in the comparison, because Claude Code loads them in each session.
-- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
+- A hook of the user that needs a value of the `env` block does not get it. The home accepts this for each key in `dropped.env`.
+- A place changes when the order of the hooks changes. The start prints the name of the hook that it finds at a place.
+- A hook name comes from the first program. A second command in the same hook has no name of its own.
+- The session settings file has the commands of the kept hooks. Only the user of this computer can read it.
+- Managed settings are not in the comparison, because Claude Code loads them in each session.- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
 - A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper`, `env`, and `autoMode`.
 - `limits.forbidden` is text for the worker. No machine enforces it.

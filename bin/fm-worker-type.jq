@@ -107,7 +107,8 @@ def claude_problems:
       may("home.claude.permissions"; "deny"; list_of(one_line); "must be a list of texts, each one line, without control or direction characters"));
 
 def dropped_problems:
-  only("home.dropped"; ["hooks", "plugins", "preToolUse"]),
+  only("home.dropped"; ["hooks", "plugins", "preToolUse", "env"]),
+  may("home.dropped"; "env"; list_of(one_line); "must be a list of texts, each one line, without control or direction characters"),
   (select(has("hooks")) | .hooks | event_problems("home.dropped.hooks"; null; null),
     (objects | select(has("PreToolUse")) | "home.dropped.hooks.PreToolUse: name the hook in home.dropped.preToolUse")),
   may("home.dropped"; "preToolUse"; list_of(one_line); "must be a list of texts, each one line, without control or direction characters"),
