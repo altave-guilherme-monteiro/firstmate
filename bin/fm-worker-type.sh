@@ -31,9 +31,10 @@
 # file with the hooks of the start script. --relaunch selects the last line of a
 # refusal for a task that exists. The account folder is CLAUDE_CONFIG_DIR, or
 # ~/.claude. A refusal ends with status 1 and keeps a present session folder.
-# It prints no complete hook entry and no complete deny rule. It prints only the
-# event, the matcher, the type, the header names, the scheme and host of an
-# address, and the first word of a command or of a rule.
+# It prints no complete hook entry, no permission rule, and no text of a hook
+# command. It prints only the event, the matcher, the type, the header names, the
+# scheme and host of an address, the name of a hook, and the key names of an env
+# block.
 # The only commands of the runtime are "claude -p /cost", which makes no model
 # call, and "claude plugin list --json".
 #
@@ -57,7 +58,6 @@ ANSWER_SECS=30
 RELAUNCH=0
 CHECKING=0
 SUMMARY_JQ='
-  def first_word: [splits("\\s+") | select(. != "")][0] // "" | sub("[=;&|<>][\\s\\S]*$"; "...");
   def address:
     (capture("^(?<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?<authority>[^/?#]*)(?<rest>[\\s\\S]*)$") // null) as $url
     | if $url == null then "..."
@@ -68,32 +68,39 @@ SUMMARY_JQ='
         else "\($url.scheme)://\($host)"
         end
       end;
-  def rule:
-    (capture("^(?<tool>[^(]*)\\((?<content>[\\s\\S]*)\\)$") // null) as $part
-    | if $part == null then first_word
-      else ($part.content | first_word) as $first
-      | "\($part.tool)(\($first)\(if $first == $part.content then "" else " ..." end))"
-      end;
+  def shell_word: "(?:\"[^\"`\\\\(]*\"|\u0027[^\u0027]*\u0027|[^\\s\"\u0027`\\\\;&|()<>=])+";
+  def base_name: gsub("[\"\u0027]"; "") | split("/") | last // "";
+  def script_stem: [capture("^(?<stem>[A-Za-z0-9][A-Za-z0-9_-]*)\\.(sh|bash|py|js|mjs|cjs|ts|rb|pl)$") | .stem][0];
+  def program_words:
+    if (.args | type) == "array" then {first: .command, second: (.args[0] // "" | tostring)}
+    else .command
+      | [capture("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:,@%+${}-]*\\s+)*(?<first>\(shell_word))(?:[ \\t]+(?<second>\(shell_word)))?(?=$|[\\s;&|<>])")][0]
+    end;
+  def file_name:
+    if (.command | type) != "string" then null
+    else program_words as $words
+      | if $words == null then null
+        else ($words.first | base_name) as $first
+        | if ($words.first | contains("="))
+            or ($first | IN("command", "cd", "test", "export", "set", "unset", "if", "for", "while", "until", "case",
+              "exec", "env", "eval", "source", "time", "nohup", "nice", "timeout", "sudo", "xargs", "true", "false",
+              "type", "which", "read", "trap"))
+          then null
+          elif $first | test("^(bash|sh|dash|zsh|ksh|python[0-9.]*|node|nodejs|ruby|perl|deno|bun)$")
+          then ($words.second // "" | base_name | script_stem) // $first
+          else ($first | script_stem) // ([$first | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))][0])
+          end
+        end
+    end;
+  def hook_name: if .type == "command" then file_name else null end;
   def summary:
     .hooks[0] as $hook
     | (if (.matcher | type) == "string" then {matcher} else {} end)
       + (if ($hook.type | type) == "string" then {type: $hook.type} else {} end)
       + (if ($hook.headers | type) == "object" then {headers: ($hook.headers | keys)} else {} end)
       + (if ($hook.url | type) == "string" then {url: ($hook.url | address)} else {} end)
-      + (if ($hook.command | type) == "string" then {command: ($hook.command | first_word)} else {} end)
+      + (($hook | file_name) as $name | if $name then {command: $name} else {} end)
     | tojson;
-  def program:
-    first([.command, (.args // [])[]] | .[] | strings | splits("[\\s;&|()<>]+") | gsub("[\"\u0027]"; "")
-      | select(. != "" and (contains("=") | not))) // "";
-  def hook_name:
-    if .type == "command" then
-      first([.command, (.args // [])[]] | .[] | strings | splits("[\\s;&|()<>]+") | gsub("[\"\u0027]"; "")
-          | capture("(^|/)(?<name>[A-Za-z0-9][A-Za-z0-9_-]*)\\.(sh|bash|py|js|mjs|cjs|ts|rb|pl)$") | .name)
-        // (program | split("/") | last // "" | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*$")))
-        // "command"
-    elif .type == "http" then (.url // "" | address | sub("^[^:]*://"; ""))
-    else .type // "hook"
-    end;
   def single: . as $group | .hooks[] as $hook | $group | .hooks = [$hook];
   def on_plugins($sources; $folders):
     [$sources[] | .enabledPlugins // {} | to_entries[]] as $set
@@ -170,7 +177,8 @@ source_settings() {
         and (.hooks // {} | type == "object"
           and all(.[]; type == "array" and all(.[]; .hooks | type == "array" and all(.[]; type == "object"))))
         and ([.permissions.deny // [], .permissions.ask // []] | all(.[]; type == "array" and all(.[]; type == "string")))
-        and (.enabledPlugins // {} | type == "object"))' "$1" > /dev/null 2>&1; then
+        and (.enabledPlugins // {} | type == "object")
+        and (.env // {} | type == "object"))' "$1" > /dev/null 2>&1; then
     fail "a source of the user is damaged or not readable: $1"
   fi
   cat "$1"
@@ -208,8 +216,10 @@ plugin_list() {
 plugin_events() {
   local dir=$1 entry
   {
-    [ ! -e "$dir/hooks/hooks.json" ] || cat "$dir/hooks/hooks.json" || exit 1
-    [ ! -e "$dir/.claude-plugin/plugin.json" ] \
+    if [ -e "$dir/hooks/hooks.json" ] || [ -L "$dir/hooks/hooks.json" ]; then
+      { [ -s "$dir/hooks/hooks.json" ] && cat "$dir/hooks/hooks.json"; } || exit 1
+    fi
+    [ ! -e "$dir/.claude-plugin/plugin.json" ] && [ ! -L "$dir/.claude-plugin/plugin.json" ] \
       || jq -c '.hooks? // empty | if type == "array" then .[] else . end' "$dir/.claude-plugin/plugin.json" \
       | while IFS= read -r entry; do
         case $entry in
@@ -217,7 +227,9 @@ plugin_events() {
           *) printf '%s\n' "$entry" ;;
         esac
       done
-  } 2> /dev/null | jq -c 'if has("hooks") then .hooks else . end' 2> /dev/null
+  } 2> /dev/null | jq -c 'if has("hooks") then .hooks else . end
+    | if type == "object" and all(.[]; type == "array" and all(.[]; .hooks | type == "array" and all(.[]; type == "object")))
+      then . else error("not a list of hooks") end' 2> /dev/null
 }
 
 kept_hook_lines() {
@@ -226,7 +238,7 @@ kept_hook_lines() {
   [ -n "$dir" ] || return 0
   lines=$(plugin_events "$dir" | jq -r --arg name "$name" "$SUMMARY_JQ"'
     to_entries[] | select(.key != "PreToolUse") | .key as $event | .value[] as $group | $group.hooks[] as $hook
-    | "    To keep its hook, add it also in claude.pluginHooks[\($name | tojson)].\($event):  \($group | .hooks = [$hook] | summary)"' \
+    | "    To keep its hook, add it also in claude.pluginHooks[\($name | tojson)].\($event), with the complete entry of its hook file:  \($group | .hooks = [$hook] | summary)"' \
     2> /dev/null)
   [ -z "$lines" ] || printf '%s\n' "$lines"
 }
@@ -246,7 +258,8 @@ compare_sources() {
     | {
         hooks: ([$sources[] | units] - [$home.claude // {} | units] - [$home.dropped // {} | units]
           | unique | map({event, line: (.unit | summary)})),
-        plugins: (on_plugins($sources; $folders) - ($home.dropped.plugins // []))
+        plugins: (on_plugins($sources; $folders) - ($home.dropped.plugins // [])),
+        env: (([$sources[] | .env // {} | keys[]] | unique) - ($home.dropped.env // []))
       }' 2> /dev/null) || fail "cannot compare the sources of the user"
   count=$(printf '%s' "$missing" | jq '[.[] | length] | add')
   [ "$count" != 0 ] || return 0
@@ -255,7 +268,8 @@ compare_sources() {
   {
     printf 'error: config/worker-types.json has no decision for %s %s of the user settings\n' "$count" "$noun"
     printf '%s' "$missing" | jq -r '
-      .hooks[] | "  \(.event) hook  \(.line)\n    include in claude.hooks.\(.event), or drop in dropped.hooks.\(.event)"'
+      (.hooks[] | "  \(.event) hook  \(.line)\n    include in claude.hooks.\(.event), or drop in dropped.hooks.\(.event)"),
+      (.env[] | "  env key \(tojson)\n    the session does not get it; accept that in dropped.env: \(tojson)")'
     list=''
     while IFS= read -r name; do
       [ -n "$list" ] || list=$(printf '%s\n' "$(plugin_list || echo '[]')" "$SOURCE_FOLDERS" \
@@ -273,14 +287,15 @@ refuse_hook() {
   {
     printf 'error: the hook %s of %s cannot run: %s\n' "$2" "$1" "$4"
     printf '  Change this entry of config/worker-types.json, in claude.pluginHooks["%s"].%s:\n    %s\n' "$1" "$2" "$3"
-    [ "$2" != PreToolUse ] || printf '  Or remove it by its name in dropped.preToolUse: "%s:%s"\n' "$1" "$5"
+    [ "$2" != PreToolUse ] \
+      || printf '  Or remove it in dropped.preToolUse: "%s:%s"\n' "$1" "${5/#-/PreToolUse[<group>][<hook>] of its hook file}"
     advice
   } >&2
   exit 1
 }
 
 user_guards() {
-  local on list id dir events lines='' guards foreign
+  local on list id dir events lines='' guards foreign shared
   USER_RULES=$(jq -n --slurpfile user <(printf '%s\n' "$SOURCE_USER") --slurpfile project <(printf '%s\n' "$SOURCE_LOCAL") \
     --arg account "${ACCOUNT%/}" --arg copy "$COPY" '
     def anchored($root):
@@ -311,17 +326,30 @@ user_guards() {
   done <<< "$on"
   guards=$(printf '%s' "$lines" | jq -cs --slurpfile home "$HOME_FILE" \
     --slurpfile sources <(printf '%s\n' "$SOURCE_USER" "$SOURCE_LOCAL") "$SUMMARY_JQ"'
+    def placed($id; $prefix):
+      to_entries[] | .key as $group_at | .value as $group | $group.hooks | to_entries[] | .value as $hook
+      | {id: $id, unit: ($group | .hooks = [$hook]), at: "\($prefix)PreToolUse[\($group_at)][\(.key)]"};
     $home[0] as $home
     | ($home.dropped.preToolUse // []) as $off
     | ($home.claude.pluginHooks // {}) as $mine
     | [($home.claude.hooks.PreToolUse // [])[] | single] as $named
-    | ([$sources[] | .hooks.PreToolUse // [] | .[] | single | {id: null, unit: .}]
-        + [.[] | .id as $id | .unit | single | {id: $id, unit: .}])
-    | unique
-    | map(. + {name: ((if .id then "\(.id):" else "" end) + (.unit.hooks[0] | hook_name))})
-    | [.[] | select(.name | IN($off[])) | .name] as $removed
-    | map(select(.name | IN($off[]) | not)) as $kept
+    | ([$sources[0].hooks.PreToolUse // [] | placed(null; "user:")]
+        + [$sources[1].hooks.PreToolUse // [] | placed(null; "local:")]
+        + [group_by(.id)[] | .[0].id as $id | [.[].unit] | placed($id; "")])
+    | group_by([.id, .unit])
+    | map((if .[0].id then "\(.[0].id):" else "" end) as $plugin
+        | map($plugin + .at) as $places
+        | (.[0].unit.hooks[0] | hook_name) as $file
+        | {id: .[0].id, unit: .[0].unit, name: (if $file then $plugin + $file else $places[0] end), places: $places}
+        | . + {selectors: ([.name] + .places | unique)})
+    | . as $all
+    | [$off[] as $selector | {selector: $selector, hits: [$all[] | select(.selectors | index([$selector]))]}] as $asked
+    | [$asked[] | .selector as $selector | .hits[]
+        | if .name == $selector then .name else "\($selector) (\(.name | split(":") | last))" end] as $removed
+    | map(select([.selectors[] | IN($off[])] | any | not)) as $kept
     | {
+        shared: [$asked[] | select(.hits | length > 1)
+          | "  \(.selector | tojson) fits more than one hook: \([.hits[].places[0]] | sort | join(", "))"],
         user: ([$kept[] | select(.id == null) | .unit] - $named),
         plugins: (reduce ($kept[] | select(.id != null)) as $guard ($mine;
           if [$guard.unit] - [($mine[$guard.id].PreToolUse // [])[] | single] == [] then .
@@ -332,9 +360,20 @@ user_guards() {
           | .name] | unique),
         note: ([
             (([$kept[].name] | unique) | select(. != []) | "runs these hooks of the user before a tool: \(join(", "))"),
-            (($removed | unique) | select(. != []) | "starts without these hooks of the user: \(join(", "))")
+            (($removed | unique) | select(. != []) | "starts without these hooks of the user: \(join(", "))"),
+            ([$asked[] | select(.hits == []) | .selector] | select(. != [])
+              | "no hook of the user has these names of dropped.preToolUse: \(join(", "))")
           ] | join("; "))
       }') || fail "cannot read the hooks of the user"
+  shared=$(printf '%s' "$guards" | jq -r '.shared[]')
+  if [ -n "$shared" ]; then
+    {
+      printf 'error: a name in dropped.preToolUse must select one hook. Use the place of one hook instead:\n'
+      printf '%s\n' "$shared"
+      advice
+    } >&2
+    exit 1
+  fi
   foreign=$(printf '%s' "$guards" | jq -r '.foreign | join(", ")')
   if [ -n "$foreign" ]; then
     {
@@ -373,7 +412,7 @@ kept_hooks() {
       | [$hook | .. | strings | gsub("[\"\u0027]"; "")
           | scan("\\$\\{?CLAUDE_PLUGIN_ROOT\\}?/([^\\s;&|()<>$`*?]+)") | .[0]] as $files
       | ($files[], if $files == [] then "" else empty end)
-      | [$event, $unit, ($hook | hook_name), .] | join("\t")')
+      | [$event, $unit, ($hook | hook_name // "-"), .] | join("\t")')
     KEPT=$(printf '%s' "$PLUGIN_HOOKS" | jq -c --arg id "$name" --arg dir "$dir" --slurpfile kept <(printf '%s\n' "$KEPT") '
       def rooted:
         walk(if type == "string"
