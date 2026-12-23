@@ -2574,6 +2574,8 @@ The other values are general, so edit them before the task starts when the task 
 | `success` | One criterion, `intent` |
 
 The result example in the instructions names the criterion `intent`, and the worker takes the names from the contract.
+For a reviewer, `bin/fm-brief.sh --scout --worker-type reviewer --examines <task>:<commit|none>:<work>` writes the `type` `reviewer@v<number>` and the field `examines`, which [`docs/architecture/proof-check.md`](architecture/proof-check.md#contract-field-examines) owns.
+`bin/fm-brief.sh`'s header owns the warnings and refusals of the two options.
 `bin/fm-promote.sh` writes the next version for a task that has a contract, also when the home no longer has the setting.
 [`docs/architecture/worker-contract.md`](architecture/worker-contract.md) owns the form of the contract and of each message.
 

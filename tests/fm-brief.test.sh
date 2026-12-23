@@ -2174,6 +2174,29 @@ test_worker_contract_of_a_reviewer_names_the_examined_task() {
   pass "fm-brief.sh: the contract of a reviewer names the examined task, and warns without it"
 }
 
+assert_one_warning() {
+  local out=$1 reason=$2 msg=$3
+  assert_contains "$out" "$reason" "$msg"
+  assert_equals 1 "$(grep -c 'warning:' <<< "$out")" "$msg: the number of warnings"
+}
+
+test_a_reviewer_with_a_change_or_a_second_line_is_refused() {
+  local home mode out rc
+  home=$(contract_brief_home)
+  for mode in no-mistakes direct-PR local-only; do
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" r-1 repo --mode "$mode" --worker-type reviewer 2>&1); rc=$?
+    expect_code 1 "$rc" "a reviewer with $mode must refuse (got: $out)"
+    assert_contains "$out" "a reviewer delivers no change" "$mode: the refusal does not give the reason"
+    assert_absent "$home/data/r-1" "$mode: a refusal left files"
+  done
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" r-1 repo --scout --worker-type reviewer \
+    --examines $'service-a:none:back-end\nmore' 2>&1); rc=$?
+  expect_code 1 "$rc" "a value with a line end must refuse (got: $out)"
+  assert_contains "$out" "--examines must be <task>:<commit|none>:<work>" "a line end: the refusal does not give the reason"
+  assert_absent "$home/data/r-1" "a line end: a refusal left files"
+  pass "fm-brief.sh: a reviewer that delivers a change, and a value with a line end, are refused"
+}
+
 test_worker_type_changes_nothing_for_another_type_or_without_the_setting() {
   local home id=same plain out
   home=$(contract_brief_home)
@@ -2182,7 +2205,7 @@ test_worker_type_changes_nothing_for_another_type_or_without_the_setting() {
   rm -r "$home/data/$id"
   out=$(reviewer_scaffold "$home" "$id" --worker-type back-end)
   assert_equals "$plain" "$(cat "$home/data/$id/brief.md" "$home/data/$id/contract.json")" "another type changed the brief"
-  assert_not_contains "$out" "examines" "another type gave a warning"
+  assert_one_warning "$out" "worker type 'back-end' is not written into the contract" "another type"
   rm -r "$home/data/$id" "$home/config/worker-contract"
   reviewer_scaffold "$home" "$id" >/dev/null
   plain=$(cat "$home/data/$id/brief.md")
@@ -2190,8 +2213,8 @@ test_worker_type_changes_nothing_for_another_type_or_without_the_setting() {
   out=$(reviewer_scaffold "$home" "$id" --worker-type reviewer --examines service-a:none:back-end)
   assert_equals "$plain" "$(cat "$home/data/$id/brief.md")" "a home without the setting changed"
   assert_absent "$home/data/$id/contract.json" "a home without the setting got a contract"
-  assert_not_contains "$out" "warning" "a home without the setting got a warning"
-  pass "fm-brief.sh: another type, and a home without the setting, do not change"
+  assert_one_warning "$out" "config/worker-contract does not exist" "a home without the setting"
+  pass "fm-brief.sh: another type, and a home without the setting, do not change and get one warning"
 }
 
 test_worker_type_and_examines_refusals_leave_nothing() {
@@ -2226,3 +2249,4 @@ test_worker_contract_refusals_leave_nothing
 test_worker_contract_of_a_reviewer_names_the_examined_task
 test_worker_type_changes_nothing_for_another_type_or_without_the_setting
 test_worker_type_and_examines_refusals_leave_nothing
+test_a_reviewer_with_a_change_or_a_second_line_is_refused

@@ -8,7 +8,7 @@
 # contract, and --examines <task>:<commit|none>:<work> writes its field
 # `examines` (docs/architecture/proof-check.md). Without --examines, a warning
 # says that no evidence is checked. Another worker type, and a home without the
-# setting, change nothing.
+# setting, change no file and give one warning. A reviewer needs --scout.
 # For ordinary tasks, the standard Setup/Rules/Definition-of-done contract is
 # filled in. Ship and scout `# Task` sections have two subsections Firstmate
 # fills before dispatch: `{TASK}` under `## Captain's intent` (the captain's
@@ -22,8 +22,8 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--skill-gate '<spec>'] [--herdr-lab]
-#        fm-brief.sh <task-id> [<repo-name>] --scout [--base-branch <branch>] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--skill-gate '<spec>'] [--worker-type <type>] [--herdr-lab]
+#        fm-brief.sh <task-id> [<repo-name>] --scout [--base-branch <branch>] [--worker-type <type>] [--examines <task>:<commit|none>:<work>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.
@@ -499,10 +499,14 @@ if [ "$WORKER_TYPE_SET" -eq 1 ]; then
     exit 1
   fi
 fi
+if [ "$WORKER_TYPE" = reviewer ] && [ "$KIND" = ship ]; then
+  echo "error: a reviewer delivers no change, so --worker-type reviewer needs --scout" >&2
+  exit 1
+fi
 if [ "$EXAMINES_SET" -eq 1 ]; then
   [ "$WORKER_TYPE" = reviewer ] || { echo "error: --examines needs --worker-type reviewer" >&2; exit 1; }
   case "$EXAMINES" in
-    *:*:*:*) false ;;
+    *$'\n'*|*:*:*:*) false ;;
     *:*:*) ;;
     *) false ;;
   esac || { echo "error: --examines must be <task>:<commit|none>:<work>" >&2; exit 1; }
@@ -575,8 +579,17 @@ if [ "$KIND" = ship ] && [ -z "$REPO" ]; then
 fi
 mkdir -p "$DATA/$ID"
 [ -z "$CONTRACT" ] || fm_contract_publish "$CONTRACT_FILE" "$CONTRACT" || exit 1
-[ -z "$CONTRACT" ] || [ "$WORKER_TYPE" != reviewer ] || [ "$EXAMINES_SET" -eq 1 ] \
-  || echo "warning: the contract of reviewer $ID has no 'examines', so no evidence is checked; pass --examines <task>:<commit|none>:<work>" >&2
+warn_about_worker_type() {
+  [ "$WORKER_TYPE_SET" -eq 1 ] || return 0
+  if [ -z "$CONTRACT" ]; then
+    echo "warning: config/worker-contract does not exist, so --worker-type and --examines write nothing" >&2
+  elif [ "$WORKER_TYPE" != reviewer ]; then
+    echo "warning: the worker type '$WORKER_TYPE' is not written into the contract" >&2
+  elif [ "$EXAMINES_SET" -eq 0 ]; then
+    echo "warning: the contract of reviewer $ID has no 'examines', so no evidence is checked; pass --examines <task>:<commit|none>:<work>" >&2
+  fi
+}
+warn_about_worker_type
 
 ASK_USER_BLOCK=
 if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
