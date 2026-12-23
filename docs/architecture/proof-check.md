@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, and the written contract of build task P5 are active, and all other parts are planned.
+Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, the texts of build task P4, and the written contract of build task P5 are active, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -459,7 +459,8 @@ flowchart LR
 - No task of this table changes `bin/fm-spawn.sh`.
   The start gets the end check through K5 and the contract through K7, and these tasks of [`worker-contract.md`](worker-contract.md#build-tasks---planned) change it.
 - P1 to P3 can start after the merge of this design. No running session calls the contract scripts now, so they change no session.
-- P4 comes after T7, because T7 removes the old file `reviewer.md`. P4 then changes one copy of the text and not two.
+- P4 came before T7, so it changed both copies of the reviewer text: the type folder and the old file `reviewer.md`. T7 removes the old file.
+- A session loads the type folder only after T7 turns on a home. Until then, a lead copies the old file into the worker instructions.
 - The charter of a present lead home is a private copy. Its lead gets the new text of the template after P4.
 - P6 does not wait for P5, because its test writes the contract. P5 is for the daily work.
 - P3 waits for the end of each other open change of `docs/architecture/worker-types.md`.
