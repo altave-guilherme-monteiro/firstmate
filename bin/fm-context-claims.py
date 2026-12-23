@@ -17,8 +17,9 @@ from collections import Counter
 from dataclasses import dataclass, fields, replace
 from enum import Enum
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Iterator, Optional, Sequence
 
 MAX_CLAIM_CHARACTERS = 200
 MIN_CLAIM_WORDS = 3
@@ -28,6 +29,8 @@ BRIEF_TOKENS = 1500
 FIND_TOKENS = 500
 BYTES_PER_TOKEN = 3
 SIMILAR_VALUE = 0.55
+REVIEW_SIMILAR_VALUE = 0.45
+READY_SOURCES = 3
 LEAD_WORDS = 2
 MIN_WORDS_FOR_SHORTER_SHARE = 3
 SHORTER_SHARE_WEIGHT = 0.9
@@ -322,6 +325,10 @@ def is_disputed(evidence: Sequence[Evidence]) -> bool:
     )
 
 
+def sources_of(evidence: Sequence[Evidence]) -> frozenset[str]:
+    return frozenset(source_of(line.origin) for line in evidence if line.sign is Sign.FOR and line.how is not How.HEARD)
+
+
 def level_of(kind: Kind, evidence: Sequence[Evidence], ended: bool) -> Level:
     if ended:
         return Level.REPLACED
@@ -332,7 +339,7 @@ def level_of(kind: Kind, evidence: Sequence[Evidence], ended: bool) -> Level:
     support = [line for line in evidence if line.sign is Sign.FOR]
     if any(line.how is How.SEEN or (kind is Kind.DECISION and told_by_user(line)) for line in support):
         return Level.CONFIRMED
-    sources = {source_of(line.origin) for line in support if line.how is not How.HEARD}
+    sources = sources_of(evidence)
     if len(sources) >= 2:
         return Level.CONFIRMED
     return Level.REPORTED if sources else Level.UNVERIFIED
@@ -1167,6 +1174,46 @@ def command_find(arguments: Sequence[str]) -> None:
         print(line)
 
 
+def review_claim(tenant: Tenant, claim: Claim) -> Iterator[str]:
+    name = f"{tenant.name}/{claim.id}"
+    level = claim_level(tenant, claim)
+    if level is Level.DISPUTED:
+        doubt = [line for line in claim.evidence if line.sign is Sign.AGAINST][-1]
+        yield f"disputed {name}: {doubt.note}"
+    if reason_unknown(claim.kind, claim.text):
+        yield f"reason-unknown {name}"
+    if is_past_review(claim):
+        yield f"review {name}: {level.value}, date {claim.review_by}"
+    sources = len(sources_of(claim.evidence))
+    if claim.kind is Kind.LESSON and level is Level.CONFIRMED and sources >= READY_SOURCES:
+        yield f"ready {name}: {sources} sources"
+    for difference in claim.differences:
+        _, date, identifier, reason = difference.split(" ", 3)
+        yield f"stated-different {name} {identifier} {date}: {reason}"
+
+
+def declares_different(claim: Claim, other: Claim) -> bool:
+    return any(difference.split(" ", 3)[2] == other.id for difference in claim.differences)
+
+
+def possible_duplicates(tenant: Tenant, claims: Sequence[Claim]) -> Iterator[str]:
+    for first, second in combinations(sorted(claims, key=lambda claim: claim.id), 2):
+        if first.subject != second.subject or declares_different(first, second) or declares_different(second, first):
+            continue
+        if similarity(first.text, second.text) >= REVIEW_SIMILAR_VALUE:
+            yield f"similar {tenant.name}/{first.id} {tenant.name}/{second.id}"
+
+
+def command_review(arguments: Sequence[str]) -> None:
+    root, name = arguments
+    tenant = read_tenant(Path(root), name)
+    current = [claim for claim in tenant.claims if claim_level(tenant, claim) is not Level.REPLACED]
+    lines = [line for claim in current for line in review_claim(tenant, claim)]
+    lines += possible_duplicates(tenant, current)
+    for line in [*sorted(lines), *(f"damaged {key}" for key in sorted(tenant.damaged))]:
+        print(line)
+
+
 def command_locate(arguments: Sequence[str]) -> None:
     root, reference = arguments
     name = reference.partition("/")[0]
@@ -1202,6 +1249,7 @@ COMMANDS = {
     "replace": command_replace,
     "brief": command_brief,
     "find": command_find,
+    "review": command_review,
     "import": command_import,
     "pieces": command_pieces,
     "move": command_move,

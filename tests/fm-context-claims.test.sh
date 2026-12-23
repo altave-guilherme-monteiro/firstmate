@@ -853,7 +853,6 @@ test_a_stop_in_the_middle_of_replace_shows_no_old_value() {
 }
 
 seed_review_store() {
-  local claim
   context add "$SUBJECT" kind=fact claim="$NEW_PACKER" how=seen origin=https://example.com/check note='check => result' \
     >/dev/null || fail "5.0"
   told fact 'The packer version of the test project is 5.0.' \
@@ -865,10 +864,10 @@ seed_review_store() {
     fact 'The linter has a dark mode.' heard note:old-list ",\"review_by\":\"$(days_from_today -3)\"" \
     > "$WORLD/list.jsonl"
   context import personal "$WORLD/list.jsonl" >/dev/null || fail "import"
-  for claim in 'The user chose plain text files because a database needs a server.' \
-    'When the lock file is old, install again, because the build uses the lock file.'; do
-    key_of kind=decision "claim=$claim" how=told origin=user >/dev/null 2>&1 || true
-  done
+  key_of kind=decision claim='The user chose plain text files because a database needs a server.' how=told origin=user \
+    >/dev/null
+  key_of kind=lesson claim='When the lock file is old, install again, because the build uses the lock file.' how=told \
+    origin=https://example.org/lock >/dev/null
 }
 
 test_review_prints_one_line_for_each_case() {
@@ -885,8 +884,7 @@ stated-different personal/e1e467aa 193810ec $today: the test project is a separa
 
   context contradict personal/1b1bb1e0 how=told origin=https://example.com/b note='It is in the attic' >/dev/null \
     || fail "doubt"
-  key_of kind=lesson claim='When the lock file is old, install again, because the build uses the lock file.' \
-    how=told origin=task:lock-study/runs/2.log >/dev/null 2>&1 || true
+  context confirm "$lock" how=told origin=task:lock-study/runs/2.log >/dev/null 2>&1 || fail "a second source"
   write_note "$CLAIMS_DIR/f0000001" lesson "When a test hangs, stop it, because it holds the lock." "" \
     '+ 2026-01-01 told https://example.com/a' '+ 2026-01-01 told https://example.org/b' \
     '+ 2026-01-01 told task:study/1.log'
@@ -903,7 +901,8 @@ stated-different personal/e1e467aa 193810ec $today: the test project is a separa
   [ "$(printf '%s\n' "$out" | wc -l)" = 7 ] || fail "no other line: $out"
 
   refuses "outside the scope" "the other tenant" review work
-  refuses "Usage" "review takes one tenant" review personal extra
+  context review personal extra >/dev/null 2>&1
+  expect_code 2 $? "review takes one tenant"
   pass "review prints one line for each case"
 }
 
