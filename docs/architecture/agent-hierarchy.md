@@ -128,35 +128,7 @@ The type fills the fields that are always the same, and the lead fills the task.
 | `delivery` | A PR, a document, or a page, and always `result.json` | Type |
 | `budget` | A limit for time and tokens, set after two weeks of measurement | Type |
 
-```yaml
-worker: service-schemas-a
-item: work/items/service-schemas
-priority: normal
-type: back-end@v1
-task:
-  goal: The build installs the shared schemas package
-  source: work/items/service-schemas
-  not_this: Changes to the schemas
-success:
-  - TEST_PackageAccess
-  - TEST_LockBehind
-references:
-  - work/projects/service
-  - work/facts/schemas-package
-memory:
-  reports/package-study: used
-  reports/video-study: not related
-machine: home-desktop
-model: sonnet
-effort: low
-skills: [engineering-standard, ponytail]
-hooks: [secret-scan, activity, contract-check, skill-gate, commit-check]
-quality:
-  commit: the check commands of the project
-  pr: the continuous integration of the project
-  proof: reviewer
-delivery: PR and result.json
-```
+[`worker-contract.md`](worker-contract.md) owns the exact form of the contract, with examples.
 
 ### Enforcement
 
@@ -166,7 +138,7 @@ delivery: PR and result.json
 | Skills and helper | The session loads only the type folder and the plugins that the contract names. | Planned |
 | File limits | A system wrapper makes all folders read-only, except the copy and the result folder. | Planned |
 | Hooks | The start command passes hooks from a folder that the worker cannot change. | Planned |
-| End of the task | `contract-check` refuses a stop without a valid question, blocker, or result. | Planned |
+| End of the task | `contract-check` refuses a stop without a valid question, blocker, wait, result, or proof. | Planned |
 | Protected actions | A deny rule refuses a merge and a push to the default branch. Branch protection repeats the rule at the forge. | Partial |
 | Credentials | The start command gives only the credentials of the tenant that the contract names. | Planned |
 
@@ -317,24 +289,13 @@ A worker does not send progress, because the monitor shows it.
 | Answer | Lead to worker | The choice and the question that it closes |
 | Change | Lead to worker | The new version of the contract |
 | Blocked | Worker to lead | What is necessary and what the worker tried |
+| Wait | Worker to lead | What the worker waits for, and the latest end time |
 | Result | Worker to lead | One proof for each success criterion, the skills used, and the open work |
 | Fix list | Lead to worker | Each failure and how to see it |
 | Stop | Lead to worker | The reason |
 | Proof | Reviewer to Scrum Master and lead | Pass or fail for each success criterion, with its evidence |
 
-```json
-{
-  "type": "result",
-  "worker": "service-schemas-a",
-  "delivery": "https://example.com/pull/39",
-  "success": {
-    "TEST_LockBehind": { "state": "pass", "proof": "https://example.com/runs/1" },
-    "TEST_PackageAccess": { "state": "fail", "proof": "https://example.com/runs/2", "why": "The package is not on the main branch" }
-  },
-  "skills_used": ["ponytail", "ponytail-review"],
-  "open": ["Use the main branch of the package after its merge"]
-}
-```
+[`worker-contract.md`](worker-contract.md) owns the exact form of each message, with examples.
 
 The steering inbox already gives numbered files, a confirmation, and a second notification.
 `bin/fm-task-inbox-lib.sh` owns that mechanism.
