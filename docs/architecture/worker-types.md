@@ -590,7 +590,8 @@ Together, the session would thus have each tool of both lists, and the type coul
 - The session folder must be visible in the limit, and read-only.
 - The skills are copies and not links, because the target of a link is not visible in the limit.
 - A link in a skill folder whose target is outside that folder refuses the start, and the refusal names the link.
-- Until this work is complete, the start refuses a type together with a tenant.
+- The session folder holds copies, so the limit also refuses a skill folder or a rule file of the home that is in a private path of a different tenant.
+- The limit does these three things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
 
 ## Present tasks and the step back
 

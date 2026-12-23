@@ -614,6 +614,117 @@ test_a_link_in_a_visible_folder_stays_as_before() {
   pass "a link in a tool folder and a relative start path work as before"
 }
 
+limit_module() {
+  local program=$1
+  shift
+  python3 -I -c 'import importlib.machinery, importlib.util, os, sys
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader("limit", sys.argv[1])
+spec = importlib.util.spec_from_loader("limit", loader)
+limit = importlib.util.module_from_spec(spec)
+sys.modules["limit"] = limit
+loader.exec_module(limit)
+exec(sys.argv[2])' "$LIMIT" "$program" "$@"
+}
+
+assert_tool_list() {
+  local expected=$1 out
+  shift
+  out=$("$CASE/shim/claude" "$@") || fail "the shim failed for: $*"
+  [ "$out" = "$expected" ] || fail "the shim for [$*] gave $out, expected $expected"
+}
+
+test_the_launcher_gives_one_tool_list() {
+  local all
+  CASE="$TMP_ROOT/shim-case"
+  mkdir -p "$CASE/bin"
+  printf '#!/bin/sh\nprintf "[%%s]" "$@"\n' > "$CASE/bin/claude"
+  chmod +x "$CASE/bin/claude"
+  PATH="$CASE/bin:$PATH" limit_module 'limit.write_tool_shim(Path(sys.argv[3]), "claude")' "$CASE/shim" \
+    || fail "the shim was not written"
+  all="[--tools=$(printf '%s' "$ALLOWED_TOOLS" | tr ' ' ',')]"
+  assert_tool_list "${all}[--model][x][a prompt]" --model x "a prompt"
+  assert_tool_list "[--tools=Bash,Read][prompt]" --tools=Read,Bash,CronCreate,Artifact prompt
+  assert_tool_list "[--tools=Edit,Read][--setting-sources][project][--strict-mcp-config][prompt]" \
+    --setting-sources project --tools Read "Edit SendMessage" --strict-mcp-config prompt
+  assert_tool_list "[--tools=Read,Write][a]" --tools=Read --tools=Write a
+  assert_tool_list "[--tools=][prompt]" --tools=Artifact prompt
+  assert_tool_list "[--tools=]" --tools ""
+  assert_tool_list "$all" --tools default
+  assert_tool_list "${all}[--][--tools=Artifact]" -- --tools=Artifact
+  pass "the launcher gives one tool list, with only the tools that are in both"
+}
+
+session_mounts() {
+  limit_module 'base = Path(sys.argv[3])
+task = limit.Task("limited", "ship", base / "state", base / "data", base / "wt", base / "code", base / "tmp",
+                  base / "launch", ())
+for mount in limit.task_mounts(task, base / "private"):
+    if mount.target.name.endswith(".worker-type"):
+        print(mount.access.name, mount.source.relative_to(base), mount.target.relative_to(base))' "$1"
+}
+
+test_the_session_folder_of_a_type_is_read_only() {
+  CASE="$TMP_ROOT/mounts-case"
+  mkdir -p "$CASE/state"
+  [ -z "$(session_mounts "$CASE")" ] || fail "a task without a type has a mount of a session folder"
+  mkdir "$CASE/state/limited.worker-type" "$CASE/state/other.worker-type"
+  [ "$(session_mounts "$CASE")" = "READ state/limited.worker-type state/limited.worker-type" ] \
+    || fail "the limit does not show only the session folder of this task, read-only: $(session_mounts "$CASE")"
+  pass "the limit shows the session folder of the task, read-only"
+}
+
+prepare_typed() {
+  new_case "$1"
+  write_tenants
+  mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$HOME_DIR/data/limited" "$HOME_DIR/state/limited.worker-type"
+}
+
+write_type_sources() {
+  jq -n --arg skill "$1" --arg rule "$2" '{schema: "fm-worker-home.v1", skills: {ponytail: $skill}, rules: [$rule]}' \
+    > "$HOME_DIR/config/worker-types.json"
+}
+
+assert_type_source_refused() {
+  local label=$1 out rc
+  out=$(run_limited true); rc=$?
+  expect_code 1 "$rc" "$label must refuse the start: $out"
+  assert_contains "$out" "overlaps a private path of tenant work" "$label: the refusal gives no reason"
+}
+
+test_the_sources_of_a_type_stay_outside_other_tenants() {
+  local out
+  prepare_typed type-sources
+  mkdir -p "$CASE/store-personal/skill"
+  write_type_sources "$CASE/store-personal/skill" "$CASE/notes/digest.md"
+  out=$(run_limited true) || fail "sources of this tenant must be permitted: $out"
+  write_type_sources "$CASE/store-work/work" "$CASE/notes/digest.md"
+  assert_type_source_refused "a skill folder of a different tenant"
+  ln -s "$CASE/store-work/work" "$CASE/skill-link"
+  write_type_sources "$CASE/skill-link" "$CASE/notes/digest.md"
+  assert_type_source_refused "a link to a skill folder of a different tenant"
+  write_type_sources "$CASE/store-personal/skill" "$CASE/work/credential"
+  assert_type_source_refused "a rule file of a different tenant"
+  printf '{' > "$HOME_DIR/config/worker-types.json"
+  out=$(run_limited true) && fail "a damaged home file must refuse the start"
+  assert_contains "$out" "cannot read" "the refusal of a damaged home file gives no reason"
+  rmdir "$HOME_DIR/state/limited.worker-type"
+  out=$(run_limited true) || fail "a task without a type must not read the home file of the types: $out"
+  pass "a skill folder or rule file of a different tenant cannot reach the session of a type"
+}
+
+test_the_limit_shows_the_session_folder() {
+  local out
+  prepare_limited session-folder
+  write_type_sources "$CASE/store-personal" "$CASE/notes/personal.md"
+  mkdir -p "$HOME_DIR/state/limited.worker-type"
+  printf 'session-marker\n' > "$HOME_DIR/state/limited.worker-type/rules.md"
+  out=$(run_limited "cat $HOME_DIR/state/limited.worker-type/rules.md; echo x >> $HOME_DIR/state/limited.worker-type/rules.md || echo folder-kept")
+  assert_contains "$out" session-marker "the session folder is not visible in the limit: $out"
+  assert_contains "$out" folder-kept "the session can change its session folder: $out"
+  pass "the session folder is visible in the limit, and read-only"
+}
+
 if [ "$#" -gt 0 ]; then
   for selected in "$@"; do "$selected"; done
   exit 0
@@ -627,6 +738,9 @@ test_selection_uses_the_record_and_the_scrum_master
 test_unsafe_configurations_are_refused
 test_a_linked_home_is_refused
 test_a_linked_credential_path_is_refused
+test_the_launcher_gives_one_tool_list
+test_the_session_folder_of_a_type_is_read_only
+test_the_sources_of_a_type_stay_outside_other_tenants
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
@@ -648,6 +762,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_git_paths_are_read_one_time
   test_starts_during_swaps_never_show_the_other_tenant
   test_a_link_in_a_visible_folder_stays_as_before
+  test_the_limit_shows_the_session_folder
 else
   echo "skip: this host cannot run bwrap, so the limit itself is not examined"
 fi

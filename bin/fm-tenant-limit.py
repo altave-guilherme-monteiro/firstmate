@@ -98,7 +98,11 @@ DENIED_TOOLS = (
     "SendToProjectContext",
 )
 SHIM_DIR = "bin"
-SHIM_TEXT = "#!/bin/sh\nexec {real} --tools={tools} \"$@\"\n"
+SHIM_TEXT = "#!/bin/sh\nexec {python} -I {script} {command} {real} \"$@\"\n"
+SHIM_COMMAND = "claude-tools"
+TOOLS_OPTION = "--tools"
+EVERY_TOOL = "default"
+TOOL_SEPARATOR = re.compile(r"[,\s]+")
 DENIED_HOSTS = ("bridge.claudeusercontent.com",)
 PERMITTED_PORT = 443
 INNER_PORT = 3128
@@ -396,16 +400,30 @@ def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
     return readable + tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
 
 
+def session_folder(task: Task) -> Path:
+    return task.state / f"{task.identifier}.worker-type"
+
+
+def type_sources(home: Path) -> tuple[Path, ...]:
+    try:
+        settings = json.loads(home.read_text(encoding="utf-8"))
+        named = [*settings.get("skills", {}).values(), *settings.get("rules", [])]
+        return tuple(Path(entry).resolve() for entry in named)
+    except (ValueError, TypeError, AttributeError) as error:
+        raise TenantError(f"cannot read the sources of the worker type in {home}: {error}") from error
+
+
 def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     inbox = f"{task.identifier}.inbox"
     code = tuple(task.code / name for name in ("bin", ".agents", "docs", "AGENTS.md"))
+    readable = (*code, session_folder(task), *task.visible)
     mounts = (
         Mount(private / "state", task.state, Access.WRITE),
         Mount(task.state / inbox, task.state / inbox, Access.WRITE),
         Mount(task.scratch, task.scratch, Access.WRITE),
         Mount(private / "busy-shim", task.code / "bin/fm-busy-event.sh", Access.READ),
         Mount(task.worktree, task.worktree, Access.WRITE),
-        *(Mount(path, path, Access.READ) for path in (*code, *task.visible) if os.path.lexists(path)),
+        *(Mount(path, path, Access.READ) for path in readable if os.path.lexists(path)),
     )
     if task.kind == "secondmate":
         return mounts
@@ -680,8 +698,35 @@ def write_tool_shim(folder: Path, harness: str) -> None:
     if not real:
         raise TenantError(f"the program {harness} is not found")
     folder.mkdir(mode=0o700)
-    text = SHIM_TEXT.format(real=shlex.quote(real), tools=shlex.quote(",".join(ALLOWED_TOOLS)))
+    words = {"python": INNER_PYTHON, "script": str(SCRIPT), "command": SHIM_COMMAND, "real": real}
+    text = SHIM_TEXT.format_map({name: shlex.quote(word) for name, word in words.items()})
     write_private(folder / harness, text, 0o500)
+
+
+def tool_names(value: str) -> set[str]:
+    return set(TOOL_SEPARATOR.split(value)) - {""}
+
+
+def one_tool_list(arguments: Sequence[str]) -> list[str]:
+    requested: set[str] | None = None
+    kept: list[str] = []
+    listing = False
+    for place, word in enumerate(arguments):
+        if word == "--":
+            kept += arguments[place:]
+            break
+        option, equals, value = word.partition("=")
+        if option == TOOLS_OPTION:
+            requested = (requested or set()) | tool_names(value)
+            listing = not equals
+        elif listing and not word.startswith("-"):
+            requested = (requested or set()) | tool_names(word)
+        else:
+            kept.append(word)
+            listing = False
+    narrowed = requested is not None and EVERY_TOOL not in requested
+    names = [name for name in ALLOWED_TOOLS if not narrowed or name in requested]
+    return [f"{TOOLS_OPTION}={','.join(names)}", *kept]
 
 
 def prepare_private(task: Task, tenant: Tenant, harness: str) -> Path:
@@ -820,8 +865,10 @@ def task_from(options: argparse.Namespace) -> Task:
     )
 
 
-def validate_task(tenants: Mapping[str, Tenant], tenant: Tenant, task: Task, git: Sequence[Mount]) -> None:
-    granted = tuple(mount.source for mount in git) + (task.worktree, task.data / task.identifier)
+def validate_task(
+    tenants: Mapping[str, Tenant], tenant: Tenant, task: Task, git: Sequence[Mount], copied: Sequence[Path]
+) -> None:
+    granted = tuple(mount.source for mount in git) + (task.worktree, task.data / task.identifier, *copied)
     for other in tenants.values():
         if other.name != tenant.name:
             refuse_overlap(granted, other, f"task {task.identifier}")
@@ -849,7 +896,9 @@ def command_run(options: argparse.Namespace) -> int:
     tenant, task = tenants[options.tenant], task_from(options)
     refuse_links(task.worktree / ".git")
     git = git_mounts(task.worktree)
-    validate_task(tenants, tenant, task, git)
+    typed = os.path.lexists(session_folder(task))
+    copied = type_sources(Path(options.config).with_name("worker-types.json")) if typed else ()
+    validate_task(tenants, tenant, task, git, copied)
     return run_limited(tenant, task, git, options.command, options.harness)
 
 
@@ -879,6 +928,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    if sys.argv[1:2] == [SHIM_COMMAND]:
+        os.execv(sys.argv[2], [sys.argv[2], *one_tool_list(sys.argv[3:])])
     options = build_parser().parse_args()
     try:
         code: int = options.run(options)
