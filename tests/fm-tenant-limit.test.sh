@@ -311,6 +311,18 @@ test_the_session_gets_only_listed_tools() {
   pass "the session gets only the built-in tools on the allow list"
 }
 
+test_the_limit_keeps_the_memory_settings_of_the_launch() {
+  local out
+  command -v choom >/dev/null 2>&1 || { pass "skipped: the memory setting needs choom"; return; }
+  prepare_limited memory
+  out=$(choom -n 500 -- env -u TMUX PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
+    "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
+    --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" -- 'cat /proc/self/oom_score_adj' < /dev/null 2>&1)
+  assert_contains "$out" "500" "the session in the limit should keep the oom score adjustment of its launch: $out"
+  pass "the limit keeps the oom score adjustment of the launch"
+}
+
 test_the_network_refuses_local_services() {
   local out port="$TMP_ROOT/port" pid number
   prepare_limited network
@@ -390,6 +402,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_permits_its_own_tenant
   test_the_tool_policy_has_only_listed_servers
   test_the_session_gets_only_listed_tools
+  test_the_limit_keeps_the_memory_settings_of_the_launch
   test_the_network_refuses_local_services
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record

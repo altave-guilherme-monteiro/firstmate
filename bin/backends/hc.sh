@@ -585,7 +585,27 @@ fm_backend_hc_agent_has_env() {  # <target> <NAME=value>
   while read -r member; do
     fm_backend_hc_process_has_env "$member" "$2" && return 0
   done < <(LC_ALL=C ps -A -o pid=,pgid= 2>/dev/null | awk -v group="$pgid" '$2 == group { print $1 }')
+  while read -r member; do
+    fm_backend_hc_process_has_env "$member" "$2" && return 0
+  done < <(fm_backend_hc_descendants "$pid")
   return 1
+}
+
+# fm_backend_hc_descendants: the pids below <pid>, also those in another session,
+# such as the agent of a task with a tenant limit, which has its own terminal.
+fm_backend_hc_descendants() {  # <pid>
+  LC_ALL=C ps -A -o pid=,ppid= 2>/dev/null | awk -v root="$1" '
+    { parent[$1] = $2; order[NR] = $1 }
+    END {
+      for (changed = 1; changed;) {
+        changed = 0
+        for (i = 1; i <= NR; i++) {
+          id = order[i]
+          if (!(id in seen) && (parent[id] == root || parent[id] in seen)) { seen[id] = 1; changed = 1 }
+        }
+      }
+      for (id in seen) print id
+    }'
 }
 
 fm_backend_hc_terminal_agent() {  # <target> <NAME=value> -> pid
