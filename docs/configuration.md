@@ -1437,6 +1437,9 @@ A program of the user can inherit the marker from a terminal server that a worke
 Thus these heavy tests are not found: a detached test outside the copy, and a test in a terminal server that the worker started.
 
 The machine identifies a worker only when its agent started after the `early-stop` line was added, so restart or finish older workers.
+An older worker has no launch marker, so it is not protected, and the early stop never ends it.
+The record that no identified worker remains names each such ship or scout worker, and gives this cause.
+It also names a worker that a compound launch command started, because that command carries no marker.
 A raw launch command with `;`, `&`, `|`, or a line break is not identified.
 The early stop needs the Linux `/proc`, and it reports another system as not supported.
 An older Orchestrator code refuses a file with these lines, so update all homes of the machine first.

@@ -273,6 +273,26 @@ test_heavy_tests_stop_first_then_one_worker_at_a_time() {
   pass "heavy tests stop first, then one worker each three measurements, newest first"
 }
 
+test_a_worker_without_a_launch_mark_is_named_and_stays() {
+  local old marked report
+  make_world unmarked
+  launch_agent "$H" fix-a1 ''
+  old=$AGENT
+  write_record "$H" fix-a1 ship "$(gen_for fix-a1)"
+  write_record "$H" fix-c3 ship "$(gen_for fix-c3)"
+  start_agent "$H" fix-b2 ship
+  marked=$AGENT
+  measure_times 3 1000
+  ! process_running "$marked" || fail "the identified worker did not stop"
+  measure_times 6 1000
+  process_running "$old" || fail "a worker that cannot be identified stopped"
+  report=$(grep -F 'no identified worker remains' "$H/state/.wake-queue")
+  assert_contains "$report" 'no launch mark' "the report does not give the cause"
+  assert_contains "$report" 'not protected: fix-a1;' "the report does not name the worker"
+  assert_absent "$H/state/fix-a1.early-stop" "a worker that cannot be identified has a stop record"
+  pass "a worker without a launch mark is named in the report and is not stopped"
+}
+
 test_swapping_below_the_warning_level_is_a_condition() {
   make_world swap
   start_agent "$H" fix-a1 ship
@@ -1267,6 +1287,7 @@ fm_test_run \
   test_a_detached_heavy_test_stops \
   test_a_program_of_the_user_with_the_marks_is_safe \
   test_a_detached_test_from_another_terminal_is_left_with_a_record \
+  test_a_worker_without_a_launch_mark_is_named_and_stays \
   test_an_agent_by_hand_after_the_worker_ended_is_safe \
   test_only_the_unclear_task_is_left_out \
   test_processes_that_start_during_the_stop_stop_too \
