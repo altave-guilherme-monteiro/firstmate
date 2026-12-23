@@ -115,7 +115,7 @@ E19 to E21 stay as they are. [Answer 4](#answer-4---free-memory-after-the-start)
 | 4 Free memory | The same without a memory value, but with `max-lanes` | Permit, as now, with `unknown` | Only the number of lanes was examined. |
 | 4 Free memory | The use of the memory slice cannot be read (`hc`) | Permit, as now, with `unknown` | `fm_resource_limits_admit` accepts it now. |
 | 4 Free memory | No `auto` with `admit-spawns` | `off` | Nothing calculates the memory after the start. The machine guard still operates. |
-| 5 Free place | `config/lane-capacity` has `admit-spawns` and is not correct | Refuse, as now | The limits of the user are not known. |
+| 5 Free place | `config/lane-capacity` cannot be read, or it has `admit-spawns` and is not correct | Refuse, as now | The limits of the user are not known. |
 | 5 Free place | A task record cannot be read | Refuse, as now | The number of workers is not known, and the limit protects a real machine. |
 | 5 Free place | No limit is configured | `off` | No limit means that each start has a place. |
 
@@ -173,6 +173,9 @@ A negative result of an account without a name cannot refuse a start.
 The terminal gets the environment of its server, and not of the start script, so a key that only the terminal has is not visible.
 E3 shows that such a key is sufficient for `claude`.
 A home that wants a refusal in this case names its account. The refusal exists then (E7).
+
+**Next step of the lead for `unknown`:** look at the terminal after the start.
+When the login page is open, report the necessary login and stop the worker.
 
 | Runtime | Local command | What is known | First version |
 |---|---|---|---|
@@ -289,7 +292,8 @@ The floor is `min-avail-gb`, or else 10% of the memory and at least 2 GB.
 **Time:** last, because it holds a lock until the task record exists.
 
 Both checks exist, and the start check changes neither.
-The answer is `yes` only when both operate. The machine gate then proves that a memory value exists.
+The answer is `yes` only when both operate. The machine gate then proves that a memory value exists, at most 60 s old.
+In a rare case, the lane budget has no new value and accepts with `max-lanes`. The answer is then also `yes`.
 
 ### Why the floor stays below the warning level
 
@@ -308,12 +312,15 @@ The present floor does not have this problem on a protected machine:
 | 7907 MB | 4666 MB | 1, started 10 s before | Accepted | Deferred |
 | 7907 MB | 4666 MB | 1, started 200 s before | Accepted | Accepted |
 
-The first worker thus starts when the machine gate accepts, and the delay after a start ends.
+For the memory, the first worker thus starts when the machine gate accepts, and the delay after a start ends.
 The machine gate then refuses the next start below the warning level, and the early stop protects the machine.
 A home that wants the higher floor writes `min-avail-gb 4` (E21).
 
-This is true with the first estimate of 2 GB. A larger measured estimate needs more free memory.
-A machine that is not protected has a warning level of 2 GB, so its budget can defer a first worker that the machine gate accepts.
+This is true for a machine with 20 GB or less, and with the first estimate of 2 GB.
+A larger machine keeps 10% of its memory, and a larger measured estimate needs more free memory.
+The budget can also defer a first worker for the processor or the disk.
+A machine that is not protected has a warning level of 2 GB.
+Its budget can thus defer a first worker that the machine gate accepts.
 A test with 4096 MB in total and 3000 MB free showed it, and `min-avail-gb 0.5` corrected it.
 This is present behavior of an optional setting, and D8 does not change it.
 
@@ -446,7 +453,9 @@ The start already has one function that runs at each exit. That function writes 
 
 - `answer` is one of the six names of the record. `exit` separates a refusal (1) from a delay (75).
 - `why` is the first line of the refusal, with 300 characters at most. It is necessary, because one gate has many reasons.
-  It can contain a private path, as the status texts of the same private file can.
+  For the answer `login`, it is the fixed text `the named account is not signed in` or `the sign-in check did not answer`.
+  The refusal itself names the account folder, and that name can contain an email address.
+  Each other reason can contain a private path, as the status texts of the same private file can.
 - The event exists only with `config/start-check` and `config/fleet-ledger`. It then also counts the present refusals of the six answers.
 - A refusal outside the six answers has no event, for example a wrong delivery mode or an absent backlog item.
 - `--check` writes no event. Without this rule, D9 adds one refusal for each machine that it examines.

@@ -67,7 +67,7 @@ There, a wrong start can open private files, use a wrong account, or stop the wh
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The present `auto` budget and its present floor, selected** | It has the estimate, the young workers, and the lock. A protected machine can always start its first worker with the first estimate. | One start can bring the machine below its warning level. The machine gate then stops the next one. |
+| **The present `auto` budget and its present floor, selected** | It has the estimate, the young workers, and the lock. For the memory, a protected machine with 20 GB or less can start its first worker with the first estimate. | One start can bring the machine below its warning level. The machine gate then stops the next one. |
 | The warning level as the smallest floor | The machine stays above its warning level. | A protected machine needs 6 GB of free memory, so a machine with 6 GB in total never starts a worker. |
 | The same, with an exception for the first worker | It corrects the small machine. | One more rule in two gates, for a level that the machine gate already protects |
 | A new reserve line in `config/machine-guard` | It works without the lane budget. | A second estimate. Older code refuses the file. |
