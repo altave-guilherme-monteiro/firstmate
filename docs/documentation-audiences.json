@@ -430,6 +430,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/delivery-path.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/event-record.md",
       "audience": "maintainer-architecture"
     },
@@ -491,6 +495,10 @@
     },
     {
       "path": "docs/decisions/0009-knowledge-base.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0010-delivery-path.md",
       "audience": "maintainer-architecture"
     },
     {
