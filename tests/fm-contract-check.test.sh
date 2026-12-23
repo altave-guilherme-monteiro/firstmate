@@ -169,6 +169,59 @@ test_result_and_proof() {
   pass "a result and a proof cover the end only while their conditions are true"
 }
 
+message_at() {
+  jq -r '.at' "$1"
+}
+
+test_only_the_line_of_the_message_covers() {
+  local home at
+  home=$(new_home)
+  send_result "$home"
+  status_add "$home" 'done: other text'
+  assert_refuse "a newer done line that the script did not write" "$home" 'newest line'
+
+  home=$(new_home)
+  send_result "$home"
+  at=$(message_at "$home/data/$ID/result.json")
+  status_add "$home" "working [at=$at]: The report is ready"
+  assert_refuse "the text of the result with a different verb" "$home" 'newest line'
+
+  home=$(new_home)
+  send_question "$home"
+  at=$(message_at "$home/data/$ID/messages/branch.json")
+  status_add "$home" "blocked [key=branch] [at=$at]: Which branch?"
+  assert_refuse "the text of the question with a different verb" "$home" 'not open'
+  pass "only the line of the message itself covers the end"
+}
+
+test_a_covered_end_starts_the_count_again() {
+  local home
+  home=$(new_home)
+  assert_refuse "first end" "$home" 'no message'
+  assert_refuse "second end" "$home" 'no message'
+  send_question "$home"
+  assert_permit "a valid message" "$home" question
+  status_add "$home" 'resolved [key=branch]: a'
+  for _ in 1 2 3; do assert_refuse "after a covered end, without a record" "$home" 'not open'; done
+  assert_permit "the limit" "$home" uncovered
+  pass "a covered end alone sets the count to 0"
+}
+
+test_a_blocker_that_is_not_written_is_tried_again() {
+  local home
+  home=$(new_home)
+  : > "$home/state/$ID.status"
+  chmod 400 "$home/state/$ID.status"
+  for _ in 1 2 3; do assert_refuse "before the limit" "$home" 'no message'; done
+  assert_permit "the limit with a status file that cannot be written" "$home" uncovered
+  chmod 600 "$home/state/$ID.status"
+  [ "$(blocker_count "$home")" -eq 0 ] || fail "a line in a file that cannot be written"
+  assert_permit "the next end" "$home" uncovered
+  assert_permit "the end after that" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
+  pass "a blocker line that is not written is tried again"
+}
+
 test_result_of_a_change_needs_a_clean_copy() {
   local home
   home=$(ship_home)
@@ -334,13 +387,40 @@ test_count_and_blocker() {
 
 test_damaged_count() {
   local home count
-  for count in 'x' '' '99 0' '3' '-1 0'; do
+  for count in 'x' '' '99 0' '3' '-1 0' '4 999999999999' '4 3'; do
     home=$(new_home)
     printf '%s\n' "$count" > "$home/state/$ID.contract-refusals"
     for _ in 1 2 3; do assert_refuse "damaged '$count'" "$home" 'no message'; done
     assert_permit "damaged '$count' gets the limit" "$home" uncovered
+    [ "$(blocker_count "$home")" -eq 1 ] || fail "damaged '$count': want one blocker"
   done
 
+  pass "a damaged count does not lock the worker and does not permit each end"
+}
+
+test_a_long_inbox_number_has_a_limit() {
+  local home
+  home=$(new_home)
+  mkdir -p "$home/state/$ID.inbox/handled"
+  : > "$home/state/$ID.inbox/handled/1798009244123.msg"
+  for _ in 1 2 3; do assert_refuse "a long inbox number" "$home" 'no message'; done
+  assert_permit "a long inbox number gets the limit" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "a long inbox number: want one blocker"
+  pass "a long inbox number does not refuse each end"
+}
+
+test_a_count_that_is_a_pipe_does_not_wait() {
+  local home
+  home=$(new_home)
+  mkfifo "$home/state/$ID.contract-refusals"
+  OUTPUT=$(FM_HOME="$home" timeout 20 bash "$SCRIPT" "$ID" 2>&1)
+  [ $? -eq 1 ] || fail "a count that is a pipe: the call waits or does not refuse: $OUTPUT"
+  [ "$(cat "$home/state/$ID.contract-refusals")" = '1 0' ] || fail "the pipe is not replaced"
+  pass "a count that is not a regular file is damaged, and the call does not wait"
+}
+
+test_a_count_that_cannot_be_read_or_written() {
+  local home
   home=$(new_home)
   printf '3 0\n' > "$home/state/$ID.contract-refusals"
   chmod 000 "$home/state/$ID.contract-refusals"
@@ -353,7 +433,7 @@ test_damaged_count() {
   assert_permit "a count that cannot be written, again" "$home" uncovered
   [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
   [ -z "$(ls -A "$home/state/$ID.contract-refusals")" ] || fail "a file is in the folder"
-  pass "a damaged count does not lock the worker and does not permit each end"
+  pass "a count that cannot be read is written again, and one that cannot be written permits the end"
 }
 
 test_read_only_writes_nothing() {
@@ -523,12 +603,18 @@ test_left_out_keys_of_the_newest_worker_line() {
 
 fm_test_run \
   test_result_and_proof \
+  test_only_the_line_of_the_message_covers \
+  test_a_covered_end_starts_the_count_again \
+  test_a_blocker_that_is_not_written_is_tried_again \
   test_result_of_a_change_needs_a_clean_copy \
   test_question_and_blocker \
   test_waits \
   test_sequences \
   test_count_and_blocker \
   test_damaged_count \
+  test_a_long_inbox_number_has_a_limit \
+  test_a_count_that_is_a_pipe_does_not_wait \
+  test_a_count_that_cannot_be_read_or_written \
   test_read_only_writes_nothing \
   test_no_contract_or_no_setting \
   test_contract_that_is_not_readable \

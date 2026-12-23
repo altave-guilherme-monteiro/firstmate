@@ -72,12 +72,13 @@ status_is_safe() {
 
 append_status() {
   local line
-  [ ! -L "$STATUS" ] && { [ ! -e "$STATUS" ] || [ -f "$STATUS" ]; } || return 0
+  [ ! -L "$STATUS" ] && { [ ! -e "$STATUS" ] || [ -f "$STATUS" ]; } || return 1
   line=$(status_stamp_line "$1" 2>/dev/null) || line=$1
-  { printf '%s\n' "$line" >> "$STATUS"; } 2>/dev/null || return 0
+  { printf '%s\n' "$line" >> "$STATUS"; } 2>/dev/null || return 1
   [ ! -e "$CONFIG/fleet-ledger" ] \
     || "$SCRIPT_DIR/fm-fleet-ledger.sh" appended "$CONFIG" "$STATUS" >/dev/null 2>&1 || true
   fm_watcher_ring_doorbell "$STATE" "$CONFIG"
+  return 0
 }
 
 blocker_is_open() {
@@ -129,9 +130,9 @@ fail_open() {
 read_count() {
   local count='' record=''
   COUNT=0
+  [ -f "$COUNT_FILE" ] || return 0
   { read -r count record < "$COUNT_FILE"; } 2>/dev/null
-  [[ "$count $record" =~ ^[0-9]\ [0-9]{1,12}$ ]] || return 0
-  [ "$count" -le "$COUNT_REPORTED" ] && [ "$NEWEST_RECORD" -le "$record" ] || return 0
+  [[ "$count" =~ ^[0-$COUNT_REPORTED]$ ]] && [ "$record" = "$NEWEST_RECORD" ] || return 0
   COUNT=$count
 }
 
@@ -149,8 +150,8 @@ permit_uncovered() {
   [ -z "$READ_ONLY" ] || refuse "$reason"
   read_count
   if [ "$COUNT" -lt "$COUNT_REPORTED" ]; then
-    if write_count "$COUNT_REPORTED"; then
-      open_blocker "$reason"
+    if write_count "$COUNT"; then
+      open_blocker "$reason" && write_count "$COUNT_REPORTED"
     else
       blocker_is_open || open_blocker "$reason"
     fi

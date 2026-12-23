@@ -664,8 +664,10 @@ flowchart TD
   The check permits the end immediately and opens the same blocker.
   It writes no line through a link, and then only the present monitor of the status file tells the lead.
 - A damaged or unreadable count is 0, and the check writes it again.
+  A count file that is not a regular file is damaged, and so is a count for a different inbox number.
   When the check cannot write the count, it permits the end and opens the same blocker.
 - An internal error of the check permits the end and opens the same blocker.
+- When the check cannot write the blocker line, a later end tries again.
 - When the contract is not readable, the message script accepts a `blocked` message, and it refuses each other type.
 - A hook that reaches its time limit gives [no decision](https://code.claude.com/docs/en/hooks#timeouts), so the end is permitted.
   The hook has a limit of 30 seconds, and the lead still sees the worker as stopped.
