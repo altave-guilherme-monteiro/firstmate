@@ -993,7 +993,7 @@ seed_home() {
   {
     printf 'schema=fm-secondmate-parent.v1\n'
     printf 'route=local\n'
-    printf 'parent_home=%s\n' "$(resolved_path "$FM_HOME")"
+    printf 'parent_home=%s\n' "$(fm_secondmate_parent_relative "$(resolved_path "$home")" "$(resolved_path "$FM_HOME")")"
   } > "$home/$SUB_HOME_PARENT_MARKER.tmp.$$"
   mv -f -- "$home/$SUB_HOME_PARENT_MARKER.tmp.$$" "$home/$SUB_HOME_PARENT_MARKER"
   printf '%s\n' "$id" > "$home/$SUB_HOME_MARKER.tmp.$$"
