@@ -59,6 +59,7 @@ test_a_valid_contract_is_shown_at_the_start() {
     expect_code 0 "$rc" "$kind: a valid contract must start: $out"
     assert_grep "$CONTRACT" "$LAUNCH_BRIEF" "$kind: the launch instructions do not name the contract"
     [ "$(shown_contract)" = "$(cat "$CONTRACT")" ] || fail "$kind: the launch instructions do not show the contract"
+    assert_grep 'contract=1' "$HOME_DIR/state/$ID.meta" "$kind: the task record does not say that a contract exists"
   done
   pass "fm-spawn.sh: a valid contract is in the launch instructions"
 }

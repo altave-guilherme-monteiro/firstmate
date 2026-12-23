@@ -39,6 +39,9 @@
 # does before it removes the child's record; it exits 0 when the line is
 # delivered or nothing is owed, and non-zero when the parent channel could not
 # be written, so teardown refuses instead of discarding an undelivered outcome.
+# For a `done:` that the task contract does not accept, `report` sends one
+# `failed` line that says no valid result exists, so the outcome is not lost
+# with the record.
 # The cadence-gated scan below then evaluates at most once per
 # FM_INACTIVE_RECONCILE_SECS (default 900, valid 60..1800) per home, except
 # that --startup performs the same scan immediately in the locked session
@@ -546,12 +549,14 @@ report_child_ledger_locked() { # <id> <meta>
   incarnation=$(meta_incarnation "$meta")
   fingerprint=$(sha256_text "$incarnation|$id|$state|ledger|$last")
   if [ "$state" = "done" ] && [ ! -f "$(record_path "$fingerprint" reported)" ] \
-    && [ ! -f "$(record_path "$fingerprint" pending)" ] \
-    && ! { fm_contract_accept_done "$STATE" "$id" >/dev/null \
-      && fm_dod_accept_ship_done "$(meta_field "$meta" kind)" "$(meta_field "$meta" mode)" \
-        "$(meta_field "$meta" worktree)" "$(meta_field "$meta" project)" "$last" \
-        "$STATE" "$id" "$meta" meta-locked >/dev/null; }; then
-    return 0
+    && [ ! -f "$(record_path "$fingerprint" pending)" ]; then
+    if ! fm_contract_accept_done "$STATE" "$id" >/dev/null; then
+      [ "${3:-}" != final ] || report_no_result "$id" "$incarnation" "$last"
+      return
+    fi
+    fm_dod_accept_ship_done "$(meta_field "$meta" kind)" "$(meta_field "$meta" mode)" \
+      "$(meta_field "$meta" worktree)" "$(meta_field "$meta" project)" "$last" \
+      "$STATE" "$id" "$meta" meta-locked >/dev/null || return 0
   fi
   outcome_key="child-outcome-$id-$state-${fingerprint:0:8}"
   ensure_record "$fingerprint" "$id" "$incarnation" "$state" "$outcome_key" direct upstream "$pr" || return 1
@@ -618,7 +623,23 @@ report_child() { # <id>
   meta="$STATE/$id.meta"
   [ -f "$meta" ] && [ ! -L "$meta" ] || return 0
   [ "$(meta_field "$meta" kind)" != secondmate ] || return 0
-  report_child_ledger_locked "$id" "$meta"
+  report_child_ledger_locked "$id" "$meta" final
+}
+
+report_no_result() {
+  local id=$1 incarnation=$2 status_line=$3 fingerprint outcome_key
+  fingerprint=$(sha256_text "$incarnation|$id|no-result|$status_line")
+  outcome_key="child-outcome-$id-no-result-${fingerprint:0:8}"
+  ensure_record "$fingerprint" "$id" "$incarnation" failed "$outcome_key" direct upstream "" || return 1
+  [ -n "$RECORD_PENDING" ] || return 0
+  if fm_parent_channel_report "$FM_HOME" "$STATE" \
+    "failed [key=$outcome_key]: child $id reported done, but no valid result exists"; then
+    mark_reported "$RECORD_PENDING" || return 1
+    return 0
+  fi
+  notice_parent_report_failed "$RECORD_PENDING" "$fingerprint" \
+    "child outcome needs parent report: child=$id state=failed"
+  return 1
 }
 
 task_holds_live_work() { # <id> <meta> <timeout> <last-status-line>; 0 when the verdict must be withheld, 3 on timeout
