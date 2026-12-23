@@ -1311,7 +1311,7 @@ permanent_memory=2G     # main home only: the protected part of total_memory_max
 Every key is optional.
 A size is bytes with an optional `K`, `M`, `G`, or `T` suffix, or `infinity`; a quota is a percentage.
 An unknown key or a malformed value makes the file invalid: the spawn refuses and `bin/fm-capacity.sh` exits 1 naming the line.
-The limits are applied with `systemctl --user set-property --runtime` at each hc spawn, so they last until the next reboot or the next spawn.
+The limits are applied with `systemctl --user set-property --runtime` at each hc spawn, and at a session start that moves its process, so they last until the next reboot or the next such step.
 When systemd user is not available, the spawn warns and launches unchanged.
 
 `permanent_memory` gives the permanent agents a protected part of the total limit.
@@ -1333,9 +1333,13 @@ graph TD
   The system can still select a permanent process first when that process holds about 80% of the total limit more than each worker.
 - The workers reach their own limit before the total limit, so the permanent agents always have at least `permanent_memory` below the total.
 - `MemoryMin` also goes on each permanent scope, because without the `memory_recursiveprot` mount option the slice value alone protects no process.
-- An Orchestrator that you start by hand is in this slice only with this command: `systemd-run --user --scope --slice=fm-permanent.slice -p MemoryMin=2G -- claude`, with your value and your agent command.
-- A terminal keeps its slice, so a running agent, and a relaunch into the same terminal, stay in the old slice.
-  An agent moves at its next start in a new terminal.
+- At each session start, the process that holds the session lock of a home moves into this slice, when it is not there.
+  The move is live, so you start the Orchestrator with your usual agent command.
+  Only that process moves: processes that it started earlier stay, and memory already in use stays counted in the old group.
+  When the move fails, one line gives the reason, and the session start continues.
+  The memory values need the `memory` controller on cgroup v2; on a host that has it on cgroup v1, the process moves and the values have no effect.
+- A terminal keeps its slice, so a running worker, and a relaunch into the same terminal, stay in the old slice.
+  A worker moves at its next start in a new terminal.
 - Another backend gets no hard limit.
 
 A fresh hc spawn whose slice has under 1 GB free below `memory_high`, else `memory_max`, prints `deferred:` and exits 75, and the backlog item stays queued.

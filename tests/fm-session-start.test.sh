@@ -776,6 +776,93 @@ write_omp_loaded_markers() {
   printf '%s\n%s\n' "$version" "$pid" > "$home/state/.omp-turnend-extension-loaded"
 }
 
+make_fake_systemd_move() {
+  cat > "$1/systemctl" <<'SH'
+printf 'systemctl %s\n' "$*" >> "$FM_FAKE_SYSTEMD_LOG"
+[ "${FM_FAKE_SYSTEMD_MODE:-ok}" != no-systemd ]
+SH
+  cat > "$1/busctl" <<'SH'
+printf 'busctl %s\n' "$*" >> "$FM_FAKE_SYSTEMD_LOG"
+case "${FM_FAKE_SYSTEMD_MODE:-ok}" in
+  fail) echo 'Failed to connect to bus' >&2; exit 1 ;;
+  hang) sleep 60 ;;
+  stuck) exit 0 ;;
+esac
+printf '0::/fm.slice/fm-permanent.slice/fm-orchestrator.scope\n' > "$FM_PROC_ROOT_OVERRIDE/$FM_FAKE_HARNESS_PID/cgroup"
+SH
+  chmod +x "$1/systemctl" "$1/busctl"
+}
+
+test_session_process_moves_into_the_permanent_slice() {
+  local rec root home fakebin proc log pid holder_pid out mode reason limits
+  rec=$(new_world session-memory)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  make_fake_systemd_move "$fakebin"
+  proc="$TMP_ROOT/session-memory/proc"
+  log="$TMP_ROOT/session-memory/systemd.log"
+  pid=$SESSION_START_TEST_HARNESS_PID
+  limits="$home/config/resource-limits"
+  mkdir -p "$proc/$pid"
+  printf '0::/user.slice/session.scope\n' > "$proc/$pid/cgroup"
+  memory_start() {
+    : > "$log"
+    FM_PROC_ROOT_OVERRIDE="$proc" FM_FAKE_SYSTEMD_LOG="$log" \
+      run_named_harness_session_start claude "$home" "$root" "$fakebin:$BASE_PATH"
+  }
+
+  printf 'total_memory_max=9G\n' > "$limits"
+  out=$(memory_start)
+  [ ! -s "$log" ] || fail "a home without permanent_memory called systemd: $(cat "$log")"
+  assert_not_contains "$out" "session memory:" "a home without permanent_memory reported a move"
+
+  printf 'total_memory_max=9G\npermanent_memory=2G\n' > "$limits"
+  sleep 300 &
+  holder_pid=$!
+  printf '%s\n' "$holder_pid" > "$home/state/.lock"
+  out=$(FM_FAKE_LIVE_HOLDER_PID="$holder_pid" memory_start)
+  kill "$holder_pid" 2>/dev/null || true
+  wait "$holder_pid" 2>/dev/null || true
+  assert_contains "$out" "READ-ONLY SESSION" "the refusal fixture got the lock"
+  [ ! -s "$log" ] || fail "a session without the lock called systemd: $(cat "$log")"
+  rm -f "$home/state/.lock"
+
+  for mode in no-systemd:'systemctl --user cannot set' fail:'Failed to connect to bus' \
+    hang:'did not answer' stuck:'did not reach'; do
+    reason=${mode#*:}
+    mode=${mode%%:*}
+    out=$(FM_FAKE_SYSTEMD_MODE="$mode" memory_start)
+    [ "$(printf '%s\n' "$out" | grep -c '^session memory:')" = 1 ] || fail "$mode: expected one reason line: $out"
+    assert_contains "$(printf '%s\n' "$out" | grep '^session memory:')" "$reason" "$mode: wrong reason"
+    assert_contains "$out" "NEXT STEP" "$mode: the session start did not continue"
+  done
+
+  out=$(memory_start)
+  assert_contains "$(grep '^busctl ' "$log")" \
+    "StartTransientUnit ssa(sv)a(sa(sv)) fm-orchestrator-$pid.scope fail 3 PIDs au 1 $pid Slice s fm-permanent.slice MemoryMin t 2147483648 0" \
+    "the lock holder was not moved with MemoryMin"
+  [ "$(grep -c '^busctl ' "$log")" = 1 ] || fail "more than one process was moved: $(cat "$log")"
+  [ "$(grep -n 'set-property --runtime fm-permanent.slice MemoryMin=2G' "$log" | cut -d: -f1)" -lt "$(grep -n '^busctl ' "$log" | cut -d: -f1)" ] \
+    || fail "the slice had no MemoryMin before the move: $(cat "$log")"
+  assert_contains "${out%%HOME ROLE*}" "session memory: moved process $pid into fm-permanent.slice" \
+    "the move did not occur directly after the lock"
+
+  out=$(memory_start)
+  [ ! -s "$log" ] || fail "a process already in the slice called systemd: $(cat "$log")"
+  assert_not_contains "$out" "session memory:" "a process already in the slice reported a move"
+
+  printf 'permanent_memory=2G\n' > "$limits"
+  out=$(memory_start)
+  [ "$(printf '%s\n' "$out" | grep -c '^session memory:')" = 1 ] || fail "invalid file: expected one reason line: $out"
+  assert_contains "$out" "permanent_memory needs a total_memory_max" "invalid file: wrong reason"
+  assert_contains "$out" "NEXT STEP" "invalid file: the session start did not continue"
+
+  pass "session start moves only the lock holder into fm-permanent.slice, once, and reports a failure in one line"
+}
+
 # --- context digest: absent vs empty vs present -----------------------------
 
 test_pr_follow_guidance_is_opt_in() {
@@ -3245,6 +3332,7 @@ EOF
 test_pr_follow_guidance_is_opt_in
 test_context_digest_absent_empty_present
 test_lock_refusal_read_only_path
+test_session_process_moves_into_the_permanent_slice
 test_lock_write_failure_read_only_path
 test_trace_context_effective_state_is_frozen_after_lock
 test_session_lock_concurrent_single_winner
