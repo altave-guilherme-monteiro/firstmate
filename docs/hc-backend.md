@@ -176,6 +176,12 @@ Firstmate never names a space, and the app calls an unnamed space after its firs
 - Naming a Herdr.app space needs the running app and is not done; see [Herdr.app spaces](#herdrapp-spaces) for the name the app chooses.
   The `herdr.space`/`herdr.tab` label contract above is the app's documented bridge (its window projects labeled terminals as spaces/tabs and keeps unlabeled ones hidden), verified against a real window: [`verification/runtime-backends.md`](verification/runtime-backends.md#hc) records the live exercise.
 - hc has no event stream this adapter consumes; supervision polls like tmux.
+- Each launch on hc sets `FM_AGENT_LAUNCH=<spawn_gen>` for the agent process only, never for the terminal shell.
+  `interrupt`, `exit`, `relaunch`, and a lead restart act on a live agent only when a process in the foreground group of its terminal has the mark of the task record.
+  Thus they stop and replace nothing for an agent that a person started by hand, or that started before the mark existed.
+  A raw launch command with `;`, `&`, `|`, or a new line gets no mark.
+  An update sends such a lead the re-read message instead of a restart.
+- With `config/park-on-review`, a finished hc worker is parked and started again as on tmux.
 - `exit` and `relaunch` work on hc for a terminal that survives: `dead` (a shell with no harness in its foreground group) takes a replacement agent.
   A `missing` terminal stays unproven, so both verbs refuse and no terminal is re-created ([`agent-control.md`](agent-control.md#reclaiming-a-task-whose-endpoint-is-gone)).
 

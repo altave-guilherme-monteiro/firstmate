@@ -8189,6 +8189,18 @@ if [ -n "$WORKER_ACCOUNT" ]; then
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
 fi
+if [ "$BACKEND" = hc ]; then
+  if [ "$RAW_LAUNCH" -eq 0 ] && [ "$HARNESS" = polytoken ]; then
+    LAUNCH=${LAUNCH/done; env /done; FM_AGENT_LAUNCH=$SPAWN_GEN env }
+  elif [ "$RAW_LAUNCH" -eq 0 ]; then
+    LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH"
+  else
+    case "$RAW_COMMAND" in
+      *[\;\&\|]* | *$'\n'*) ;;
+      *) LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH" ;;
+    esac
+  fi
+fi
 # Like CLAUDE_CONFIG_DIR above, FM_HOME cannot be left to pane inheritance:
 # every worker gets its home explicitly, or its bin/*.sh scripts fall back to
 # their own code root as the home.

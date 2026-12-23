@@ -1825,7 +1825,8 @@ fm_backend_target_exists() {  # <backend> <target> [expected-label]
 # bin/fm-control-lib.sh's fm_control_backend_state_verified does not list it, so
 # no control-plane verb treats a Tern verdict as proof that an agent stopped.
 # hc classifies the one foreground process `hc get` reports through the same
-# classifier and is likewise absent from fm_control_backend_state_verified.
+# classifier. That state does not say who started the agent, so
+# fm_backend_agent_foreign guards each hc stop and replacement.
 fm_backend_agent_state() {  # <backend> <target>
   local backend=$1 target=$2
   fm_backend_source "$backend" || { printf 'unverified'; return 0; }
@@ -1838,6 +1839,14 @@ fm_backend_agent_state() {  # <backend> <target>
     hc) fm_backend_hc_agent_state "$target" ;;
     *) printf 'unverified' ;;
   esac
+}
+
+fm_backend_agent_foreign() {  # <backend> <meta-file>
+  local target
+  [ "$1" = hc ] && fm_backend_source hc || return 1
+  target=$(fm_backend_target_of_meta "$2")
+  [ "$(fm_backend_agent_state hc "$target")" = alive ] || return 1
+  ! fm_backend_hc_agent_has_env "$target" "FM_AGENT_LAUNCH=$(fm_meta_get "$2" spawn_gen)"
 }
 
 # Backward-compatible three-state view for existing callers. An

@@ -556,6 +556,27 @@ EOF
   printf 'ambiguous'
 }
 
+fm_backend_hc_process_has_env() {  # <pid> <NAME=value>
+  if [ -r "/proc/$1/environ" ]; then
+    grep -qxF -- "$2" < <(tr '\0' '\n' 2>/dev/null < "/proc/$1/environ")
+  else
+    grep -qxF -- "$2" < <(LC_ALL=C ps -Eww -o command= -p "$1" 2>/dev/null | tr ' ' '\n')
+  fi
+}
+
+fm_backend_hc_agent_has_env() {  # <target> <NAME=value>
+  local pid pgid member
+  pid=$(fm_backend_hc_get "$1" | jq -r '.foreground.pid // empty' 2>/dev/null)
+  case "$pid" in ''|*[!0123456789]*) return 1 ;; esac
+  fm_backend_hc_process_has_env "$pid" "$2" && return 0
+  pgid=$(LC_ALL=C ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
+  [ -n "$pgid" ] || return 1
+  while read -r member; do
+    fm_backend_hc_process_has_env "$member" "$2" && return 0
+  done < <(LC_ALL=C ps -A -o pid=,pgid= 2>/dev/null | awk -v group="$pgid" '$2 == group { print $1 }')
+  return 1
+}
+
 # fm_backend_hc_group_has_agent: whether any other process in <pid>'s process
 # group classifies as a harness. Positive evidence only.
 fm_backend_hc_group_has_agent() {  # <pid>
