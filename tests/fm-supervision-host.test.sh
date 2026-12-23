@@ -471,6 +471,36 @@ SH
   pass "host: the dialog mirror, its feed, and the wake file are owner-only"
 }
 
+test_term_while_the_settle_lock_is_being_linked_still_stops_the_host() {
+  local home real_ln
+  home=$(make_home term-mid-settle attended)
+  real_ln=$(command -v ln)
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<SH
+if [[ "\${!#}" == */.wake-queue.lock ]] && grep -qw handled '$home/state/.supervision-host.log' 2>/dev/null; then
+  host=\$(awk -F '\t' '\$1 == "host" { print \$2 }' '$home/state/.supervision-host')
+  if [ "\$PPID" = "\$host" ] && mkdir '$home/term-sent' 2>/dev/null; then
+    kill -TERM "\$host"
+    for _ in \$(seq 50); do [ ! -e '$home/release-waits' ] || break; sleep 0.1; done
+  elif [ -e '$home/term-sent' ] && [[ "\$(ps -o command= -p "\$PPID")" == *'fm-wake-grant.sh release'* ]]; then
+    : > '$home/release-waits'
+    sleep 0.5
+  fi
+fi
+exec '$real_ln' "\$@"
+SH
+  } > "$home/fakebin/ln"
+  chmod +x "$home/fakebin/ln"
+  start_session "$home"
+  park_again "$home"
+  append_status "$home" 'settles while TERM arrives'
+  wait_until 250 test -e "$home/term-sent" \
+    || fail "term mid-settle: the settle never linked the wake queue lock: $(cat "$home/state/.supervision-host.log")"
+  wait_until_deadline 60 host_exited "$home" || fail "term mid-settle: the host did not stop on TERM"
+  pass "host: TERM while the settle lock is being linked still stops the host"
+}
+
 
 # Dialog counts as delivered only once the turn that carried it is accepted
 # with its report. A host that reaches its park boundary after feeding the
@@ -933,6 +963,7 @@ fm_test_run \
   test_primary_without_a_verified_mirror_runs_away_only \
   test_attended_wake_carries_the_dialog_mirror \
   test_dialog_bearing_files_are_owner_only \
+  test_term_while_the_settle_lock_is_being_linked_still_stops_the_host \
   test_undelivered_dialog_is_fed_again_on_the_next_turn \
   test_attended_wake_with_an_unreadable_mirror_reaches_main \
   test_away_wake_is_handled_on_the_engine_and_never_reaches_main \
