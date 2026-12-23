@@ -108,7 +108,7 @@ test_import_gives_the_report_of_the_design() {
 }
 
 test_import_of_330_lines_adds_up() {
-  local out before index
+  local out before index value="kq${RANDOM}zm77"
   new_world large
   {
     for index in $(seq 1 300); do
@@ -123,7 +123,7 @@ test_import_of_330_lines_adds_up() {
       printf 'not json\n'
       printf '{"subject":"build-tools","colour":"blue"}\n'
     done
-    line_of "Secret$index line is here." told "https://example.com/?to""ken=kq777zm"
+    line_of "Secret$index line is here." told "https://example.com/?token=$value"
   } > "$LIST"
   [ "$(wc -l < "$LIST")" = 330 ] || fail "the list needs 330 lines: $(wc -l < "$LIST")"
   out=$(context import personal "$LIST")
@@ -132,7 +132,7 @@ test_import_of_330_lines_adds_up() {
   assert_contains "$out" "line 321: the line is not JSON" "an empty line"
   assert_contains "$out" "line 323: the line has an unknown field or a value that is not text" "an unknown field"
   assert_contains "$out" "line 330: origin has a possible secret" "a secret"
-  assert_not_contains "$out" kq777zm "the secret is not shown"
+  assert_not_contains "$out" "$value" "the secret is not shown"
   [ "$(commit_count)" = 3 ] || fail "one commit"
   before=$(store_state)
   out=$(context import personal "$LIST")
@@ -327,7 +327,7 @@ test_each_form_of_an_old_note_moves_with_equal_counts() {
 }
 
 test_move_changes_nothing_on_a_refusal() {
-  local key=personal/facts/heating title
+  local key=personal/facts/heating title value="kq${RANDOM}zm77"
   new_move_world move-refusals
   old_note heating "$HEATING"
   title=$(left_line 1)
@@ -339,7 +339,7 @@ test_move_changes_nothing_on_a_refusal() {
   refused_line "line 2: the claim has two sentences; make two claims; nothing changed" "a refused claim" \
     "$(claim_line 2,3,4 'It is off. It is cold.')"
   refused_line "line 2: claim has a possible secret" "a secret" \
-    "$(claim_line 2,3,4 "The heating pass""word: kq777zm77 is set.")"
+    "$(claim_line 2,3,4 "The heating password: $value is set.")"
   refused_line "line 2: $key has no piece 9; nothing changed" "an absent piece" \
     "$(claim_line 2,3,4,9 'The heating of the house uses gas.')"
   refused_line "line 2: pieces is a list of piece numbers" "pieces as text" \
@@ -474,7 +474,7 @@ test_find_in_1000_claims_is_fast() {
 }
 
 test_move_keeps_the_reason_of_each_left_out_line() {
-  local key=personal/facts/heating out
+  local key=personal/facts/heating out value="kq${RANDOM}zm77"
   new_move_world move-reasons
   old_note heating "$HEATING"
   printf '%s\n%s\n' "$(left_line 1)" "$(left_line 2,3,4 'the data is out of date')" > "$LIST"
@@ -483,18 +483,21 @@ test_move_keeps_the_reason_of_each_left_out_line() {
   assert_contains "$out" "left out 1: the title repeats the subject" "the first reason is not in the store"
   assert_contains "$out" "left out 2,3,4: the data is out of date" "the second reason is not in the store"
   old_note heating "$HEATING"
-  printf '%s\n%s\n' "$(left_line 1)" "$(left_line 2,3,4 "the pass""word is kq777zm77 now")" > "$LIST"
+  printf '%s\n%s\n' "$(left_line 1)" "$(left_line 2,3,4 "the password is $value now")" > "$LIST"
   refuses "line 2: leave_out has a possible secret" "a secret in a reason" move "$key" "$LIST"
   pass "move keeps the reason of each left out line, and refuses a secret in it"
 }
 
 test_move_and_get_do_not_show_a_secret_of_an_old_note() {
-  local key=personal/facts/router out text
+  local key=personal/facts/router out text value="kq${RANDOM}zm77" key_block key_line
   new_move_world move-secret
-  old_note router "---\ntitle: Router\npass""word: kq777zm77\nsource: user\n---\nThe key follows.\n-----BEGIN PRIV""ATE KEY-----\nqqqq/wwww\n-----END PRIV""ATE KEY-----\nAfter the key.\n"
+  ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP_ROOT/throwaway-key" || fail "cannot make a throwaway key"
+  key_block=$(cat "$TMP_ROOT/throwaway-key")
+  key_line=$(sed -n 3p "$TMP_ROOT/throwaway-key")
+  old_note router "---\ntitle: Router\npassword: $value\nsource: user\n---\nThe key follows.\n$key_block\nAfter the key.\n"
   for text in "$(context move "$key")" "$(context get "$key")"; do
-    assert_not_contains "$text" "kq777zm77" "the secret is shown"
-    assert_not_contains "$text" "qqqq/wwww" "a line of the private key is shown"
+    assert_not_contains "$text" "$value" "the secret is shown"
+    assert_not_contains "$text" "$key_line" "a line of the private key is shown"
     assert_contains "$text" "password: possible secret (named secret); the text is not shown; read the file" \
       "the field is not named"
     assert_contains "$text" "Router" "a clean line is not shown"
@@ -509,11 +512,11 @@ test_move_and_get_do_not_show_a_secret_of_an_old_note() {
 }
 
 test_move_and_get_use_each_form_of_the_secret_rule() {
-  local key=personal/facts/server text value
+  local key=personal/facts/server text value stem="kq${RANDOM}zm"
   new_move_world move-secret-forms
-  old_note server "---\ntitle: Server\nsecret: none\n---\npassword:\n\nkq111zm11\n| password | kq222zm22 |\nThe lamp uses pin: GPIO17.\n**Password**: kq333zm33\n"
+  old_note server "---\ntitle: Server\nsecret: none\n---\npassword:\n\n${stem}11\n| password | ${stem}22 |\nThe lamp uses pin: GPIO17.\n**Password**: ${stem}33\n"
   for text in "$(context move "$key")" "$(context get "$key")"; do
-    for value in kq111zm11 kq222zm22 kq333zm33; do
+    for value in "${stem}11" "${stem}22" "${stem}33"; do
       assert_not_contains "$text" "$value" "the secret is shown: $value"
     done
     assert_contains "$text" "secret: none" "a normal field is not shown"
@@ -523,19 +526,19 @@ test_move_and_get_use_each_form_of_the_secret_rule() {
 }
 
 test_move_and_get_hide_each_form_that_the_review_names() {
-  local key=personal/facts/vault text out number
+  local key=personal/facts/vault text out number s="kq${RANDOM}zm"
   new_move_world move-secret-review
-  old_note vault "---\ntitle: Vault\npassword: kq100zm00\nsecret: none\n---\n## Password\n\nkq101zm01\npassword:\n1. kq102zm02\npassword:\n> kq103zm03\n| user | password |\n|---|---|\n| root | kq104zm04 |\n\npassword: none\nkq105zm05\ndbPassword=kq106zm06\nuserPassword: kq107zm07\nclientSecret: kq108zm08\naccess_key: kq109zm09\npass: kq110zm10\npasswords: kq111zm11\nsenhas: kq112zm12\na senha é: kq113zm13\npassword (demo): kq114zm14\nAuthorization: kq115zm15\npassword -> kq116zm16\n*Password*: kq117zm17\n_password_: kq118zm18\ntoken: 2000000 per day\nThe lamp uses pin: GPIO17.\n"
+  old_note vault "---\ntitle: Vault\npassword: ${s}100\nsecret: none\n---\n## Password\n\n${s}101\npassword:\n1. ${s}102\npassword:\n> ${s}103\n| user | password |\n|---|---|\n| root | ${s}104 |\n\npassword: none\n${s}105\ndbPassword=${s}106\nuserPassword: ${s}107\nclientSecret: ${s}108\naccess_key: ${s}109\npass: ${s}110\npasswords: ${s}111\nsenhas: ${s}112\na senha é: ${s}113\npassword (demo): ${s}114\nAuthorization: ${s}115\npassword -> ${s}116\n*Password*: ${s}117\n_password_: ${s}118\ntoken: 2000000 per day\nThe lamp uses pin: GPIO17.\n"
   for text in "$(context move "$key")" "$(context get "$key")"; do
     for number in $(seq 100 118); do
-      assert_not_contains "$text" "kq${number}zm" "the secret is shown: $number"
+      assert_not_contains "$text" "$s$number" "the secret is shown: $number"
     done
     for out in "Vault" "secret: none" "token: 2000000 per day" "pin: GPIO17"; do
       assert_contains "$text" "$out" "normal text is not shown: $out"
     done
   done
   out=$(context get "$key" password) || fail "get of the field"
-  assert_not_contains "$out" "kq100zm00" "get of a field shows the secret"
+  assert_not_contains "$out" "${s}100" "get of a field shows the secret"
   assert_equals "none" "$(context get "$key" secret)" "get of a field without a value"
   pass "move and get hide each form that the review names"
 }

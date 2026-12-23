@@ -343,6 +343,12 @@ repeat() {
   printf '%s' "$text"
 }
 
+random_text() {
+  local alphabet=$2 text='' index
+  for ((index = 0; index < $1; index++)); do text+=${alphabet:RANDOM % ${#alphabet}:1}; done
+  printf '%s' "$text"
+}
+
 test_add_refuses_a_bad_form() {
   local long_claim label
   new_world form
@@ -413,29 +419,36 @@ refuses_secret() {
 }
 
 test_add_refuses_a_possible_secret() {
-  local word name token key_word login
+  local word name token login pin long header index
+  local lower=abcdefghijklmnopqrstuvwxyz upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ digits=0123456789
   new_world secrets
-  word="kq$(repeat 7 3)zm"
-  key_word=PASS
-  key_word+=WORD
-  for name in "DB_$key_word" "${key_word}_PROD" "APP_SEC""RET_KEY" "api_to""ken" senha; do
+  word="kq$(random_text 6 "$digits")zm"
+  for name in DB_PASSWORD PASSWORD_PROD APP_SECRET_KEY api_token senha; do
     refuses_secret "name $name" "$word" origin=user "claim=The demo sets $name=$word in the file."
   done
-  refuses_secret "PIN with is" "4821" origin=user claim='The PIN of the packer is 4821 now.'
-  refuses_secret "long value after a colon" "$(repeat abcd 4)" origin=user \
-    "claim=The registry pass""word: $(repeat abcd 4) is in use."
-  refuses_secret "private key" "BEGIN" origin=user "claim=The file starts with -----BEGIN RSA PRIV""ATE KEY----- today."
-  for token in "AK""IA$(repeat Q 16)" "gh""p_$(repeat a 36)" "git""hub_pat_$(repeat b 30)" "gl""pat-$(repeat c 20)" \
-    "xo""xb-$(repeat 1 12)" "s""k-$(repeat d 24)" "AI""za$(repeat e 35)" "ey""J$(repeat f 10).$(repeat g 10).$(repeat h 10)"; do
+  pin=$(random_text 6 "$digits")
+  refuses_secret "PIN with is" "$pin" origin=user "claim=The PIN of the packer is $pin now."
+  long=$(random_text 16 "$lower")
+  refuses_secret "long value after a colon" "$long" origin=user "claim=The registry password: $long is in use."
+  ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP_ROOT/throwaway-key" || fail "cannot make a throwaway key"
+  header=$(head -n 1 "$TMP_ROOT/throwaway-key")
+  refuses_secret "private key" "BEGIN" origin=user "claim=The file starts with $header today."
+  for token in "AKIA$(random_text 16 "$upper")" "ghp_$(random_text 36 "$lower")" \
+    "github_pat_$(random_text 30 "$lower")" "glpat-$(random_text 20 "$lower")" "xoxb-$(random_text 12 "$digits")" \
+    "sk-$(random_text 24 "$lower")" "AIza$(random_text 35 "$lower")" \
+    "eyJ$(random_text 10 "$lower").$(random_text 10 "$lower").$(random_text 10 "$lower")"; do
     refuses_secret "known token ${token:0:4}" "$token" origin=user "claim=The demo uses $token for the registry."
   done
-  token=$(repeat aB3 9)
+  token=''
+  for index in $(seq 1 9); do
+    token+="$(random_text 1 "$lower")$(random_text 1 "$upper")$(random_text 1 "$digits")"
+  done
   refuses_secret "long random text" "$token" origin=user "claim=The demo uses $token for the registry."
   login="demo:$word"
   refuses_secret "login in a URL" "$word" "origin=https://${login}@example.com/a" claim='The packer is fast.'
-  refuses_secret "secret in the origin" "$word" "origin=https://example.com/a?to""ken=$word" claim='The packer is fast.'
+  refuses_secret "secret in the origin" "$word" "origin=https://example.com/a?token=$word" claim='The packer is fast.'
   refuses_secret "secret in the note" "$word" origin=user "note=senha: $word" claim='The packer is fast.'
-  refuses "possible secret" "secret as a subject" add "personal/DB_$key_word=$word" kind=fact how=told origin=user claim='The packer is fast.'
+  refuses "possible secret" "secret as a subject" add "personal/DB_PASSWORD=$word" kind=fact how=told origin=user claim='The packer is fast.'
   told fact 'The password of the demo registry is in the secret manager.' >/dev/null || fail "the place of a secret is correct"
   pass "add refuses a possible secret and does not show it"
 }
@@ -630,28 +643,26 @@ test_a_lock_of_git_stops_the_repair_with_one_line() {
 }
 
 test_add_refuses_a_named_secret_with_a_slash() {
-  local value name separator key_word index sentence
+  local value name separator index sentence
   new_world secret-slash
-  value="Kq$(repeat 7 3)/zM$(repeat 4 8)"
-  key_word=pass
-  key_word+=word
-  for name in "DB_PASS""WORD" "$key_word" senha "to""ken" "api k""ey"; do
+  value="Kq$(random_text 3 0123456789)/zM$(random_text 8 0123456789)"
+  for name in DB_PASSWORD password senha token "api key"; do
     for separator in '=' ': ' ' is ' ' '; do
       refuses_secret "slash value: $name$separator" "$value" origin=user "claim=The demo has $name$separator$value"
     done
   done
 
   index=0
-  for sentence in "The $key_word of the demo registry is in the secret manager." \
-    "The to""ken is in config/tokens/demo1.json now." \
-    "The sec""ret is at docs/Team/readme1.md now." \
-    "The $key_word: see docs/access/page2.md" \
-    "The API k""ey is stored in vault/kv/demo2 now." \
-    "The to""ken file is /etc/demo/token1 on the host." \
-    "The to""ken docs/api/v2.md explains the login." \
+  for sentence in 'The password of the demo registry is in the secret manager.' \
+    'The token is in config/tokens/demo1.json now.' \
+    'The secret is at docs/Team/readme1.md now.' \
+    'The password: see docs/access/page2.md' \
+    'The API key is stored in vault/kv/demo2 now.' \
+    'The token file is /etc/demo/token1 on the host.' \
+    'The token docs/api/v2.md explains the login.' \
     'A senha esta em docs/acesso/v2.md agora.' \
-    "The $key_word policy is in https://example.com/Docs/Rules1 now." \
-    "The to""ken limit is 1500/3000 for a brief."; do
+    'The password policy is in https://example.com/Docs/Rules1 now.' \
+    'The token limit is 1500/3000 for a brief.'; do
     index=$((index + 1))
     new_world "place-$index"
     told fact "$sentence" >/dev/null || fail "a place only must pass: $sentence"
@@ -1046,7 +1057,7 @@ test_find_counts_its_last_line_in_the_limit() {
 }
 
 test_add_refuses_each_form_of_a_named_secret() {
-  local value=kq777zm77 claim
+  local value="kq${RANDOM}zm77" claim
   new_world secret-forms
   for claim in $'The demo keeps this password:\n'"$value" $'**Password:**\n\n- '"$value" \
     "| password | $value |" "| **Password** of the demo | \`$value\` |" \
@@ -1066,7 +1077,7 @@ test_add_refuses_each_form_of_a_named_secret() {
 }
 
 test_add_refuses_a_value_after_a_word_for_no_value() {
-  local value=kq777zm77 claim
+  local value="kq${RANDOM}zm77" claim day="1${RANDOM}" per="2${RANDOM}" more="3${RANDOM}" pin="gpio$((10 + RANDOM % 30))"
   new_world secret-no-value
   for claim in "password: none.$value" "password: null#$value" "password: none,$value" "password: none, $value" \
     "password: none $value" $'password: none\n'"$value" "password: nil:$value" "password: gpio17#$value" \
@@ -1075,15 +1086,15 @@ test_add_refuses_a_value_after_a_word_for_no_value() {
     $'password:"none\n'"$value"; do
     refuses_secret "no value: ${claim%%"$value"*}" "$value" origin=user "claim=The demo sets $claim"
   done
-  refuses_secret "number a day" "48215" origin=user 'claim=The demo sets password: 48215 a day'
-  refuses_secret "number per day" "7319" origin=user 'claim=The demo sets password: 7319 per day'
-  refuses_secret "number after a secret" "500000" origin=user 'claim=The demo sets secret: 500000 per day'
-  refuses_secret "pin name after a password" "gpio17" origin=user 'claim=The demo sets password: gpio17'
+  refuses_secret "number a day" "$day" origin=user "claim=The demo sets password: $day a day"
+  refuses_secret "number per day" "$per" origin=user "claim=The demo sets password: $per per day"
+  refuses_secret "number after a secret" "$more" origin=user "claim=The demo sets secret: $more per day"
+  refuses_secret "pin name after a password" "$pin" origin=user "claim=The demo sets password: $pin"
   pass "add refuses a value after a word for no value, as before"
 }
 
 test_add_refuses_the_forms_of_the_review() {
-  local value=kq777zm77 claim
+  local value="kq${RANDOM}zm77" claim
   new_world secret-review
   for claim in "dbPassword=$value" "userPassword: $value" "clientSecret: $value" "access_key: $value" \
     "pass: $value" "passwords: $value" "senhas: $value" "a senha é: $value" "password (demo): $value" \
