@@ -124,14 +124,22 @@ install_hooks() {
   ' "$settings" >"$settings.skill-gate" && mv "$settings.skill-gate" "$settings"
 }
 
+private_git() {
+  local objects
+  objects=$(git -C "$COPY" rev-parse --git-path objects) || return 1
+  case "$objects" in /*) ;; *) objects="$COPY/$objects" ;; esac
+  mkdir -p "$SESSION/objects" &&
+    GIT_OBJECT_DIRECTORY="$SESSION/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects" git -C "$COPY" "$@"
+}
+
 tree_of() {
   local index copy_index="$SESSION/index.$$" tree status=1
   index=$(git -C "$COPY" rev-parse --git-path index) || return 1
   case "$index" in /*) ;; *) index="$COPY/$index" ;; esac
   rm -f "$copy_index"
   [ ! -f "$index" ] || cp -p "$index" "$copy_index" || return 1
-  if GIT_INDEX_FILE="$copy_index" git -C "$COPY" add -A >/dev/null 2>&1; then
-    tree=$(GIT_INDEX_FILE="$copy_index" git -C "$COPY" write-tree 2>/dev/null) && status=0
+  if GIT_INDEX_FILE="$copy_index" private_git add -A >/dev/null 2>&1; then
+    tree=$(GIT_INDEX_FILE="$copy_index" private_git write-tree 2>/dev/null) && status=0
   fi
   rm -f "$copy_index"
   [ "$status" -eq 0 ] && printf '%s\n' "$tree"
@@ -334,7 +342,7 @@ gate_end() {
     mark_reviewed
     return 0
   }
-  changed=$(git -C "$COPY" -c core.quotePath=false diff --name-only "$baseline" "$now" 2>/dev/null)
+  changed=$(private_git -c core.quotePath=false diff --name-only "$baseline" "$now" 2>/dev/null)
   [ -n "$open" ] || ! waiting "$changed" || return 0
   ! grep -Eiq "$UI_FILE" <<<"$changed" || ui=$(unopened ui)
   need=$(joined "$(unopened first)" "$ui" "$(unopened end "$now")")
