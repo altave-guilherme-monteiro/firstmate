@@ -8,6 +8,7 @@ usage() {
     '       fm-uptime.sh planned <name> <minutes>|off' \
     '       fm-uptime.sh record <name> <up|absent|unreachable|unclear|planned> <epoch>' \
     '       fm-uptime.sh alarm' \
+    '       fm-uptime.sh measure' \
     '' \
     'The uptime signal of the permanent agents (docs/architecture/uptime-signal.md).' \
     'It works only while config/uptime exists (docs/configuration.md "Uptime signal").' \
@@ -22,6 +23,9 @@ usage() {
     '         bin/fm-watch.sh calls it after each probe.' \
     'alarm    Queue and print one wake for the agents that became unreachable.' \
     '         bin/fm-watch.sh calls it at the end of each pass.' \
+    'measure  Add the lines of the Orchestrator and of the machine. When the' \
+    '         Orchestrator is down, call the channels of config/wedge-alarm one time.' \
+    '         The machine monitor of bin/fm-capacity.sh calls it.' \
     '' \
     'Exit 0 success, 1 refusal, 2 incorrect usage.'
 }
@@ -35,6 +39,7 @@ RECORDS="$STATE/uptime"
 DOWN_AFTER_SECS=120
 MAX_PLANNED_MINUTES=10080
 STOP_WITHIN_SECS=600
+MACHINE_SAMPLE_VALID_SECS=60
 READ_DAYS=8
 ORCHESTRATOR=orchestrator
 
@@ -172,9 +177,58 @@ alarm() {
   printf '%s\n' "$reason"
 }
 
+orchestrator_signal() (
+  . "$SCRIPT_DIR/fm-wake-lib.sh"
+  . "$SCRIPT_DIR/fm-session-lock-lib.sh"
+  fm_session_lock_inspect "$STATE"
+  case "$FM_LOCK_INSPECT_LIVE_HARNESS" in
+    true) printf 'up\n' ;;
+    false) printf 'absent\n' ;;
+    *) printf 'unclear\n' ;;
+  esac
+)
+
+record_machine() {
+  local now=$1 sample='' time machine
+  local pattern='^epoch=([0-9]+) (mem_avail_mb=.*)$'
+  { IFS= read -r sample < "$STATE/.machine-sample"; } 2>/dev/null || return 0
+  [[ $sample =~ $pattern ]] || return 0
+  time=${BASH_REMATCH[1]}
+  sample=${BASH_REMATCH[2]}
+  [ "$((now - time))" -lt "$MACHINE_SAMPLE_VALID_SECS" ] || return 0
+  machine=$(hostname 2>/dev/null) || machine=unknown
+  mkdir -p "$RECORDS" || die "cannot make the folder $RECORDS"
+  printf '%s\tmachine\t%s\t%s\n' "$time" "${machine%%.*}" "$sample" >> "$RECORDS/$(format_time "$time" %Y-%m-%d).tsv" \
+    || die "cannot write the machine line"
+}
+
+alarm_user() {
+  local state since value text
+  read -r state since value < <(state_of "$ORCHESTRATOR" "$1")
+  [ "$state-$value" = down-absent ] || return 0
+  [ ! -e "$RECORDS/alarm-$ORCHESTRATOR" ] || return 0
+  : > "$RECORDS/alarm-$ORCHESTRATOR" || die "cannot mark the alarm of $ORCHESTRATOR"
+  text="The Orchestrator does not run since $(format_time "$since" '%Y-%m-%d %H:%M'). Start it again. If you closed it, no action is necessary."
+  (
+    user_exec=${FM_WEDGE_ALARM_EXEC:-}
+    . "$SCRIPT_DIR/fm-supervise-daemon.sh"
+    FM_WEDGE_ALARM_EXEC=$user_exec
+    WEDGE_ALARM_TITLE='firstmate: the Orchestrator does not run'
+    wedge_alarm_notify "$text" "$RECORDS/alarm-$ORCHESTRATOR"
+  )
+}
+
+measure() {
+  local now
+  now=$(date +%s)
+  record "$ORCHESTRATOR" "$(orchestrator_signal)" "$now" >/dev/null
+  record_machine "$now"
+  alarm_user "$now"
+}
+
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 case "${1:-}:$#" in
-  show:1|alarm:1|planned:3|record:4) ;;
+  show:1|alarm:1|measure:1|planned:3|record:4) ;;
   *) usage_error ;;
 esac
 [ -e "$CONFIG/uptime" ] || die "the uptime signal is off, because $CONFIG/uptime does not exist"

@@ -37,7 +37,7 @@ seed_lines() {
 uptime() {
   local home=$1
   shift
-  FM_HOME="$home" "$UPTIME" "$@"
+  FM_HOME="$home" FM_WEDGE_ALARM_EXEC='' "$UPTIME" "$@"
 }
 
 state_word() {
@@ -306,7 +306,120 @@ test_watcher_without_the_flag_is_unchanged() {
   pass "watcher: without config/uptime nothing is written"
 }
 
+orchestrator_values() {
+  cat "$1"/state/uptime/*.tsv 2>/dev/null | awk -F '\t' '$2 == "agent" && $3 == "orchestrator" { printf "%s ", $4 }'
+}
+
+expect_orchestrator() {
+  local expected=$1 label=$2 home=$3 got
+  uptime "$home" measure || fail "$label: the measurement failed"
+  got=$(orchestrator_values "$home")
+  [ "${got% }" = "$expected" ] || fail "$label: expected '$expected', got '$got'"
+}
+
+test_orchestrator_state_comes_from_the_session_lock() {
+  local home holder
+  home=$(new_home lock-free)
+  expect_orchestrator absent 'no session lock' "$home"
+
+  home=$(new_home lock-stale)
+  sleep 0 &
+  holder=$!
+  wait "$holder"
+  printf '%s\n' "$holder" > "$home/state/.lock"
+  expect_orchestrator absent 'a session process that ended' "$home"
+
+  home=$(new_home lock-other)
+  sleep 60 &
+  holder=$!
+  printf '%s\n' "$holder" > "$home/state/.lock"
+  expect_orchestrator absent 'a number that a different program uses' "$home"
+  kill "$holder"
+
+  home=$(new_home lock-held)
+  ln -s "$(command -v bash)" "$home/claude"
+  "$home/claude" -c 'read -r -t 60 < <(sleep 60)' &
+  holder=$!
+  printf '%s\n' "$holder" > "$home/state/.lock"
+  expect_orchestrator up 'a session that runs' "$home"
+  kill "$holder"
+
+  home=$(new_home lock-unreadable)
+  mkdir "$home/state/.lock"
+  expect_orchestrator unclear 'a lock that cannot be read' "$home"
+  pass "measure: the session lock gives the signal of the Orchestrator"
+}
+
+test_measure_writes_the_machine_line() {
+  local home now machine
+  home=$(new_home machine)
+  now=$(date +%s)
+  printf 'epoch=%s mem_avail_mb=4096 load1=0.50 cores=8 disk_free_mb=9000\n' "$now" > "$home/state/.machine-sample"
+  uptime "$home" measure || fail "the measurement failed"
+  machine=$(awk -F '\t' '$2 == "machine"' "$home"/state/uptime/*.tsv)
+  [ "$(cut -f1 <<< "$machine")" = "$now" ] || fail "the machine line must have the time of its measurement: $machine"
+  [ -n "$(cut -f3 <<< "$machine")" ] || fail "the machine line has no machine name"
+  [ "$(cut -f4 <<< "$machine")" = 'mem_avail_mb=4096 load1=0.50 cores=8 disk_free_mb=9000' ] \
+    || fail "the machine line has incorrect values: $machine"
+
+  home=$(new_home machine-old)
+  printf 'epoch=%s mem_avail_mb=4096 load1=0.50 cores=8 disk_free_mb=9000\n' "$((now - 90))" > "$home/state/.machine-sample"
+  uptime "$home" measure || fail "the measurement failed"
+  [ -z "$(awk -F '\t' '$2 == "machine"' "$home"/state/uptime/*.tsv)" ] || fail "an old measurement was written again"
+  pass "measure: a new machine measurement gives one line"
+}
+
+calls_of() {
+  if [ -e "$1/calls" ]; then wc -l < "$1/calls" | tr -d ' '; else echo 0; fi
+}
+
+test_orchestrator_alarm_goes_to_the_user_one_time() {
+  local home now
+  home=$(new_home user-alarm)
+  printf 'command:printf "%%s\\n" "$1" >> "%s/calls"\n' "$home" > "$home/config/wedge-alarm"
+  now=$(date +%s)
+  seed_lines "$home" orchestrator "$now" 90:up 30:absent
+  uptime "$home" measure || fail "the measurement failed"
+  [ "$(calls_of "$home")" = 0 ] || fail "the alarm came before two minutes"
+
+  rm -r "$home/state/uptime"
+  seed_lines "$home" orchestrator "$now" 190:up 130:absent 70:absent
+  uptime "$home" measure || fail "the measurement failed"
+  uptime "$home" measure || fail "the measurement failed"
+  [ "$(calls_of "$home")" = 1 ] || fail "one failure must give one call: $(cat "$home/calls" 2>/dev/null)"
+  [ "$(state_word "$home" orchestrator)" = down ] || fail "show does not say down"
+  assert_grep 'Orchestrator does not run' "$home/calls" "the alarm does not name the failure"
+  assert_grep 'If you closed it' "$home/calls" "the alarm does not name a stop by the user"
+
+  uptime "$home" record orchestrator up "$now" >/dev/null
+  assert_absent "$home/state/uptime/alarm-orchestrator" "a good signal must remove the mark of the alarm"
+
+  home=$(new_home user-planned)
+  printf 'command:printf "%%s\\n" "$1" >> "%s/calls"\n' "$home" > "$home/config/wedge-alarm"
+  uptime "$home" planned orchestrator 60 >/dev/null || fail "the planned stop was refused"
+  seed_lines "$home" orchestrator "$now" 190:up 130:planned 70:planned
+  uptime "$home" measure || fail "the measurement failed"
+  [ "$(calls_of "$home")" = 0 ] || fail "a planned stop gave an alarm"
+
+  home=$(new_home user-bad-channel)
+  printf 'command:exit 3\n' > "$home/config/wedge-alarm"
+  seed_lines "$home" orchestrator "$now" 190:up 130:absent 70:absent
+  uptime "$home" measure || fail "a channel that fails must not stop the measurement"
+
+  home=$(new_home user-title)
+  mkdir "$home/fakebin"
+  cp "$ROOT/tests/fixtures/uptime/herdr" "$home/fakebin/"
+  printf 'herdr\n' > "$home/config/wedge-alarm"
+  seed_lines "$home" orchestrator "$now" 190:up 130:absent 70:absent
+  FM_FAKE_HERDR_LOG="$home/calls" PATH="$home/fakebin:$PATH" uptime "$home" measure || fail "the measurement failed"
+  assert_grep 'firstmate: the Orchestrator does not run' "$home/calls" "the notification has the title of a different alarm"
+  pass "measure: a stopped Orchestrator gives one call of the channel of the user"
+}
+
 test_state_rule
+test_orchestrator_state_comes_from_the_session_lock
+test_measure_writes_the_machine_line
+test_orchestrator_alarm_goes_to_the_user_one_time
 test_show_lists_registered_agents_only
 test_planned_stop_mark
 test_without_the_flag_nothing_is_written

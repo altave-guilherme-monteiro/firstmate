@@ -1,6 +1,6 @@
 # Uptime signal and daily KPI note
 
-Status: proposed on 2026-12-23. U1 is built, and the other parts are planned.
+Status: proposed on 2026-12-23. U1 and U2 are built, and the other parts are planned.
 This document is the design of task D13 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the signal, the rule for "down", the alarm, and the daily note.
 [`agent-hierarchy.md`](agent-hierarchy.md#observability-and-kpis---partial) owns the list of KPIs.
@@ -64,8 +64,8 @@ The date is the local date. The time of a line is the start of its probe.
 
 - The monitor is a separate process, so it can continue when the Orchestrator stops.
   It exists only with `config/machine-guard`. Without that file, the state of the Orchestrator is `unknown`.
-- The code starts the monitor in its own session, but no test proves that it continues after each way to close the terminal.
-  U2 must prove this first. If the monitor stops too, the state is `unknown` and no alarm comes.
+- `tests/fm-machine-guard.test.sh` proves that the monitor continues after its terminal closes and after its session process is killed.
+  When the complete computer or its Linux system stops, the monitor stops too. The state is then `unknown`, and no alarm comes.
 - The readers are `bin/fm-uptime.sh show`, the alarm, and the daily note.
 - `show` prints one line for the Orchestrator and for each registered agent: name, state, and start time of the state.
   A registered agent without a line is `unknown`.
@@ -139,7 +139,7 @@ The two minutes are thus valid only while a watcher runs.
 
 - The rule of one alarm is only for the last two rows. Main owns the wakes of the automatic start.
 - A lead on a runtime that the watcher cannot start again has no such wake. Only `show` and the note have its failure.
-- The writer makes the file `state/uptime/alarm-<name>` after the alarm is queued or sent. While the file exists, it gives no second alarm.
+- The writer makes the file `state/uptime/alarm-<name>` after the wake is queued, but before it calls the user, so a full disk cannot repeat the call. While the file exists, it gives no second alarm.
 - The first `up` removes the file. Only then can a new failure give an alarm.
 - The recovery gives no wake. `show` and the note have it.
 - The alarm comes at the first measurement after the state becomes `down`. This is 90 s later at most in normal conditions.
@@ -195,12 +195,12 @@ Each value also has the number of homes and of records that gave no value.
 
 ## Build tasks
 
-U1 is built. The other tasks are planned. No task changes `bin/fm-spawn.sh`.
+U1 and U2 are built. The other tasks are planned. No task changes `bin/fm-spawn.sh`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
 | U1 | - | `bin/fm-uptime.sh`, `bin/fm-secondmate-liveness-lib.sh`, `bin/fm-watch.sh`, `bin/fm-test-run.sh`, `tests/fm-uptime.test.sh`, `tests/fm-secondmate-liveness.test.sh`, `docs/configuration.md`, `docs/scripts.md`, `bin/fm-teardown.sh` | Write the lines of the leads. Add `show`, `planned`, and the alarm for an unreachable agent. | A stopped agent shows as `down` 120 s after its last `up`. An unreachable one also gives one wake only, and a second one only after an `up`. A restart below 120 s, a planned stop, and a gap give no `down`. A successful automatic start gives an `absent` line and then an `up` line in one pass of the real watcher. A planned stop is not started again. The mark ends at the first `up` after a `planned` line, and after 10 minutes without one. Without `config/uptime`, the watcher writes nothing. |
-| U2 | U1 | `bin/fm-capacity.sh`, `bin/fm-uptime.sh`, `tests/fm-uptime.test.sh`, `tests/fm-machine-guard.test.sh`, `docs/wedge-alarm.md` | Write the lines of the Orchestrator and of the machine. The lock states `free` and `stale` give `absent`. A lock with a number that a different program now uses also gives `absent`: the state is then `unknown`, and `FM_LOCK_INSPECT_LIVE_HARNESS` is `false`. Send the alarm of the Orchestrator to the user. A user who closes the Orchestrator without a mark gets this alarm, and the text of the alarm says it. | The monitor continues after a real terminal of a laboratory session closes and after its session process is killed. `show` gives `down` 120 s later, and the recorder of the channel gets one call. A lock with the number of a different program gives the same result. |
+| U2 | U1 | `bin/fm-capacity.sh`, `bin/fm-uptime.sh`, `bin/fm-supervise-daemon.sh` for the title, `docs/configuration.md`, `tests/fm-uptime.test.sh`, `tests/fm-machine-guard.test.sh`, `docs/wedge-alarm.md` | Write the lines of the Orchestrator and of the machine. The lock states `free` and `stale` give `absent`. A lock with a number that a different program now uses also gives `absent`: the state is then `unknown`, and `FM_LOCK_INSPECT_LIVE_HARNESS` is `false`. Send the alarm of the Orchestrator to the user. A user who closes the Orchestrator without a mark gets this alarm, and the text of the alarm says it. | The monitor continues after a real terminal of a laboratory session closes and after its session process is killed. `show` gives `down` 120 s later, and the recorder of the channel gets one call. A lock with the number of a different program gives the same result. |
 | U3 | U1, R1 of D11 | `bin/fm-kpi-note.sh`, `bin/fm-watch.sh`, `bin/fm-test-run.sh`, `tests/fm-kpi-note.test.sh`, `docs/configuration.md`, `docs/scripts.md` | Write the daily note. Tell the user in `docs/configuration.md` that agent names, account labels, and skill names go into the note. | With invented records, the note has all 12 KPIs with the calculated values. With empty homes, it has the same 12 fields, all `unknown`. An unreachable home is counted. A second run changes no value. |
 | U4 | U2, U3 | `docs/verification/supervision.md`, `docs/architecture/agent-hierarchy.md`, `docs/architecture/agent-hierarchy-build-plan.md` | Prove the row D13 in a laboratory home with one real agent. | The stopped agent shows as down in two minutes, and the note of that day has all 12 KPIs |
 

@@ -1477,7 +1477,10 @@ With the file absent nothing changes.
   After a successful automatic start, it adds a second line, `up`.
 - `bin/fm-uptime.sh show` prints each agent with its state: `up`, `pending`, `down`, `planned`, or `unknown`.
   `pending` is an agent that was not present for less than two minutes.
-- The Orchestrator is always `unknown` in this version, because nothing measures it.
+- The Orchestrator needs `config/machine-guard` also. The machine monitor then writes its line and a line of the machine each minute.
+  Without that file, the Orchestrator is `unknown`.
+- When the Orchestrator does not run for two minutes, the channels in `config/wedge-alarm` tell the user one time.
+  To close it without this alarm, run `bin/fm-uptime.sh planned orchestrator <minutes>` first.
 - `bin/fm-uptime.sh planned <name> <minutes>` marks a planned stop before the stop, for 7 days at most.
   While the mark is active, the watcher does not start that lead again.
   The mark ends at its time, when the lead runs again after the stop, or when no stop comes in 10 minutes.
