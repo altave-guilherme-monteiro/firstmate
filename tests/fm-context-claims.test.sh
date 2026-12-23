@@ -852,6 +852,61 @@ test_a_stop_in_the_middle_of_replace_shows_no_old_value() {
   pass "a stop in the middle of replace shows no old value and loses nothing"
 }
 
+seed_review_store() {
+  local claim
+  context add "$SUBJECT" kind=fact claim="$NEW_PACKER" how=seen origin=https://example.com/check note='check => result' \
+    >/dev/null || fail "5.0"
+  told fact 'The packer version of the test project is 5.0.' \
+    different='193810ec: the test project is a separate project' >/dev/null || fail "different"
+  printf '{"subject":"build-tools","kind":"%s","claim":"%s","how":"%s","origin":"%s","date":"2026-01-01"%s}\n' \
+    fact 'The linter reads the demo rules.' told https://example.com/demo/lint.md '' \
+    decision 'The user chose the small linter.' told user '' \
+    fact 'The cache server is in the cellar.' heard note:old-list '' \
+    fact 'The linter has a dark mode.' heard note:old-list ",\"review_by\":\"$(days_from_today -3)\"" \
+    > "$WORLD/list.jsonl"
+  context import personal "$WORLD/list.jsonl" >/dev/null || fail "import"
+  for claim in 'The user chose plain text files because a database needs a server.' \
+    'When the lock file is old, install again, because the build uses the lock file.'; do
+    key_of kind=decision "claim=$claim" how=told origin=user >/dev/null 2>&1 || true
+  done
+}
+
+test_review_prints_one_line_for_each_case() {
+  local out today lock=personal/f8a43532
+  today=$(days_from_today 0)
+  new_world review
+  [ -z "$(context review personal)" ] || fail "an empty store has no line"
+  seed_review_store
+  out=$(context review personal) || fail "review"
+  [ "$out" = "reason-unknown personal/6cfc503d
+review personal/a68a1235: unverified, date $(days_from_today -3)
+similar personal/6cfc503d personal/cad97ed9
+stated-different personal/e1e467aa 193810ec $today: the test project is a separate project" ] || fail "$out"
+
+  context contradict personal/1b1bb1e0 how=told origin=https://example.com/b note='It is in the attic' >/dev/null \
+    || fail "doubt"
+  key_of kind=lesson claim='When the lock file is old, install again, because the build uses the lock file.' \
+    how=told origin=task:lock-study/runs/2.log >/dev/null 2>&1 || true
+  write_note "$CLAIMS_DIR/f0000001" lesson "When a test hangs, stop it, because it holds the lock." "" \
+    '+ 2026-01-01 told https://example.com/a' '+ 2026-01-01 told https://example.org/b' \
+    '+ 2026-01-01 told task:study/1.log'
+  write_note "$CLAIMS_DIR/f0000002" fact "The old value was here." "ended: 2026-01-01 f0000001" \
+    '+ 2026-01-01 told user' '- 2026-01-02 told user a doubt on a replaced claim'
+  printf 'text\n' > "$STORE/$CLAIMS_DIR/f0000003.md"
+  commit_store
+  out=$(context review personal) || fail "review with every case"
+  assert_contains "$out" "disputed personal/1b1bb1e0: It is in the attic" "a disputed claim"
+  assert_contains "$out" "ready personal/f0000001: 3 sources" "a lesson that is ready"
+  assert_contains "$out" "damaged $CLAIMS_DIR/f0000003" "a damaged note"
+  assert_not_contains "$out" "f0000002" "a replaced claim is not listed"
+  assert_not_contains "$out" "$lock" "a lesson with fewer sources is not ready"
+  [ "$(printf '%s\n' "$out" | wc -l)" = 7 ] || fail "no other line: $out"
+
+  refuses "outside the scope" "the other tenant" review work
+  refuses "Usage" "review takes one tenant" review personal extra
+  pass "review prints one line for each case"
+}
+
 test_a_write_commits_only_its_own_files() {
   local out id
   new_world other-writer
@@ -955,6 +1010,7 @@ fm_test_run \
   test_add_refuses_a_similar_claim \
   test_the_invented_pairs_give_no_more_errors_than_the_design \
   test_find_gives_the_lines_of_the_design \
+  test_review_prints_one_line_for_each_case \
   test_confirm_and_contradict_change_the_level \
   test_replace_keeps_the_old_value_out_of_the_views \
   test_replace_of_a_disputed_claim_needs_a_closing_word \
