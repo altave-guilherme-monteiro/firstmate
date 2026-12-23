@@ -3768,6 +3768,10 @@ RAW_COMMAND=
 [ "$RAW_LAUNCH" = 0 ] || RAW_COMMAND=$ARG3
 WORKER_ACCOUNT_MATE=
 [ "$KIND" != secondmate ] || WORKER_ACCOUNT_MATE=$ID
+if [ "$KIND" != secondmate ] && [ ! -f "$DATA/$ID/brief.md" ]; then
+  echo "error: task $ID has no brief at inaccessible data path $DATA/$ID/brief.md" >&2
+  exit 1
+fi
 # A declared account list (config/claude-accounts, config/codex-accounts)
 # needs the entry this launch spends: --account on a fresh spawn, and on a
 # relaunch that flag or else the account the task already records.
@@ -4777,32 +4781,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     CONTRACT=$(read_task_contract "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || exit 1
     NAMED_HOSTS=$("$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$CONTRACT") "$ID" "$HARNESS") || exit 1
   fi
-  # Use the existing launch-brief overlay for every worker kind, including
-  # pre-scope briefs and relaunches. Charters never enter this worker path.
   SOURCE_BRIEF=$BRIEF
-  BRIEF="$DATA/$ID/launch-brief.md"
-  BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
-  {
-    fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
-      printf '\n' &&
-      cat "$SOURCE_BRIEF" &&
-      if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
-        fm_brief_intent_overlay "$CAPTAIN_INTENT"
-      fi &&
-      if [ -n "$CONTRACT" ]; then
-        printf $'\n%s\n%s\n\n```json\n%s\n```\n' '# Contract of this task' \
-          "This is the file \`$CONTRACT_FILE\`. Read the file again after a change." "$CONTRACT"
-      fi
-  } >"$BRIEF_TMP" || {
-    rm -f -- "$BRIEF_TMP"
-    echo "error: could not render current launch contract for $SOURCE_BRIEF" >&2
-    exit 1
-  }
-  if ! mv "$BRIEF_TMP" "$BRIEF"; then
-    rm -f -- "$BRIEF_TMP"
-    echo "error: could not publish current launch contract for $SOURCE_BRIEF" >&2
-    exit 1
-  fi
 fi
 
 delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task mode
@@ -4988,9 +4967,6 @@ if [ "$KIND" = ship ]; then
     echo "notice: $ID ships branch=$BRANCH while $PROJ_NAME registers the ship-branch prefix '$STANDING_BRANCH' (branch $STANDING_BRANCH$ID) - the task's branch and PR will read as firstmate-authored; proceed only on a current explicit captain instruction or an intake judgment you can state" >&2
   fi
 fi
-
-BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
-BRIEF_REAL="$BRIEF_DIR_REAL/$(basename "$BRIEF")"
 
 # PROJ_ABS can still carry a symlinked path component (e.g. macOS's /tmp ->
 # /private/tmp) when it came from the ship/scout branch's logical `pwd` above.
@@ -5389,6 +5365,46 @@ if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
   echo "error: task $ID has a pending authoritative backlog close at $STATE/$ID.backlog-close; finish or repair that close before dispatching a new worker" >&2
   exit 1
 fi
+
+COMMIT_CHECK_ARGS=()
+if [ "$KIND" = ship ]; then
+  COMMIT_CHECK_RC=0
+  "$FM_ROOT/bin/fm-commit-check.sh" applies "$CONFIG" "$(basename "$PROJ_ABS")" || COMMIT_CHECK_RC=$?
+  case "$COMMIT_CHECK_RC" in
+    0) COMMIT_CHECK_ARGS=(--commit-check "$CONFIG" "$(basename "$PROJ_ABS")" "$SPAWN_MACHINE_CONFIG") ;;
+    1) ;;
+    *) exit 1 ;;
+  esac
+fi
+
+if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
+  BRIEF="$DATA/$ID/launch-brief.md"
+  BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
+  {
+    fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
+      printf '\n' &&
+      cat "$SOURCE_BRIEF" &&
+      if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
+        fm_brief_intent_overlay "$CAPTAIN_INTENT"
+      fi &&
+      if [ -n "$CONTRACT" ]; then
+        printf $'\n%s\n%s\n\n```json\n%s\n```\n' '# Contract of this task' \
+          "This is the file \`$CONTRACT_FILE\`. Read the file again after a change." "$CONTRACT"
+      fi
+  } >"$BRIEF_TMP" || {
+    rm -f -- "$BRIEF_TMP"
+    echo "error: could not render current launch contract for $SOURCE_BRIEF" >&2
+    exit 1
+  }
+  if ! mv "$BRIEF_TMP" "$BRIEF"; then
+    rm -f -- "$BRIEF_TMP"
+    echo "error: could not publish current launch contract for $SOURCE_BRIEF" >&2
+    exit 1
+  fi
+fi
+
+BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
+BRIEF_REAL="$BRIEF_DIR_REAL/$(basename "$BRIEF")"
 
 # Lease outside the terminal so the slot survives loss of its processes.
 spawn_lease_task_slot() {
@@ -7797,19 +7813,6 @@ EOF
 # home that keeps trailers gets a commit-msg wrapper that only chains.
 GIT_HOOKS_DIR="$STATE_REAL/$ID.git-hooks"
 GIT_HOOKS_INSTALLED=0
-# A ship whose project has a section in config/commit-check also gets the
-# check in its pre-commit wrapper (bin/fm-commit-check.sh); an invalid file
-# refuses the launch.
-COMMIT_CHECK_ARGS=()
-if [ "$KIND" = ship ]; then
-  COMMIT_CHECK_RC=0
-  "$FM_ROOT/bin/fm-commit-check.sh" applies "$CONFIG" "$(basename "$PROJ_ABS")" || COMMIT_CHECK_RC=$?
-  case "$COMMIT_CHECK_RC" in
-    0) COMMIT_CHECK_ARGS=(--commit-check "$CONFIG" "$(basename "$PROJ_ABS")" "$SPAWN_MACHINE_CONFIG") ;;
-    1) ;;
-    *) exit 1 ;;
-  esac
-fi
 strip_args=()
 [ "$KEEP_AI_TRAILERS" = 0 ] || strip_args=(--no-strip)
 if [ "$EXTERNAL_REVIEW" = 1 ]; then
