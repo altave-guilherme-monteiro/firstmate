@@ -95,20 +95,22 @@ quote() {
 }
 
 install_hooks() {
-  local settings=$1 spec=$2 state_dir=$3 copy=$4 status=$5 list=${6-} command
+  local settings=$1 spec=$2 state_dir=$3 copy=$4 status=$5 list=${6-} arguments command
   check_spec "$spec"
   rm -rf -- "$state_dir"
-  command="$(quote "$SELF") hook $(quote "$state_dir") $(quote "$copy") $(quote "$status") $(quote "$spec")"
-  [ -z "$list" ] || command="$command $(quote "$list")"
-  jq --arg command "$command" --arg tools "$EDIT_TOOLS" '
+  arguments="$(quote "$state_dir") $(quote "$copy") $(quote "$status") $(quote "$spec")"
+  [ -z "$list" ] || arguments="$arguments $(quote "$list")"
+  command="$(quote "$SELF") hook $arguments"
+  jq --arg command "$command" --arg arguments "$arguments" --arg tools "$EDIT_TOOLS" '
     def gate: {type: "command", command: $command};
     .hooks.SessionStart += [{hooks: [gate + {timeout: 60}]}]
     | .hooks.PreToolUse += [{matcher: $tools, hooks: [gate]}]
     | .hooks.PostToolUse += [{matcher: "Skill", hooks: [gate]}]
     | .hooks.UserPromptExpansion += [{hooks: [gate]}]
-    | if (.hooks.Stop[0].hooks[0].command | type) == "string"
-      then .hooks.Stop[0].hooks[0].command |= ($command + "; [ $? -ne 2 ] || exit 2; " + .)
-      else .hooks.Stop += [{hooks: [gate]}]
+    | .hooks.Stop[0].hooks[0].command as $end
+    | if ($end | type) != "string" then .hooks.Stop += [{hooks: [gate]}]
+      elif $end | test("/fm-worker-stop\\.sh. hook ") then .hooks.Stop[0].hooks[0].command += " " + $arguments
+      else .hooks.Stop[0].hooks[0].command |= ($command + "; [ $? -ne 2 ] || exit 2; " + .)
       end
   ' "$settings" >"$settings.skill-gate" && mv "$settings.skill-gate" "$settings"
 }
