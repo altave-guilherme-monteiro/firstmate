@@ -252,7 +252,10 @@ kept_hooks() {
     version=$(printf '%s' "$entry" | jq -r '.version // "unknown"')
     while IFS=$'\t' read -r event unit file; do
       [ -n "$dir" ] && [ -d "$dir" ] || refuse_hook "$name" "$event" "$unit" "the plugin is absent or off"
-      [ -z "$file" ] || [ -e "$dir/$file" ] \
+      case $dir in
+        *[\"\'\$\`\\$'\n']*) refuse_hook "$name" "$event" "$unit" "a shell cannot use the plugin folder $(printf '%q' "$dir")" ;;
+      esac
+      [ -z "$file" ] || [ -f "$dir/$file" ] \
         || refuse_hook "$name" "$event" "$unit" "$file is absent in version $version"
     done < <(jq -r --arg id "$name" "$SUMMARY_JQ"'
       .claude.pluginHooks[$id] | to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
@@ -409,6 +412,11 @@ build() {
     || fail "config/worker-types.json is not valid:"$'\n'"$problems"
   jq -es 'length == 1 and (.[0] | keys == ["hooks"] and (.hooks | type == "object" and length > 0))' \
     "$START_HOOKS" > /dev/null 2>&1 || fail "the hooks of the start script are not valid: $START_HOOKS"
+  for path in "$FM_ROOT" "$STATE" "$DATA" "$1"; do
+    case $path in
+      *$'\n'*) fail "a path has a line end: $(printf '%q' "$path")" ;;
+    esac
+  done
   COPY=$(cd "$1" && pwd -P) || fail "the copy does not exist: $1"
   common=$(git -C "$COPY" rev-parse --path-format=absolute --git-common-dir) || fail "not a Git copy: $COPY"
   MAIN=$(dirname "$common")
@@ -419,7 +427,7 @@ build() {
   CODE_ROOT=$(cd "$FM_ROOT" && pwd -P) || exit 1
   for path in "$CODE_ROOT" "$STATE" "$DATA" "$COPY"; do
     case $path in
-      *[\*\?\[\]\\]*) fail "a deny rule cannot name this path: $path" ;;
+      *[\*\?\[\]\\$'\n']*) fail "a deny rule cannot name this path: $path" ;;
     esac
   done
   compare_sources
