@@ -3,7 +3,7 @@
 This document is the authority for the Altave fork of Firstmate.
 Where an upstream document conflicts with this document, this document applies.
 Upstream is <https://github.com/kunchenguid/firstmate>.
-The fork is <https://github.com/altave-guilherme-monteiro/firstmate>.
+The fork is <https://github.com/guilherme-r-monteiro/firstmate>.
 
 Each section has a status.
 **Active** means that the fork code or rules do it now.
@@ -53,8 +53,8 @@ The text below describes the current leads until the build plan replaces them.
 ```mermaid
 graph TD
   U[User] --> O[Orchestrator]
-  O --> N[NABORS lead]
-  O --> S[SATORO lead]
+  O --> N[Client lead A]
+  O --> S[Client lead B]
   O --> A[Assistant lead]
   N --> NW[Workers]
   S --> SW[Workers]
@@ -68,7 +68,7 @@ graph TD
 - The **assistant lead** manages small personal projects, personal mail, calendar, TickTick tasks, and the commitments of the user.
   It reads Altave Outlook and Teams.
   It does not need a YouTrack issue for personal work.
-- The current leads are NABORS, SATORO, and the assistant.
+- The current leads are Client lead A, Client lead B, and the assistant.
 - The `ops` lead was retired on 2026-10-31. Its open backlog moved to the Orchestrator home, and its reports are in `data/ops-archive-2026-10-31/` of that home.
 
 ## Dispatch rules - Planned
@@ -113,8 +113,8 @@ The allowances cascade: a child cannot use more than its parent.
 ```mermaid
 graph TD
   F[fm.slice total allowance] --> FO[fm-main slice of the Orchestrator home]
-  F --> FN[fm-lead_nabors slice]
-  F --> FS[fm-lead_satoro slice]
+  F --> FN[fm-lead_client_a slice]
+  F --> FS[fm-lead_client_b slice]
   F --> FA[fm-lead_assistant slice]
   FN --> FNW[one scope for each lead or worker terminal]
 ```
@@ -152,7 +152,6 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Architecture and decision documents mirrored to issues | `bin/fm-architecture-sync.sh` |
 | Code graph | `bin/fm-graphify-setup.sh`, `.agents/skills/codebase-graph/` |
 | Trace context to otel-cli | `bin/` otel-cli consumer |
-| NABORS version skill | `.agents/skills/nabors-programme/` |
 | User preference files change only by explicit instruction | `AGENTS.md`, `.agents/skills/stow/` |
 | Brief additions | `docs/fork/brief-include.md` |
 | Context store script | `bin/fm-context.sh`, `docs/configuration.md` |
