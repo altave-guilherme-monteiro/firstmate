@@ -8,7 +8,9 @@
 #   -- <command>      a further check of a valid result, with the standard input
 #                     of this call. Exit status 2 of the command refuses the end
 #                     with the same count, and its standard error is the missing
-#                     condition. Each other status accepts.
+#                     condition. A status of 126 or more means the command did not
+#                     finish: the end is permitted as uncovered. Each other status
+#                     accepts.
 #   --read-only       write nothing: no count of refusals, no blocker, and no
 #                     close of a blocker. For a supervisor that examines a task.
 #   --no-running-job  the runtime reports that no job of the session runs.
@@ -186,6 +188,7 @@ settle_refused() {
 end_check() {
   local gap code=0
   gap=$("$@" 2>&1 >/dev/null) || code=$?
+  [ "$code" -lt 126 ] || permit_uncovered "a check at the end did not finish: status $code"
   [ "$code" -eq 2 ] || return 0
   REFUSAL_HEAD='a check at the end did not pass'
   settle_refused "$gap"
