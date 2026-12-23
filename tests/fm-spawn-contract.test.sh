@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/fixtures.sh"
 . "$ROOT/bin/fm-dod-lib.sh"
 
 TMP_ROOT=$(cd "$(fm_test_tmproot fm-spawn-contract)" && pwd -P)
@@ -35,7 +35,7 @@ start() {
 }
 
 shown_contract() {
-  sed -n '/^```json$/,/^```$/p' "$LAUNCH_BRIEF" | sed '1d;$d'
+  sed -n $'/^```json$/,/^```$/p' "$LAUNCH_BRIEF" | sed '1d;$d'
 }
 
 expect_refused() {
