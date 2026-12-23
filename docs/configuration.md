@@ -551,6 +551,57 @@ Without the file, [`bin/fm-context.sh`](../bin/fm-context.sh) refuses each comma
 The script's `--help` owns the file format, the commands, and the refusals.
 Secondmate homes do not inherit the file, because each home has its own write scope.
 
+## Tenant separation (config/tenants)
+
+The optional local, gitignored `config/tenants` gives each worker and Scrum Master session only the files of its tenant.
+Without the file, each launch is unchanged, and `--tenant` is refused.
+[`architecture/tenant-separation.md`](architecture/tenant-separation.md) owns the design, the supported combinations, and the routes that stay open.
+
+```text
+[personal]
+scrum_master=personal-scrum-master
+write=/home/me/.claude-personal
+write=/home/me/context-personal
+read=/home/me/notes/personal-plan.md
+tool=/home/me/.local/bin
+tool=/home/me/.local/share/claude
+mcp=https://gmailmcp.googleapis.com/*
+
+[work]
+write=/home/me/.claude-work
+write=/home/me/context-work
+tool=/home/me/.local/bin
+tool=/home/me/.local/share/claude
+```
+
+| Key | Meaning |
+| --- | --- |
+| `read=` | A private file or folder that the session can read. |
+| `write=` | A private file or folder that the session can read and change. |
+| `tool=` | A program file or folder that the session can read. Two tenants can have the same line. |
+| `mcp=` | The `https://` address of a permitted connector, or the name of a local MCP server without spaces. Without a line, all of them are refused. |
+| `scrum_master=` | The identifier of the local lead that is the Scrum Master of the tenant. |
+
+A path must be absolute, must exist, and must have no symbolic link.
+A path that is on no list is not visible to the session, so a new credential or a new note is refused until a line names it.
+Use a `write=` line for a folder and not for one file, because some programs replace a file when they write it.
+Each tenant has its own store repository, and each list names only its own.
+A note folder with work content is not named: name each personal note of a mixed folder with its own `read=` line, and give no line to a digest note.
+A file with an incorrect line, or with a private path that overlaps the other tenant, refuses each launch.
+
+With the file present, each ship or scout spawn needs `--tenant <name>`.
+The task record keeps the name as `tenant=`, and a relaunch uses the recorded name.
+A Scrum Master gets its tenant from `scrum_master=`, also in an automatic recovery.
+Other leads have no limit.
+A session in the limit has `FM_TENANT_LIMITED` in its environment, and `bin/fm-spawn.sh` refuses to start a worker there.
+In the limit, `claude` has only the built-in tools of an allow list in `bin/fm-tenant-limit.py`, so a tool that publishes, shares, schedules, or sends to the cloud is refused.
+
+Each limited session needs its own Claude account folder on a `write=` line, selected with a [worker account pin](#worker-account-pin-configclaude-account-configpi-account) or `--account`.
+The host needs `bwrap` (package `bubblewrap`) and `/usr/bin/python3`.
+In the limit, Git needs HTTPS, and local servers and the terminal tool are not available.
+Secondmate homes inherit the file, because a lead starts workers for both tenants.
+[`bin/fm-tenant-limit.py`](../bin/fm-tenant-limit.py) owns the checks and the limit.
+
 ## Backlog backend (.tasks.toml / config/backlog-backend)
 
 The tracked `.tasks.toml` pins the default `tasks-axi` markdown backend to `data/backlog.md`, with `done_keep = 10`; it names no archive, so tasks-axi keeps `done-archive.md` beside whichever backlog it is writing, which is `data/done-archive.md` in the single-home layout and the active home's own `data/` everywhere else.
@@ -1360,6 +1411,7 @@ It is also on the terminal of the recorded endpoint, or it has no terminal and i
 A process with no terminal must also have the terminal variables of that endpoint, such as `TMUX_PANE` or `HC_TERMINAL_ID`.
 A heavy test with other terminal variables continues, and the machine writes one record.
 An agent must be on the recorded terminal, and the machine can read that terminal for the `tmux`, `herdr`, and `hc` backends only.
+A worker with a tenant limit has its own terminal inside the limit, so its agent is on the recorded terminal when it is below the process of that terminal.
 A program of the user can inherit the marker from a terminal server that a worker started, and the second fact keeps it safe.
 Thus these heavy tests are not found: a detached test outside the copy, and a test in a terminal server that the worker started.
 
