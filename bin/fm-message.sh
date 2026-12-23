@@ -10,6 +10,8 @@
 #   lead:   answer, change, fix-list, or stop
 # The script adds schema, worker, and contract, and for a worker message at and
 # seen, and it checks the message with bin/fm-contract.jq.
+# A result and a proof need "lesson" (docs/architecture/event-record.md). An
+# evidence path of a lesson must be a file in data/<task-id>/.
 # A proof of a contract with "examines" must also pass "bin/fm-proof.sh check",
 # after the form check and before the script writes. Its status line starts
 # with "proof <verdict>:". A refusal of that check, and a check that did not
@@ -72,7 +74,8 @@ printable() {
     def hex4: . as $code | "\\u" + ([4096, 256, 16, 1]
       | map((($code / .) | floor) % 16 | "0123456789abcdef"[.:. + 1]) | join(""));
     explode
-    | map(if . < 32 or (. >= 127 and . < 160) or . == 8232 or . == 8233 then hex4 else [.] | implode end)
+    | map(if . < 32 or (. >= 127 and . < 160) or . == 1564 or . == 8206 or . == 8207
+        or (. >= 8232 and . <= 8238) or (. >= 8294 and . <= 8297) then hex4 else [.] | implode end)
     | join("")
     | if length > $max then .[0:$max] + "..." else . end'
 }
@@ -179,6 +182,25 @@ check_form() {
 
 field() {
   jq -r "$1" "$WORK/message.json"
+}
+
+real_path() {
+  perl -MCwd=realpath -e 'print realpath(shift) // ""' "$1"
+}
+
+file_of_task() {
+  local root
+  [ -f "$DATA/$ID/$1" ] && root=$(real_path "$DATA/$ID") && [ -n "$root" ] || return 1
+  case $(real_path "$DATA/$ID/$1") in "$root"/*) ;; *) return 1 ;; esac
+}
+
+check_lesson_path() {
+  local path
+  path=$(field '.lesson | objects | .evidence | select(startswith("https://") | not)') \
+    || refuse 'tell the lead in a blocked message' 'message.lesson.evidence: the check did not run'
+  [ -z "$path" ] || file_of_task "$path" \
+    || refuse "put the file into $DATA/$ID, or correct the path, and run the same command again" \
+      'message.lesson.evidence: the path is not a file in the data folder of the task'
 }
 
 check_evidence() {
@@ -328,6 +350,7 @@ write_status_line() {
 send_worker_message() {
   build_message
   check_form
+  check_lesson_path
   check_evidence
   KEY=$(field '.key // empty')
   check_targets
