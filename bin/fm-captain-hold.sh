@@ -2869,7 +2869,7 @@ close_decided_task() {
 }
 
 announce_answer() {  # <task-id> <question-id> <option-id|-> <note> <spec-after-answer>
-  local id=$1 question=$2 option=$3 note=$4 spec=$5 label origin status_file line main_home='' main_state key payload rc
+  local id=$1 question=$2 option=$3 note=$4 spec=$5 label origin status_file line main_home='' key payload rc
   label=$(printf '%s' "$spec" | jq -r --arg q "$question" --arg o "$option" '
     [.questions[] | select(.id == $q)][0] as $question
     | if $o == "-" then "comment only" else ([$question.options[] | select(.id == $o) | .label][0] // $o) end')
