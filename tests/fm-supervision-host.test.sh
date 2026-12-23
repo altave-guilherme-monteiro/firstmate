@@ -365,7 +365,7 @@ test_attended_close_that_turns_main_only_before_its_turn_passes_to_main() {
   assert_grep 'which export format?' "$home/pi-offer-state/demo.status" "fixture: the Pi snapshot must contain the new decision"
   assert_no_re 'needs-decision:' "$home/pi-offer-state/.wake-queue" "fixture: the Pi snapshot must contain only the accepted wake"
   local pi_offer
-  pi_offer=$(node --input-type=module -e '
+  pi_offer=$(node --experimental-strip-types --input-type=module -e '
     const dispatch = await import(process.argv[1]);
     console.log(dispatch.branchOfferForWake(process.argv[2], process.argv[3], false).eligible);
   ' "$ROOT/.pi/extensions/lib/fm-branch-dispatch.ts" "$home/pi-offer-state" "signal: $home/state/demo.status")
@@ -499,6 +499,69 @@ SH
     || fail "term mid-settle: the settle never linked the wake queue lock: $(cat "$home/state/.supervision-host.log")"
   wait_until_deadline 60 host_exited "$home" || fail "term mid-settle: the host did not stop on TERM"
   pass "host: TERM while the settle lock is being linked still stops the host"
+}
+
+make_node_stand_in() {
+  local home=$1 typescript=$2 dispatch_error=${3:-} real_node
+  real_node=$(command -v node)
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<SH
+if [ "\${1:-}" = -p ]; then printf '%s\n' '$typescript'; exit 0; fi
+if [[ "\$*" == *fm-branch-dispatch.mjs* ]]; then
+  printf '[%s]\n' "\${NODE_OPTIONS:-}" >> '$home/dispatch-options'
+  [ -z '$dispatch_error' ] || { printf '%s\n' '$dispatch_error' >&2; exit 1; }
+fi
+NODE_OPTIONS=--experimental-strip-types exec '$real_node' "\$@"
+SH
+  } > "$home/fakebin/node"
+  chmod +x "$home/fakebin/node"
+}
+
+handle_one_wake_with_node() {
+  local home=$1
+  start_host "$home"
+  wait_until 150 watcher_live "$home" || fail "node stand-in: the host never started a watcher cycle"
+  append_status "$home" 'step one'
+  wait_until 250 handled_at_least "$home" 1 \
+    || fail "node stand-in: the wake was not handled: $(cat "$home/state/.supervision-host.log")"
+  stop_home_processes "$home"
+}
+
+test_a_node_without_type_stripping_gets_the_option_for_the_dispatch() {
+  local home
+  local -x NODE_OPTIONS=
+  home=$(make_home node-without-types attended)
+  make_node_stand_in "$home" ''
+  handle_one_wake_with_node "$home"
+  assert_grep '--experimental-strip-types' "$home/dispatch-options" "the dispatch did not get the option that this node needs"
+  pass "host: a node without type stripping gets the option for the dispatch"
+}
+
+test_a_node_with_type_stripping_gets_no_option() {
+  local home
+  local -x NODE_OPTIONS=
+  home=$(make_home node-with-types attended)
+  make_node_stand_in "$home" strip
+  handle_one_wake_with_node "$home"
+  assert_grep '[]' "$home/dispatch-options" "the dispatch never ran"
+  assert_no_grep '--experimental-strip-types' "$home/dispatch-options" "the dispatch got an option that this node does not need"
+  pass "host: a node with type stripping gets no option"
+}
+
+test_a_failed_dispatch_writes_its_error_to_the_host_log() {
+  local home
+  home=$(make_home dispatch-error attended)
+  make_node_stand_in "$home" strip 'TypeError: the stand-in cannot load the module'
+  start_host "$home"
+  wait_until 150 watcher_live "$home" || fail "dispatch error: the host never started a watcher cycle"
+  append_status "$home" 'step one'
+  wait_until_deadline 60 host_exited "$home" || fail "dispatch error: the close did not reach main"
+  assert_grep 'branch eligibility could not be computed' "$home/state/.supervision-host.log" "the close must still pass to main"
+  assert_grep 'TypeError: the stand-in cannot load the module' "$home/state/.supervision-host.log" \
+    "the host log must hold the real error text"
+  stop_home_processes "$home"
+  pass "host: a failed dispatch writes its error text to the host log"
 }
 
 
@@ -964,6 +1027,9 @@ fm_test_run \
   test_attended_wake_carries_the_dialog_mirror \
   test_dialog_bearing_files_are_owner_only \
   test_term_while_the_settle_lock_is_being_linked_still_stops_the_host \
+  test_a_node_without_type_stripping_gets_the_option_for_the_dispatch \
+  test_a_node_with_type_stripping_gets_no_option \
+  test_a_failed_dispatch_writes_its_error_to_the_host_log \
   test_undelivered_dialog_is_fed_again_on_the_next_turn \
   test_attended_wake_with_an_unreadable_mirror_reaches_main \
   test_away_wake_is_handled_on_the_engine_and_never_reaches_main \
