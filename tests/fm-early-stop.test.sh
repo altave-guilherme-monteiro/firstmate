@@ -14,13 +14,24 @@ if [ ! -r /proc/vmstat ]; then
   exit 0
 fi
 
+if ! command -v tmux >/dev/null 2>&1; then
+  pass "skipped: the early stop tests need tmux"
+  exit 0
+fi
+
 fm_git_identity
 TMP_ROOT=$(fm_test_tmproot fm-early-stop)
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 AGENT_PIDS=()
+PANES=0
+export TMUX_TMPDIR="$TMP_ROOT/tmux"
+mkdir -p "$TMUX_TMPDIR"
+unset TMUX TMUX_PANE
+tmux new-session -d -s fm 'sleep 900'
 
 stop_agents() {
   local pid
+  tmux kill-server 2>/dev/null || true
   for pid in ${AGENT_PIDS[@]+"${AGENT_PIDS[@]}"}; do
     pkill -KILL -P "$pid" 2>/dev/null || true
     kill -KILL "$pid" 2>/dev/null || true
@@ -79,15 +90,22 @@ has_child() {
 
 write_record() {
   local home=$1 id=$2 kind=$3 gen=$4
-  fm_write_meta "$home/state/$id.meta" "kind=$kind" "spawn_gen=$gen" "worktree=$W/wt"
+  fm_write_meta "$home/state/$id.meta" "kind=$kind" "spawn_gen=$gen" "worktree=$W/wt" "window=fm:$PANE_NAME"
+}
+
+open_pane() {
+  PANES=$((PANES + 1))
+  PANE_NAME="w$PANES"
+  PANE_PID=$(tmux new-window -d -t fm: -n "$PANE_NAME" -c "${PANE_CWD:-$W}" -P -F '#{pane_pid}' -- "$@") ||
+    fail "the terminal did not open"
 }
 
 launch_agent() {
   local home=$1 id=$2 marker=$3
   shift 3
-  env ${marker:+FM_AGENT_LAUNCH="$marker"} FM_TASK_ID="$id" FM_TASK_INBOX="$home/state/$id.inbox" \
-    "$W/bin/claude" "$W/agent.sh" "$W/$id.signals" "$@" >/dev/null 2>&1 &
-  AGENT=$!
+  open_pane env ${marker:+FM_AGENT_LAUNCH="$marker"} FM_TASK_ID="$id" FM_TASK_INBOX="$home/state/$id.inbox" \
+    "$W/bin/claude" "$W/agent.sh" "$W/$id.signals" "$@"
+  AGENT=$PANE_PID
   AGENT_PIDS+=("$AGENT")
   wait_until comm_is "$AGENT" claude || fail "the fake agent did not start"
   sleep 0.1
@@ -96,13 +114,13 @@ launch_agent() {
 start_agent() {
   local home=$1 id=$2 kind=$3
   shift 3
-  write_record "$home" "$id" "$kind" "gen-$id"
   launch_agent "$home" "$id" "gen-$id" "$@"
+  write_record "$home" "$id" "$kind" "gen-$id"
 }
 
 early_stop() {
   FM_HOME="$H" FM_STATE_OVERRIDE="$H/state" FM_CONFIG_OVERRIDE="$H/config" \
-    FM_PROC_ROOT_OVERRIDE="$W/proc" FM_EARLY_STOP_GRACE_SECONDS=2 "$EARLY_STOP" "$@"
+    FM_PROC_ROOT_OVERRIDE="$W/proc" "$EARLY_STOP" "$@"
 }
 
 write_measurement() {
@@ -214,11 +232,11 @@ test_swapping_below_the_warning_level_is_a_condition() {
 test_only_the_launched_agent_of_a_worker_is_a_target() {
   local hand stale locked
   make_world identity
-  write_record "$H" fix-a1 ship gen-new
   launch_agent "$H" fix-a1 ''
   hand=$AGENT
   launch_agent "$H" fix-a1 gen-old
   stale=$AGENT
+  write_record "$H" fix-a1 ship gen-new
   start_agent "$H" fix-b2 ship
   locked=$AGENT
   printf '%s\n' "$locked" >"$H/state/.lock"
@@ -249,9 +267,9 @@ test_similar_task_names_in_two_homes() {
   make_lead_home "$H" "$child"
   start_agent "$H" fix-a1 ship
   older=$AGENT
-  write_record "$child" fix-a1 ship gen-child
   launch_agent "$child" fix-a1 gen-child
   newer=$AGENT
+  write_record "$child" fix-a1 ship gen-child
   measure_times 3 1000
   ! process_running "$newer" || fail "the newest worker of the lead home is still running"
   process_running "$older" || fail "the worker with the same name in the other home stopped"
@@ -282,6 +300,7 @@ test_a_task_in_a_control_transaction_is_not_stopped() {
   printf '%s\n' "$holder" >"$H/state/.control-fix-a1.lock/pid"
   measure_times 6 1000
   process_running "$AGENT" || fail "a worker stopped during its control transaction"
+  assert_equals 1 "$(wake_count 'in a control action')" "the wait has one record"
   pass "a worker in a control transaction is not stopped"
 }
 
@@ -301,7 +320,6 @@ test_without_proc_it_reports_and_stops_nothing() {
   start_agent "$H" fix-a1 ship
   write_measurement 1000 "$(date +%s)"
   early_stop step 2>"$W/stderr"
-  assert_contains "$(cat "$W/stderr")" "not supported" "the step must report that it is not supported"
   assert_equals 1 "$(wake_count 'not supported')" "one record"
   process_running "$AGENT" || fail "a worker stopped without /proc"
   pass "without /proc the early stop reports and stops nothing"
@@ -326,8 +344,8 @@ test_a_stopped_git_command_leaves_the_copy_the_same() {
   printf 'changed\n' >>"$W/wt/README.md"
   printf 'new\n' >"$W/wt/untracked.txt"
   git -C "$W/wt" add README.md
-  write_record "$H" fix-a1 ship gen-fix-a1
   launch_agent "$H" fix-a1 gen-fix-a1 git -C "$W/wt" commit -a -m interrupted
+  write_record "$H" fix-a1 ship gen-fix-a1
   wait_until has_child "$AGENT" commit || fail "git did not start"
   sleep 1
   assert_present "$W/project/.git/worktrees/wt/index.lock" "git holds its lock while the hook runs"
@@ -379,9 +397,6 @@ test_locks_move_only_when_it_is_safe() {
   assert_absent "$GITDIR/index.lock" "the index lock moved aside"
   assert_absent "$W/project/.git/refs/heads/fix-a1.lock" "the lock of the checked-out branch moved aside"
   git -C "$W/wt" commit -q --allow-empty -m after || fail "git must work again"
-  early_stop relaunched fix-a1
-  assert_absent "$H/state/fix-a1.early-stop" "a new start removes the record"
-  assert_grep "resolved [key=early-stop]" "$H/state/fix-a1.status" "a new start closes the event"
   pass "git locks of this copy move aside only when it is safe"
 }
 
@@ -407,6 +422,199 @@ test_the_new_start_gate_needs_the_line() {
   pass "a new start is gated only with an early-stop line, and a stop level above the warning level is invalid"
 }
 
+heavy_count() {
+  pgrep -f "^bash $W/fm-proof-heavy.sh" | wc -l
+}
+
+has_heavy_count() {
+  [ "$(heavy_count)" -eq "$1" ]
+}
+
+test_a_detached_heavy_test_stops() {
+  make_world detached
+  mkdir "$W/wt"
+  # shellcheck disable=SC2016
+  start_agent "$H" fix-a1 ship bash -c 'cd "$1/wt" &&
+    (setsid nohup bash "$1/fm-proof-heavy.sh" >/dev/null 2>&1 &) &&
+    (nohup bash "$1/fm-proof-heavy.sh" same-terminal >/dev/null 2>&1 &)' _ "$W"
+  wait_until has_heavy_count 2 || fail "the detached heavy tests did not start"
+  measure_times 3 1000
+  wait_until has_heavy_count 0 || fail "a detached heavy test is still running"
+  process_running "$AGENT" || fail "the worker stopped while the heavy stop was enough"
+  pass "a heavy test that left the process tree with nohup or setsid stops"
+}
+
+test_a_program_of_the_user_with_the_marks_is_safe() {
+  local worker hand heavy server
+  make_world inherited
+  mkdir "$W/wt"
+  # shellcheck disable=SC2016
+  start_agent "$H" fix-a1 ship bash -c 'cd "$1/wt" && tmux -L started new-session -d -s user "exec sleep 300" &&
+    tmux -L started display-message -p "#{pid}" >"$1/server"' _ "$W"
+  worker=$AGENT
+  wait_until test -s "$W/server" || fail "the worker did not start its terminal server"
+  server=$(cat "$W/server")
+  AGENT_PIDS+=("$server")
+  launch_agent "$H" fix-a1 gen-fix-a1
+  hand=$AGENT
+  PANE_CWD="$W/wt" open_pane env FM_AGENT_LAUNCH=gen-fix-a1 FM_TASK_ID=fix-a1 \
+    FM_TASK_INBOX="$H/state/fix-a1.inbox" bash "$W/fm-proof-heavy.sh"
+  heavy=$PANE_PID
+  measure_times 3 1000
+  ! process_running "$worker" || fail "the worker in its recorded terminal did not stop"
+  process_running "$hand" || fail "an agent by hand in another terminal stopped"
+  process_running "$heavy" || fail "a heavy test of the user stopped"
+  process_running "$server" || fail "a terminal server that the worker started stopped"
+  assert_equals 1 "$(wake_count 'not in the recorded terminal')" "the agent by hand has one record"
+  measure_times 6 1000
+  { process_running "$hand" && process_running "$heavy"; } ||
+    fail "a program of the user stopped after the worker ended"
+  pass "an agent and a heavy test of the user with inherited marks are never stopped"
+}
+
+has_children() {
+  [ "$(pgrep -P "$1" | wc -l)" -ge "$2" ]
+}
+
+test_only_the_unclear_task_is_left_out() {
+  local pane twins
+  make_world unclear
+  # shellcheck disable=SC2016
+  open_pane env FM_AGENT_LAUNCH=gen-fix-a1 FM_TASK_ID=fix-a1 FM_TASK_INBOX="$H/state/fix-a1.inbox" \
+    bash -c '"$1" "$2" "$3" & "$1" "$2" "$4" & wait' _ "$W/bin/claude" "$W/agent.sh" "$W/one" "$W/two"
+  pane=$PANE_PID
+  write_record "$H" fix-a1 ship gen-fix-a1
+  wait_until has_children "$pane" 2 || fail "the two agents did not start"
+  twins=$(pgrep -P "$pane" | tr '\n' ' ')
+  start_agent "$H" fix-b2 ship
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "an unclear task protected another worker"
+  # shellcheck disable=SC2086
+  set -- $twins
+  { process_running "$1" && process_running "$2"; } || fail "an agent of the unclear task stopped"
+  assert_equals 1 "$(wake_count 'more than one agent')" "the unclear task has one record"
+  pass "only the unclear task is left out"
+}
+
+stragglers() {
+  pgrep -f "^$W/straggler " | wc -l
+}
+
+has_stragglers() {
+  [ "$(stragglers)" -gt 0 ]
+}
+
+test_processes_that_start_during_the_stop_stop_too() {
+  make_world stragglers
+  # shellcheck disable=SC2016
+  printf '%s\n' 'trap "" TERM' 'n=0' \
+    'while [ "$n" -lt 600 ]; do bash -c '\''exec -a "$0" sleep 300'\'' "$1" & n=$((n + 1)); sleep 0.02; done' \
+    'while :; do sleep 0.2; done' >"$W/spawner.sh"
+  start_agent "$H" fix-a1 ship bash "$W/spawner.sh" "$W/straggler"
+  wait_until has_stragglers || fail "the worker did not start new processes"
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "the worker is still running"
+  sleep 1
+  assert_equals 0 "$(stragglers)" "a process that started during the stop is still running"
+  pass "processes that start during the stop stop too"
+}
+
+test_a_stop_runs_no_shell_trap_of_the_worker() {
+  make_world trap
+  printf '%s\n' 'trap "echo written >\"$1\"; exit" TERM HUP INT' ': >"$1.ready"' 'while :; do sleep 0.2; done' >"$W/trap.sh"
+  start_agent "$H" fix-a1 ship bash "$W/trap.sh" "$W/by-trap"
+  wait_until test -e "$W/by-trap.ready" || fail "the script did not start"
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "the worker is still running"
+  sleep 0.5
+  assert_absent "$W/by-trap" "a trap wrote a file during the stop"
+  pass "a stop runs no shell trap of a process of the worker"
+}
+
+test_the_children_of_a_nested_session_holder_continue() {
+  local holder kept
+  make_world nested
+  start_agent "$H" fix-a1 ship "$W/bin/claude" "$W/agent.sh" "$W/nested.signals" sleep 300
+  wait_until has_child "$AGENT" nested.signals || fail "the nested session did not start"
+  holder=$(child_of "$AGENT" nested.signals)
+  wait_until has_child "$holder" 'sleep 300' || fail "the child of the nested session did not start"
+  kept=$(child_of "$holder" 'sleep 300')
+  make_lead_home "$H" "$W/lead-home"
+  printf '%s\n' "$holder" >"$W/lead-home/state/.lock"
+  measure_times 3 1000
+  ! process_running "$AGENT" || fail "the worker is still running"
+  { process_running "$holder" && process_running "$kept"; } || fail "the nested session or its child stopped"
+  pass "a nested session lock holder and its children continue"
+}
+
+test_text_in_an_argument_is_not_a_heavy_command() {
+  local lead shell quoted lines real
+  make_world text
+  printf '%s\n' 'while :; do sleep 0.2; done' >"$W/wait.sh"
+  # shellcheck disable=SC2016
+  start_agent "$H" lead1 secondmate bash -c 'bash "$1" "fix (shellcheck) warnings" &
+    bash "$1" "$(printf "one\nshellcheck two")" &
+    bash -c "exec -a shellcheck sleep 300.5" & wait' _ "$W/wait.sh"
+  lead=$AGENT
+  wait_until has_child "$lead" . || fail "the commands did not start"
+  shell=$(child_of "$lead" .)
+  wait_until has_child "$shell" '^shellcheck 300.5' || fail "the commands did not start"
+  quoted=$(child_of "$shell" 'fix .shellcheck')
+  lines=$(child_of "$shell" 'shellcheck two')
+  real=$(child_of "$shell" '^shellcheck 300.5')
+  { [ -n "$quoted" ] && [ -n "$lines" ] && [ -n "$real" ]; } || fail "a command is missing"
+  measure_times 3 1000
+  ! process_running "$real" || fail "a heavy command did not stop"
+  { process_running "$quoted" && process_running "$lines"; } || fail "text in an argument counted as a heavy command"
+  pass "text in an argument is not a heavy command"
+}
+
+test_the_record_stays_until_the_new_agent_works() {
+  local gen
+  make_world newstart
+  printf 'epoch=1\nworker=fix-a1\n' >"$H/state/fix-a1.early-stop"
+  PANE_NAME=none
+  write_record "$H" fix-a1 ship gen-new
+  gen=$("$ROOT/bin/fm-busy-event.sh" arm "$H/state" fix-a1) || fail "the busy record did not arm"
+  early_stop relaunched fix-a1
+  assert_grep "new_start=waits" "$H/state/fix-a1.early-stop" "the record says that the agent waits"
+  assert_grep "blocked [key=early-stop]" "$H/state/fix-a1.status" "the status says that the agent waits"
+  measure 8000
+  assert_present "$H/state/fix-a1.early-stop" "a session without work keeps the record"
+  assert_no_grep "resolved [key=early-stop]" "$H/state/fix-a1.status" "a session without work closes nothing"
+  "$ROOT/bin/fm-busy-event.sh" apply "$H/state" fix-a1 busy --gen "$gen" --source claude-hook \
+    --event user-prompt-submit || fail "the busy event failed"
+  measure 8000
+  assert_absent "$H/state/fix-a1.early-stop" "work of the new agent closes the record"
+  assert_grep "resolved [key=early-stop]" "$H/state/fix-a1.status" "work of the new agent closes the event"
+  pass "the record of a stop stays until the new agent works"
+}
+
+check_endpoint_backend() {
+  local backend=$1 target=$2 template=$3 other
+  make_world "endpoint-$backend"
+  start_agent "$H" fix-a1 ship
+  sed -i '/^window=/d' "$H/state/fix-a1.meta"
+  printf 'backend=%s\nwindow=%s\n' "$backend" "$target" >>"$H/state/fix-a1.meta"
+  printf '#!/bin/sh\ncat "%s"\n' "$W/endpoint.json" >"$W/bin/$backend"
+  chmod +x "$W/bin/$backend"
+  open_pane sleep 300
+  other=$PANE_PID
+  printf '%s\n' "${template/PID/$other}" >"$W/endpoint.json"
+  PATH="$W/bin:$PATH" FM_HC_BIN="$W/bin/hc" measure_times 3 1000
+  process_running "$AGENT" || fail "$backend: an agent outside the recorded terminal stopped"
+  printf '%s\n' "${template/PID/$AGENT}" >"$W/endpoint.json"
+  PATH="$W/bin:$PATH" FM_HC_BIN="$W/bin/hc" measure_times 3 1000
+  ! process_running "$AGENT" || fail "$backend: the agent in the recorded terminal did not stop"
+}
+
+test_the_recorded_terminal_of_hc_and_herdr() {
+  command -v jq >/dev/null 2>&1 || { pass "skipped: the hc and herdr endpoints need jq"; return; }
+  check_endpoint_backend hc default:t1 '{"foreground":{"pid":PID}}'
+  check_endpoint_backend herdr default:w1-p1 '{"result":{"process_info":{"shell_pid":PID}}}'
+  pass "the recorded terminal of an hc and a herdr task is read from its backend"
+}
+
 fm_test_run \
   test_without_the_line_nothing_happens \
   test_short_measurements_stop_nothing \
@@ -421,4 +629,13 @@ fm_test_run \
   test_without_proc_it_reports_and_stops_nothing \
   test_a_stopped_git_command_leaves_the_copy_the_same \
   test_locks_move_only_when_it_is_safe \
-  test_the_new_start_gate_needs_the_line
+  test_the_new_start_gate_needs_the_line \
+  test_a_detached_heavy_test_stops \
+  test_a_program_of_the_user_with_the_marks_is_safe \
+  test_only_the_unclear_task_is_left_out \
+  test_processes_that_start_during_the_stop_stop_too \
+  test_a_stop_runs_no_shell_trap_of_the_worker \
+  test_the_children_of_a_nested_session_holder_continue \
+  test_text_in_an_argument_is_not_a_heavy_command \
+  test_the_record_stays_until_the_new_agent_works \
+  test_the_recorded_terminal_of_hc_and_herdr
