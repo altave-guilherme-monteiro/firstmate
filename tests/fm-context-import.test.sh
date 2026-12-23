@@ -380,6 +380,47 @@ test_move_joins_a_claim_that_is_in_the_store() {
   pass "move joins a claim that is in the store"
 }
 
+assert_moved_to() {
+  local out
+  out=$(context get "$1" 2>&1)
+  [ "$out" = "fm-context: no note for the key: $1; moved to $2" ] || fail "$3: $out"
+}
+
+test_move_keeps_each_link_of_a_claim() {
+  local out name id old next boiler='The boiler of the house is in the kitchen.'
+  local shed='The garden gate code hangs in the shed.'
+  new_move_world move-links
+  for name in first second; do
+    old_note "$name" "$HEATING"
+    {
+      left_line 1,2,3
+      claim_line 4 "$boiler"
+    } > "$LIST"
+    context move "personal/facts/$name" "$LIST" >/dev/null || fail "move the $name note"
+  done
+  id=$(context get personal/facts/first 2>&1)
+  id=${id##* }
+  assert_moved_to personal/facts/first "$id" "the first note keeps its link"
+  assert_moved_to personal/facts/second "$id" "the second note gets a link to the same claim"
+
+  out=$(context add personal/house kind=fact claim='The garden gate code hangs in the hall.' how=told origin=user) \
+    || fail "seed"
+  old=${out#added }
+  old=${old%% *}
+  out=$(context replace "$old" claim="$shed" how=told origin=user) || fail "replace"
+  next=${out#"$old replaced by "}
+  next=${next%% *}
+  old_note third "$HEATING"
+  {
+    left_line 1,2,3
+    claim_line 4 "$shed"
+  } > "$LIST"
+  context move personal/facts/third "$LIST" >/dev/null || fail "move to a claim that replaced one"
+  assert_moved_to personal/facts/third "$next" "a claim that replaced one gets the link"
+  assert_contains "$(context get "$old")" "level: replaced" "the replaced claim stays replaced"
+  pass "move keeps each link of a claim"
+}
+
 test_a_stopped_move_is_repaired() {
   local at out key=personal/facts/heating
   for at in add commit; do
@@ -442,6 +483,7 @@ fm_test_run \
   test_each_form_of_an_old_note_moves_with_equal_counts \
   test_move_changes_nothing_on_a_refusal \
   test_move_joins_a_claim_that_is_in_the_store \
+  test_move_keeps_each_link_of_a_claim \
   test_a_stopped_move_is_repaired \
   test_set_refuses_facts_and_decisions \
   test_find_in_1000_claims_is_fast

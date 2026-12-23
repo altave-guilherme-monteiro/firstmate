@@ -86,7 +86,7 @@ ended: 2026-12-23 193810ec
 | `subject` | Yes | A name from the subject list. It is equal to the folder. |
 | `claim` | Yes | One sentence in English, with 120 characters or fewer when possible, and 200 at most |
 | `valid_from` | Yes | The date from which the claim is true. It is not after today. Without a value, it is the date of the evidence. |
-| `replaces` | No | The id of the claim that this one replaces, or the full key of a moved note |
+| `replaces` | No | The id of the claim that this one replaces, and the full key of each moved note that gave this claim. A space separates two values. |
 | `review_by` | No | The date to examine the claim again |
 | `ended` | No | The end date and the id of the successor. Only `replace` writes it. |
 

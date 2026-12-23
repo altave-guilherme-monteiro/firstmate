@@ -165,6 +165,10 @@ class Claim:
     def id(self) -> str:
         return self.key.rsplit("/", 1)[1]
 
+    @property
+    def replaced_names(self) -> tuple[str, ...]:
+        return tuple(self.replaces.split())
+
 
 @dataclass(frozen=True)
 class Tenant:
@@ -455,7 +459,8 @@ def read_notes(root: Path, name: str) -> Tenant:
             claims.append(read_claim(root, key))
         except DamagedForm:
             damaged.append(key)
-    return Tenant(root, name, tuple(claims), tuple(damaged), frozenset(claim.replaces for claim in claims))
+    replaced_ids = frozenset(replaced for claim in claims for replaced in claim.replaced_names)
+    return Tenant(root, name, tuple(claims), tuple(damaged), replaced_ids)
 
 
 def has_every_successor(tenant: Tenant) -> bool:
@@ -985,9 +990,9 @@ def moved_claim(tenant: Tenant, key: str, subject: str, request: AddRequest) -> 
     present = same_claim(tenant, subject, request.claim)
     claim, is_new = imported_claim(tenant, subject, request)
     linked = claim or present
-    if linked.replaces:
+    if key in linked.replaced_names:
         return claim, is_new
-    return replace(linked, replaces=key), is_new
+    return replace(linked, replaces=" ".join((*linked.replaced_names, key))), is_new
 
 
 def require_committed_note(root: Path, key: str) -> None:
@@ -1042,7 +1047,7 @@ def command_moved(arguments: Sequence[str]) -> None:
     root, key = arguments
     name = key.partition("/")[0]
     tenant = read_tenant(Path(root), name)
-    identifiers = sorted(claim.id for claim in tenant.claims if claim.replaces == key)
+    identifiers = sorted(claim.id for claim in tenant.claims if key in claim.replaced_names)
     moved = f"; moved to {' '.join(f'{name}/{identifier}' for identifier in identifiers)}" if identifiers else ""
     raise Refusal(f"no note for the key: {key}{moved}")
 
