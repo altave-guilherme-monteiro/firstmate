@@ -430,11 +430,19 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/worker-contract.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/decisions/0001-decisions-and-work-panels.md",
       "audience": "maintainer-architecture"
     },
     {
       "path": "docs/decisions/0002-agent-hierarchy.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0003-worker-contract.md",
       "audience": "maintainer-architecture"
     },
     {
