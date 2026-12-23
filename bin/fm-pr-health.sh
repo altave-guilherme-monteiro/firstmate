@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Wake this home once for each new actionable condition on a PR it owns.
-# shellcheck source-path=SCRIPTDIR
 #
 # Usage:
 #   fm-pr-health.sh poll
