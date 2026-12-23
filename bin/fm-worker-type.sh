@@ -264,7 +264,7 @@ kept_hooks() {
           | scan("\\$\\{?CLAUDE_PLUGIN_ROOT\\}?/([^\\s;&|()<>$`*?]+)") | .[0]] as $files
       | ($files[], if $files == [] then "" else empty end)
       | [$event, $unit, .] | join("\t")' "$HOME_FILE")
-    KEPT=$(jq -c --arg id "$name" --arg dir "$dir" --argjson kept "$KEPT" '
+    KEPT=$(jq -c --arg id "$name" --arg dir "$dir" --slurpfile kept <(printf '%s\n' "$KEPT") '
       def rooted:
         walk(if type == "string"
           then gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\}|\\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])"; $dir)
@@ -274,7 +274,7 @@ kept_hooks() {
         elif has("args") then rooted | .args = ["CLAUDE_PLUGIN_ROOT=\($dir)", .command] + .args | .command = "env"
         else rooted | .command = "export CLAUDE_PLUGIN_ROOT=\($dir | @sh); \(.command)"
         end;
-      $kept + [.claude.pluginHooks[$id] | map_values(map(.hooks |= map(runnable)))]' "$HOME_FILE") \
+      $kept[0] + [.claude.pluginHooks[$id] | map_values(map(.hooks |= map(runnable)))]' "$HOME_FILE") \
       || fail "cannot read the hooks of $name"
   done <<< "$names"
 }
@@ -287,8 +287,20 @@ opens_by_user() {
     END { exit !found }' "$1"
 }
 
+link_out_of() {
+  local root link
+  root=$(cd "$1" && pwd -P) || return 1
+  while IFS= read -r -d '' link; do
+    case $(perl -MCwd=realpath -e 'print realpath(shift) // ""' "$root/$link") in
+      "$root"/*) ;;
+      *) printf '%q' "$1/${link#./}"; return 0 ;;
+    esac
+  done < <(cd "$root" && find . -type l -print0)
+  return 1
+}
+
 copy_skills() {
-  local name from required dir
+  local name from required dir link
   EXPECTED=''
   MISSING=''
   while IFS=$'\t' read -r name from required; do
@@ -307,6 +319,8 @@ copy_skills() {
       MISSING="$MISSING${MISSING:+, }$name"
       continue
     fi
+    ! link=$(link_out_of "$dir") \
+      || fail "the skill $name has a link to a target outside its folder: $link"
     cp -RL "$dir" "$NEW/plugin/skills/$name" || fail "cannot copy the skill $name from $dir"
     ! opens_by_user "$dir/SKILL.md" || EXPECTED="$EXPECTED$PLUGIN_NAME:$name"$'\n'
   done < <(jq -r '.skills[] | [.name, .from, .required] | @tsv' "$TYPE_FILE")
@@ -338,7 +352,7 @@ write_settings() {
   local trailers=false
   [ ! -e "$CONFIG/keep-ai-trailers" ] || trailers=true
   SETTINGS=$(jq -n --slurpfile home "$HOME_FILE" --slurpfile start "$START_HOOKS" --slurpfile type "$TYPE_FILE" \
-    --argjson kept "$KEPT" --argjson trailers "$trailers" --arg off "$OFF" \
+    --slurpfile kept <(printf '%s\n' "$KEPT") --argjson trailers "$trailers" --arg off "$OFF" \
     --arg root "$CODE_ROOT" --arg state "$STATE" --arg task "$DATA/$ID" --arg id "$ID" --arg copy "$COPY" '
     def merged: reduce (.[] | to_entries[]) as $entry ({}; .[$entry.key] += $entry.value);
     def closed: "Edit(/\(.))";
@@ -350,7 +364,7 @@ write_settings() {
         disableBundledSkills: true,
         skillOverrides: ($off | split("\n") | map(select(. != "") | {key: ., value: "off"}) | from_entries),
         autoMemoryEnabled: false,
-        hooks: ([$start[0].hooks, ($home[0].claude.hooks // {})] + $kept | merged),
+        hooks: ([$start[0].hooks, ($home[0].claude.hooks // {})] + $kept[0] | merged),
         permissions: {
           blockWritesOutsideWorkingDirectories: true,
           additionalDirectories: ["\($state)/operational-inbox", "\($state)/\($id).inbox", $task, "\($root)/.agents/skills"],
@@ -393,8 +407,8 @@ ask_runtime() {
 
 check_settings() {
   local differences
-  differences=$(jq -rn --argjson want "$SETTINGS" '
-    input as $have
+  differences=$(jq -rn --slurpfile wanted <(printf '%s\n' "$SETTINGS") '
+    $wanted[0] as $want | input as $have
     | [($want | keys[]), ($have | keys[])] | unique | map(select($want[.] != $have[.])) | join(", ")' \
     "$NEW/settings.json" 2> /dev/null) || fail "settings.json is damaged"
   [ -z "$differences" ] || fail "settings.json does not agree with the expected value in: $differences"
@@ -435,6 +449,7 @@ build() {
   NEW="$STATE/$ID.worker-type.new"
   FINAL="$STATE/$ID.worker-type"
   rm -rf "$NEW"
+  umask 077
   mkdir -p "$NEW/plugin/.claude-plugin" "$NEW/plugin/skills" || fail "cannot make the session folder"
   trap 'rm -rf "$NEW"' EXIT
   jq -n --arg name "$PLUGIN_NAME" '{name: $name, version: "1.0.0"}' > "$NEW/plugin/.claude-plugin/plugin.json" \

@@ -1627,6 +1627,49 @@ test_watcher_exits_when_its_state_directory_is_removed() {
   pass "watch-arm: a watcher exits when its state directory is removed"
 }
 
+run_watcher_with_poll_step() {  # <dir> <step-pattern> <action> <out>
+  local dir=$1
+  mkdir -p "$dir/home/data"
+  cat > "$dir/poll-step.sh" <<'SH'
+trap '[ "${0##*/}" != fm-watch.sh ] || [[ $BASH_COMMAND != $FM_TEST_STEP ]] || { trap - DEBUG; eval "$FM_TEST_ACTION"; }' DEBUG
+SH
+  PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/state" \
+    FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    BASH_ENV="$dir/poll-step.sh" FM_TEST_STEP="$2" FM_TEST_ACTION="$3" \
+    "$WATCH" > "$4" 2>&1 &
+  wait_for_exit "$!" 200
+}
+
+# The directory can also go away after a poll's own teardown check. A DEBUG trap
+# removes it immediately before one named step, so these cases need no timing.
+test_a_state_directory_removed_during_a_poll_is_reported_as_gone() {
+  local step dir out status index=0
+  for step in "*\"\$WATCHER_PID\" ]" secondmate_liveness_tick resurface_after_downtime; do
+    index=$((index + 1))
+    dir=$(make_case "state-gone-mid-poll-$index")
+    out="$dir/watch.out"
+    status=0
+    run_watcher_with_poll_step "$dir" "$step" "mv \"\$FM_STATE_OVERRIDE\" \"\$FM_STATE_OVERRIDE.removed\"" "$out" || status=$?
+    [ "$status" -eq 1 ] || fail "removal before $step: exit $status: $(cat "$out")"
+    grep -qF 'watcher: exiting - state directory' "$out" \
+      || fail "removal before $step: no state-gone reason: $(cat "$out")"
+    ! grep -q 'check failed\|could not be consumed' "$out" \
+      || fail "removal before $step was reported as a failed step: $(cat "$out")"
+  done
+  pass "watch-arm: a state directory removed during a poll is reported as gone"
+}
+
+test_a_recovery_failure_with_its_state_directory_keeps_its_reason() {
+  local dir out status=0
+  dir=$(make_case recovery-fails-mid-poll)
+  out="$dir/watch.out"
+  run_watcher_with_poll_step "$dir" resurface_after_downtime "fm_recovery_marker_arm_check() { return 1; }" "$out" || status=$?
+  [ "$status" -eq 1 ] || fail "a failed recovery step: exit $status: $(cat "$out")"
+  grep -qF 'watcher: recovery state could not be consumed safely' "$out" \
+    || fail "a failed recovery step lost its reason: $(cat "$out")"
+  pass "watch-arm: a failed recovery step keeps its reason while the state directory exists"
+}
+
 # The same for a deleted home whose state directory still exists elsewhere: the
 # lock is released through the ordinary cleanup so nothing stale is left behind.
 test_watcher_exits_when_its_home_is_removed() {
@@ -1970,6 +2013,8 @@ test_attached_arm_reports_the_delivered_wake_after_drain
 test_arm_refuses_an_unusable_launch_confirm_window
 test_arm_refuses_a_disposable_validation_checkout
 test_watcher_exits_when_its_state_directory_is_removed
+test_a_state_directory_removed_during_a_poll_is_reported_as_gone
+test_a_recovery_failure_with_its_state_directory_keeps_its_reason
 test_watcher_exits_when_its_home_is_removed
 test_attached_arm_exits_when_its_root_is_removed
 test_reaper_stops_a_tracked_watcher

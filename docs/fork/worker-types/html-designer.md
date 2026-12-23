@@ -13,6 +13,8 @@ Open last: the review gate of `product-design` (external).
 - Do not write user interface before `product-design` is open.
 - Make one file that opens without a build step, when the task permits it.
 - Use real content, and mark each invented value.
+- For a new view, make three directions, and name the axis on which they differ.
+- In each view, show the worst real case: the longest value, the largest count, and the empty case of the real data.
 
 #### Limits
 

@@ -1841,7 +1841,7 @@ fm_backend_agent_state() {  # <backend> <target>
   esac
 }
 
-FM_BACKEND_FOREIGN_AGENT_NEXT_STEP='Stop that agent in its terminal, then retry'
+export FM_BACKEND_FOREIGN_AGENT_NEXT_STEP='Stop that agent in its terminal, then retry'
 
 fm_backend_agent_foreign() {  # <backend> <meta-file>
   local target

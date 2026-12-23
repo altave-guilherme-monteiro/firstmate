@@ -238,12 +238,13 @@
 # evicted with TERM after its recorded identity is re-verified, and this arm
 # starts in its place, printing "watcher: replaced stalled pid <N> (...)". A
 # holder that survives TERM keeps the refusal and the nonzero exit.
-# Once per poll the watcher also checks that its home (when it existed at
-# start), its state directory, and its own bin directory still exist; when one
-# is gone it logs "watcher: exiting - <what> no longer exists: <path>" to stderr
-# and exits 1, so a watcher whose temporary home or disposable checkout was
-# deleted stops itself instead of running on as an orphan. That check is scoped
-# to this process alone and never signals another watcher.
+# Once per poll, and again before a poll step reports a failure or a lost lock,
+# the watcher also checks that its home (when it existed at start), its state
+# directory, and its own bin directory still exist; when one is gone it logs
+# "watcher: exiting - <what> no longer exists: <path>" to stderr and exits 1, so
+# a watcher whose temporary home or disposable checkout was deleted stops itself
+# instead of running on as an orphan. That check is scoped to this process alone
+# and never signals another watcher.
 set -u
 # Ignore SIGUSR1 outside explicit doorbell wait windows (doorbell_sleep and
 # event_wait_or_sleep's watcher_waited). Installing SIG_IGN before claiming
@@ -4754,6 +4755,43 @@ rerecord_device_shifted_pr_poll() {  # <id>
   return 0
 }
 
+# Home-gone exit: a deleted home, state directory, or code root means this
+# watcher's world is gone (a torn-down temporary home or a discarded
+# disposable checkout). Exit with a logged reason rather than writing state
+# into nothing, or into a live home from a checkout that no longer exists.
+# A detached helper this watcher started (home-summary refresh, reconcile)
+# can recreate a deleted state directory before the next poll, so a lock
+# with no holder at all is read as the same teardown when the state directory
+# is no longer the one this watcher holds open. A lock with no holder in the
+# same directory was released by a successor - one still relinking the lock
+# it reclaimed from this watcher, or one that already delivered its wake and
+# exited before this poll - so it is the self-eviction below.
+# Scoped to this process alone: no other watcher is signalled.
+exit_if_torn_down() {
+  if [ "$WATCH_HOME_EXISTED" -eq 1 ] && [ ! -d "$FM_HOME" ]; then
+    echo "watcher: exiting - home no longer exists: $FM_HOME" >&2
+    exit 1
+  elif [ ! -d "$STATE" ]; then
+    echo "watcher: exiting - state directory no longer exists: $STATE" >&2
+    exit 1
+  elif [ ! -e "$WATCH_LOCK/pid" ] \
+    && { [ -z "$WATCH_STATE_DEVINO" ] \
+      || { STATE_DEVINO_NOW=$(stat_devino "$STATE") \
+        && [ -n "$STATE_DEVINO_NOW" ] && [ "$STATE_DEVINO_NOW" != "$WATCH_STATE_DEVINO" ]; }; }; then
+    echo "watcher: exiting - state directory was torn down (singleton lock removed): $STATE" >&2
+    exit 1
+  elif [ ! -d "$SCRIPT_DIR" ]; then
+    echo "watcher: exiting - code root no longer exists: $SCRIPT_DIR" >&2
+    exit 1
+  fi
+}
+
+poll_step_failed() {  # <reason>
+  exit_if_torn_down
+  echo "watcher: $1" >&2
+  exit 1
+}
+
 resurface_after_downtime() {
   # Handling successors already have a predecessor-delivered wake on the way.
   # Re-announcing from this cycle is what turned a lost handshake into an
@@ -4762,8 +4800,7 @@ resurface_after_downtime() {
   # main a recoverable downtime episode.
   if [ "${FM_WATCH_HANDLING_SUCCESSOR:-0}" = 1 ]; then
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
-      echo "watcher: recovery state could not be consumed safely" >&2
-      exit 1
+      poll_step_failed 'recovery state could not be consumed safely'
     fi
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
     [ "$FM_RECOVERY_MARKER_QUEUED" = 1 ] || return 0
@@ -4771,8 +4808,7 @@ resurface_after_downtime() {
   fi
   if [ "$WATCHER_RECOVERY_PENDING" -ne 1 ]; then
     if ! fm_recovery_marker_arm_check "$WATCHER_DOWNTIME_MARKER"; then
-      echo "watcher: recovery state could not be consumed safely" >&2
-      exit 1
+      poll_step_failed 'recovery state could not be consumed safely'
     fi
     [ "$FM_RECOVERY_MARKER_ACTION" = recover ] || return 0
   fi
@@ -4811,34 +4847,7 @@ while :; do
     echo 'watcher: exiting - native Codex park owner is gone' >&2
     exit 1
   fi
-  # Home-gone exit: a deleted home, state directory, or code root means this
-  # watcher's world is gone (a torn-down temporary home or a discarded
-  # disposable checkout). Exit with a logged reason rather than writing state
-  # into nothing, or into a live home from a checkout that no longer exists.
-  # A detached helper this watcher started (home-summary refresh, reconcile)
-  # can recreate a deleted state directory before the next poll, so a lock
-  # with no holder at all is read as the same teardown when the state directory
-  # is no longer the one this watcher holds open. A lock with no holder in the
-  # same directory was released by a successor - one still relinking the lock
-  # it reclaimed from this watcher, or one that already delivered its wake and
-  # exited before this poll - so it is the self-eviction below.
-  # Scoped to this process alone: no other watcher is signalled.
-  if [ "$WATCH_HOME_EXISTED" -eq 1 ] && [ ! -d "$FM_HOME" ]; then
-    echo "watcher: exiting - home no longer exists: $FM_HOME" >&2
-    exit 1
-  elif [ ! -d "$STATE" ]; then
-    echo "watcher: exiting - state directory no longer exists: $STATE" >&2
-    exit 1
-  elif [ ! -e "$WATCH_LOCK/pid" ] \
-    && { [ -z "$WATCH_STATE_DEVINO" ] \
-      || { STATE_DEVINO_NOW=$(stat_devino "$STATE") \
-        && [ -n "$STATE_DEVINO_NOW" ] && [ "$STATE_DEVINO_NOW" != "$WATCH_STATE_DEVINO" ]; }; }; then
-    echo "watcher: exiting - state directory was torn down (singleton lock removed): $STATE" >&2
-    exit 1
-  elif [ ! -d "$SCRIPT_DIR" ]; then
-    echo "watcher: exiting - code root no longer exists: $SCRIPT_DIR" >&2
-    exit 1
-  fi
+  exit_if_torn_down
 
   # Self-eviction: if the singleton lock no longer names this process, a second
   # watcher has taken over (e.g. a transient duplicate from a racy arm). Stand
@@ -4847,6 +4856,7 @@ while :; do
   # This makes any duplicate self-resolve within one poll instead of persisting
   # and doubling every wake.
   if [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" != "$WATCHER_PID" ]; then
+    exit_if_torn_down
     exit 0
   fi
   if [ "$FAST_WAKE_ENABLED" -eq 1 ] && [ ! -s "$WATCH_LOCK/doorbell-identity" ]; then
@@ -4902,18 +4912,12 @@ while :; do
   fm_pending_reply_tick "$STATE" watcher_checkpoint || true
   watcher_checkpoint
 
-  open_decision_reminder_tick || {
-    echo 'watcher: open-decision reminder check failed' >&2
-    exit 1
-  }
+  open_decision_reminder_tick || poll_step_failed 'open-decision reminder check failed'
   [ -z "$OPEN_DECISION_REMINDER" ] || wake "$OPEN_DECISION_REMINDER"
 
   decision_ttl_tick
   [ -z "$DECISION_TTL_REMINDER" ] || wake "$DECISION_TTL_REMINDER"
-  captain_hold_due_tick || {
-    echo 'watcher: captain-hold due check failed' >&2
-    exit 1
-  }
+  captain_hold_due_tick || poll_step_failed 'captain-hold due check failed'
   [ -z "$CAPTAIN_HOLD_DUE_REMINDER" ] || wake "$CAPTAIN_HOLD_DUE_REMINDER"
 
   # Endpoint liveness runs before queue observation: a positively dead or
@@ -4922,19 +4926,13 @@ while :; do
   # wake exits the cycle like every other wake, so its marker is stamped before
   # any relaunch and the restarted watcher will not re-probe early.
   watcher_checkpoint
-  secondmate_liveness_tick || {
-    echo "watcher: secondmate liveness check failed" >&2
-    exit 1
-  }
+  secondmate_liveness_tick || poll_step_failed 'secondmate liveness check failed'
 
   # A live secondmate endpoint does not prove that its own wake loop is alive.
   # Observe the foreign queue before the rest of this cycle so an aged row wakes
   # the parent without consuming or rewriting the receiving home's record.
   watcher_checkpoint
-  secondmate_wake_stall_tick || {
-    echo "watcher: secondmate wake-loop observation failed" >&2
-    exit 1
-  }
+  secondmate_wake_stall_tick || poll_step_failed 'secondmate wake-loop observation failed'
 
   # Process-to-event liveness repair. This never discovers a result by polling:
   # each registered source has its own child blocking on that source, and this

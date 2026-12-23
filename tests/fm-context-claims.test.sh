@@ -659,6 +659,253 @@ test_add_refuses_a_named_secret_with_a_slash() {
   pass "add refuses a named secret with a slash, and accepts a sentence that only names a place"
 }
 
+OLD_PACKER='The packer version of the demo project is 4.2.'
+NEW_PACKER='The packer version of the demo project is 5.0.'
+CACHE_CLAIM='The cache of the builder is on the disk.'
+NIGHT_CLAIM='Tests run on the demo server each night.'
+
+key_of() {
+  local out
+  out=$(context add "$SUBJECT" "$@" 2>/dev/null) || fail "seed: $*"
+  out=${out#added }
+  printf '%s\n' "${out%% *}"
+}
+
+checked() {
+  context "$@" how=seen origin=https://example.com/check note='check => result'
+}
+
+test_confirm_and_contradict_change_the_level() {
+  local out key=personal/c7d03b16
+  new_world evidence-commands
+  key_of kind=fact "claim=$OLD_PACKER" how=told origin=https://example.com/packer >/dev/null
+  refuses "https://example.com/packer is already a source of $key; it is one source" "the same page" \
+    confirm "$key" how=told origin='https://example.com/packer?page=2'
+  out=$(context confirm "$key" how=told origin=https://example.org/notes) || fail "confirm"
+  [ "$out" = "$key reported -> confirmed" ] || fail "$out"
+  refuses "a contradiction needs how=seen or how=told, and a note" "a contradiction without a note" \
+    contradict "$key" how=told origin=https://example.com/news
+  refuses "a contradiction needs how=seen or how=told, and a note" "a doubt that was only heard" \
+    contradict "$key" how=heard origin=note:list note='Version 5.0 was named'
+  out=$(context contradict "$key" how=told origin=https://example.com/news note='The news page gives version 5.0') \
+    || fail "contradict"
+  [ "$out" = "$key confirmed -> disputed" ] || fail "$out"
+  refuses "already a source" "the same source cannot contradict two times" \
+    contradict "$key" how=told origin=https://example.com/news note='It says so again'
+  out=$(context confirm "$key" how=told origin=https://example.com/packer) || fail "the same source confirms again"
+  [ "$out" = "$key disputed -> disputed" ] || fail "$out"
+  out=$(context confirm "$key" how=told origin=user date=2026-01-01) || fail "an old word"
+  [ "$out" = "$key disputed -> disputed" ] || fail "an old date closes nothing: $out"
+  out=$(context confirm "$key" how=told origin=user) || fail "the word of the user"
+  [ "$out" = "$key disputed -> confirmed" ] || fail "$out"
+
+  refuses "no claim personal/00000000" "an absent claim" confirm personal/00000000 how=told origin=user
+  refuses "outside the scope" "the other tenant" confirm work/c7d03b16 how=told origin=user
+  refuses "unknown field: claim" "confirm takes no claim" confirm "$key" how=told origin=user claim=x
+  refuses "possible secret" "a secret in the note of a contradiction" \
+    contradict "$key" how=told origin=user note="senha: kq$(repeat 7 3)zm"
+
+  key=$(key_of kind=fact claim='The linter has a dark mode.' how=heard origin=note:old-list)
+  context confirm "$key" how=heard origin=https://example.com/forum >/dev/null || fail "heard"
+  assert_contains "$(context get "$key")" "review_by" "heard keeps the review date"
+  out=$(context confirm "$key" how=told origin=https://example.com/lint) || fail "told"
+  [ "$out" = "$key unverified -> reported" ] || fail "$out"
+  assert_not_contains "$(context get "$key")" "review_by" "told removes the review date"
+
+  key=$(key_of kind=question claim='Does the packer support two targets?' how=told origin=user)
+  refuses "$key is a question; replace it with its answer" "confirm of a question" \
+    confirm "$key" how=told origin=https://example.com/a
+  refuses "$key is a question" "contradiction of a question" \
+    contradict "$key" how=told origin=https://example.com/a note='It does not'
+  out=$(context replace "$key" kind=fact claim='The packer supports two targets.' how=told origin=user) \
+    || fail "an answer"
+  assert_contains "$out" "$key replaced by personal/" "an answer replaces its question"
+  pass "confirm and contradict add one line and change the level"
+}
+
+test_replace_keeps_the_old_value_out_of_the_views() {
+  local out key=personal/c7d03b16 next=personal/193810ec old_note revived today
+  today=$(days_from_today 0)
+  new_world replaced
+  key_of kind=fact "claim=$OLD_PACKER" how=told origin=https://example.com/packer >/dev/null
+  context contradict "$key" how=told origin=https://example.com/news note='The news page gives version 5.0' \
+    >/dev/null || fail "contradict"
+  refuses "seen needs a task: or https: origin" "seen without a result" \
+    replace "$key" "claim=$NEW_PACKER" how=seen origin=task:demo-build/v5.log
+  refuses "$key is disputed; replace needs how=seen, or how=told origin=user, not older than the contradiction" \
+    "a disputed claim and a note" replace "$key" "claim=$NEW_PACKER" how=told origin=note:list
+  refuses "is disputed; replace needs" "an old word of the user" \
+    replace "$key" "claim=$NEW_PACKER" how=told origin=user date=2026-01-01
+  refuses "replace needs how=seen or how=told; write a doubt as a question" "heard" \
+    replace "$key" "claim=$NEW_PACKER" how=heard origin=note:list
+  refuses "the new claim is the same as the old claim" "equal words" \
+    replace "$key" claim='The packer version of the demo project is 4.2!' how=told origin=user
+  refuses "two sentences" "the rules of add" replace "$key" claim='It is 5.0. It is new.' how=told origin=user
+
+  out=$(context replace "$key" "claim=$NEW_PACKER" how=seen origin=task:demo-build/v5.log \
+    note='packer --version => 5.0.1' 2>/dev/null) || fail "replace"
+  [ "$out" = "$key replaced by $next confirmed: $NEW_PACKER" ] || fail "$out"
+  assert_contains "$(context get "$key")" "level: replaced" "the old claim"
+  assert_contains "$(context get "$key")" "ended: $today 193810ec" "the old note names its successor"
+  assert_contains "$(context get "$next")" "replaces: c7d03b16" "the new note names the old claim"
+  assert_not_contains "$(context brief "$SUBJECT")" "4.2" "brief"
+  assert_not_contains "$(context find personal packer version)" "4.2" "find"
+  refuses "$key is replaced ($today 193810ec)" "confirm of a replaced claim" confirm "$key" how=told origin=user
+  refuses "$key is replaced" "contradiction of a replaced claim" \
+    contradict "$key" how=told origin=user note='It is different'
+  refuses "$key is replaced" "replace of a replaced claim" replace "$key" "claim=$CACHE_CLAIM" how=told origin=user
+  refuses "$key was this claim, and it is replaced ($today 193810ec); use replace on the current claim" \
+    "add of the old value" add "$SUBJECT" kind=fact "claim=$OLD_PACKER" how=told origin=user
+
+  old_note=$(cat "$STORE/$CLAIMS_DIR/c7d03b16.md")
+  revived=$(printf 'build-tools\nthe packer version of the demo project is 4.2\n%s' "$today" | sha256sum | cut -c1-8)
+  out=$(context replace "$next" "claim=$OLD_PACKER" how=told origin=user) || fail "the old value is true again"
+  [ "$out" = "$next replaced by personal/$revived reported: $OLD_PACKER" ] || fail "$out"
+  [ "$(cat "$STORE/$CLAIMS_DIR/c7d03b16.md")" = "$old_note" ] || fail "the old note must not change"
+  [ "$(context brief "$SUBJECT" | wc -l)" = 2 ] || fail "one current claim: $(context brief "$SUBJECT")"
+  pass "replace keeps the old value out of the views, and a value can be true again"
+}
+
+test_replace_of_a_disputed_claim_needs_a_closing_word() {
+  local out cache night other reason
+  new_world disputed-join
+  cache=$(key_of kind=fact "claim=$CACHE_CLAIM" how=told origin=user)
+  night=$(key_of kind=fact "claim=$NIGHT_CLAIM" how=told origin=https://example.com/night)
+  context contradict "$cache" how=told origin=https://example.com/a note='It is on a share' >/dev/null || fail "doubt"
+  refuses "is disputed; replace needs" "a disputed claim that joins its duplicate" \
+    replace "$cache" "claim=$NIGHT_CLAIM" how=told origin=note:list
+  refuses "has the same words and the kind fact" "a join with a different kind" \
+    replace "$cache" kind=decision "claim=$NIGHT_CLAIM" how=told origin=user
+  out=$(checked replace "$cache" "claim=$NIGHT_CLAIM") || fail "join"
+  [ "$out" = "$cache replaced by $night confirmed: $NIGHT_CLAIM" ] || fail "$out"
+  assert_contains "$(context get "$night")" "+ $(days_from_today 0) seen" "the successor gets the evidence"
+  [ "$(context brief "$SUBJECT" | wc -l)" = 2 ] || fail "two duplicates become one claim"
+
+  printf '%s\n' '{"subject":"build-tools","kind":"decision","claim":"The user chose the small linter.","how":"told","origin":"user","date":"2026-11-20"}' \
+    > "$WORLD/list.jsonl"
+  context import personal "$WORLD/list.jsonl" >/dev/null || fail "a decision without a reason"
+  reason='The user chose the small linter because it needs no setup.'
+  context contradict personal/6cfc503d how=told origin=https://example.org/b note='It is the other linter' \
+    >/dev/null || fail "doubt on the decision"
+  refuses "personal/6cfc503d is disputed; replace needs" "a disputed decision that gets its reason" \
+    replace personal/6cfc503d "claim=$reason" how=told origin=note:list
+  out=$(context replace personal/6cfc503d "claim=$reason" how=told origin=user valid_from=2026-11-20) || fail "reason"
+  [ "$out" = "personal/6cfc503d replaced by personal/9b42db36 confirmed: $reason" ] || fail "$out"
+
+  new_world similar-replace
+  cache=$(key_of kind=fact "claim=$OLD_PACKER" how=told origin=user)
+  other=$(key_of kind=fact claim='The packer version of the test project is 5.0.' how=told origin=user \
+    different="${cache#*/}: the test project is separate")
+  refuses "similar claims exist" "a successor that is similar to a third claim" \
+    replace "$cache" "claim=$NEW_PACKER" how=told origin=user
+  context replace "$cache" "claim=$NEW_PACKER" how=told origin=user \
+    different="${other#*/}: the demo project is separate" >/dev/null || fail "different"
+  pass "replace of a disputed claim needs a closing word, and it follows the rules of add"
+}
+
+test_an_import_with_an_old_date_closes_no_contradiction() {
+  local key out
+  new_world old-date
+  key=$(key_of kind=fact "claim=$CACHE_CLAIM" how=told origin=https://example.com/a)
+  context contradict "$key" how=told origin=https://example.com/b note='It is on a share' >/dev/null || fail "doubt"
+  printf '{"subject":"build-tools","kind":"fact","claim":"%s","how":"told","origin":"user","date":"2026-01-01"}\n' \
+    "$CACHE_CLAIM" > "$WORLD/list.jsonl"
+  out=$(context import personal "$WORLD/list.jsonl")
+  assert_contains "$out" "lines 1 = accepted 0 + joined 1 + refused 0" "an old line closes nothing"
+  assert_contains "$(context get "$key")" "level: disputed" "the contradiction stays"
+  pass "an import line with an old date closes no contradiction"
+}
+
+assert_old_value_is_hidden() {
+  local label=$1 key=$2 old=$3
+  assert_not_contains "$(context brief "$SUBJECT")" "$old" "$label: brief"
+  assert_not_contains "$(context find personal packer cache builder)" "$old" "$label: find"
+  assert_contains "$(git -C "$STORE" show "HEAD:personal/claims/build-tools/${key#*/}.md")" "$old" \
+    "$label: the old claim is in the last commit"
+}
+
+test_a_stop_in_the_middle_of_replace_shows_no_old_value() {
+  local way at old successor new_text out second
+  for way in new join; do
+    for at in first add commit; do
+      new_world "replace-$way-$at"
+      old=$(key_of kind=fact "claim=$OLD_PACKER" how=told origin=user)
+      new_text=$NEW_PACKER
+      second=$old
+      if [ "$way" = join ]; then
+        successor=$(key_of kind=fact "claim=$NIGHT_CLAIM" how=told origin=user)
+        new_text=$NIGHT_CLAIM
+        second=$successor
+      fi
+      stop_at "${at/first/add}" replace "$old" "claim=$new_text" how=seen origin=https://example.com/check \
+        note='check => result' >/dev/null 2>&1 && fail "$way $at: the stopped write must not succeed"
+      [ "$at" != first ] || git -C "$STORE" checkout -q HEAD -- "personal/claims/build-tools/${second#*/}.md" \
+        || fail "$way: cannot restore the second file"
+      assert_old_value_is_hidden "$way $at" "$old" 4.2
+
+      out=$(checked replace "$old" "claim=$new_text" 2>&1) || fail "$way $at: the next write: $out"
+      assert_contains "$out" "an earlier write was interrupted" "$way $at prints one line"
+      assert_contains "$out" "$old replaced by personal/" "$way $at: the second write replaces"
+      [ -z "$(git -C "$STORE" status --porcelain --untracked-files=all)" ] || fail "$way $at: a clean store"
+    done
+  done
+  pass "a stop in the middle of replace shows no old value and loses nothing"
+}
+
+seed_review_store() {
+  context add "$SUBJECT" kind=fact claim="$NEW_PACKER" how=seen origin=https://example.com/check note='check => result' \
+    >/dev/null || fail "5.0"
+  told fact 'The packer version of the test project is 5.0.' \
+    different='193810ec: the test project is a separate project' >/dev/null || fail "different"
+  printf '{"subject":"build-tools","kind":"%s","claim":"%s","how":"%s","origin":"%s","date":"2026-01-01"%s}\n' \
+    fact 'The linter reads the demo rules.' told https://example.com/demo/lint.md '' \
+    decision 'The user chose the small linter.' told user '' \
+    fact 'The cache server is in the cellar.' heard note:old-list '' \
+    fact 'The linter has a dark mode.' heard note:old-list ",\"review_by\":\"$(days_from_today -3)\"" \
+    > "$WORLD/list.jsonl"
+  context import personal "$WORLD/list.jsonl" >/dev/null || fail "import"
+  key_of kind=decision claim='The user chose plain text files because a database needs a server.' how=told origin=user \
+    >/dev/null
+  key_of kind=lesson claim='When the lock file is old, install again, because the build uses the lock file.' how=told \
+    origin=https://example.org/lock >/dev/null
+}
+
+test_review_prints_one_line_for_each_case() {
+  local out today lock=personal/f8a43532
+  today=$(days_from_today 0)
+  new_world review
+  [ -z "$(context review personal)" ] || fail "an empty store has no line"
+  seed_review_store
+  out=$(context review personal) || fail "review"
+  [ "$out" = "reason-unknown personal/6cfc503d
+review personal/a68a1235: unverified, date $(days_from_today -3)
+similar personal/6cfc503d personal/cad97ed9
+stated-different personal/e1e467aa 193810ec $today: the test project is a separate project" ] || fail "$out"
+
+  context contradict personal/1b1bb1e0 how=told origin=https://example.com/b note='It is in the attic' >/dev/null \
+    || fail "doubt"
+  context confirm "$lock" how=told origin=task:lock-study/runs/2.log >/dev/null 2>&1 || fail "a second source"
+  write_note "$CLAIMS_DIR/f0000001" lesson "When a test hangs, stop it, because it holds the lock." "" \
+    '+ 2026-01-01 told https://example.com/a' '+ 2026-01-01 told https://example.org/b' \
+    '+ 2026-01-01 told task:study/1.log'
+  write_note "$CLAIMS_DIR/f0000002" fact "The old value was here." "ended: 2026-01-01 f0000001" \
+    '+ 2026-01-01 told user' '- 2026-01-02 told user a doubt on a replaced claim'
+  printf 'text\n' > "$STORE/$CLAIMS_DIR/f0000003.md"
+  commit_store
+  out=$(context review personal) || fail "review with every case"
+  assert_contains "$out" "disputed personal/1b1bb1e0: It is in the attic" "a disputed claim"
+  assert_contains "$out" "ready personal/f0000001: 3 sources" "a lesson that is ready"
+  assert_contains "$out" "damaged $CLAIMS_DIR/f0000003" "a damaged note"
+  assert_not_contains "$out" "f0000002" "a replaced claim is not listed"
+  assert_not_contains "$out" "$lock" "a lesson with fewer sources is not ready"
+  [ "$(printf '%s\n' "$out" | wc -l)" = 7 ] || fail "no other line: $out"
+
+  refuses "outside the scope" "the other tenant" review work
+  context review personal extra >/dev/null 2>&1
+  expect_code 2 $? "review takes one tenant"
+  pass "review prints one line for each case"
+}
+
 test_a_write_commits_only_its_own_files() {
   local out id
   new_world other-writer
@@ -762,6 +1009,12 @@ fm_test_run \
   test_add_refuses_a_similar_claim \
   test_the_invented_pairs_give_no_more_errors_than_the_design \
   test_find_gives_the_lines_of_the_design \
+  test_review_prints_one_line_for_each_case \
+  test_confirm_and_contradict_change_the_level \
+  test_replace_keeps_the_old_value_out_of_the_views \
+  test_replace_of_a_disputed_claim_needs_a_closing_word \
+  test_an_import_with_an_old_date_closes_no_contradiction \
+  test_a_stop_in_the_middle_of_replace_shows_no_old_value \
   test_add_refuses_a_possible_secret \
   test_add_marks_a_missing_reason_and_a_missing_origin \
   test_brief_hides_old_unverified_claims \

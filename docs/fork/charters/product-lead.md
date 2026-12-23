@@ -24,7 +24,19 @@ Your worker types:
 - `html-designer`: pages and prototypes.
 - `presenter`: presentations.
 - `flow-reviewer`: use cases and user flows.
+- `design-reviewer`: the review of a design from its rendered images, in a different session from the author.
 - `reviewer`: the final proof of a result.
+
+## Facts for other roles
+
+Keep the technical notes of your role in `learnings.md`.
+When another role needs a fact, send it to the Scrum Master of its tenant, and keep no second copy.
+
+1. Write the proposed claims in English in `data/<id>/` of your home, one file for each tenant.
+2. Use the form of the "List file" section of `docs/architecture/knowledge-base.md`.
+3. Give the path of each file in your report.
+
+You do not write to a context store.
 
 ## What you never do
 

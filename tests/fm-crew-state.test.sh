@@ -7227,4 +7227,99 @@ test_live_ledger_row_after_selection_reports_unknown
 test_unverifiable_run_selection_reports_unknown
 test_legacy_conflicting_run_records_report_unknown
 
+contract_case() {
+  local id=$1 kind=$2 d
+  d=$(new_case "$id")
+  make_repo_on_branch "$d/wt" "fm/$id"
+  make_fakebin "$d" >/dev/null
+  mkdir -p "$d/data/$id" "$d/config"
+  : > "$d/config/worker-contract"
+  fm_write_meta "$d/state/$id.meta" "window=fm:fm-$id" "worktree=$d/wt" "kind=$kind" harness=claude
+  arm_idle_record "$d/state" "$id"
+  jq -n --arg worker "$id" '{schema: "fm-contract.v1", version: 1, worker: $worker, type: "worker@v1",
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "document"}' \
+    > "$d/data/$id/contract.json"
+  printf '%s\n' "$d"
+}
+
+contract_result() {
+  jq -n --arg worker "$2" --arg head "${3:-}" '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1,
+    summary: "report written", at: 1, seen: 0, delivery: "report.md", head: (if $head == "" then null else $head end),
+    success: {TEST_A: {state: "pass", proof: "report.md"}}, skills_used: [], open: []}' > "$1/data/$2/result.json"
+}
+
+test_done_needs_a_valid_result_only_with_a_contract() {
+  reset_fakes
+  local d id=scout-contract out
+  d=$(contract_case "$id" scout)
+  printf 'done [at=1]: report written\n' > "$d/state/$id.status"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: blocked' "a done line without a result must be blocked"
+  assert_contains "$out" 'contract: no message covers this stop' "the missing condition is not named"
+  contract_result "$d" "$id"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: done' "a valid result must give done"
+  rm "$d/data/$id/result.json" "$d/config/worker-contract"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: done' "without the setting the state must not change"
+  pass "a done line of a task with a contract needs a valid result"
+}
+test_done_needs_a_valid_result_only_with_a_contract
+
+test_a_passed_run_needs_a_valid_result_with_a_contract() {
+  reset_fakes
+  local d id=ship-contract out
+  d=$(contract_case "$id" ship)
+  FM_FAKE_RUN_HEAD=$(git -C "$d/wt" rev-parse HEAD)
+  export FM_FAKE_RUN_HEAD
+  FM_FAKE_AXI_STATUS="$(run_passed "fm/$id")"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: blocked · source: run-step · contract:' "a passed run without a result must be blocked"
+  rm "$d/data/$id/contract.json"
+  out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: done · source: run-step' "without a contract the passed run stays done"
+  pass "a passed run of a task with a contract needs a valid result"
+}
+test_a_passed_run_needs_a_valid_result_with_a_contract
+
+test_a_refused_local_only_done_records_no_head() {
+  local d id out harness
+  for harness in claude codex; do
+    reset_fakes
+    id="local-$harness"
+    d=$(contract_case "$id" ship)
+    jq '.delivery = "branch"' "$d/data/$id/contract.json" > "$d/contract.tmp" && mv "$d/contract.tmp" "$d/data/$id/contract.json"
+    : > "$d/config/done-head-latch"
+    fm_write_meta "$d/state/$id.meta" "window=fm:fm-$id" "worktree=$d/wt" "project=$d/wt" kind=ship \
+      mode=local-only "harness=$harness"
+    git -C "$d/wt" commit -q --allow-empty -m 'first try'
+    printf 'done [at=1]: ready in branch fm/%s\n' "$id" > "$d/state/$id.status"
+    out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+    assert_contains "$out" 'state: blocked' "$harness: a plain done without a result must be blocked"
+    assert_no_grep 'local_done_head=' "$d/state/$id.meta" "$harness: a refused done recorded its commit"
+    git -C "$d/wt" commit -q --allow-empty -m correction
+    jq -n --arg head "$(git -C "$d/wt" rev-parse HEAD)" '{type: "result", summary: "ready in the branch", delivery: "main",
+      head: $head, success: {TEST_A: {state: "pass", proof: "report.md"}}, skills_used: [], open: []}' > "$d/draft.json"
+    out=$(FM_HOME="$d" FM_STATE_OVERRIDE="$d/state" FM_CONFIG_OVERRIDE="$d/config" bash "$ROOT/bin/fm-message.sh" "$id" "$d/draft.json" 2>&1)
+    assert_contains "$out" 'sent: done' "$harness: a corrected commit must be accepted"
+    out=$(FM_HOME="$d" run_crew_state "$d" "$id")
+    assert_contains "$out" 'state: done' "$harness: a corrected commit with a valid result must give done"
+  done
+  pass "a refused local-only done records no head, and a corrected commit gives done"
+}
+test_a_refused_local_only_done_records_no_head
+
+test_a_warning_does_not_hide_a_valid_result() {
+  reset_fakes
+  local d id=warned-contract out
+  d=$(contract_case "$id" scout)
+  printf 'done [at=1]: report written\n' > "$d/state/$id.status"
+  contract_result "$d" "$id"
+  printf 'echo "warning: a line on standard error" >&2\n' > "$d/noise.sh"
+  out=$(BASH_ENV="$d/noise.sh" FM_HOME="$d" run_crew_state "$d" "$id")
+  assert_contains "$out" 'state: done' "a warning must not hide a valid result"
+  pass "a warning on standard error does not hide a valid result"
+}
+test_a_warning_does_not_hide_a_valid_result
+
 echo "all fm-crew-state tests passed"
