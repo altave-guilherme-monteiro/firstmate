@@ -430,6 +430,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/event-record.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/proof-check.md",
       "audience": "maintainer-architecture"
     },
@@ -471,6 +475,10 @@
     },
     {
       "path": "docs/decisions/0006-proof-check.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0007-event-record.md",
       "audience": "maintainer-architecture"
     },
     {
