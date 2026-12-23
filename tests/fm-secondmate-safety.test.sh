@@ -1648,6 +1648,395 @@ EOF
   pass "secondmate teardown retires empty homes and releases routing"
 }
 
+test_secondmate_teardown_clears_lead_residue_from_the_returned_slot() {
+  local home subhome fakebin log lease fmroot rc case_name
+  for case_name in clears keeps-unremovable; do
+    home="$TMP_ROOT/residue-$case_name-home"
+    subhome="$TMP_ROOT/residue-$case_name-subhome"
+    fmroot="$TMP_ROOT/residue-$case_name-fmroot"
+    make_firstmate_git_root "$fmroot"
+    git -C "$fmroot" worktree add --quiet --detach "$subhome" HEAD
+    mkdir -p "$home/state" "$home/data" "$subhome/state" "$subhome/data" "$subhome/config"
+    printf 'domain\n' > "$subhome/.fm-secondmate-home"
+    printf 'private\n' > "$subhome/data/backlog.md"
+    cat > "$home/state/domain.meta" <<EOF
+window=firstmate:fm-domain
+worktree=$subhome
+project=$subhome
+harness=echo
+kind=secondmate
+mode=secondmate
+yolo=off
+home=$subhome
+projects=alpha
+EOF
+    printf '%s\n' '- domain - design domain (home: '"$subhome"'; scope: design domain; projects: alpha; added 2026-06-22)' > "$home/data/secondmates.md"
+    fakebin=$(make_fake_tmux "$TMP_ROOT/residue-$case_name-fake")
+    log="$TMP_ROOT/residue-$case_name-fake/tmux.log"
+    lease="$TMP_ROOT/residue-$case_name-fake/lease"
+    printf 'domain\n' > "$lease"
+    rc=0
+    if [ "$case_name" = clears ]; then
+      PATH="$fakebin:$PATH" FM_ROOT_OVERRIDE="$fmroot" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" \
+        FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/residue-$case_name-fake/pane.txt" FM_FAKE_TREEHOUSE_LEASE_FILE="$lease" \
+        FM_FAKE_TREEHOUSE_RETURN_KEEP=1 \
+        "$ROOT/bin/fm-teardown.sh" domain >/dev/null 2>"$TMP_ROOT/residue-$case_name-fake/err" || rc=$?
+      [ "$rc" -eq 0 ] || fail "teardown of a lead whose slot stays in the pool failed (rc=$rc)"$'\n'"$(cat "$TMP_ROOT/residue-$case_name-fake/err")"
+      [ -d "$subhome" ] || fail "the returned slot should stay in the pool"
+      [ ! -e "$subhome/.fm-secondmate-home" ] || fail "the returned slot kept the lead marker"
+      [ ! -e "$subhome/data" ] || fail "the returned slot kept the lead's data directory"
+      [ ! -e "$subhome/state" ] || fail "the returned slot kept the lead's state directory"
+      [ ! -e "$subhome/config" ] || fail "the returned slot kept the lead's config directory"
+    else
+      [ "$(id -u)" -ne 0 ] || continue
+      PATH="$fakebin:$PATH" FM_ROOT_OVERRIDE="$fmroot" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" \
+        FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/residue-$case_name-fake/pane.txt" FM_FAKE_TREEHOUSE_LEASE_FILE="$lease" \
+        FM_FAKE_TREEHOUSE_RETURN_KEEP=1 FM_FAKE_TREEHOUSE_RETURN_READONLY=1 \
+        "$ROOT/bin/fm-teardown.sh" domain >/dev/null 2>"$TMP_ROOT/residue-$case_name-fake/err" || rc=$?
+      chmod u+w "$subhome"
+      [ "$rc" -eq 4 ] || fail "an uncleared lead residue should report a lost slot (rc=$rc)"$'\n'"$(cat "$TMP_ROOT/residue-$case_name-fake/err")"
+      grep -F "private paths" "$TMP_ROOT/residue-$case_name-fake/err" >/dev/null \
+        || fail "the lost-slot warning did not explain the residue"
+      grep -F "$subhome/.fm-secondmate-home" "$TMP_ROOT/residue-$case_name-fake/err" >/dev/null \
+        || fail "the lost-slot warning did not name the marker"
+    fi
+  done
+  pass "secondmate teardown clears a retired lead's private paths from the returned slot and names any it cannot clear"
+}
+
+make_residue_slot() {
+  local slot="$TMP_ROOT/blocker-$1/slot" origin="$TMP_ROOT/blocker-$1/origin"
+  make_firstmate_git_root "$slot"
+  fm_git_init_commit "$origin"
+  mkdir -p "$slot/data" "$slot/state" "$slot/config" "$slot/projects"
+  printf 'domain\n' > "$slot/.fm-secondmate-home"
+  printf 'private\n' > "$slot/data/backlog.md"
+  git clone -q "$origin" "$slot/projects/alpha"
+  printf '%s\n' "$slot"
+}
+
+clear_residue_slot() {
+  bash -c '. "$1/bin/fm-lead-residue-lib.sh"
+    saved=$(fm_lead_residue_save "$2" "$2.parent-data" domain) || { printf "%s\n" "$saved"; exit 2; }
+    fm_lead_residue_clear "$2" "$saved"' _ "$ROOT" "$1"
+}
+
+commit_in() {
+  git -C "$1" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q --allow-empty -m "$2"
+}
+
+test_lead_residue_clear_refuses_unlanded_live_and_unknown_paths() {
+  local slot case_name out rc path
+  for case_name in dirty-clone unpushed stash no-remote linked-dirty linked-unpushed plain-entry \
+    custom-ref submodule repo-in-data task-record live-lock symlink not-a-directory; do
+    slot=$(make_residue_slot "$case_name")
+    case "$case_name" in
+      dirty-clone) printf 'work\n' > "$slot/projects/alpha/work.txt" ;;
+      unpushed) commit_in "$slot/projects/alpha" unpushed ;;
+      stash)
+        printf 'work\n' > "$slot/projects/alpha/work.txt"
+        git -C "$slot/projects/alpha" -c user.name=t -c user.email=t@example.invalid stash push -q -u
+        ;;
+      no-remote) git -C "$slot/projects/alpha" remote remove origin ;;
+      linked-dirty)
+        git -C "$slot/projects/alpha" worktree add -q --detach "$slot-linked" HEAD
+        printf 'work\n' > "$slot-linked/work.txt"
+        ;;
+      linked-unpushed)
+        git -C "$slot/projects/alpha" worktree add -q --detach "$slot-linked" HEAD
+        commit_in "$slot-linked" detached
+        ;;
+      plain-entry) printf 'notes\n' > "$slot/projects/notes.txt" ;;
+      custom-ref)
+        commit_in "$slot/projects/alpha" wip
+        git -C "$slot/projects/alpha" update-ref refs/wip/kept HEAD
+        git -C "$slot/projects/alpha" reset -q --hard HEAD~1
+        ;;
+      submodule) mkdir "$slot/projects/alpha/.git/modules" ;;
+      repo-in-data) fm_git_init_commit "$slot/data/scratch" ;;
+      task-record) printf 'kind=ship\n' > "$slot/state/t1.meta" ;;
+      live-lock) printf '%s\n' "$$" > "$slot/state/.lock" ;;
+      symlink) mv "$slot/config" "$slot-config"; ln -s "$slot-config" "$slot/config" ;;
+      not-a-directory) rmdir "$slot/config"; printf 'x\n' > "$slot/config" ;;
+    esac
+    rc=0
+    out=$(clear_residue_slot "$slot") || rc=$?
+    [ "$rc" -eq 1 ] || fail "$case_name: the clear did not refuse (rc=$rc)"$'\n'"$out"
+    for path in .fm-secondmate-home data/backlog.md state config projects/alpha; do
+      [ -e "$slot/$path" ] || fail "$case_name: a refused clear removed $path"
+    done
+    assert_contains "$out" "$slot/" "$case_name: the refusal named no path"
+  done
+
+  slot=$(make_residue_slot landed)
+  printf '999999999\n' > "$slot/state/.lock"
+  git -C "$slot/projects/alpha" worktree add -q --detach "$slot-linked" HEAD
+  out=$(clear_residue_slot "$slot") || fail "landed: a clean, pushed home was not cleared"$'\n'"$out"
+  for path in .fm-secondmate-home data state config projects; do
+    [ ! -e "$slot/$path" ] || fail "landed: $path was not cleared"
+  done
+  [ -e "$slot/AGENTS.md" ] || fail "landed: a tracked file was removed"
+  pass "the lead residue clear removes nothing while a path holds unlanded work, live work, or an unknown thing"
+}
+
+lead_manifest() {
+  (
+    cd "$1" || exit 1
+    find . -print0 | LC_ALL=C sort -z | while IFS= read -r -d '' entry; do
+      printf '%q ' "$entry"
+      ls -ld -- "$entry" | cut -c1-10
+      if [ -L "$entry" ]; then readlink "$entry"; elif [ -f "$entry" ]; then cksum < "$entry"; fi
+    done
+  )
+}
+
+make_retiring_lead() {
+  local dir="$TMP_ROOT/retire-$1" kind=${2:-plain}
+  LEAD_PARENT="$dir/parent"
+  LEAD_HOME="$dir/lead"
+  LEAD_OUTSIDE="$dir/outside"
+  LEAD_ROOT=$ROOT
+  mkdir -p "$LEAD_PARENT/state" "$LEAD_PARENT/data" "$LEAD_OUTSIDE"
+  if [ "$kind" = pool ]; then
+    LEAD_ROOT="$dir/fmroot"
+    make_firstmate_git_root "$LEAD_ROOT"
+    git -C "$LEAD_ROOT" worktree add --quiet --detach "$LEAD_HOME" HEAD
+  else
+    mark_firstmate_home "$LEAD_HOME"
+  fi
+  mkdir -p "$LEAD_HOME/state" "$LEAD_HOME/data/report dir" "$LEAD_HOME/data/empty"
+  printf 'domain\n' > "$LEAD_HOME/.fm-secondmate-home"
+  printf 'private\n' > "$LEAD_HOME/data/backlog.md"
+  printf 'learned\n' > "$LEAD_HOME/data/.learnings"
+  printf 'odd\n' > "$LEAD_HOME/data/report dir/-a b é"$'\n'"c.md"
+  printf '#!/bin/sh\n' > "$LEAD_HOME/data/tool.sh"
+  chmod 750 "$LEAD_HOME/data/tool.sh"
+  printf 'keep\n' > "$LEAD_OUTSIDE/keep.md"
+  ln -s "$LEAD_OUTSIDE" "$LEAD_HOME/data/outside"
+  ln -s missing "$LEAD_HOME/data/dangling"
+  fm_write_secondmate_meta "$LEAD_PARENT/state/domain.meta" "$LEAD_HOME"
+  printf -- '- domain - design domain (home: %s; scope: design domain; projects: alpha; added 2026-06-22)\n' \
+    "$LEAD_HOME" > "$LEAD_PARENT/data/secondmates.md"
+  LEAD_FAKEBIN=$(make_fake_tmux "$dir/fake")
+  LEAD_FAKE="$dir/fake"
+  cat > "$LEAD_FAKEBIN/cp" <<'SH'
+#!/usr/bin/env bash
+set -u
+real=$(PATH=/usr/bin:/bin command -v cp)
+[ "${1:-}" = -pPR ] || exec "$real" "$@"
+case "${FM_FAKE_CP_MODE:-}" in
+  '') exec "$real" "$@" ;;
+  full) echo "cp: error writing '$3': No space left on device" >&2; exit 1 ;;
+esac
+"$real" "$@" || exit 1
+case "$FM_FAKE_CP_MODE" in
+  content) printf 'x\n' >> "$3/backlog.md" ;;
+  missing) rm "$3/.learnings" ;;
+  extra) : > "$3/added" ;;
+  mode) chmod 700 "$3/tool.sh" ;;
+  link) rm "$3/dangling"; ln -s other "$3/dangling" ;;
+  folder) rmdir "$3/empty" ;;
+esac
+SH
+  chmod +x "$LEAD_FAKEBIN/cp"
+}
+
+retire_lead() {
+  LEAD_RC=0
+  PATH="$LEAD_FAKEBIN:$PATH" FM_ROOT_OVERRIDE="$LEAD_ROOT" FM_HOME="$LEAD_PARENT" \
+    FM_FAKE_TMUX_LOG="$LEAD_FAKE/tmux.log" FM_FAKE_TMUX_CAPTURE="$LEAD_FAKE/pane.txt" \
+    "$ROOT/bin/fm-teardown.sh" domain "$@" > "$LEAD_FAKE/out" 2>&1 || LEAD_RC=$?
+}
+
+lead_copies() {
+  find "${1:-$LEAD_PARENT/data}/retired-leads" -mindepth 1 -maxdepth 1 2>/dev/null | LC_ALL=C sort
+}
+
+assert_lead_kept() {
+  [ "$LEAD_RC" -ne 0 ] || fail "$1: the retirement did not stop"$'\n'"$(cat "$LEAD_FAKE/out")"
+  [ "$(lead_manifest "$LEAD_HOME/data")" = "$2" ] || fail "$1: the data folder changed"
+  [ -z "$(lead_copies)" ] || fail "$1: a failed copy stayed: $(lead_copies)"
+  [ -e "$LEAD_PARENT/state/domain.meta" ] || fail "$1: the task record was removed"
+  assert_contains "$(cat "$LEAD_FAKE/out")" "$LEAD_HOME/data" "$1: no path was named"
+}
+
+test_lead_retirement_saves_a_complete_copy_before_the_delete() {
+  local kind force want copy
+  for kind in plain pool; do
+    for force in '' --force; do
+      make_retiring_lead "saves-$kind$force" "$kind"
+      want=$(lead_manifest "$LEAD_HOME/data")
+      FM_FAKE_TREEHOUSE_RETURN_KEEP=1 retire_lead $force
+      [ "$LEAD_RC" -eq 0 ] || fail "$kind $force: retirement failed"$'\n'"$(cat "$LEAD_FAKE/out")"
+      [ ! -e "$LEAD_HOME/data" ] || fail "$kind $force: the data folder of the lead stayed"
+      copy=$(lead_copies)
+      [[ "$copy" =~ /domain-[0-9]{8}T[0-9]{6}Z$ ]] || fail "$kind $force: unexpected copy folder: $copy"
+      [ "$(lead_manifest "$copy/data")" = "$want" ] || fail "$kind $force: the copy differs"
+      [ "$(file_mode "$copy")" = 700 ] || fail "$kind $force: the copy is open to other accounts"
+      [ "$(grep -c -F "$copy" "$LEAD_FAKE/out")" -eq 1 ] || fail "$kind $force: the path was not printed one time"
+      [ "$(cat "$LEAD_OUTSIDE/keep.md")" = keep ] || fail "$kind $force: a linked folder changed"
+    done
+  done
+  pass "a lead retirement saves a complete copy of data/ in the parent home before the delete"
+}
+
+test_lead_retirement_deletes_nothing_when_the_copy_fails_or_differs() {
+  local case_name force want
+  for case_name in full content missing extra mode link folder pipe socket unreadable; do
+    for force in '' --force; do
+      make_retiring_lead "fails-$case_name$force"
+      case "$case_name" in
+        pipe) mkfifo "$LEAD_HOME/data/report dir/queue" ;;
+        socket)
+          python3 -c 'import os, socket, sys; os.chdir(sys.argv[1]); socket.socket(socket.AF_UNIX).bind("s")' \
+            "$LEAD_HOME/data/report dir"
+          ;;
+        unreadable)
+          [ "$(id -u)" -ne 0 ] || continue
+          printf 'secret\n' > "$LEAD_HOME/data/locked"
+          chmod 000 "$LEAD_HOME/data/locked"
+          ;;
+      esac
+      want=$(lead_manifest "$LEAD_HOME/data" 2>/dev/null)
+      case "$case_name" in
+        pipe|socket|unreadable) retire_lead $force ;;
+        *) FM_FAKE_CP_MODE=$case_name retire_lead $force ;;
+      esac
+      if [ "$case_name" = unreadable ]; then
+        [ "$LEAD_RC" -ne 0 ] || fail "unreadable $force: the retirement did not stop"
+        [ -e "$LEAD_HOME/data/locked" ] && [ -e "$LEAD_HOME/data/backlog.md" ] \
+          || fail "unreadable $force: a file was deleted"
+        [ -z "$(lead_copies)" ] || fail "unreadable $force: a failed copy stayed"
+        assert_contains "$(cat "$LEAD_FAKE/out")" locked "unreadable $force: the file was not named"
+      else
+        assert_lead_kept "$case_name $force" "$want"
+      fi
+    done
+  done
+  pass "a failed or different copy, a full disk, and a special file each delete nothing"
+}
+
+test_lead_data_that_changes_after_its_copy_is_not_deleted() {
+  local force
+  for force in '' --force; do
+    make_retiring_lead "changes$force"
+    mkdir -p "$LEAD_HOME/state/procevent"
+    printf 'adapter=lavish\n' > "$LEAD_HOME/state/procevent/a.source"
+    cat > "$LEAD_HOME/bin/fm-procevent.sh" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = sweep-home ] && [ "${2:-}" != --preflight ] || exit 0
+printf 'late\n' >> "$FM_HOME/data/backlog.md"
+rm -f -- "$FM_HOME"/state/procevent/*.source
+SH
+    chmod +x "$LEAD_HOME/bin/fm-procevent.sh"
+    retire_lead $force
+    [ "$LEAD_RC" -ne 0 ] || fail "changed $force: the retirement did not stop"
+    [ -e "$LEAD_HOME/data/tool.sh" ] || fail "changed $force: the data folder was deleted"
+    assert_contains "$(cat "$LEAD_FAKE/out")" "$LEAD_HOME/data/backlog.md" "changed $force: the file was not named"
+
+    make_retiring_lead "changes-in-slot$force" pool
+    cat > "$LEAD_FAKEBIN/treehouse" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" != return ] || printf 'late\n' >> "${!#}/data/backlog.md"
+SH
+    retire_lead $force
+    [ "$LEAD_RC" -eq 4 ] || fail "slot $force: a late change did not report a lost slot (rc=$LEAD_RC)"
+    [ -e "$LEAD_HOME/data/tool.sh" ] || fail "slot $force: the data folder was deleted"
+    assert_contains "$(cat "$LEAD_FAKE/out")" "$LEAD_HOME/data/backlog.md" "slot $force: the file was not named"
+  done
+  pass "data/ that changes between the copy and the delete is kept"
+}
+
+test_second_retirement_never_replaces_a_saved_copy() {
+  local first second
+  make_retiring_lead twice
+  printf '#!/usr/bin/env bash\ncase "$*" in *%%Y%%m%%d*) echo 20261223T000000Z ;; *) PATH=/usr/bin:/bin exec date "$@" ;; esac\n' \
+    > "$LEAD_FAKEBIN/date"
+  chmod +x "$LEAD_FAKEBIN/date"
+  retire_lead
+  [ "$LEAD_RC" -eq 0 ] || fail "first retirement failed"$'\n'"$(cat "$LEAD_FAKE/out")"
+  first=$(lead_copies)
+  mark_firstmate_home "$LEAD_HOME"
+  mkdir -p "$LEAD_HOME/state" "$LEAD_HOME/data"
+  printf 'domain\n' > "$LEAD_HOME/.fm-secondmate-home"
+  printf 'second\n' > "$LEAD_HOME/data/backlog.md"
+  fm_write_secondmate_meta "$LEAD_PARENT/state/domain.meta" "$LEAD_HOME"
+  printf -- '- domain - design domain (home: %s; scope: design domain; projects: alpha; added 2026-06-22)\n' \
+    "$LEAD_HOME" > "$LEAD_PARENT/data/secondmates.md"
+  retire_lead
+  [ "$LEAD_RC" -eq 0 ] || fail "second retirement failed"$'\n'"$(cat "$LEAD_FAKE/out")"
+  second=$(lead_copies | grep -v -x -F "$first")
+  [ "$(printf '%s\n' "$second" | wc -l)" -eq 1 ] && [ -n "$second" ] || fail "no second copy: $(lead_copies)"
+  [ "$(cat "$first/data/backlog.md")" = private ] || fail "the first copy changed"
+  [ "$(cat "$second/data/backlog.md")" = second ] || fail "the second copy is wrong"
+  [ ! -e "$first/data/data" ] || fail "the second copy joined the first one"
+  pass "a second retirement of the same lead name gets its own copy"
+}
+
+test_lead_retirement_without_data_or_with_open_work_makes_no_copy() {
+  local case_name
+  for case_name in absent empty open-work; do
+    make_retiring_lead "none-$case_name"
+    case "$case_name" in
+      absent) rm -rf "$LEAD_HOME/data" ;;
+      empty) rm -rf "$LEAD_HOME/data"; mkdir "$LEAD_HOME/data" ;;
+      open-work) printf 'kind=ship\n' > "$LEAD_HOME/state/child.meta" ;;
+    esac
+    retire_lead
+    if [ "$case_name" = open-work ]; then
+      [ "$LEAD_RC" -ne 0 ] || fail "open work did not refuse the retirement"
+    else
+      [ "$LEAD_RC" -eq 0 ] || fail "$case_name: retirement failed"$'\n'"$(cat "$LEAD_FAKE/out")"
+      [ ! -e "$LEAD_HOME" ] || fail "$case_name: the lead home stayed"
+    fi
+    [ ! -e "$LEAD_PARENT/data/retired-leads" ] || fail "$case_name: a copy folder was made"
+  done
+  pass "a lead without data, and a lead with open work, get no copy"
+}
+
+test_forced_retirement_saves_the_data_of_a_child_lead_first() {
+  local case_name child childwt copy
+  for case_name in saves pipe; do
+    make_retiring_lead "child-$case_name"
+    child="$TMP_ROOT/retire-child-$case_name/child"
+    childwt="$TMP_ROOT/retire-child-$case_name/child-worktree"
+    mark_firstmate_home "$child"
+    mkdir -p "$child/state" "$child/data"
+    printf 'nested\n' > "$child/.fm-secondmate-home"
+    printf 'nested report\n' > "$child/data/report.md"
+    fm_git_worktree "$LEAD_HOME/projects/alpha" "$childwt" forced-child
+    fm_write_secondmate_meta "$LEAD_HOME/state/nested.meta" "$child"
+    printf -- '- nested - nested domain (home: %s; scope: nested domain; projects: beta; added 2026-06-22)\n' \
+      "$child" >> "$LEAD_PARENT/data/secondmates.md"
+    fm_write_meta "$LEAD_HOME/state/build.meta" window=firstmate:fm-build "worktree=$childwt" \
+      "project=$LEAD_HOME/projects/alpha" harness=echo kind=ship mode=no-mistakes yolo=off
+    [ "$case_name" != pipe ] || mkfifo "$child/data/queue"
+    retire_lead --force
+    if [ "$case_name" = pipe ]; then
+      [ "$LEAD_RC" -ne 0 ] || fail "a pipe in a child lead did not stop the retirement"
+      [ -e "$childwt" ] && [ -e "$child/data/report.md" ] && [ -e "$LEAD_HOME/data/backlog.md" ] \
+        && [ -e "$LEAD_HOME/state/build.meta" ] || fail "a refused forced retirement deleted work or data"
+      assert_contains "$(cat "$LEAD_FAKE/out")" "$child/data/queue" "the pipe was not named"
+    else
+      [ "$LEAD_RC" -eq 0 ] || fail "forced retirement failed"$'\n'"$(cat "$LEAD_FAKE/out")"
+      copy=$(lead_copies | grep '/nested-')
+      [ "$(cat "$copy/data/report.md")" = 'nested report' ] || fail "the child lead data was not saved"
+      [ -n "$(lead_copies | grep '/domain-')" ] || fail "the lead data was not saved"
+    fi
+  done
+  pass "a forced retirement saves each child lead in the parent home, or deletes nothing"
+}
+
+test_retirement_with_its_records_inside_the_lead_home_saves_outside_it() {
+  make_retiring_lead inside
+  mkdir -p "$LEAD_HOME/data/.parent-route"
+  cp "$LEAD_PARENT/data/secondmates.md" "$LEAD_HOME/data/.parent-route/"
+  FM_DATA_OVERRIDE="$LEAD_HOME/data/.parent-route" retire_lead
+  [ "$LEAD_RC" -eq 0 ] || fail "retirement failed"$'\n'"$(cat "$LEAD_FAKE/out")"
+  [ "$(cat "$(lead_copies)/data/backlog.md")" = private ] || fail "the copy is not in the running home"
+  pass "a retirement whose records are inside the lead home saves into the running home"
+}
+
 # A second mate's status log relays child outcomes, so a merged child PR there
 # must never let the supervision branch retire the mate itself.
 test_branch_actor_cannot_retire_secondmate() {
@@ -3175,6 +3564,15 @@ test_secondmate_spawn_requires_seeded_matching_home
 test_secondmate_spawn_refuses_operational_dirs_outside_subhome
 test_fm_send_refuses_bare_window_without_home_meta
 test_secondmate_teardown_retires_empty_home
+test_secondmate_teardown_clears_lead_residue_from_the_returned_slot
+test_lead_residue_clear_refuses_unlanded_live_and_unknown_paths
+test_lead_retirement_saves_a_complete_copy_before_the_delete
+test_lead_retirement_deletes_nothing_when_the_copy_fails_or_differs
+test_lead_data_that_changes_after_its_copy_is_not_deleted
+test_second_retirement_never_replaces_a_saved_copy
+test_lead_retirement_without_data_or_with_open_work_makes_no_copy
+test_forced_retirement_saves_the_data_of_a_child_lead_first
+test_retirement_with_its_records_inside_the_lead_home_saves_outside_it
 test_branch_actor_cannot_retire_secondmate
 test_secondmate_teardown_refuses_ambiguous_and_mismatched_registry_bindings
 test_secondmate_teardown_sweeps_process_events_before_removal
