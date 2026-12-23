@@ -380,6 +380,47 @@ test_the_busy_event_goes_to_the_record() {
   pass "a busy event of the task gets to its record"
 }
 
+test_the_limit_mounts_the_record_of_its_task_only() {
+  local out arguments
+  prepare_limited record
+  printf 'kind=ship\n' > "$HOME_DIR/state/limited.meta"
+  printf 'kind=ship\n' > "$HOME_DIR/state/other.meta"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "case \" \$* \" in *\" --die-with-parent \"*) printf '%s\\n' \"\$*\" > '$CASE/bwrap.arguments' ;; esac" \
+    > "$FAKEBIN/bwrap"
+  chmod +x "$FAKEBIN/bwrap"
+  out=$(run_limited true) || fail "the start failed: $out"
+  arguments=$(cat "$CASE/bwrap.arguments")
+  [[ $arguments =~ --ro-bind-fd\ [0-9]+\ "$HOME_DIR/state/limited.meta"\  ]] ||
+    fail "the task record is not in the limit, read-only: $arguments"
+  assert_not_contains "$arguments" "$HOME_DIR/state/other.meta" "a record of a different task must stay out"
+  pass "the limit mounts the record of its task only, and read-only"
+}
+
+test_a_limited_worker_sends_its_result() {
+  local out head
+  prepare_limited message
+  git init -q --bare "$CASE/origin.git"
+  git -C "$WT" remote add origin "$CASE/origin.git"
+  git -C "$WT" push -q origin HEAD
+  head=$(git -C "$WT" rev-parse HEAD)
+  fm_write_meta "$HOME_DIR/state/limited.meta" kind=ship mode=direct-PR "worktree=$WT" "project=$PROJ"
+  fm_write_meta "$HOME_DIR/state/other.meta" kind=ship
+  jq -n '{schema: "fm-contract.v1", version: 1, worker: "limited", type: "back-end@v1",
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"}' \
+    > "$HOME_DIR/data/limited/contract.json"
+  jq -n --arg head "$head" '{type: "result", summary: "PR https://example.com/pull/1",
+    delivery: "https://example.com/pull/1", head: $head, success: {TEST_A: {state: "pass", proof: "p"}},
+    skills_used: [], open: [], lesson: "none"}' > "$CASE/scratch/draft.json"
+  out=$(run_limited "FM_HOME=$HOME_DIR $ROOT/bin/fm-message.sh limited $CASE/scratch/draft.json
+    cat $HOME_DIR/state/other.meta || echo record-hidden")
+  assert_contains "$out" "sent: done" "the worker should send its result from the limit: $out"
+  assert_contains "$out" record-hidden "a record of a different task is visible: $out"
+  assert_grep "done [at=" "$HOME_DIR/state/limited.status" "the status line should get to the record"
+  assert_present "$HOME_DIR/data/limited/result.json" "the result file should be written"
+  pass "a limited worker with a contract sends its result"
+}
+
 test_the_terminal_is_separate() {
   local out
   prepare_limited terminal
@@ -821,6 +862,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_sources_of_a_type_stay_outside_other_tenants
   test_an_accepted_hook_form_starts_in_the_limit
   test_each_other_hook_form_refuses_the_start
+  test_the_limit_mounts_the_record_of_its_task_only
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
@@ -831,6 +873,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_network_refuses_local_services
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record
+  test_a_limited_worker_sends_its_result
   test_the_terminal_is_separate
   test_the_guard_refuses_with_a_regular_file
   test_a_linked_guard_file_is_refused

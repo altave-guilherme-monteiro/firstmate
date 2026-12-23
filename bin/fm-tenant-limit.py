@@ -421,7 +421,8 @@ def type_sources(home: Path) -> tuple[Path, ...]:
 def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     inbox = f"{task.identifier}.inbox"
     code = tuple(task.code / name for name in ("bin", ".agents", "docs", "AGENTS.md"))
-    readable = (*code, session_folder(task), *task.visible)
+    record = task.state / f"{task.identifier}.meta"
+    readable = (*code, session_folder(task), record, *task.visible)
     mounts = (
         Mount(private / "state", task.state, Access.WRITE),
         Mount(task.state / inbox, task.state / inbox, Access.WRITE),
