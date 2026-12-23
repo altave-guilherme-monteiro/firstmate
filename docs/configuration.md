@@ -1439,6 +1439,8 @@ Thus these heavy tests are not found: a detached test outside the copy, and a te
 The machine identifies a worker only when its agent started after the `early-stop` line was added, so restart or finish older workers.
 An older worker has no launch marker, so it is not protected, and the early stop never ends it.
 The record that no identified worker remains names each such ship or scout worker, and gives this cause.
+It names a worker only when its agent runs on the recorded terminal of the task and holds no session lock, and it gives the home of a task of a lead home.
+When that terminal cannot be read, a separate record names the task and the cause.
 It also names a worker that a compound launch command started, because that command carries no marker.
 A raw launch command with `;`, `&`, `|`, or a line break is not identified.
 The early stop needs the Linux `/proc`, and it reports another system as not supported.

@@ -334,10 +334,21 @@ fm_es_block() {
 }
 
 fm_es_note_unprotected() {
-  local pid
-  for pid in ${FM_ES_UNMARKED[$1]:-}; do
-    fm_es_is_agent "$pid" || continue
-    FM_ES_UNPROTECTED+=("$2")
+  local key=$1 id=$2 meta=$3 pid agents='' limited where=''
+  for pid in ${FM_ES_UNMARKED[$key]:-}; do
+    case "$FM_ES_LOCKED" in *" $pid "*) continue ;; esac
+    ! fm_es_is_agent "$pid" || agents+=" $pid"
+  done
+  [ -n "$agents" ] || return 0
+  if ! fm_es_endpoint "$meta"; then
+    FM_ES_NOTES+=("unread-$id|the agent of task $id cannot be identified because $FM_ES_ENDPOINT_CAUSE, so that agent is not stopped")
+    return 0
+  fi
+  limited=$(fm_meta_get "$meta" tenant)
+  for pid in $agents; do
+    fm_es_pane_of "$pid" "$limited" || continue
+    [ "${meta%/*}" -ef "$STATE" ] || where=" (records in ${meta%/*})"
+    FM_ES_UNPROTECTED+=("$id$where")
     return 0
   done
 }
@@ -352,7 +363,7 @@ fm_es_identify_record() {
   [ -n "$gen" ] || return 0
   key="$canonical/$id.inbox|$gen"
   if [ -z "${FM_ES_MARKED[$key]:-}" ]; then
-    [ "$kind" = secondmate ] || fm_es_note_unprotected "$canonical/$id.inbox|$id" "$id"
+    [ "$kind" = secondmate ] || fm_es_note_unprotected "$canonical/$id.inbox|$id" "$id" "$meta"
     return 0
   fi
   fm_es_endpoint "$meta" || true
@@ -716,7 +727,7 @@ fm_es_stop_newest_worker() {
 }
 
 fm_es_act() {
-  local note heavy=0 blocked='' unprotected=''
+  local note heavy=0 blocked='' unprotected='' unmarked_list=''
   if ! fm_local_firstmate_state_dirs "$STATE"; then
     fm_es_report_once homes "the list of homes cannot be read ($FM_LOCAL_FIRSTMATE_ERROR), so nothing is stopped; $FM_ES_VALUES"
     return
@@ -736,8 +747,10 @@ fm_es_act() {
   elif [ -n "$blocked" ]; then
     fm_es_report_once "newer-$blocked" "task $blocked can be the newest worker and cannot be identified because $FM_ES_BLOCK_WHY, so no worker is stopped; tell the user; $FM_ES_VALUES"
   else
-    [ "${#FM_ES_UNPROTECTED[@]}" -eq 0 ] ||
-      unprotected="these workers have no launch mark (started before the early-stop line, or with a compound launch command), so they are not protected: ${FM_ES_UNPROTECTED[*]}; restart or finish them; "
+    if [ "${#FM_ES_UNPROTECTED[@]}" -gt 0 ]; then
+      printf -v unmarked_list '%s, ' "${FM_ES_UNPROTECTED[@]}"
+      unprotected="these workers have no launch mark (started before the early-stop line, or with a compound launch command), so they are not protected: ${unmarked_list%, }; restart or finish them; "
+    fi
     fm_es_report_once no-worker "no identified worker remains and memory is still low; new starts are refused; ${unprotected}tell the user; $FM_ES_VALUES"
   fi
   fm_es_save 0 "$FM_ES_EPOCH" "$FM_ES_PSWPIN"
