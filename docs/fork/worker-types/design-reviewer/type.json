@@ -1,0 +1,15 @@
+{
+  "schema": "fm-worker-type.v1",
+  "name": "design-reviewer",
+  "version": 1,
+  "model": "opus",
+  "effort": "medium",
+  "delivery": ["document"],
+  "skills": [{ "name": "product-design", "from": "home", "open": "any", "required": false }],
+  "tools": ["Bash", "Read", "Skill", "Write"],
+  "hooks": [],
+  "limits": {
+    "write": ["task"],
+    "forbidden": ["Edit the work"]
+  }
+}

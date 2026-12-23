@@ -159,6 +159,7 @@ A lead copies them into the worker instructions, and only the skill gate blocks 
 | Product | HTML designer | Pages and prototypes | sonnet, medium | `product-design`, `dataviz` | `product-design-gate` |
 | Product | Presenter | Presentations | opus, medium | `presentation`, `dataviz` | `skill-gate`, `slide-check` |
 | Product | Flow reviewer | Use cases and user flows | opus, medium | `product-design`, product UX, `playwright-cli` | `proof-check` |
+| Product | Design reviewer | Review of a design from its images. It never edits. | opus, medium | `product-design` | Common hooks only |
 | Technical | Front end | Screens from an approved design | sonnet, low | `ponytail`, `product-design`, engineering standard | `skill-gate`, `commit-check`, `product-design-gate` |
 | Technical | Back end | Services and contracts | sonnet, low | `ponytail`, engineering standard | `skill-gate`, `commit-check` |
 | Technical | DevOps | Continuous integration, images, and hosts | sonnet, medium | `ponytail`, engineering standard, programme knowledge | `skill-gate`, `commit-check`, `named-host` |

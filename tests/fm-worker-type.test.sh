@@ -445,7 +445,7 @@ assert_difference() {
 
 test_type_folders_agree_with_their_old_files() {
   local name output
-  for name in back-end reviewer; do
+  for name in back-end reviewer design-reviewer; do
     assert_valid "$name/type.json" check_type "$TYPES/$name/type.json" "$name"
     output=$(type_differences "$TYPES/$name.md" "$TYPES/$name")
     [ -z "$output" ] || fail "$name and $name.md disagree in: $output"
@@ -622,6 +622,10 @@ test_a_reviewer_cannot_write_the_copy() {
   assert_contains "$OUTPUT" "--tools=Bash,Skill,Write" "an excluded tool stays"
   setting '.permissions.deny' | grep -qF "Edit(/$COPY/**)" || fail "the copy is writable"
   [ "$(setting 'has("attribution")')" = false ] || fail "attribution does not follow the home"
+  home_new design-reviewer-copy
+  assert_built design-reviewer
+  assert_contains "$OUTPUT" "--tools=Bash,Read,Skill,Write" "a design reviewer has an edit tool"
+  setting '.permissions.deny' | grep -qF "Edit(/$COPY/**)" || fail "the design reviewer can write the copy"
   pass "a type without a write limit of copy cannot write the copy"
 }
 
