@@ -1288,6 +1288,10 @@ secondmate_liveness_tick() {
         fi
         ;;
       alive)
+        if fm_secondmate_liveness_suspension_due "$id"; then
+          reason="check: secondmate $id left alone: $FM_SM_LIVE_SUSPENDED"
+          notify_key="secondmate-suspended-$id-$now"
+        fi
         if [ -e "$bound_marker" ] || [ -L "$bound_marker" ]; then
           if ! fm_secondmate_liveness_ledger_add "$id" rearmed; then
             err="relaunch ledger is unwritable; auto-relaunch stays paused"
@@ -1307,6 +1311,7 @@ secondmate_liveness_tick() {
       if printf '%s\n' "$queued" | grep -Fx "$notify_key" >/dev/null 2>&1 \
         || fm_wake_append check "$notify_key" "$reason"; then
         [ -n "$first_reason" ] || first_reason=$reason
+        [ "$FM_SM_LIVE_STATUS" != alive ] || fm_secondmate_liveness_suspension_reported "$id"
       else
         err="check wake row could not be queued: $reason"
       fi

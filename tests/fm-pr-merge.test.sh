@@ -57,7 +57,8 @@ make_case() {
     "worktree=$case_dir/wt" \
     "project=$case_dir/project" \
     "kind=ship" \
-    "mode=no-mistakes"
+    "mode=no-mistakes" \
+    "yolo=on"
   printf '%s\n' \
     'state=MERGED' \
     'merged=true' \
@@ -72,6 +73,20 @@ make_case() {
   # pushed ship task's is, so fm-pr-check.sh's named-head gate accepts it when
   # the forge supplies no head (GitLab). No project clone exists on disk.
   printf '%s\n' "$case_dir"
+}
+
+seed_released_hold() {
+  local case_dir=$1 hold=$2 words=$3 home
+  home="$case_dir/home"
+  printf '%s\n' "$words" > "$case_dir/$hold.words"
+  (cd "$home" && tasks-axi add "$hold" "Captain call $hold" --kind ship --repo sample >/dev/null) \
+    || fail "seed_released_hold: could not add $hold"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-captain-hold.sh" \
+    hold "$hold" --reason "the user decides" >/dev/null \
+    || fail "seed_released_hold: could not hold $hold"
+  FM_HOME="$home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-captain-hold.sh" \
+    answer "$hold" --decision-file "$case_dir/$hold.words" --release >/dev/null \
+    || fail "seed_released_hold: could not release $hold"
 }
 
 # The base branch's required checks as GitHub reports them: the classic branch
@@ -3120,7 +3135,7 @@ test_expected_head_keeps_existing_refusals() {
   write_away_record "$case_dir" --words 'merge task-x1 when green'
   set +e
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/215 \
-    --expected-head "$head" --allow-red lint \
+    --expected-head "$head" --allow-red lint --instruction waiver-lint \
     > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
@@ -3620,6 +3635,339 @@ test_forgejo_rejected_merge_is_never_trusted_by_exit_status
 test_forgejo_transient_confirm_read_failure_still_persists_authority
 test_forgejo_merge_method_and_extra_args
 
+make_unapproved_case() {
+  local case_dir
+  case_dir=$(make_case "$1")
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" "$2"
+  : > "$case_dir/gh-axi.log"
+  if [ "${3:-}" = absent ]; then
+    grep -v '^yolo=' "$case_dir/state/task-x1.meta" > "$case_dir/state/task-x1.meta.tmp"
+    mv "$case_dir/state/task-x1.meta.tmp" "$case_dir/state/task-x1.meta"
+  else
+    printf 'yolo=%s\n' "${3:-off}" >> "$case_dir/state/task-x1.meta"
+  fi
+  printf '%s\n' "$case_dir"
+}
+
+test_yolo_off_merge_needs_a_released_hold() {
+  local case_dir rc url=https://github.com/example/repo/pull/71 label
+  for label in off absent; do
+    case_dir=$(make_unapproved_case "yolo-$label-unapproved" 7171717171717171717171717171717171717171 "$label")
+    set +e
+    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    expect_code 1 "$rc" "yolo-$label: a merge with no recorded approval must refuse"
+    assert_grep "needs the user's recorded approval" "$case_dir/stderr" \
+      "yolo-$label: the refusal did not name the missing approval"
+    assert_no_grep 'pr merge' "$case_dir/gh.log" "yolo-$label: gh pr merge ran with no approval"
+  done
+
+  case_dir=$(make_unapproved_case yolo-off-held 7272727272727272727272727272727272727272)
+  (cd "$case_dir/home" && tasks-axi add task-x1 "Ship it" --kind ship --repo sample >/dev/null)
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-captain-hold.sh" \
+    hold task-x1 --reason "the user decides the merge" >/dev/null || fail "yolo-off-held: could not hold the task"
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "yolo-off-held: a still-held task must refuse"
+  assert_grep 'still held for the captain' "$case_dir/stderr" "yolo-off-held: the hold refusal was lost"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "yolo-off-held: gh pr merge ran on a held task"
+
+  case_dir=$(make_unapproved_case yolo-off-closed-answer 7373737373737373737373737373737373737373)
+  (cd "$case_dir/home" && tasks-axi add task-x1 "Ship it" --kind ship --repo sample >/dev/null)
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-captain-hold.sh" \
+    hold task-x1 --reason "the user decides the merge" >/dev/null || fail "yolo-off-closed-answer: could not hold the task"
+  printf 'Looks fine.\n' > "$case_dir/words"
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-captain-hold.sh" \
+    answer task-x1 --decision-file "$case_dir/words" >/dev/null || fail "yolo-off-closed-answer: could not answer"
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "yolo-off-closed-answer: an answer that is not a release must not approve a merge"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "yolo-off-closed-answer: gh pr merge ran without a release"
+  pass "fm-pr-merge refuses a yolo-off merge that has no released captain hold"
+}
+
+test_yolo_off_merge_proceeds_after_a_release() {
+  local case_dir rc
+  case_dir=$(make_unapproved_case yolo-off-released 7474747474747474747474747474747474747474)
+  seed_released_hold "$case_dir" task-x1 "Merge https://github.com/example/repo/pull/74"
+  set +e
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/74 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "yolo-off-released: a released hold must let the merge proceed: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 74 example/repo --squash
+  pass "fm-pr-merge merges a yolo-off task once the user's release is recorded"
+}
+
+approval_hold() {  # <case-dir> <captain-hold args...>
+  local case_dir=$1
+  shift
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-captain-hold.sh" "$@"
+}
+
+seed_typed_hold() {  # <case-dir> <question-id> <question> <label-a> <label-b>
+  local case_dir=$1
+  jq -cn --arg id "$2" --arg text "$3" --arg a "$4" --arg b "$5" \
+    '{kind:"question",questions:[{id:$id,text:$text,options:[{id:"a",label:$a},{id:"b",label:$b}],class:"merge",undo_cost:"hours"}]}' \
+    > "$case_dir/$2.spec.json"
+  [ -e "$case_dir/home/.seeded" ] || {
+    (cd "$case_dir/home" && tasks-axi add task-x1 "Ship it" --kind ship --repo sample >/dev/null)
+    : > "$case_dir/home/.seeded"
+  }
+  approval_hold "$case_dir" hold task-x1 --spec "$case_dir/$2.spec.json" >/dev/null \
+    || fail "seed_typed_hold: could not hold"
+}
+
+seed_typed_answer() {  # <case-dir> <question-id> <question> <label-a> <label-b> <option> [<note>]
+  seed_typed_hold "$1" "$2" "$3" "$4" "$5"
+  approval_hold "$1" decide task-x1 "$2" --option "$6" ${7:+--note "$7"} >/dev/null \
+    || fail "seed_typed_answer: could not answer"
+}
+
+merge_is_refused() {  # <case-dir> <pr-number> <label> [<merge args...>]
+  local case_dir=$1 number=$2 label=$3 rc url
+  shift 3
+  url=https://github.com/example/repo/pull/$number
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" "$@" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "$label: the merge must refuse: $(cat "$case_dir/stderr")"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "$label: gh pr merge ran"
+  assert_grep "exactly 'Merge $url'" "$case_dir/stderr" "$label: the refusal did not name the necessary answer"
+}
+
+test_yolo_off_merge_refuses_a_record_that_does_not_permit_this_pr() {
+  local case_dir head=7171717171717171717171717171717171717171 url=https://github.com/example/repo/pull/71
+
+  case_dir=$(make_unapproved_case approval-typed-no "$head")
+  seed_typed_answer "$case_dir" q "Merge the PR now?" Merge "Do not merge" b
+  merge_is_refused "$case_dir" 71 "typed no"
+
+  case_dir=$(make_unapproved_case approval-typed-other "$head")
+  seed_typed_answer "$case_dir" q "Which log format?" A B a
+  merge_is_refused "$case_dir" 71 "typed answer to a different question"
+
+  case_dir=$(make_unapproved_case approval-rework "$head")
+  seed_released_hold "$case_dir" task-x1 "Do not merge this. Rework it first."
+  merge_is_refused "$case_dir" 71 "a recorded refusal"
+
+  case_dir=$(make_unapproved_case approval-no-url "$head")
+  seed_released_hold "$case_dir" task-x1 "Do not merge $url"
+  merge_is_refused "$case_dir" 71 "a refusal that names the PR"
+
+  case_dir=$(make_unapproved_case approval-second-line "$head")
+  seed_released_hold "$case_dir" task-x1 "Do not do this:"$'\n'"Merge $url"
+  merge_is_refused "$case_dir" 71 "an approval form that is not the first line"
+
+  case_dir=$(make_unapproved_case approval-wait-line "$head")
+  seed_released_hold "$case_dir" task-x1 "Merge $url"$'\n'"Wait, not yet."
+  merge_is_refused "$case_dir" 71 "a second line after the approval"
+
+  case_dir=$(make_unapproved_case approval-keyed-shape "$head")
+  seed_released_hold "$case_dir" task-x1 $'Captain answered this call through chat.\nTask: task-x1\nAnswer: yes\nAnswer as shown to the captain: '"Merge $url"$'\nDo not merge'
+  merge_is_refused "$case_dir" 71 "a shown answer with a second line"
+
+  case_dir=$(make_unapproved_case approval-two-questions "$head")
+  jq -cn --arg url "$url" '{kind:"question",questions:[
+      {id:"q",text:"Merge the PR now?",options:[{id:"a",label:("Merge " + $url)},{id:"b",label:"Do not merge"}],class:"merge",undo_cost:"hours"},
+      {id:"r",text:"Merge after the rework?",options:[{id:"a",label:("Merge " + $url)},{id:"b",label:"Do not merge"}],class:"merge",undo_cost:"hours"}]}' \
+    > "$case_dir/two.spec.json"
+  (cd "$case_dir/home" && tasks-axi add task-x1 "Ship it" --kind ship --repo sample >/dev/null)
+  approval_hold "$case_dir" hold task-x1 --spec "$case_dir/two.spec.json" >/dev/null || fail "two questions: could not hold"
+  approval_hold "$case_dir" decide task-x1 r --option b >/dev/null || fail "two questions: could not refuse"
+  sleep 1
+  approval_hold "$case_dir" decide task-x1 q --option a >/dev/null || fail "two questions: could not approve"
+  merge_is_refused "$case_dir" 71 "one answer permits and one refuses"
+
+  local order labels
+  for order in approving-first refusing-first; do
+    case_dir=$(make_unapproved_case "approval-same-id-$order" "$head")
+    case "$order" in
+      approving-first) labels=$(jq -cn --arg url "$url" '["Merge " + $url, "Do not merge"]') ;;
+      refusing-first) labels=$(jq -cn --arg url "$url" '["Do not merge", "Merge " + $url]') ;;
+    esac
+    jq -cn --argjson labels "$labels" \
+      '{kind:"question",questions:[{id:"q",text:"Merge the PR now?",options:[$labels[]|{id:"a",label:.}],class:"merge",undo_cost:"hours"}]}' \
+      > "$case_dir/same.spec.json"
+    (cd "$case_dir/home" && tasks-axi add task-x1 "Ship it" --kind ship --repo sample >/dev/null)
+    approval_hold "$case_dir" hold task-x1 --spec "$case_dir/same.spec.json" >/dev/null || fail "$order: could not hold"
+    approval_hold "$case_dir" decide task-x1 q --option a >/dev/null || fail "$order: could not answer"
+    merge_is_refused "$case_dir" 71 "two options with one id, $order"
+  done
+
+  case_dir=$(make_unapproved_case approval-imitated-keyed "$head")
+  seed_released_hold "$case_dir" task-x1 $'Captain answered this with NO, do not merge, through chat.\nWait for the rework.\nAnswer: '"Merge $url"
+  merge_is_refused "$case_dir" 71 "a text that imitates a keyed answer"
+
+  case_dir=$(make_unapproved_case approval-imitated-second-line "$head")
+  seed_released_hold "$case_dir" task-x1 $'Captain answered this call through chat.\nDo not merge.\nAnswer: '"Merge $url"
+  merge_is_refused "$case_dir" 71 "a keyed answer with a wrong second line"
+
+  case_dir=$(make_unapproved_case approval-longer-number "$head")
+  seed_released_hold "$case_dir" task-x1 "Merge ${url}2"
+  merge_is_refused "$case_dir" 71 "an approval of PR 712 for PR 71"
+
+  case_dir=$(make_unapproved_case approval-shorter-number "$head")
+  seed_released_hold "$case_dir" task-x1 "Merge $url"
+  merge_is_refused "$case_dir" 712 "an approval of PR 71 for PR 712"
+
+  case_dir=$(make_unapproved_case approval-note "$head")
+  seed_typed_answer "$case_dir" q "Merge the PR now?" "Merge $url" "Do not merge" a "not before the release"
+  merge_is_refused "$case_dir" 71 "an approving option with a note"
+
+  case_dir=$(make_unapproved_case approval-older-question "$head")
+  seed_typed_answer "$case_dir" q "Merge the PR now?" "Merge $url" "Do not merge" a
+  sleep 1
+  seed_typed_answer "$case_dir" later "Which log format?" A B a
+  merge_is_refused "$case_dir" 71 "an approval from an earlier hold"
+
+  case_dir=$(make_unapproved_case approval-board-word "$head")
+  seed_released_hold "$case_dir" task-x1 merge
+  merge_is_refused "$case_dir" 71 "the word merge alone"
+
+  case_dir=$(make_unapproved_case approval-other-task "$head")
+  seed_released_hold "$case_dir" other-task "Merge $url"
+  merge_is_refused "$case_dir" 71 "the record of a different task"
+
+  case_dir=$(make_unapproved_case approval-held-again "$head")
+  seed_released_hold "$case_dir" task-x1 "Merge $url"
+  approval_hold "$case_dir" hold task-x1 --reason "one more question" >/dev/null || fail "could not hold again"
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  set -e
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "held again: gh pr merge ran"
+
+  case_dir=$(make_unapproved_case approval-override-only "$head")
+  merge_is_refused "$case_dir" 71 "--attended-override alone" --attended-override
+  pass "fm-pr-merge refuses a yolo-off merge unless the newest answer permits exactly this PR"
+}
+
+test_yolo_off_merge_accepts_an_answer_that_permits_this_pr() {
+  local case_dir head=7777777777777777777777777777777777777777 url=https://github.com/example/repo/pull/77 label
+
+  for label in text typed note keyed; do
+    case_dir=$(make_unapproved_case "approval-yes-$label" "$head")
+    case "$label" in
+      text) seed_released_hold "$case_dir" task-x1 "Merge $url  "$'\n\n' ;;
+      typed) seed_typed_answer "$case_dir" q "Merge the PR now?" "Merge $url" "Do not merge" a ;;
+      note)
+        seed_typed_hold "$case_dir" q "Merge the PR now?" A B
+        approval_hold "$case_dir" decide task-x1 q --option - --note "Merge $url" >/dev/null || fail "note: could not answer"
+        ;;
+      keyed)
+        (cd "$case_dir/home" && tasks-axi add task-x1 "Ship it" --kind ship --repo sample >/dev/null)
+        approval_hold "$case_dir" hold task-x1 --reason "the user decides" >/dev/null || fail "keyed: could not hold"
+        printf 'task-x1\tyes\tMerge %s\trelease\n' "$url" \
+          | approval_hold "$case_dir" answers --source board >/dev/null || fail "keyed: could not answer"
+        ;;
+    esac
+    run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+      || fail "approval-yes-$label: the merge must proceed: $(cat "$case_dir/stderr")"
+    assert_logged_gh_merge "$case_dir" 77 example/repo --squash
+  done
+  pass "fm-pr-merge merges a yolo-off task on an answer that permits exactly this PR"
+}
+
+test_yolo_off_merge_under_away_needs_an_earlier_release() {
+  local case_dir rc url=https://github.com/example/repo/pull/76
+  case_dir=$(make_unapproved_case away-yolo-off-unapproved 7676767676767676767676767676767676767676)
+  write_away_record "$case_dir" --words 'merge task-x1 when green'
+  set +e
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "away-yolo-off-unapproved: away words alone must not stand in for the recorded approval"
+  assert_grep "needs the user's recorded approval" "$case_dir/stderr" "away-yolo-off-unapproved: wrong refusal"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "away-yolo-off-unapproved: gh pr merge ran"
+
+  case_dir=$(make_unapproved_case away-yolo-off-released 7676767676767676767676767676767676767676)
+  seed_released_hold "$case_dir" task-x1 "Merge $url"
+  write_away_record "$case_dir" --words 'merge task-x1 when green'
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "away-yolo-off-released: an approval recorded before away must merge: $(cat "$case_dir/stderr")"
+  assert_logged_gh_merge "$case_dir" 76 example/repo --squash
+  pass "fm-pr-merge under away merges a yolo-off task only on an approval recorded before away"
+}
+
+test_allow_red_needs_an_instruction_naming_the_check() {
+  local case_dir rc head=7575757575757575757575757575757575757575 url=https://github.com/example/repo/pull/75
+  case_dir=$(make_unapproved_case allow-red-no-instruction "$head" on)
+  write_github_red_json "$case_dir" "$head" lint
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 2 "$rc" "allow-red-no-instruction: --allow-red alone must be a usage error"
+  assert_grep '--allow-red requires --instruction' "$case_dir/stderr" "allow-red-no-instruction: wrong refusal"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "allow-red-no-instruction: gh pr merge ran"
+
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" --instruction waiver-lint > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 2 "$rc" "instruction-alone: --instruction without --allow-red must be a usage error"
+  assert_grep '--instruction applies only to --allow-red' "$case_dir/stderr" "instruction-alone: wrong refusal"
+
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint --instruction 'bad id' > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 2 "$rc" "instruction-bad-id: a non-slug hold id must be a usage error"
+
+  case_dir=$(make_unapproved_case allow-red-missing-hold "$head" on)
+  write_github_red_json "$case_dir" "$head" lint
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint --instruction waiver-lint > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "allow-red-missing-hold: a hold that does not exist must refuse the waiver"
+  assert_grep 'the red check is not waived' "$case_dir/stderr" "allow-red-missing-hold: wrong refusal"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "allow-red-missing-hold: gh pr merge ran"
+
+  case_dir=$(make_unapproved_case allow-red-other-words "$head" on)
+  write_github_red_json "$case_dir" "$head" lint
+  seed_released_hold "$case_dir" waiver-other "Merge it and waive the unit check."
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint --instruction waiver-other > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "allow-red-other-words: words that do not name the check must refuse the waiver"
+  assert_grep "exact check name 'lint'" "$case_dir/stderr" "allow-red-other-words: the refusal did not name the check"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "allow-red-other-words: gh pr merge ran"
+
+  case_dir=$(make_unapproved_case allow-red-unreleased "$head" on)
+  write_github_red_json "$case_dir" "$head" lint
+  (cd "$case_dir/home" && tasks-axi add waiver-open "Waive lint" --kind ship --repo sample >/dev/null)
+  FM_HOME="$case_dir/home" FM_STATE_OVERRIDE="$case_dir/state" "$ROOT/bin/fm-captain-hold.sh" \
+    hold waiver-open --reason "waive the lint check?" >/dev/null || fail "allow-red-unreleased: could not hold"
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint --instruction waiver-open > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "allow-red-unreleased: a hold the user has not released must refuse the waiver"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "allow-red-unreleased: gh pr merge ran"
+
+  case_dir=$(make_unapproved_case allow-red-yolo-off "$head" off)
+  write_github_red_json "$case_dir" "$head" lint
+  seed_released_hold "$case_dir" waiver-lint "Waive the lint check."
+  set +e
+  run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint --instruction waiver-lint > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "allow-red-yolo-off: a waiver must not stand in for the merge approval itself"
+  assert_grep "needs the user's recorded approval" "$case_dir/stderr" "allow-red-yolo-off: wrong refusal"
+  assert_no_grep 'pr merge' "$case_dir/gh.log" "allow-red-yolo-off: gh pr merge ran"
+  pass "fm-pr-merge ties --allow-red to a released hold whose recorded words name the check"
+}
+
 # The merge gate asks whether the task is still held for the captain. A home
 # that carries no backlog records no captain calls at all, so nothing can be
 # held and the merge must proceed; a backlog that EXISTS but cannot be read may
@@ -4039,7 +4387,8 @@ test_github_behind_updates_and_rechecks_before_merge() {
   jq '.mergeable = "MERGEABLE"' "$case_dir/github-view-after-update.json" \
     > "$case_dir/github-view-after-update-final.json"
   printf '%s\n' "$new_head" > "$case_dir/github-head-after-update"
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6186 --update-branch --allow-red ci -- --squash \
+  seed_released_hold "$case_dir" waiver-ci "Merge it and waive the ci check."
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6186 --update-branch --allow-red ci --instruction waiver-ci -- --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "github-behind-unknown-after-waived-red: UNKNOWN beside a waived failure should be awaited: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 6186 example/repo --squash
@@ -4111,8 +4460,9 @@ test_github_red_checks_refuse_and_allow_red_waives_named() {
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
   write_github_red_json "$case_dir" "$head" lint
+  seed_released_hold "$case_dir" waiver-lint "Merge it and waive the lint check."
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/81 \
-    --allow-red lint \
+    --allow-red lint --instruction waiver-lint \
     > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "github-allow-red: named waiver should merge"
   assert_logged_gh_merge "$case_dir" 81 example/repo --squash
   pass "fm-pr-merge refuses red GitHub checks and waives only a named --allow-red check"
@@ -4367,9 +4717,10 @@ test_allow_red_still_waives_only_the_current_failure() {
     "$(check_run ci COMPLETED SUCCESS 2026-01-01T00:00:09Z)" \
     "$(check_run lint COMPLETED FAILURE 2026-01-01T00:00:09Z)"
 
+  seed_released_hold "$case_dir" waiver-ci "Merge it and waive the ci check."
   set +e
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/95 \
-    --allow-red ci > "$case_dir/stdout" 2> "$case_dir/stderr"
+    --allow-red ci --instruction waiver-ci > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
   expect_code 1 "$rc" "superseded-allow-red-wrong-name: waiving the green check must not merge"
@@ -4385,8 +4736,9 @@ test_allow_red_still_waives_only_the_current_failure() {
     "$(check_run ci COMPLETED FAILURE 2026-01-01T00:00:01Z)" \
     "$(check_run ci COMPLETED SUCCESS 2026-01-01T00:00:09Z)" \
     "$(check_run lint COMPLETED FAILURE 2026-01-01T00:00:09Z)"
+  seed_released_hold "$case_dir" waiver-lint "Merge it and waive the lint check."
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/96 \
-    --allow-red lint > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    --allow-red lint --instruction waiver-lint > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "superseded-allow-red-named: the named waiver should merge"$'\n'"$(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 96 example/repo --squash
   pass "fm-pr-merge keeps --allow-red scoped to its named check beside a superseded failure"
@@ -4399,10 +4751,11 @@ test_allow_red_is_refused_while_away() {
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
   write_github_red_json "$case_dir" "$head" lint
+  seed_released_hold "$case_dir" waiver-lint "Merge it and waive the lint check."
   write_away_record "$case_dir" --words 'merge task-x1 when green'
   set +e
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/82 \
-    --allow-red lint \
+    --allow-red lint --instruction waiver-lint \
     > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
@@ -4419,8 +4772,9 @@ test_allow_red_is_refused_while_away() {
   write_away_record "$case_dir" --words 'merge task-x1 when green'
   mv "$case_dir/state/.afk-contract" "$case_dir/away-record-after-view"
   set +e
+  seed_released_hold "$case_dir" waiver-lint "Merge it and waive the lint check."
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/82 \
-    --allow-red lint \
+    --allow-red lint --instruction waiver-lint \
     > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
@@ -4443,7 +4797,8 @@ test_quiet_record_keeps_merges_attended() {
   add_gh_mocks "$case_dir" "$head"
   write_github_red_json "$case_dir" "$head" lint
   FM_AFK_MODE=quiet write_away_record "$case_dir"
-  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint \
+  seed_released_hold "$case_dir" waiver-lint "Merge it and waive the lint check."
+  FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint --instruction waiver-lint \
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "quiet-allow-red: the attended waiver was refused under quiet mode: $(cat "$case_dir/stderr")"
   assert_no_grep 'attended-only' "$case_dir/stderr" \
@@ -4491,8 +4846,6 @@ test_away_record_permits_any_green_merge_under_away_authority() {
   head=acacacacacacacacacacacacacacacacacacacac
   url=https://github.com/example/repo/pull/83
 
-  # No yolo, no per-task grant: the record's presence is the whole mechanical
-  # fact, so a green merge proceeds and the ledger tags it away.
   case_dir=$(make_case away-green)
   mkdir -p "$case_dir/wt" "$case_dir/home"
   add_gh_mocks "$case_dir" "$head"
@@ -4540,7 +4893,7 @@ test_away_record_permits_any_green_merge_under_away_authority() {
     *"$url") ;;
     *) fail "attended-untagged: the attended outcome carried an authority tag: $(grep -F 'merge landed' "$case_dir/state/.wake-queue")" ;;
   esac
-  pass "while the away-posture record exists any green merge lands under away authority, yolo or not, and attended merges stay untagged"
+  pass "while the away-posture record exists a permitted green merge lands under away authority, and attended merges stay untagged"
 }
 
 # While the away-posture record exists main is parked, so the supervision
@@ -4568,7 +4921,6 @@ test_away_branch_actor_merges_green_under_the_record() {
   [ ! -e "$case_dir/gh.log" ] || assert_no_grep 'pr ' "$case_dir/gh.log" \
     "away-branch-attended: gh ran for an attended branch merge"
 
-  # No yolo and no grant list: the record alone relocates the green merge.
   case_dir=$(make_case away-branch-green)
   mkdir -p "$case_dir/wt" "$case_dir/home"
   add_gh_mocks "$case_dir" "$head"
@@ -4601,7 +4953,7 @@ test_away_branch_actor_merges_green_under_the_record() {
   assert_no_grep 'pr merge' "$case_dir/gh.log" \
     "away-branch-red: gh pr merge ran for a red branch merge while away"
   set +e
-  FM_SUPERVISION_ACTOR=branch FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint \
+  FM_SUPERVISION_ACTOR=branch FM_TEST_HOME="$case_dir/home" run_pr_merge "$case_dir" task-x1 "$url" --allow-red lint --instruction waiver-lint \
     > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
@@ -5525,6 +5877,12 @@ test_distinct_merged_prs_keep_distinct_wakes
 test_uncommitted_marker_retry_is_never_silent
 test_secondmate_without_parent_binding_is_loud
 test_absent_backlog_still_merges
+test_yolo_off_merge_needs_a_released_hold
+test_yolo_off_merge_proceeds_after_a_release
+test_yolo_off_merge_refuses_a_record_that_does_not_permit_this_pr
+test_yolo_off_merge_accepts_an_answer_that_permits_this_pr
+test_yolo_off_merge_under_away_needs_an_earlier_release
+test_allow_red_needs_an_instruction_naming_the_check
 test_unreadable_backlog_refuses_the_merge
 test_unreadable_backend_config_refuses_the_merge
 test_unreadable_user_backend_config_refuses_the_merge

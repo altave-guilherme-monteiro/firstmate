@@ -1311,7 +1311,7 @@ permanent_memory=2G     # main home only: the protected part of total_memory_max
 Every key is optional.
 A size is bytes with an optional `K`, `M`, `G`, or `T` suffix, or `infinity`; a quota is a percentage.
 An unknown key or a malformed value makes the file invalid: the spawn refuses and `bin/fm-capacity.sh` exits 1 naming the line.
-The limits are applied with `systemctl --user set-property --runtime` at each hc spawn, so they last until the next reboot or the next spawn.
+The limits are applied with `systemctl --user set-property --runtime` at each hc spawn, and at a session start that moves its process, so they last until the next reboot or the next such step.
 When systemd user is not available, the spawn warns and launches unchanged.
 
 `permanent_memory` gives the permanent agents a protected part of the total limit.
@@ -1333,9 +1333,13 @@ graph TD
   The system can still select a permanent process first when that process holds about 80% of the total limit more than each worker.
 - The workers reach their own limit before the total limit, so the permanent agents always have at least `permanent_memory` below the total.
 - `MemoryMin` also goes on each permanent scope, because without the `memory_recursiveprot` mount option the slice value alone protects no process.
-- An Orchestrator that you start by hand is in this slice only with this command: `systemd-run --user --scope --slice=fm-permanent.slice -p MemoryMin=2G -- claude`, with your value and your agent command.
-- A terminal keeps its slice, so a running agent, and a relaunch into the same terminal, stay in the old slice.
-  An agent moves at its next start in a new terminal.
+- At each session start, the process that holds the session lock of a home moves into this slice, when it is not there.
+  The move is live, so you start the Orchestrator with your usual agent command.
+  Only that process moves: processes that it started earlier stay, and memory already in use stays counted in the old group.
+  When the move fails, one line gives the reason, and the session start continues.
+  The memory values need the `memory` controller on cgroup v2; on a host that has it on cgroup v1, the process moves and the values have no effect.
+- A terminal keeps its slice, so a running worker, and a relaunch into the same terminal, stay in the old slice.
+  A worker moves at its next start in a new terminal.
 - Another backend gets no hard limit.
 
 A fresh hc spawn whose slice has under 1 GB free below `memory_high`, else `memory_max`, prints `deferred:` and exits 75, and the backlog item stays queued.
@@ -1401,7 +1405,9 @@ The condition must be true in three measurements in sequence, and after each act
   It freezes the processes of the worker, then it kills them, so no shell trap runs.
   Only `git` gets `SIGTERM`, so that it removes its own locks.
   When a step ends during a stop, after the early stop froze a process, the next step completes the stop, also when memory is normal again.
-  When no process was frozen, the record is removed, and the count of three measurements starts again.
+  When no process was frozen, or the agent runs and no process of the stop is suspended, the record is removed, the worker continues, and the count of three measurements starts again.
+  Before that, each process that the stop froze gets `SIGCONT`, so a suspension that still waits is removed.
+  A process that was suspended before the stop, or had a suspension waiting, gets no `SIGCONT`.
 - The Orchestrator, the leads, and the programs of the user are never stopped.
   When the machine cannot identify a process for certain, it does not stop it, and it wakes the Orchestrator one time.
   When a worker has a running agent with its launch marker that cannot be identified, and its task can be the newest, no worker is stopped.
@@ -1414,6 +1420,8 @@ The condition must be true in three measurements in sequence, and after each act
   A step that reaches its limit writes one record for each low memory period.
 - Each stop wakes the Orchestrator of the root home with the worker, the reason, and the measured values.
   When no identified worker remains, the user must be told.
+  No report comes while the wake queue cannot be written.
+  The record stays open until the report is complete, also after a new start, and the protection continues.
 - Nothing starts again automatically.
   Start the task again with `bin/fm-control.sh <task-id> relaunch --note "<progress>"`, which is refused below a warning level.
   The record of the stop stays until the new agent starts a turn, because a dialog in its terminal can wait for a person.
@@ -2546,6 +2554,28 @@ The map is home-local and is not inherited by secondmate homes.
 When the file is absent, routing falls back to registry entries that name the site, and treats a site only a project's own docs mention as unconfirmed evidence.
 A malformed line or an unregistered project is an error rather than a guess, and two projects sharing the deciding entry are reported as ambiguous.
 Snapshots and their metadata live under `<home>/.lavish/snapshots/`; `bin/fm-lavish-url.sh` owns the matching order, the snapshot record, and the routing output.
+
+## Worker contract (config/worker-contract)
+
+The optional local, gitignored `config/worker-contract` gives each new ship and scout task a worker contract.
+It is a presence flag, and its content has no meaning.
+A lead home does not inherit it.
+A present path that is not a readable regular file stops `bin/fm-brief.sh` before it writes anything.
+
+`bin/fm-brief.sh` then writes `data/<id>/contract.json` and adds the section `Worker contract and messages` to the instructions.
+`delivery` comes from the task: `pr` for `no-mistakes` and `direct-PR`, `branch` for `local-only`, and `document` for a scout.
+The other values are general, so edit them before the task starts when the task needs more:
+
+| Field | Value that the scaffold writes |
+| --- | --- |
+| `type` | `worker@v1` |
+| `task.goal` | `The intent in the instructions` |
+| `task.not_this` | `Work that the instructions do not ask for` |
+| `success` | One criterion, `intent` |
+
+The result example in the instructions names the criterion `intent`, and the worker takes the names from the contract.
+`bin/fm-promote.sh` writes the next version for a task that has a contract, also when the home no longer has the setting.
+[`docs/architecture/worker-contract.md`](architecture/worker-contract.md) owns the form of the contract and of each message.
 
 ## Home brief include (config/brief-include.md)
 

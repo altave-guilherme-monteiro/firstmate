@@ -37,7 +37,11 @@ fm_es_usage() {
     'Without certain identification, nothing of that task is stopped.' \
     'A running agent that cannot be identified, and can be the newest worker, protects all workers.' \
     "Each terminal tool call ends after $FM_ES_CALL_SECONDS s, and one step ends after $FM_ES_STEP_SECONDS s." \
-    'The next step completes an interrupted stop that froze a process, and removes the record of one that did not.' \
+    'The next step completes an interrupted stop that left a process suspended or ended the agent after a freeze.' \
+    'It removes the record of a stop that froze nothing, or that left the agent running with nothing suspended.' \
+    'Before that it continues each process that the stop froze, also one whose suspension still waits.' \
+    'A process that was suspended before the stop, or had a suspension waiting, is not one that the stop froze.' \
+    'A stop that ended an agent keeps its record until the report is complete, and a failed report stops no other work.' \
     'A step that reaches its limit writes one record for each low memory period.'
 }
 
@@ -488,6 +492,14 @@ fm_es_running() {
   return 1
 }
 
+fm_es_suspended() {
+  local target
+  for target in "$@"; do
+    fm_es_stat "${target%%:*}" && [ "$FM_ES_STAT_START" = "${target#*:}" ] && [ "$FM_ES_STAT_STATE" = T ] && return 0
+  done
+  return 1
+}
+
 fm_es_kill() {
   local target
   for target in "$@"; do
@@ -565,9 +577,18 @@ fm_es_task_processes() {
   done
 }
 
+fm_es_stop_waits() {
+  local key value
+  while read -r key value; do
+    case "$key" in SigPnd: | ShdPnd:) [ "$((16#$value & 0x3c0000))" -eq 0 ] || return 0 ;; esac
+  done 2>/dev/null <"/proc/$1/status"
+  return 1
+}
+
 fm_es_note_freeze() {
   fm_es_stat "$1" || return 0
   [ "$FM_ES_STAT_STATE" != T ] || return 0
+  ! fm_es_stop_waits "$1" || return 0
   printf 'frozen=%s:%s\n' "$1" "$FM_ES_STAT_START" >>"$2.early-stop"
 }
 
@@ -619,8 +640,9 @@ fm_es_end_worker() {
   fm_es_note_freeze "$agent" "$task"
   fm_es_signal "$agent" "$start" STOP || return 1
   fm_es_freeze "$agent" "$task"
+  printf 'ending=1\n' >>"$task.early-stop"
   fm_es_kill_frozen
-  fm_es_signal "$agent" "$start" KILL || return 1
+  fm_es_signal "$agent" "$start" KILL || true
   for ((round = 0; round < FM_ES_ROUNDS; round++)); do
     fm_es_snapshot
     fm_es_index_marked
@@ -641,10 +663,14 @@ fm_es_record_stop() {
 }
 
 fm_es_report_stop() {
-  local state=$1 id=$2
-  fm_es_status "$state" "$id" blocked "the early stop stopped this worker: $FM_ES_VALUES; the copy is unchanged; run bin/fm-control.sh $id relaunch when memory is above the warning level"
-  fm_wake_append check "$FM_ES_STATUS_KEY:$id:$(date +%s)" \
-    "check: early-stop: stopped worker $id (records in $state); reason: memory is low; $FM_ES_VALUES"
+  local state=$1 id=$2 epoch key
+  epoch=$(fm_meta_get "$state/$id.early-stop" epoch)
+  key="$FM_ES_STATUS_KEY:$id:$epoch"
+  if ! grep -q "; stop $epoch\$" "$state/$id.status" 2>/dev/null; then
+    fm_wake_queued_keys check | grep -qxF -- "$key" || fm_wake_append check "$key" \
+      "check: early-stop: stopped worker $id (records in $state); reason: memory is low; $FM_ES_VALUES" || return 1
+    fm_es_status "$state" "$id" blocked "the early stop stopped this worker: $FM_ES_VALUES; the copy is unchanged; run bin/fm-control.sh $id relaunch when memory is above the warning level; stop $epoch"
+  fi
   printf 'stopped=1\n' >>"$state/$id.early-stop"
 }
 
@@ -657,7 +683,7 @@ fm_es_stop_locked_worker() {
   [ "$FM_ES_NEWEST" = "$chosen" ] || return 1
   fm_es_record_stop "$state" "$id" "$gen" "$pid" || return 1
   fm_es_end_worker "$pid" "$state/$id" || { rm -f "$state/$id.early-stop"; return 1; }
-  fm_es_report_stop "$state" "$id"
+  fm_es_report_stop "$state" "$id" || true
 }
 
 fm_es_stop_newest_worker() {
@@ -704,28 +730,37 @@ fm_es_started_again() {
 }
 
 fm_es_recover_task() {
-  local state=$1 id=$2 record="$1/$2.early-stop" line agent
+  local state=$1 id=$2 record="$1/$2.early-stop" line agent acted=1
   local -a targets=()
   while IFS= read -r line; do
     case "$line" in frozen=*) targets+=("${line#frozen=}") ;; esac
   done <"$record"
-  if [ "${#targets[@]}" -eq 0 ]; then
+  agent=$(fm_meta_get "$record" agent)
+  if { [ "${#targets[@]}" -eq 0 ] && ! grep -q '^ending=' "$record"; } ||
+    { fm_es_running "$agent" && ! fm_es_suspended "$agent" ${targets[@]+"${targets[@]}"}; }; then
+    for line in ${targets[@]+"${targets[@]}"}; do
+      fm_es_signal "${line%%:*}" "${line#*:}" CONT || true
+    done
     rm -f "$record"
     return
   fi
   FM_ES_VALUES=$(fm_meta_get "$record" values)
-  agent=$(fm_meta_get "$record" agent)
   if fm_es_started_again "$record" "$state/$id.meta"; then
-    fm_es_kill "${targets[@]}"
-    printf 'stopped=1\n' >>"$record"
+    fm_es_kill ${targets[@]+"${targets[@]}"}
+    if grep -q '^ending=' "$record"; then
+      fm_es_report_stop "$state" "$id"
+    else
+      printf 'stopped=1\n' >>"$record"
+    fi
     return
   fi
   if fm_es_running "$agent"; then
+    acted=0
     fm_es_identify
     [ -z "${FM_ES_FACTS[$state/$id]:-}" ] || fm_es_end_worker "${agent%%:*}" "$state/$id" || true
   fi
-  fm_es_kill "$agent" "${targets[@]}"
-  fm_es_report_stop "$state" "$id"
+  fm_es_kill "$agent" ${targets[@]+"${targets[@]}"}
+  fm_es_report_stop "$state" "$id" || return "$acted"
 }
 
 fm_es_recover() {
@@ -738,9 +773,8 @@ fm_es_recover() {
       id=${record##*/}
       id=${id%.early-stop}
       fm_es_lock_task "$state" "$id" || continue
-      fm_es_recover_task "$state" "$id"
+      ! fm_es_recover_task "$state" "$id" || found=0
       fm_es_unlock_task "$state" "$id"
-      found=0
     done
   done
   return "$found"
@@ -766,6 +800,7 @@ fm_es_close_working() {
   for state in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
     for record in "$state"/*.early-stop; do
       grep -q '^new_start=' "$record" 2>/dev/null || continue
+      ! grep -q '^agent=' "$record" || grep -q '^stopped=' "$record" || continue
       id=${record##*/}
       id=${id%.early-stop}
       ! fm_es_agent_works "$state" "$id" || fm_es_close "$state" "$id"

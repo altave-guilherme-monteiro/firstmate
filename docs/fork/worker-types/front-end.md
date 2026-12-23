@@ -7,6 +7,7 @@ Model and effort: sonnet, low.
 
 Open first: `ponytail` (external), `product-design` (external), engineering standard (external).
 Open last: `ponytail-review` (external).
+Gate value for `bin/fm-brief.sh --skill-gate`: `first=ponytail ui=product-design end=ponytail-review`.
 
 #### Rules
 

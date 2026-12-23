@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # bin/fm-resource-limits-lib.sh - per-home memory and CPU allowances through
 # systemd user slices, and the machine warning levels. Sourced by
-# bin/backends/hc.sh, bin/fm-spawn.sh, bin/fm-capacity.sh, and
-# bin/fm-resource-guard.sh. docs/configuration.md "Resource limits" owns the
-# config/resource-limits format and "Machine guard" owns config/machine-guard;
-# this header owns the mechanics.
+# bin/backends/hc.sh, bin/fm-spawn.sh, bin/fm-capacity.sh,
+# bin/fm-session-start.sh, and bin/fm-resource-guard.sh. docs/configuration.md
+# "Resource limits" owns the config/resource-limits format and "Machine guard"
+# owns config/machine-guard; this header owns the mechanics.
+# Run as a program, it calls the function that its arguments name, so that a
+# caller can put a time limit on that function.
 #
 # A home with config/resource-limits runs each hc terminal it starts inside a
 # transient scope (`systemd-run --user --scope`) under its own slice. The slice
@@ -17,8 +19,9 @@
 # parent, so the allowances cascade.
 #
 # A permanent_memory key in the local root home's file splits fm.slice:
-#   fm-permanent.slice          leads, and an Orchestrator started by hand in
-#                               it; MemoryMin is permanent_memory
+#   fm-permanent.slice          leads, and the session process of each home,
+#                               which bin/fm-session-start.sh moves into it;
+#                               MemoryMin is permanent_memory
 #   fm-workers.slice            MemoryMax is total_memory_max - permanent_memory
 #   fm-workers-main_<hash>.slice, fm-workers-lead_<id>_<hash>.slice
 #                               the home slices, which hold only that home's
@@ -50,6 +53,13 @@
 #                               of its home slice and fm-workers.slice, and a
 #                               permanent agent gets fm.slice or what is left of
 #                               the allowance, whichever is more.
+#   fm_resource_limits_protect <home> <config-dir> <pid>
+#                               move the running process <pid> into a transient
+#                               scope of fm-permanent.slice with MemoryMin, and
+#                               confirm its new cgroup. Silent without
+#                               permanent_memory or when <pid> is already in
+#                               that slice; otherwise one line on stdout, the
+#                               move or the reason against it (returns 1).
 #   fm_resource_limits_admit    0 admits, 75 refuses with one `deferred:` line
 #                               on stderr when under
 #                               FM_RESOURCE_LIMITS_MIN_FREE_BYTES is free, 2 on
@@ -72,6 +82,8 @@ FM_RESOURCE_LIMITS_MIN_FREE_BYTES=1073741824
 FM_RESOURCE_LIMITS_PERMANENT_SLICE=fm-permanent.slice
 FM_RESOURCE_LIMITS_WORKERS_SLICE=fm-workers.slice
 FM_RESOURCE_LIMITS_WORKER_OOM_SCORE_ADJ=1000
+FM_RESOURCE_LIMITS_MOVE_CHECKS=20
+FM_RESOURCE_LIMITS_MOVE_CHECK_INTERVAL=0.1
 
 fm_resource_limits_size_valid() {
   case "$1" in
@@ -234,6 +246,41 @@ fm_resource_limits_prepare() {
   [ "$(systemctl --user show -p MemoryMax --value "$FM_RESOURCE_LIMITS_TOTAL_SLICE" 2>/dev/null)" != infinity ] \
     || echo "warning: $FM_RESOURCE_LIMITS_TOTAL_SLICE has no MemoryMax; set total_memory_max in the main home's config/resource-limits" >&2
   fm_resource_limits_launch "$role"
+}
+
+fm_resource_limits_in_permanent_slice() {  # <pid>
+  grep -Fqs "/$FM_RESOURCE_LIMITS_PERMANENT_SLICE/" "${FM_PROC_ROOT_OVERRIDE:-/proc}/$1/cgroup"
+}
+
+fm_resource_limits_start_permanent_scope() {  # <pid>, after a read
+  {
+    busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+      org.freedesktop.systemd1.Manager StartTransientUnit 'ssa(sv)a(sa(sv))' \
+      "fm-orchestrator-$1.scope" fail 3 PIDs au 1 "$1" Slice s "$FM_RESOURCE_LIMITS_PERMANENT_SLICE" \
+      MemoryMin t "$(fm_resource_limits_bytes "$FM_RL_PERMANENT_MEMORY")" 0 >/dev/null
+  } 2>&1
+}
+
+fm_resource_limits_protect() {  # <home> <config-dir> <pid>
+  local rc=0 error check
+  fm_resource_limits_read "$1" "$2" || rc=$?
+  [ "$rc" -ne 1 ] || return 0
+  [ "$rc" -eq 0 ] || { echo "session memory: not moved, $FM_RL_ERROR"; return 1; }
+  [ -n "$FM_RL_PERMANENT_MEMORY" ] || return 0
+  ! fm_resource_limits_in_permanent_slice "$3" || return 0
+  fm_resource_limits_apply permanent \
+    || { echo "session memory: not moved, systemctl --user cannot set the slice limits"; return 1; }
+  error=$(fm_resource_limits_start_permanent_scope "$3") \
+    || { echo "session memory: not moved, busctl failed: ${error%%$'\n'*}"; return 1; }
+  for ((check = 0; check < FM_RESOURCE_LIMITS_MOVE_CHECKS; check++)); do
+    if fm_resource_limits_in_permanent_slice "$3"; then
+      echo "session memory: moved process $3 into $FM_RESOURCE_LIMITS_PERMANENT_SLICE"
+      return 0
+    fi
+    sleep "$FM_RESOURCE_LIMITS_MOVE_CHECK_INTERVAL"
+  done
+  echo "session memory: not moved, process $3 did not reach $FM_RESOURCE_LIMITS_PERMANENT_SLICE"
+  return 1
 }
 
 fm_resource_limits_current() {  # <slice>
@@ -410,3 +457,5 @@ fm_machine_admit() {
   fi
   return 0
 }
+
+[ "${BASH_SOURCE[0]}" != "$0" ] || "$@"

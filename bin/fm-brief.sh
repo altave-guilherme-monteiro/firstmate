@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Scaffold a crewmate brief or persistent secondmate charter at
 # data/<task-id>/brief.md under the active firstmate home.
+# A home with config/worker-contract also gets data/<task-id>/contract.json for
+# each ship and scout scaffold, with its message instructions
+# (docs/configuration.md "Worker contract").
 # For ordinary tasks, the standard Setup/Rules/Definition-of-done contract is
 # filled in. Ship and scout `# Task` sections have two subsections Firstmate
 # fills before dispatch: `{TASK}` under `## Captain's intent` (the captain's
@@ -14,7 +17,7 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--skill-gate '<spec>'] [--herdr-lab]
 #        fm-brief.sh <task-id> [<repo-name>] --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
@@ -132,6 +135,9 @@
 # --mode, --forge, --shape, and --pr are refused on scout and secondmate scaffolds: a
 # scout's deliverable is a report rather than a merge, and a charter is not a
 # delivery contract.
+# --skill-gate adds the `Skill gate:` line of a ship task, so bin/fm-spawn.sh
+# gives the Claude worker the skill-gate hooks. bin/fm-skill-gate.sh's header
+# owns the format and the rules. Ship-only.
 # There is no --yolo flag here. The worker never owns merge decisions, so yolo is
 # a spawn-time and firstmate-side input only (AGENTS.md section 7).
 # Every scaffold's status protocol distinguishes the configured
@@ -250,6 +256,8 @@ UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 CLOSES=
 CLOSES_SET=0
+SKILL_GATE=
+SKILL_GATE_SET=0
 PROJECT_DIR=
 PROJECT_DIR_SET=0
 POS=()
@@ -268,6 +276,7 @@ for a in "$@"; do
       pr) PR_TEXT=$a; PR_TEXT_SET=1 ;;
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
       closes) CLOSES=$a; CLOSES_SET=1 ;;
+      skill-gate) SKILL_GATE=$a; SKILL_GATE_SET=1 ;;
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
@@ -295,6 +304,8 @@ for a in "$@"; do
     --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
     --closes) want_value="closes" ;;
     --closes=*) CLOSES=${a#--closes=}; CLOSES_SET=1 ;;
+    --skill-gate) want_value="skill-gate" ;;
+    --skill-gate=*) SKILL_GATE=${a#--skill-gate=}; SKILL_GATE_SET=1 ;;
     --project) want_value="project" ;;
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
@@ -387,6 +398,21 @@ if [ "$KIND" != ship ]; then
     echo "error: --closes applies only to ship briefs; a scout publishes nothing and a charter is not a delivery contract" >&2
     exit 1
   }
+  [ "$SKILL_GATE_SET" -eq 0 ] || {
+    echo "error: --skill-gate applies only to ship briefs; the gate is for a worker that delivers a change" >&2
+    exit 1
+  }
+fi
+SKILL_GATE_SECTION=
+if [ "$SKILL_GATE_SET" -eq 1 ]; then
+  "$SCRIPT_DIR/fm-skill-gate.sh" check "$SKILL_GATE" || exit 1
+  SKILL_GATE_SECTION="# Skill gate
+Skill gate: $SKILL_GATE
+Open the \`first\` skills with the Skill tool before your first edit, and the \`ui\` skills before you edit a user interface file.
+Open the \`end\` skills after your last change, before you report done.
+On Claude a hook refuses the edit and the end until you do.
+
+"
 fi
 if [ "$CLOSES_SET" -eq 1 ]; then
   [ -n "$CLOSES" ] || {
@@ -474,6 +500,21 @@ append_brief_include() {
 
 BRIEF="$DATA/$ID/brief.md"
 [ -e "$BRIEF" ] && { echo "error: $BRIEF already exists" >&2; exit 1; }
+CONTRACT_FILE="$DATA/$ID/contract.json"
+CONTRACT=
+CONTRACT_SECTION=
+if [ "$KIND" != secondmate ]; then
+  setting_rc=0
+  fm_contract_setting "$CONFIG" || setting_rc=$?
+  [ "$setting_rc" -ne 2 ] || exit 1
+  if [ "$setting_rc" -eq 0 ]; then
+    CONTRACT_DELIVERY=$(fm_contract_delivery "$KIND" "$MODE")
+    CONTRACT=$(fm_contract_new "$ID" "$CONTRACT_DELIVERY") || exit 1
+    fm_contract_target_ok "$CONTRACT_FILE" || exit 1
+    CONTRACT_COMMAND=$(fm_contract_message_command "$FM_ROOT" "$FM_HOME" "$STATE" "$DATA" "$CONFIG" "$ID")
+    CONTRACT_SECTION=$(fm_contract_section "$ID" "$DATA" "$CONTRACT_DELIVERY" "$BRANCH" "$CONTRACT_COMMAND")$'\n\n'
+  fi
+fi
 # A scout needs no repository; a ship brief names the one it delivers into.
 REPO=${POS[1]:-}
 if [ "$KIND" = ship ] && [ -z "$REPO" ]; then
@@ -481,6 +522,7 @@ if [ "$KIND" = ship ] && [ -z "$REPO" ]; then
   exit 1
 fi
 mkdir -p "$DATA/$ID"
+[ -z "$CONTRACT" ] || fm_contract_publish "$CONTRACT_FILE" "$CONTRACT" || exit 1
 
 ASK_USER_BLOCK=
 if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
@@ -806,7 +848,7 @@ $SHARED_NO_CD_RULE
 
 $WAIT_BLOCK$INBOX_SECTION
 
-# Definition of done
+${CONTRACT_SECTION}# Definition of done
 Write your findings to \`$DATA/$ID/report.md\`.
 The report must stand alone: what you did, what you found, the evidence (commands run, output, file:line references), and what you recommend.
 $LAVISH_LINE
@@ -842,7 +884,7 @@ case "$MODE" in
     ;;
 esac
 RULE1=$(fm_ship_rule_one "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH") || exit 1
-DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES") || exit 1
+DOD=$(fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES" "$CONTRACT") || exit 1
 
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.${STATUS_FIRST_SHIP}
@@ -896,7 +938,7 @@ $WAIT_BLOCK$INBOX_SECTION
 A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
 A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
 
-$DOD
+$CONTRACT_SECTION$SKILL_GATE_SECTION$DOD
 EOF
 append_brief_include
 if [ "$PR_TEXT" = manual ]; then

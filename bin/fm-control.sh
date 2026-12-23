@@ -1046,6 +1046,7 @@ TARGET_HARNESS=$HARNESS
 TARGET_MODEL=
 TARGET_EFFORT=
 TARGET_ACCOUNT=
+RELAUNCH_UNANSWERED_NOTE=
 
 journal_write() {  # <phase> [extra-line]...
   local phase=$1
@@ -1132,7 +1133,7 @@ relaunch_rollback() {
         # reconciles. Rewriting it back to the old harness would be a second,
         # worse inaccuracy.
         journal_write "failed:$RELAUNCH_PHASE" "rollback=none-new-record-kept" || true
-        echo "error: $ID was relaunched on $TARGET_HARNESS but no running agent could be confirmed; its work is preserved at $WT" >&2
+        echo "error: $ID was relaunched on $TARGET_HARNESS but no running agent could be confirmed$RELAUNCH_UNANSWERED_NOTE; its work is preserved at $WT" >&2
       else
         journal_write "failed:$RELAUNCH_PHASE" "rollback=prior-record-kept" || true
         echo "error: $ID's agent was stopped but the replacement did not launch; no agent is running, and its work plus the recorded progress note are preserved at $WT" >&2
@@ -1455,6 +1456,9 @@ do_relaunch() {
       die "the replacement agent for $ID was launched, but task $ID's republished record no longer passes endpoint validation (the refusal above names the row), so this transaction cannot say which endpoint to confirm it on; reconcile $META before any further control action"
     fi
   else
+    local spawn_status=$?
+    [ "$BACKEND" != hc ] || ! fm_timed_out "$spawn_status" \
+      || RELAUNCH_UNANSWERED_NOTE=" because hc gave no answer in time, so the agent can still start"
     [ "$(fm_meta_get "$META" control_relaunch_tx)" != "$RELAUNCH_TX" ] \
       || RELAUNCH_META_PUBLISHED=1
     die "the replacement agent for $ID could not be launched on $TARGET_HARNESS"
@@ -1473,7 +1477,7 @@ do_relaunch() {
 # --- verbs ------------------------------------------------------------------
 
 ! fm_backend_agent_foreign "$BACKEND" "$META" \
-  || die "task $ID's terminal holds an agent without this record's launch mark: a person started it, or it started before this mark existed. '$VERB' stops and starts nothing. Stop that agent in its terminal, then retry"
+  || die "task $ID's terminal holds an agent without this record's launch mark: a person started it, or it started before this mark existed. '$VERB' stops and starts nothing. $FM_BACKEND_FOREIGN_AGENT_NEXT_STEP"
 
 ! suspended=$(fm_backend_agent_suspended "$BACKEND" "$META") \
   || die "task $ID: $suspended. '$VERB' stops and starts nothing"

@@ -23,7 +23,6 @@ def record_values:
 def task_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*\\z");
 def criterion_name: matches("^[A-Za-z][A-Za-z0-9_-]*\\z");
 def type_name: matches("^[a-z][a-z-]*@v[1-9][0-9]*\\z");
-def key_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\z");
 def script_key: matches("^(contract-check|early-stop)\\z|^(pending-reply|captain-hold|remote-reply-continuity)-");
 def commit: matches("^[0-9a-f]{40}\\z");
 def real_time:
@@ -31,7 +30,6 @@ def real_time:
   | . as $time
   | try (fromdateiso8601 | todateiso8601 == $time) catch false;
 def utc_time: matches("^[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){1,2}Z\\z") and real_time;
-def run_name: key_name;
 def reviewer_type: matches("^reviewer@");
 def proof_outcomes: ["pass", "fail", "not-run"];
 def from_lead: one_of(["answer", "change", "fix-list", "stop"]);
@@ -77,7 +75,8 @@ def contract_problems:
     may("contract"; "skills"; texts and length <= 3; "must be a list of three texts at most"),
     may("contract"; "memory"; type == "object" and all(.[]; one_of(["used", "not related"])); "each value must be used or not related"),
     may("contract"; "limits", "quality", "budget"; type == "object"; "must be an object"),
-    (.limits | members("contract.limits"; ["write", "hidden", "forbidden"]; texts; "must be a list of texts")),
+    (.limits | objects | del(.hosts) | members("contract.limits"; ["write", "hidden", "forbidden"]; texts; "must be a list of texts")),
+    (.limits | objects | may("contract.limits"; "hosts"; host_list; "must be a list of host names or addresses, without a pattern")),
     (.quality | members("contract.quality"; ["commit", "pr", "proof"]; text; "must be a text")),
     (.budget | members("contract.budget"; ["minutes", "tokens"]; integer_from(1); "must be a positive integer")),
     may("contract"; "record"; record_values; "each value must be a text, a number, or a boolean"),
