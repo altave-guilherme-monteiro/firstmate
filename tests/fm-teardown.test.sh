@@ -3564,6 +3564,41 @@ test_secondmate_home_teardown_delivers_final_line_or_refuses() {
   pass "a secondmate home's teardown delivers the child's final line or refuses until it can"
 }
 
+test_secondmate_home_teardown_delivers_a_contract_done_before_the_copy_moves() {
+  local case_dir rc channel wt_head channel_state
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  for channel_state in open blocked; do
+    case_dir=$(make_case "mate-teardown-contract-$channel_state")
+    configure_secondmate_home "$case_dir" local "$case_dir/parent"
+    mkdir -p "$case_dir/parent/state"
+    channel="$case_dir/parent/state/mate-x.status"
+    [ "$channel_state" = open ] || mkdir "$channel"
+    write_meta "$case_dir" local-only ship
+    wt_commit "$case_dir" "merged work"
+    wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+    fm_test_contract "$case_dir" task-x1 branch
+    printf 'working: shipping\n' > "$case_dir/state/task-x1.status"
+    fm_test_contract_result "$case_dir" task-x1 "$wt_head"
+    printf $'#!/bin/sh\ngit -C "$3" checkout -q --detach HEAD~1\n' > "$case_dir/fakebin/treehouse"
+    set +e
+    FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    if [ "$channel_state" = open ]; then
+      expect_code 0 "$rc" "contract teardown should succeed: $(cat "$case_dir/stderr")"
+      grep -q 'child task-x1 done: ' "$channel" \
+        || fail "the final line of a task with a contract did not reach the parent: $(cat "$case_dir/stderr")"
+    else
+      [ "$rc" -ne 0 ] || fail "teardown proceeded with an undelivered final line of a task with a contract"
+      [ -f "$case_dir/state/task-x1.meta" ] || fail "a refused teardown did not retain the task record"
+      [ "$(git -C "$case_dir/wt" rev-parse HEAD)" = "$wt_head" ] \
+        || fail "a refused teardown returned the copy before the parent had the final line"
+    fi
+  done
+  pass "a secondmate home's teardown delivers the final line of a task with a contract before the copy moves"
+}
+
 test_teardown_missing_busy_sidecar_completes() {
   local case_dir gen rc
   case_dir=$(make_case missing-busy-sidecar)
@@ -6809,6 +6844,7 @@ test_secondmate_pr_registration_publishes_ready_line
 test_secondmate_pr_ready_line_waits_for_green_when_opted_in
 test_secondmate_pr_ready_line_follows_green_report_with_trailing_text
 test_secondmate_home_teardown_delivers_final_line_or_refuses
+test_secondmate_home_teardown_delivers_a_contract_done_before_the_copy_moves
 test_teardown_missing_busy_sidecar_completes
 test_teardown_retires_polytoken_wiring_on_pool_return
 test_teardown_preserves_tracked_polytoken_layer
