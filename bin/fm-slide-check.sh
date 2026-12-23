@@ -110,40 +110,68 @@ write_page() {
 }
 
 browse() {
-  local url=$1
+  local url=$1 started=$SECONDS
   shift
   fm_run_timed "${FM_SLIDE_TIME_LIMIT:-60}" "$BROWSER" --headless=new --disable-gpu --no-first-run \
     --no-default-browser-check --disable-extensions --disable-background-networking \
     --disable-component-update --proxy-server=127.0.0.1:9 '--host-resolver-rules=MAP * ~NOTFOUND' \
     "--user-data-dir=$WORK/profile" --window-size=1920,1080 --force-device-scale-factor=1 \
     --hide-scrollbars --virtual-time-budget=10000 --enable-logging=stderr "$@" "$url" 2>"$WORK/browser.txt"
+  BROWSER_STATUS=$?
+  BROWSER_SECONDS=$((SECONDS - started))
 }
 
-browser_cause() {
-  grep -a -m 1 ':FATAL:' "$WORK/browser.txt" ||
-    grep -a -i -m 1 -E 'sandbox|CONSOLE.*Uncaught' "$WORK/browser.txt" ||
-    grep -a -v '^[[:space:]]*$' "$WORK/browser.txt" | tail -n 1
+browser_line() {
+  grep -v ':CONSOLE' "$WORK/browser-lines.txt" | grep -m 1 -E -- "$1"
+}
+
+find_browser_cause() {
+  LC_ALL=C tr -cd '\011\012\040-\176' <"$WORK/browser.txt" | cut -b 1-4000 >"$WORK/browser-lines.txt"
+  if BROWSER_LINE=$(browser_line ':FATAL:'); then
+    CAUSE='the browser stopped with a fatal error'
+  elif BROWSER_LINE=$(browser_line 'Page load (failed|timed out)'); then
+    CAUSE='the page did not load'
+  elif BROWSER_LINE=$(browser_line 'renderer (termination|destruction)'); then
+    CAUSE='the page process stopped'
+  elif BROWSER_LINE=$(browser_line 'Received signal'); then
+    CAUSE='the browser crashed'
+  elif BROWSER_LINE=$(grep -m 1 ':CONSOLE.*Uncaught' "$WORK/browser-lines.txt"); then
+    CAUSE='an error in the page'
+  else
+    BROWSER_LINE=$(browser_line '[Ss]andbox' || grep -v '^[[:space:]]*$' "$WORK/browser-lines.txt" | tail -n 1)
+    CAUSE=$1
+    [ "$BROWSER_STATUS" -eq 0 ] || CAUSE='the browser stopped'
+  fi
+  [ "$BROWSER_STATUS" -ne 124 ] || CAUSE="the time limit of ${FM_SLIDE_TIME_LIMIT:-60} s was reached"
 }
 
 browser_failed() {
   local text
-  text=$(browser_cause | jq -Rrs --arg work "$WORK" --arg deck "$FOLDER" --arg home "${HOME:-}" '
+  find_browser_cause "$2"
+  text=$(printf '%s' "$BROWSER_LINE" | jq -Rrs --arg work "$WORK" --arg deck "$FOLDER" --arg home "${HOME:-}" '
     reduce ($work, $deck, $home) as $path (.; if $path == "" then . else split($path) | join("~") end)
-    | gsub("(/[^/\\s]+)+/"; "~/") | gsub("[\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+"; " ") | rtrimstr(" ") | .[0:300] | @json')
-  not_run "$1, browser status $BROWSER_STATUS, page $(wc -c <"$WORK/dom.html" | tr -d ' ') bytes, browser text: $text"
+    | gsub("(?<![A-Za-z0-9])/[^\\s\"'\''()]*"; "~") | gsub("~+"; "~")
+    | gsub("[\\s\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+"; " ") | gsub("[\"\\\\]"; "'\''") | .[0:300] | @json') || text='not readable'
+  not_run "$1: $CAUSE, browser status $BROWSER_STATUS, $BROWSER_SECONDS s${3:-}, browser text: $text"
+}
+
+page_state() {
+  local step
+  step=$(grep -a -o -m 1 "data-fm-step-$NONCE=\"[a-z ]*\"" "$WORK/dom.html" | head -n 1 | cut -d '"' -f 2)
+  printf ', page %s bytes, last step: %s' "$(wc -c <"$WORK/dom.html" | tr -d ' ')" "${step:-none}"
 }
 
 measure() {
   local encoded reason
   browse "file://$PAGE" --dump-dom >"$WORK/dom.html"
-  BROWSER_STATUS=$?
   encoded=$(grep -o "id=\"fm-report-$NONCE\">[A-Za-z0-9+/=]*<" "$WORK/dom.html" | head -n 1)
   encoded=${encoded#*>}
   printf '%s' "${encoded%<}" | base64 --decode >"$WORK/report.json" 2>/dev/null
   jq -e '(.slides | type) == "number" and (.texts | type) == "number" and (.defects | type) == "array"
     and (.notRun | type == "null" or type == "string")
     and all(.defects[]; (.slide | type) == "number" and (.report | type) == "string")' \
-    "$WORK/report.json" >/dev/null 2>&1 || browser_failed 'no report from the browser'
+    "$WORK/report.json" >/dev/null 2>&1 ||
+    browser_failed 'no report from the browser' 'the page has no report' "$(page_state)"
   reason=$(jq -r '.notRun // empty' "$WORK/report.json" | tr -d '[:cntrl:]')
   [ -z "$reason" ] || not_run "$reason"
   SLIDES=$(jq '.slides' "$WORK/report.json")
@@ -168,9 +196,8 @@ make_images() {
   for ((number = 1; number <= SLIDES; number++)); do
     png="$IMAGES_MADE/flow-$(printf '%02d' "$number").png"
     browse "file://$PAGE#fm-slide=$number" "--screenshot=$png" >/dev/null
-    BROWSER_STATUS=$?
     [ "$(od -An -tx1 -j16 -N8 "$png" 2>/dev/null | tr -d ' \n')" = "$SLIDE_PNG_SIZE" ] ||
-      browser_failed "no image of slide $number"
+      browser_failed "no image of slide $number" 'the browser wrote no correct image'
   done
 }
 

@@ -28,6 +28,9 @@
   const encode = btoa.bind(window)
   const toJson = JSON.stringify.bind(JSON)
   const faults = []
+  const reach = (step) => document.documentElement.setAttribute(`data-fm-step-${nonce}`, step)
+
+  reach('script started')
 
   addEventListener(
     'error',
@@ -431,18 +434,25 @@
   const run = () => {
     const slides = [...document.querySelectorAll('section.slide')]
     const image = /^#fm-slide=(\d+)$/.exec(location.hash)
-    finishAnimations()
+    reach('fonts ready')
     if (image) {
+      finishAnimations()
       show(slides[Number(image[1]) - 1])
       return
     }
-    reachEveryLayer()
     try {
+      finishAnimations()
+      reachEveryLayer()
+      reach('measurement started')
       write(measure(slides))
     } catch (error) {
       write(notRun(`an error in the measurement: ${error.message}`))
     }
+    reach('report written')
   }
 
-  addEventListener('load', () => document.fonts.ready.then(run))
+  addEventListener('load', () => {
+    reach('page loaded')
+    document.fonts.ready.then(run)
+  })
 })()

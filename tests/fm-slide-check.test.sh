@@ -29,6 +29,7 @@ if [ -e "$STAND_IN/abort" ]; then
   cat "$STAND_IN/abort" >&2
   exit 134
 fi
+[ ! -e "$STAND_IN/noise" ] || cat "$STAND_IN/noise" >&2
 if [ -n "$shot" ]; then
   [ ! -e "$STAND_IN/no-image" ] || [ "${url##*=}" != 2 ] || exit 0
   printf '\211PNG\r\n\032\n\0\0\0\015IHDR\0\0\007\200\0\0\004\070' >"$shot"
@@ -37,6 +38,10 @@ fi
 url=${url%%\#*}
 nonce=$(grep -o -m1 'nonce="[0-9a-f]*"' "$url" | cut -d'"' -f2)
 [ ! -e "$STAND_IN/other-nonce" ] || nonce=0000
+if [ -e "$STAND_IN/page" ]; then
+  sed "s/NONCE/$nonce/" "$STAND_IN/page"
+  exit 0
+fi
 printf '<html><body><pre id="fm-report-%s">%s</pre></body></html>\n' \
   "$nonce" "$(base64 <"$STAND_IN/report.json" | tr -d '\n')"
 SH
@@ -158,17 +163,115 @@ test_a_failed_browser_start_names_its_cause() {
     "$CASE/person" "$CASE/deck" >"$STAND_IN/abort"
   OUT=$(HOME="$CASE/person" FM_SLIDE_BROWSER="$STAND_IN_BIN" "$CHECK" "$DECK" 2>&1)
   RC=$?
-  assert_not_run abort "no report from the browser, browser status 134, page 0 bytes, browser text: \"[7:FATAL:zygote.cc(1)] No usable [31msandbox!"
+  assert_not_run abort "no report from the browser: the browser stopped with a fatal error, browser status 134"
+  assert_contains "$OUT" "page 0 bytes, last step: none, browser text: \"[7:FATAL:zygote.cc(1)] No usable [31msandbox!" "abort: the browser text is absent"
   assert_not_contains "$OUT" "$CASE" "a complete path is in the reason"
   assert_not_contains "$OUT" "last line" "the reason is not the line of the cause"
   assert_equals 1 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" "the reason is not one line"
   head -c 5000 /dev/zero | tr '\0' 'x' >"$STAND_IN/abort"
   check "$DECK"
-  [ "${#OUT}" -lt 420 ] || fail "the reason has ${#OUT} characters"
+  [ "${#OUT}" -lt 500 ] || fail "the reason has ${#OUT} characters"
   : >"$STAND_IN/abort"
   check "$DECK"
-  assert_not_run abort 'no report from the browser, browser status 134, page 0 bytes, browser text: ""'
+  assert_not_run abort "no report from the browser: the browser stopped, browser status 134"
+  assert_contains "$OUT" 'browser text: ""' "abort: the empty browser text is absent"
   pass "a failed browser start names its cause"
+}
+
+assert_cause() {
+  new_case "cause-$1"
+  printf '%s\n' "$3" >"$STAND_IN/noise"
+  printf '%s\n' "$4" >"$STAND_IN/page"
+  check "$DECK"
+  assert_not_run "$1" "no report from the browser: $2, browser status 0"
+  assert_contains "$OUT" "$5" "$1: the detail is absent"
+}
+
+test_each_failure_of_the_browser_has_its_own_cause() {
+  local sandbox='[7:7:1223/101112.1:WARNING:x.cc(1)] A harmless sandbox line'
+  local page='<html data-fm-step-NONCE="page loaded"><body></body></html>'
+  assert_cause load 'the page did not load' "$sandbox
+[7:7:1223/101112.1:ERROR:x.cc(1)] Page load failed: net::ERR_FAILED
+last line" '' 'ERROR:x.cc(1)] Page load failed'
+  assert_cause crash 'the page process stopped' "$sandbox
+[7:7:1223/101112.1:ERROR:x.cc(1)] Abnormal renderer termination.
+last line" '' 'Abnormal renderer termination.'
+  assert_cause error 'an error in the page' "$sandbox
+[7:7:1223/101112.1:INFO:CONSOLE(9)] \"Uncaught TypeError: x is null\", source: file:///srv/person/deck.html (9)
+last line" "$page" 'Uncaught TypeError: x is null'
+  assert_not_contains "$OUT" person "error: a part of a path is in the reason"
+  assert_cause silent 'the page has no report' "$sandbox" "$page" 'last step: page loaded'
+  assert_cause no-script 'the page has no report' "$sandbox" '<html data-fm-step-0000="report written"></html>' 'last step: none'
+  assert_cause forged 'the page has no report' \
+    '[7:7:1223/101112.1:INFO:CONSOLE(1)] "Refused to load Page load failed"' "$page" 'last step: page loaded'
+  assert_cause path 'the page has no report' 'cannot open /srv/person and "/opt/person"' "$page" "cannot open ~ and '~'"
+  assert_cause signal 'the browser crashed' "$sandbox
+Received signal 11 SEGV_MAPERR 000000000000
+[end of stack trace]" '' 'Received signal 11'
+  assert_cause sandbox 'the page has no report' "$sandbox
+last line" "$page" 'A harmless sandbox line'
+  pass "each failure of the browser has its own cause"
+}
+
+test_a_very_long_browser_text_does_not_hold_the_check() {
+  local started=$SECONDS
+  new_case long-text
+  printf '<html></html>\n' >"$STAND_IN/page"
+  head -c 300000 /dev/zero | tr '\0' '/' >"$STAND_IN/noise"
+  check "$DECK"
+  assert_not_run long-text "no report from the browser: the page has no report"
+  [ $((SECONDS - started)) -lt 15 ] || fail "a long browser text took $((SECONDS - started)) s"
+  head -c 5000 /dev/zero | tr '\0' '"' >"$STAND_IN/noise"
+  check "$DECK"
+  [ "${#OUT}" -lt 500 ] || fail "the reason has ${#OUT} characters"
+  pass "a very long browser text does not hold the check"
+}
+
+test_an_error_before_the_measurement_is_reported() {
+  if ! command -v node >/dev/null 2>&1; then
+    printf '%s\n' 'skip: node absent: an error before the measurement is reported'
+    return 0
+  fi
+  OUT=$(node - "$ROOT/bin/fm-slide-measure.js" 2>&1 <<'JS'
+const script = require('node:fs').readFileSync(process.argv[2], 'utf8')
+const handlers = {}
+const attributes = {}
+const added = []
+const element = () => ({ getContext: () => ({}), append: () => undefined })
+globalThis.window = globalThis
+globalThis.addEventListener = (name, handler) => { handlers[name] = handler }
+globalThis.location = { hash: '' }
+globalThis.document = {
+  currentScript: { nonce: 'abc' },
+  fonts: { ready: Promise.resolve() },
+  head: element(),
+  createElement: element,
+  querySelectorAll: () => [],
+  getAnimations: () => { throw new Error('no animation data') },
+  documentElement: {
+    setAttribute: (name, value) => { attributes[name] = value },
+    append: (node) => added.push(node),
+  },
+}
+new Function(script)()
+handlers.load()
+setTimeout(() => {
+  const report = added[0] ? JSON.parse(Buffer.from(added[0].textContent, 'base64').toString()) : {}
+  console.log(`${added.length} ${report.notRun} ${attributes['data-fm-step-abc']}`)
+}, 0)
+JS
+  )
+  assert_equals '1 an error in the measurement: no animation data report written' "$OUT" "the report of the early error"
+  pass "an error before the measurement is reported"
+}
+
+test_the_time_limit_is_named() {
+  new_case time-limit
+  touch "$STAND_IN/hang"
+  OUT=$(FM_SLIDE_TIME_LIMIT=1 FM_SLIDE_BROWSER="$STAND_IN_BIN" "$CHECK" "$DECK" 2>&1)
+  RC=$?
+  assert_not_run time-limit "no report from the browser: the time limit of 1 s was reached, browser status 124"
+  pass "the time limit is named"
 }
 
 test_a_report_without_a_defect_gives_status_0() {
@@ -231,6 +334,19 @@ test_a_failed_image_gives_status_3_and_no_images() {
 real_check() {
   OUT=$(FM_SLIDE_BROWSER="$BROWSER" "$CHECK" "$@" 2>&1)
   RC=$?
+}
+
+tell_chromium_start() {
+  local program status started=$SECONDS
+  program=$(command -v chromium || command -v chromium-browser) || return 0
+  (
+    . "$ROOT/bin/fm-timeout-lib.sh"
+    fm_run_timed 60 "$program" --headless=new --disable-gpu --no-first-run --enable-logging=stderr \
+      "--user-data-dir=$TMP_ROOT/chromium-profile" --dump-dom about:blank
+  ) >/dev/null 2>"$TMP_ROOT/chromium.txt"
+  status=$?
+  printf 'information, not a test: chromium with about:blank: status %s, %s s, %s\n' "$status" "$((SECONDS - started))" \
+    "$(grep -a -m 1 ':FATAL:' "$TMP_ROOT/chromium.txt" | LC_ALL=C tr -cd '\040-\176' | cut -b 1-300)"
 }
 
 test_browser_the_correct_deck_has_no_report() {
@@ -358,6 +474,10 @@ test_an_input_outside_the_deck_form_is_not_run
 test_a_computer_without_a_browser_is_not_run
 test_google_chrome_on_the_path_is_used_before_chromium
 test_a_failed_browser_start_names_its_cause
+test_each_failure_of_the_browser_has_its_own_cause
+test_the_time_limit_is_named
+test_a_very_long_browser_text_does_not_hold_the_check
+test_an_error_before_the_measurement_is_reported
 test_a_report_without_a_defect_gives_status_0
 test_a_defect_gives_one_escaped_line_and_no_image
 test_a_report_that_is_not_complete_is_not_run
@@ -368,6 +488,7 @@ BROWSER=$(command -v google-chrome || command -v chromium || command -v chromium
 [ -n "$BROWSER" ] || printf '%s\n' 'skip: not run without a browser: each case whose name starts with browser'
 fm_live_gate default-on FM_SLIDE_CHECK_LIVE "${BROWSER:-google-chrome}"
 printf 'browser: %s\n' "${BROWSER##*/}"
+tell_chromium_start
 FAILED=0
 for browser_case in \
   test_browser_the_correct_deck_has_no_report \
