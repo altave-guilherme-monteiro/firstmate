@@ -365,6 +365,29 @@ field() {
   jq -r "$1 // empty" <<<"$INPUT" 2>/dev/null
 }
 
+state_usable() {
+  local key
+  { : >>"$SESSION/opened"; } 2>/dev/null && [ -r "$SESSION/opened" ] && [ -r "$SESSION/baseline" ] || return 1
+  for key in first ui end; do
+    [ ! -e "$SESSION/$key" ] || [ -r "$SESSION/$key" ] || return 1
+  done
+}
+
+gate_without_state() {
+  case "$(field .hook_event_name)" in
+  PreToolUse) [ -n "$(edited_paths)" ] || return 0 ;;
+  Stop)
+    if [ "$(field .stop_hook_active)" = true ]; then
+      append_status 'blocked [key=skill-gate]' "the gate cannot keep its state in $SESSION, so no skill was examined"
+      return "${FM_SKILL_GATE_GIVE_UP_STATUS:-0}"
+    fi
+    ;;
+  *) return 0 ;;
+  esac
+  printf 'skill-gate: the gate cannot keep its state in %s, so it refuses. Append "blocked [at=<epoch>]: <reason>" to your status file and stop.\n' "$SESSION" >&2
+  return 2
+}
+
 run_hook() {
   [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || fail_usage "hook needs <state-dir> <copy> <status-file> <spec> [<skill-list>]"
   local state_dir=$1 session
@@ -374,6 +397,10 @@ run_hook() {
   session=$(field .session_id | tr -cd 'A-Za-z0-9-')
   SESSION="$state_dir/${session:-unknown}"
   ensure_session
+  if ! state_usable; then
+    gate_without_state
+    return
+  fi
   case "$(field .hook_event_name)" in
   SessionStart)
     [ ! -s "$SESSION/notice" ] ||
