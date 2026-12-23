@@ -20,9 +20,7 @@ def body_fields: {
 def texts: type == "array" and all(.[]; text);
 def record_values:
   type == "object" and all(.[]; if type == "string" then text else type | one_of(["number", "boolean"]) end);
-def task_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*\\z");
 def criterion_name: matches("^[A-Za-z][A-Za-z0-9_-]*\\z");
-def type_name: matches("^[a-z][a-z-]*@v[1-9][0-9]*\\z");
 def script_key: matches("^(contract-check|early-stop)\\z|^(pending-reply|captain-hold|remote-reply-continuity)-");
 def commit: matches("^[0-9a-f]{40}\\z");
 def real_time:

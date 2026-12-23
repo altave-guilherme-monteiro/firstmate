@@ -1,6 +1,8 @@
 def shown: tojson | .[1:-1];
 def one_of($values): . as $value | any($values[]; . == $value);
 def matches($pattern): type == "string" and test($pattern);
+def task_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*\\z");
+def type_name: matches("^[a-z][a-z-]*@v[1-9][0-9]*\\z");
 def text: matches("\\S");
 def clean: test("[[:cntrl:]\\x{061C}\\x{200E}\\x{200F}\\x{2028}-\\x{202E}\\x{2066}-\\x{2069}]") | not;
 def one_line: text and clean;

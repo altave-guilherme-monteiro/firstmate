@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/lib.sh"
 
 problems() {
   jq -rn -L "$ROOT/bin" --argjson lesson "$1" 'include "fm-form"; $lesson | lesson_problems("lesson")'
@@ -64,12 +64,13 @@ test_the_text_of_a_lesson() {
 
 test_the_evidence_of_a_lesson() {
   local evidence
+  local tilde='~'
   assert_refused lesson.evidence \
     '{"text": "a", "evidence": "a.log\ndone:"}' \
     '{"text": "a", "evidence": "a\u202e.log"}' \
     '{"text": "a", "evidence": 7}'
   for evidence in '' 'a b.log' 'https://name@example.com/1' '/tmp/a.log' '../a.log' 'logs/../../a.log' \
-    '~/a.log' 'http://example.com/1' 'file:/tmp/a.log' 'https://' 'https:///runs/2' "$(of_length 501)"; do
+    "$tilde/a.log" 'http://example.com/1' 'file:/tmp/a.log' 'https://' 'https:///runs/2' "$(of_length 501)"; do
     assert_refused lesson.evidence "$(lesson a "$evidence")"
   done
   pass "evidence is one https URL or one path in the data folder"

@@ -1668,6 +1668,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-contract-check.test.sh"
       printf '%s\n' "__script__:fm-worker-type.test.sh"
       printf '%s\n' "__script__:fm-proof.test.sh"
+      printf '%s\n' "__script__:fm-fleet-ledger.test.sh"
       ;;
     tests/fixtures/fm-evidence-tools.sh)
       printf '%s\n' "__script__:fm-proof.test.sh"
