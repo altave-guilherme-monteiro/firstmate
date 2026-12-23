@@ -267,7 +267,7 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 
 ### Hooks and deny rules of the user
 
-A typed session loses no deny rule of the user, and no hook of the user that runs before a tool without a decision.
+A typed session loses no deny rule and no ask rule of the user, and no hook of the user that runs before a tool without a decision.
 Before the terminal exists, the start reads each source that a worker loads today and that a session with a type does not load:
 
 | Source | What the start reads |
@@ -282,6 +282,7 @@ Two entries go into the session without a decision of the home:
 | Entry | What the session gets |
 |---|---|
 | Each deny rule of the user settings and of the local settings | The rule, also when the home file does not name it |
+| Each ask rule of these two files | The rule, as an ask rule |
 | Each `PreToolUse` hook of these two files, and of each plugin that is on | The hook, unless `dropped.preToolUse` names it |
 
 A rule of the user settings such as `Read(/x)` names a path below the account folder.
@@ -289,6 +290,10 @@ A rule of the local settings such as `Read(/x)` names a path below the copy.
 The session settings are in a different folder, so the start writes each such rule with its absolute path, `Read(//<folder>/x)`.
 This applies to the tools `Read`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Glob`, and `Grep`.
 Each other rule keeps its text.
+
+An ask rule holds also when the worker runs without permission prompts.
+Claude Code 2.1.357 did not run a matched command with `--dangerously-skip-permissions` and with `--permission-mode auto`.
+A worker in a terminal waits at the prompt until a person answers it.
 
 A hook gets its name from its command, never from an argument:
 
@@ -774,7 +779,7 @@ They are decisions of the Orchestrator, and not the word of the user.
 - An update can change or add a hook of a plugin, and only the names at the start show it. A hook of a different event than `PreToolUse` is not reported.
 - A hook of the user that needs a value of the `env` block of the user settings does not get it.
 - Managed settings are not in the comparison, because Claude Code loads them in each session.
-- The comparison does not include the sandbox settings and the `ask` rules of the user. They do not reach the session, and no report says so.
+- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
 - A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper`, `env`, and `autoMode`.
 - `limits.forbidden` is text for the worker. No machine enforces it.

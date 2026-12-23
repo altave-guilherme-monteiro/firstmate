@@ -726,6 +726,22 @@ test_the_session_has_each_deny_rule_of_the_user() {
   pass "the session has each deny rule of the user, with the same target"
 }
 
+test_the_session_has_each_ask_rule_of_the_user() {
+  home_new ask-rules
+  printf '%s\n' '{"permissions":{"ask":["Bash(publish-example *)","Read(/asked-example/**)"]}}' > "$ACCOUNT/settings.json"
+  printf '%s\n' '{"permissions":{"ask":["Edit(/local-asked/**)","Bash(publish-example *)"]}}' \
+    > "$PROJECT/.claude/settings.local.json"
+  assert_built
+  local copy
+  copy=$(cd "$COPY" && pwd -P)
+  [ "$(setting '.permissions.ask')" = "$(jq -cn --arg a "Read(/$ACCOUNT/asked-example/**)" --arg c "Edit(/$copy/local-asked/**)" \
+    '["Bash(publish-example *)", $a, $c] | unique')" ] || fail "the session ask rules: $(setting .permissions)"
+  [ "$(setting '[.permissions.deny[] | select(test("publish|asked"))]')" = '[]' ] || fail "an ask rule became a deny rule"
+  printf '{"permissions":{"ask":"all"}}\n' > "$ACCOUNT/settings.json"
+  assert_no_build "$ACCOUNT/settings.json"
+  pass "the session has each ask rule of the user"
+}
+
 session_guards() {
   jq -r '[.hooks.PreToolUse[]?.hooks[].command] | join("\n")' "$SESSION/settings.json"
 }
@@ -1168,6 +1184,7 @@ fm_test_run \
   test_a_damaged_source_of_the_user_is_refused \
   test_a_hook_of_the_user_needs_a_decision \
   test_the_session_has_each_deny_rule_of_the_user \
+  test_the_session_has_each_ask_rule_of_the_user \
   test_a_hook_of_the_user_before_a_tool_stays \
   test_user_settings_that_cannot_be_read_refuse_the_start \
   test_a_refusal_prints_no_secret_of_the_user \

@@ -167,7 +167,7 @@ source_settings() {
       | type == "object"
         and (.hooks // {} | type == "object"
           and all(.[]; type == "array" and all(.[]; .hooks | type == "array" and all(.[]; type == "object"))))
-        and (.permissions.deny // [] | type == "array" and all(.[]; type == "string"))
+        and ([.permissions.deny // [], .permissions.ask // []] | all(.[]; type == "array" and all(.[]; type == "string")))
         and (.enabledPlugins // {} | type == "object"))' "$1" > /dev/null 2>&1; then
     fail "a source of the user is damaged or not readable: $1"
   fi
@@ -279,13 +279,15 @@ refuse_hook() {
 
 user_guards() {
   local on list id dir events lines='' guards foreign
-  USER_DENY=$(jq -n --slurpfile user <(printf '%s\n' "$SOURCE_USER") --slurpfile project <(printf '%s\n' "$SOURCE_LOCAL") \
+  USER_RULES=$(jq -n --slurpfile user <(printf '%s\n' "$SOURCE_USER") --slurpfile project <(printf '%s\n' "$SOURCE_LOCAL") \
     --arg account "${ACCOUNT%/}" --arg copy "$COPY" '
     def anchored($root):
       sub("^(?<tool>Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep)\\(/(?!/)"; "\(.tool)(/\($root)/");
-    [($user[0].permissions.deny // [])[] | anchored($account)]
-      + [($project[0].permissions.deny // [])[] | anchored($copy)]
-    | unique') || fail "cannot read the deny rules of the user"
+    def rules($kind):
+      [($user[0].permissions[$kind] // [])[] | anchored($account)]
+        + [($project[0].permissions[$kind] // [])[] | anchored($copy)]
+      | unique;
+    {deny: rules("deny"), ask: rules("ask")}') || fail "cannot read the permission rules of the user"
   on=$(jq -rn --slurpfile sources <(printf '%s\n' "$SOURCE_USER" "$SOURCE_LOCAL") \
     --slurpfile folders <(printf '%s\n' "$SOURCE_FOLDERS") "$SUMMARY_JQ"'on_plugins($sources; $folders)[]') \
     || fail "cannot compare the sources of the user"
@@ -464,7 +466,7 @@ write_settings() {
   [ ! -e "$CONFIG/keep-ai-trailers" ] || trailers=true
   SETTINGS=$(jq -n --slurpfile home "$HOME_FILE" --slurpfile start "$START_HOOKS" --slurpfile type "$TYPE_FILE" \
     --slurpfile kept <(printf '%s\n' "$KEPT") --argjson trailers "$trailers" --arg off "$OFF" \
-    --slurpfile guards <(printf '%s\n' "$GUARDS") --slurpfile denied <(printf '%s\n' "$USER_DENY") \
+    --slurpfile guards <(printf '%s\n' "$GUARDS") --slurpfile rules <(printf '%s\n' "$USER_RULES") \
     --arg root "$CODE_ROOT" --arg state "$STATE" --arg task "$DATA/$ID" --arg id "$ID" --arg copy "$COPY" '
     def merged: reduce (.[] | to_entries[]) as $entry ({}; .[$entry.key] += $entry.value);
     def closed: "Edit(/\(.))";
@@ -478,15 +480,15 @@ write_settings() {
         autoMemoryEnabled: false,
         hooks: ([$start[0].hooks, ($home[0].claude.hooks // {}),
           (if $guards[0] == [] then {} else {PreToolUse: $guards[0]} end)] + $kept[0] | merged),
-        permissions: {
+        permissions: ((if $rules[0].ask == [] then {} else {ask: $rules[0].ask} end) + {
           blockWritesOutsideWorkingDirectories: true,
           additionalDirectories: ["\($state)/operational-inbox", "\($state)/\($id).inbox", $task, "\($root)/.agents/skills"],
           deny: ((["\($root)/.agents/skills/**", "\($state)/operational-inbox/**",
               "\($task)/brief.md", "\($task)/launch-brief.md", "\($task)/contract.json"]
             + (if any($type[0].limits.write[]; . == "copy") then [] else ["\($copy)/**"] end)
             | map(closed)) + ($home[0].claude.permissions.deny // [])
-            + ($denied[0] - ($home[0].claude.permissions.deny // [])))
-        }
+            + ($rules[0].deny - ($home[0].claude.permissions.deny // [])))
+        })
       }') || fail "cannot build the session settings"
   printf '%s\n' "$SETTINGS" > "$NEW/settings.json" || fail "cannot write settings.json"
 }
