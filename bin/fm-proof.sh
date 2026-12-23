@@ -12,7 +12,9 @@
 # run.json is written last, so a run that was interrupted is not evidence. When
 # the contract examines a commit, the present folder must be a clean Git copy at
 # that commit. The command gets the exported variables and functions of the
-# caller, and FM_PROOF_DIR.
+# caller, and FM_PROOF_DIR. The script protects its record and its check from a
+# shell function that the caller exported by accident, not from a caller with
+# intent.
 # check examines the proof message, by default data/<task-id>/result.json,
 # against the contract and the runs that the message names.
 # "changed" in run.json lists each tracked file that differs from the examined
@@ -34,9 +36,10 @@
 #
 # docs/architecture/proof-check.md owns the rules.
 # shellcheck disable=SC2016
+CALLER_EXPORTS=$(builtin export -p; builtin export -f -p)
+for caller_function in $(compgen -A function); do unset -f "$caller_function"; done
 set -u
 
-CALLER_EXPORTS=$(export -p; export -f -p)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
@@ -224,9 +227,9 @@ record_run() {
     umask "$command_umask" || exit
     set -- "$RUN_DIR" "$@"
     eval "$CALLER_EXPORTS" 2>/dev/null
-    export FM_PROOF_DIR="$1"
-    shift
-    exec -- "$@"
+    builtin export FM_PROOF_DIR="$1"
+    builtin shift
+    builtin exec -- "$@"
   ) > "$RUN_DIR/$LOG_NAME" 2>&1
   status=$?
   ended=$(date +%s)
