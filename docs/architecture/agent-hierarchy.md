@@ -361,7 +361,7 @@ Depends on [[schemas-package]].
 - Only one script writes to the store. `bin/fm-context.sh` is that script, and its `--help` owns the commands and the rules.
 - The script refuses a value without a source and a state that is not in the list.
 - [`knowledge-base.md`](knowledge-base.md) owns the planned form of a claim, its level, and its commands. [`../decisions/0009-knowledge-base.md`](../decisions/0009-knowledge-base.md) owns the reasons.
-- Until task B10, facts are in `facts/` and decisions are in `decisions/`, in the form of the other notes.
+- Facts and decisions are claims. `set` does not write `facts/` or `decisions/`, and `move` changes each old note there into claims.
 - The states are `next`, `doing`, `waiting`, `proof`, `done`, and `dropped`.
 - The Scrum Master of a tenant is the only writer of that tenant.
 - The Orchestrator is the only writer of `kpi/`.
