@@ -376,7 +376,7 @@ calls_of() {
 test_orchestrator_alarm_goes_to_the_user_one_time() {
   local home now
   home=$(new_home user-alarm)
-  printf 'command:printf "%%s\\n" "$1" >> "%s/calls"\n' "$home" > "$home/config/wedge-alarm"
+  printf 'command:cat >> "%s/calls"\n' "$home" > "$home/config/wedge-alarm"
   now=$(date +%s)
   seed_lines "$home" orchestrator "$now" 90:up 30:absent
   uptime "$home" measure || fail "the measurement failed"
@@ -395,7 +395,7 @@ test_orchestrator_alarm_goes_to_the_user_one_time() {
   assert_absent "$home/state/uptime/alarm-orchestrator" "a good signal must remove the mark of the alarm"
 
   home=$(new_home user-planned)
-  printf 'command:printf "%%s\\n" "$1" >> "%s/calls"\n' "$home" > "$home/config/wedge-alarm"
+  printf 'command:cat >> "%s/calls"\n' "$home" > "$home/config/wedge-alarm"
   uptime "$home" planned orchestrator 60 >/dev/null || fail "the planned stop was refused"
   seed_lines "$home" orchestrator "$now" 190:up 130:planned 70:planned
   uptime "$home" measure || fail "the measurement failed"

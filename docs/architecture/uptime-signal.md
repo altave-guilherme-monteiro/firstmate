@@ -139,7 +139,9 @@ The two minutes are thus valid only while a watcher runs.
 
 - The rule of one alarm is only for the last two rows. Main owns the wakes of the automatic start.
 - A lead on a runtime that the watcher cannot start again has no such wake. Only `show` and the note have its failure.
-- The writer makes the file `state/uptime/alarm-<name>` after the wake is queued, but before it calls the user, so a full disk cannot repeat the call. While the file exists, it gives no second alarm.
+- The writer makes the file `state/uptime/alarm-<name>` after it queues the wake for a lead.
+  For the Orchestrator, it makes the file before it calls the user. A full disk thus cannot repeat the call each minute, but a call that fails is not sent again.
+  While the file exists, it gives no second alarm.
 - The first `up` removes the file. Only then can a new failure give an alarm.
 - The recovery gives no wake. `show` and the note have it.
 - The alarm comes at the first measurement after the state becomes `down`. This is 90 s later at most in normal conditions.

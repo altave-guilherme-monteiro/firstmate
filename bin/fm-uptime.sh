@@ -36,6 +36,7 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 RECORDS="$STATE/uptime"
+MACHINE_SAMPLE="$STATE/.machine-sample"
 DOWN_AFTER_SECS=120
 MAX_PLANNED_MINUTES=10080
 STOP_WITHIN_SECS=600
@@ -191,7 +192,7 @@ orchestrator_signal() (
 record_machine() {
   local now=$1 sample='' time machine
   local pattern='^epoch=([0-9]+) (mem_avail_mb=.*)$'
-  { IFS= read -r sample < "$STATE/.machine-sample"; } 2>/dev/null || return 0
+  { IFS= read -r sample < "$MACHINE_SAMPLE"; } 2>/dev/null || return 0
   [[ $sample =~ $pattern ]] || return 0
   time=${BASH_REMATCH[1]}
   sample=${BASH_REMATCH[2]}
@@ -213,7 +214,7 @@ alarm_user() {
     user_exec=${FM_WEDGE_ALARM_EXEC:-}
     . "$SCRIPT_DIR/fm-supervise-daemon.sh"
     FM_WEDGE_ALARM_EXEC=$user_exec
-    WEDGE_ALARM_TITLE='firstmate: the Orchestrator does not run'
+    export WEDGE_ALARM_TITLE='firstmate: the Orchestrator does not run'
     wedge_alarm_notify "$text" "$RECORDS/alarm-$ORCHESTRATOR"
   )
 }
