@@ -893,6 +893,22 @@ The same flag also gates the optional `otel-cli` consumer that turns the carrier
 
 See [`fleet-ledger.md`](fleet-ledger.md) for the opt-in setup, record contract, and limits.
 
+### Account labels (config/account-labels)
+
+The task record holds an account as a path, and a path can contain a name or an email address, so the ledger writes a label in its place.
+The file is optional, local, gitignored, and not inherited, with one line for each account:
+
+```text
+work /home/me/.claude-work
+personal ordinary
+```
+
+The first word is the label, of letters, digits, and hyphens.
+The rest of the line is the account, `ordinary` or an absolute path, written exactly as in [`config/claude-accounts`](#several-claude-accounts-configclaude-accounts).
+An incorrect line gives a warning and no label, and it never stops a cleanup.
+The file is read only when it is a regular file and not a link, at most 1 MiB of it is read, and its lines end with a line feed alone.
+An account with no label, or with two different labels, gives `null`.
+
 ## Firstmate role (config/firstmate-role)
 
 The optional local, gitignored `config/firstmate-role` declares this home's relationship to the firstmate repository itself.

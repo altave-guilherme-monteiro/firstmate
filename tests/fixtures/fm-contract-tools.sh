@@ -20,6 +20,6 @@ fm_test_contract_result() {
   jq -n --arg worker "$2" --arg head "$3" --arg summary "$summary" --argjson at "$at" \
     '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1, summary: $summary, at: $at, seen: 0,
       delivery: "https://github.com/o/r/pull/4", head: $head,
-      success: {TEST_A: {state: "pass", proof: "p"}}, skills_used: [], open: []}' > "$1/data/$2/result.json"
+      success: {TEST_A: {state: "pass", proof: "p"}}, skills_used: [], open: [], lesson: "none"}' > "$1/data/$2/result.json"
   printf 'done [at=%s]: %s\n' "$at" "$summary" >> "$1/state/$2.status"
 }

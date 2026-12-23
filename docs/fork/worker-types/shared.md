@@ -60,8 +60,11 @@ For a task without a contract, write `result.json` in the data folder of your ta
     "<criterion>": { "state": "pass", "proof": "<URL or path>", "why": "<only for fail>" }
   },
   "skills_used": ["<skill>"],
-  "open": ["<open work>"]
+  "open": ["<open work>"],
+  "lesson": "none"
 }
 ```
 
 Give one proof for each success criterion.
+`lesson` is one short lesson of the task with its evidence, or `"none"` when you know no lesson.
+Its form is `{"text": "<one line>", "evidence": "<https URL, or path in the data folder of your task>"}`.

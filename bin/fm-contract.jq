@@ -9,8 +9,8 @@ def body_fields: {
   "question": ["key", "question", "options", "recommendation", "waits"],
   "blocked": ["key", "needs", "tried"],
   "wait": ["key", "on", "until", "clears"],
-  "result": ["delivery", "head", "success", "skills_used", "open", "record"],
-  "proof": ["of", "head", "verdict", "success"],
+  "result": ["delivery", "head", "success", "skills_used", "open", "record", "lesson"],
+  "proof": ["of", "head", "verdict", "success", "lesson"],
   "answer": ["key", "choice"],
   "change": ["reason", "changed"],
   "fix-list": ["failures"],
@@ -20,9 +20,7 @@ def body_fields: {
 def texts: type == "array" and all(.[]; text);
 def record_values:
   type == "object" and all(.[]; if type == "string" then text else type | one_of(["number", "boolean"]) end);
-def task_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*\\z");
 def criterion_name: matches("^[A-Za-z][A-Za-z0-9_-]*\\z");
-def type_name: matches("^[a-z][a-z-]*@v[1-9][0-9]*\\z");
 def script_key: matches("^(contract-check|early-stop)\\z|^(pending-reply|captain-hold|remote-reply-continuity)-");
 def commit: matches("^[0-9a-f]{40}\\z");
 def real_time:
@@ -155,6 +153,9 @@ def failure_problems($names):
         need($at; "see"; text; "must be a text")
       end);
 
+def lesson_field_problems:
+  if has("lesson") then .lesson | lesson_problems("message.lesson") else "message.lesson: is necessary, use \"none\" or an object with text and evidence" end;
+
 def body_problems($kind; $contract):
   if $kind == "question" then
     key_problems,
@@ -177,13 +178,15 @@ def body_problems($kind; $contract):
     result_head_problems($contract),
     result_evaluation_problems($contract.success | keys),
     need("message"; "skills_used", "open"; texts; "must be a list of texts"),
-    may("message"; "record"; record_values; "each value must be a text, a number, or a boolean")
+    may("message"; "record"; record_values; "each value must be a text, a number, or a boolean"),
+    lesson_field_problems
   elif $kind == "proof" then
     need("message"; "of"; task_name; "is not a task identifier"),
     need("message"; "head"; . == null or commit; "must be a full commit or null"),
     examined_problems($contract.examines),
     verdict_problems,
-    proof_evaluation_problems($contract)
+    proof_evaluation_problems($contract),
+    lesson_field_problems
   elif $kind == "answer" then
     key_problems,
     need("message"; "choice"; text; "must be a text")

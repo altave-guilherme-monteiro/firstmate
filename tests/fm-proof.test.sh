@@ -31,7 +31,7 @@ write_proof() {
     schema: "fm-message.v1", type: "proof", worker: $worker, contract: 1,
     summary: "The price was examined", at: 1798022800, seen: 0, of: "price-a",
     head: $head, verdict: "pass",
-    success: {TEST_Price: {state: "pass", proof: "price-1"}}
+    success: {TEST_Price: {state: "pass", proof: "price-1"}}, lesson: "none"
   }' | jq "${1:-.}" > "$TASK_DIR/result.json"
 }
 
