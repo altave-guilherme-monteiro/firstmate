@@ -1,6 +1,6 @@
 # Knowledge base
 
-Status: proposed on 2026-12-23. Each part of this design is planned, and no script does it now.
+Status: proposed on 2026-12-23. Task B6 is built. Each other part of this design is planned.
 This document owns the form of a claim, its key, its level, the commands for claims, the import, and the move of the present notes.
 [`agent-hierarchy.md`](agent-hierarchy.md#context-store---partial) owns the place of the context store, its folders, and its other notes.
 [`tenant-separation.md`](tenant-separation.md#context-store) owns the separation of the two stores.
@@ -287,7 +287,7 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 | No source | The form of the origin |
 | Two sentences | A `;`, or a `.`, `!`, or `?` before a space and more text. Exceptions are single letters and a list of abbreviations, for example `e.g.`, `approx.`, `Sra.`, and `pág.` A dot inside a version or a URL has no space after it. |
 | Unknown subject | The subject list |
-| Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, also as a part of a longer name such as `DB_PASSWORD`, and long random text |
+| Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, also as a part of a longer name such as `DB_PASSWORD`, and long random text. A named value with `/` counts when it has a small letter, a capital letter, and a digit |
 | Too long | More than 200 characters |
 | Not clean | A control character or a direction character |
 | Future value | `valid_from` after today |
@@ -298,6 +298,8 @@ The script applies the secret rule to the claim, the origin, the note, and each 
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
 The secret rule does not find a password that is a usual word. See [Measurements](#measurements).
+The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
+It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.
 
 A planned change is its own claim, for example "The move to version 5.0 is planned for 2027-06-01." `review_by` can have the same date.
@@ -413,20 +415,25 @@ exit 1
 
 ### brief, find, and get
 
-`brief` prints one line for each current claim of one subject.
+`brief <tenant>/<subject> [limit=<tokens>]` prints one line for each current claim of one subject, up to the limit.
+The claims are in this order of level: `disputed`, `confirmed`, `reported`, `open`, `unverified`. Claims of one level are in the order of the key.
+The limit is 1500 tokens without a value, so 30 claims of usual length stay visible.
+When claims do not fit, a line `N more; use a higher limit` follows the claims. The disputed claims are first, so the limit hides them last.
+The header line gives the number of all current claims that are not hidden.
 The last line of `brief` gives the number of hidden unverified claims, when there is one or more.
-`brief` never cuts its list.
 `find <tenant> <words> [limit=<tokens>] [replaced=yes]` prints the claims with the most different words of the question.
 Claims with the same number are in the order of the level, and then of the key.
-The limit is 500 tokens without a value. The script counts one token for each three bytes, as `bin/fm-startup-memory-budget.sh` does.
+The limit of `find` is 500 tokens without a value.
+`brief` and `find` count one token for each three bytes of a line, as `bin/fm-startup-memory-budget.sh` does, and one token more for each line.
+In `brief`, all lines of the output count.
 `get` of a claim prints its level and its note. `get` of all other keys stays as it is.
 
 ```console
 $ fm-context.sh brief personal/build-tools
 personal/build-tools 2026-12-23: 5 claims
+c7d03b16 disputed: The packer version of the demo project is 4.2.
 cad97ed9 confirmed: The user chose plain text files because a database needs a server.
 f8a43532 reported: When the lock file is old, install again, because the build uses the lock file.
-c7d03b16 disputed: The packer version of the demo project is 4.2.
 60e3fea3 open: Does the packer support two targets?
 78336660 unverified: The packer keeps seven old outputs.
 exit 0
@@ -691,6 +698,7 @@ No need asks for a new field.
 |---|---|
 | Two writers at the same time | The present lock lets one write at a time. The second one searches again after it has the lock, so it finds the claim of the first one. |
 | A stop between the file and the commit | The script records the paths before it writes a file. The next write restores these paths from the last commit, prints one line, and continues. The line says that an earlier write was interrupted, and that the caller must look for its claim before a second write. Until then, a reader can see the new claim, but never the old and the new value together as current. |
+| A stop inside `git commit` | The file `index.lock` of Git can stay. Each write then stops with one line that names the file. No program removes it, because it can belong to a person or to a commit that still runs. A person removes it when no Git command runs on the store. The next write then repairs. |
 | A refused commit | The files return to the last commit, as `set` does now. |
 | Other changed files in the store | A write commits only its own paths, as `set` does now. |
 | A read during `replace` | A read that finds `ended` without the successor reads the folder again. |
@@ -761,7 +769,7 @@ The table is for older models, so a present model can count differently. The las
 | Each claim has 200 characters | **1560** | **2219** |
 
 The criterion of the user is: 30 claims of usual length are below 1500 tokens. Both methods agree with it.
-The longest case is above 1500 tokens. It is only a number, and `brief` has no rule for it.
+The longest case is above 1500 tokens. The limit of `brief` then gives an `N more` line.
 
 ## Evidence from papers
 
@@ -778,7 +786,7 @@ The third paper is the reason why `replace` is an act of the caller, and why no 
 
 ## Build tasks
 
-Each task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
+Task B6 is built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
@@ -835,21 +843,6 @@ flowchart LR
 | A field for an unknown reason | Nothing. The absence of `because` is the mark. |
 | A check of the language | A claim in another language can enter. The Scrum Master translates it, and the word rule finds most of its duplicates only in the same language. |
 | A command to rename a subject | Nothing now. A new subject and `replace` give the same result. |
-
-## Open question
-
-**Does `brief` get the limit of `find`, with the same last line "N more"?**
-A subject with 300 claims of 46 characters gives 5617 tokens with the table, and 6613 with bytes divided by 3.
-With 120 characters, it gives 10297 and 14013.
-
-| Option | Advantage | Disadvantage |
-|---|---|---|
-| **a) The limit of `find`, recommended** | A large subject cannot fill the context of an agent. The rule exists already in `find`. | The reader must see the last line and ask for more. |
-| b) No limit | No claim is absent. | A large subject costs many tokens in each session. |
-| c) A maximum number of claims in a subject | Subjects stay small. | It refuses true claims, and an import needs more subjects. |
-
-With option a, disputed claims must come first, so the limit cannot hide a contradiction. Now they come after the reported claims.
-This document has no such rule now. The Orchestrator decides.
 
 ## What is not tested
 
