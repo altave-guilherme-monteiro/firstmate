@@ -3647,6 +3647,8 @@ test_relaunch_refuses_a_type_before_the_old_agent_stops() {
   printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"only-in-this-account"}]}]}}' \
     > "$dir/work/settings.json"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "has no decision for 1 entry"
+  printf '{' > "$dir/work/settings.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "a source of the user is damaged or not readable"
   rm "$dir/work/settings.json"
   jq -n '{type: "back-end@v1"}' > "$dir/home/data/$id/contract.json"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "the contract of this task has the type back-end" \
