@@ -2,9 +2,9 @@
 # bin/fm-resource-limits-lib.sh - per-home memory and CPU allowances through
 # systemd user slices, and the machine warning levels. Sourced by
 # bin/backends/hc.sh, bin/fm-spawn.sh, bin/fm-capacity.sh,
-# bin/fm-session-start.sh, and bin/fm-resource-guard.sh. docs/configuration.md "Resource limits" owns the
-# config/resource-limits format and "Machine guard" owns config/machine-guard;
-# this header owns the mechanics.
+# bin/fm-session-start.sh, and bin/fm-resource-guard.sh. docs/configuration.md
+# "Resource limits" owns the config/resource-limits format and "Machine guard"
+# owns config/machine-guard; this header owns the mechanics.
 #
 # A home with config/resource-limits runs each hc terminal it starts inside a
 # transient scope (`systemd-run --user --scope`) under its own slice. The slice
