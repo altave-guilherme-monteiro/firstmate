@@ -529,6 +529,7 @@ del(.examines.work)|contract.examines.work: is necessary
 .examines.task = .worker|contract.examines.task: must not be the task of the reviewer
 .type = "back-end@v1"|contract.examines: only a reviewer examines a task
 .type = "reviewer-x@v1"|contract.examines: only a reviewer examines a task
+.type = "flow-reviewer@v1"|contract.examines: only a reviewer examines a task
 CASES
   assert_valid "a change of examines" check_message "$(contract_for change)" \
     "$(variant "$EXAMPLES/valid-change.json" changed-examines '.changed = ["examines"]')"
@@ -599,6 +600,21 @@ CASES
   pass "the verdict is fail for one failure, else not-run for one criterion that did not run"
 }
 
+test_unknown_state_gives_only_the_state_reason() {
+  local contract plain
+  contract=$(reviewer_contract)
+  plain=$(variant "$contract" contract-plain 'del(.examines)')
+  for contract in "$contract" "$plain"; do
+    assert_proof "$contract" '.success = {TEST_Price: {state: "skip", proof: "r-1"},
+      TEST_Browser: {state: "pass", proof: "r-1"}} | .verdict = "fail"' \
+      'message.success.TEST_Price.state: must be pass, fail, or not-run'
+    assert_proof "$contract" '.success = {TEST_Price: {proof: "r-1"},
+      TEST_Browser: {state: "pass", proof: "r-1"}} | .verdict = "fail"' \
+      'message.success.TEST_Price.state: is necessary'
+  done
+  pass "an unknown or absent state with the verdict fail gives only the state reason"
+}
+
 verdict_filter() {
   local price=${1% *} browser=${1#* }
   printf 'def entry($state): {state: $state} + if $state == "not-run" then {why: "w"}
@@ -628,4 +644,5 @@ fm_test_run \
   test_examines_form \
   test_run_names \
   test_not_run \
-  test_verdict_agrees
+  test_verdict_agrees \
+  test_unknown_state_gives_only_the_state_reason

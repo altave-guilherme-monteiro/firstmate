@@ -120,9 +120,9 @@ def examined_problems($examines):
     may("message"; "head"; . == $examines.head; "must be the examined commit of the contract");
 
 def expected_verdict:
-  if any(.[]; .state? == "fail") then "fail"
-  elif all(.[]; .state? == "pass") then "pass"
-  else "not-run"
+  if all(.[]; .state? == "pass") then "pass"
+  elif all(.[]; .state? | one_of(["pass", "not-run"])) then "not-run"
+  else "fail"
   end;
 
 def verdict_problems:
