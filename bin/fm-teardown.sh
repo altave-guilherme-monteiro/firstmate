@@ -1257,7 +1257,7 @@ remote_secondmate_teardown() {
     "$(fm_wake_signal_seen_path "$STATE" "$STATE/$ID.turn-ended")" \
     "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" "$STATE/.secondmate-suspended-$ID" \
     "$STATE/uptime/planned-$ID" "$STATE/uptime/alarm-$ID"
-  printf'teardown %s complete (remote %s:%s)\n' "$ID" "$remote_host" "$remote_home"
+  printf 'teardown %s complete (remote %s:%s)\n' "$ID" "$remote_host" "$remote_home"
   return "$rc"
 }
 
