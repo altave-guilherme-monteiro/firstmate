@@ -1,6 +1,6 @@
 # Fixed home paths in generated records
 
-Status: proposed on 2026-12-23. The inventory is of `main` at commit `e2bd6e42`, and all build rows are planned.
+Status: proposed on 2026-12-23. The inventory is of `main` at commit `e2bd6e42`. Row H2 is built.
 This document is the inventory for task G1 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the list of records that hold the absolute path of a home, and the correction for each one.
 [`../configuration.md`](../configuration.md) owns the layout of a home.
@@ -55,6 +55,9 @@ A line number is a line in `bin/` at the commit above.
 
 - A relative path is correct only when the homes move together.
   When one home moves alone, the `move` command of G2 must write the two records again.
+- A lead home with older code cannot read a relative path.
+  `fm-home-seed.sh` thus writes the relative path only when the code of the lead home can read it, and an absolute path in all other cases.
+  The start step corrects an absolute path.
 - A remote route has no path of the parent home, and its `home` and `root` are paths on the other computer. Both stay as they are.
 
 ### Check files that the watcher runs
@@ -163,7 +166,9 @@ The step of the Orchestrator home thus corrects the lead homes first:
 5. It corrects each lead home of a pair, and then the records and the registry of the Orchestrator home.
 6. It writes `state/.home-path` in each corrected home, and it removes the file with the pairs last.
 
-Bootstrap must not start a lead that the step reported.
+The step writes the name of each reported lead to `state/.home-path-reported`, one name on each line.
+Bootstrap reads this file and does not start a lead that is in it.
+Each run that finds a different path writes the file again, and a run without a reported lead removes it.
 
 ### The replacement
 
@@ -186,13 +191,13 @@ Bootstrap must not start a lead that the step reported.
 
 ## Build rows
 
-All rows are planned.
+H2 is built. The other rows are planned.
 
 | Row | Needs | Files | Work | Test |
 |---|---|---|---|---|
 | H1 | - | `bin/fm-home-seed.sh`, `bin/fm-secondmate-parent-lib.sh`, `bin/fm-wake-lib.sh`, `bin/fm-parent-channel-lib.sh`, `tests/fm-home-paths.test.sh`, `bin/fm-test-run.sh` | Write the parent record of a lead as a relative path, and read both forms. Refuse a report when the parent home does not exist. | Copy an Orchestrator home and a lead home below a different path, and keep the old ones. A report of the copied lead is in the new status file, and the old home has no changed file. With no parent home, the report fails, and no folder is made. An absolute record still operates. |
-| H2 | - | `bin/fm-mail-check.sh`, `bin/fm-startup-growth-check.sh`, `bin/fm-tool-update-check.sh`, `bin/fm-usage-warner.sh`, `bin/fm-contributions.sh`, `bin/fm-pr-health.sh`, `bin/fm-pr-follow.sh`, `bin/fm-x-lib.sh`, `bin/fm-watch.sh`, `bin/fm-wake-lib.sh`, and the present test file of each check | The check files find the home from their own folder. The wake key is the file name. | In a copied home, the watcher runs each check, and a stand-in script receives the new `FM_HOME`. The test runs with and without the old home. |
-| H3 | H1, H2 | `bin/fm-home-paths.sh`, `bin/fm-session-start.sh`, `bin/fm-bootstrap.sh`, `bin/fm-remote-secondmate-control.sh`, `bin/fm-spawn.sh` for the relative link, `tests/fm-home-paths.test.sh`, `docs/scripts.md`, `docs/configuration.md`, `.agents/skills/operational-home-layout/SKILL.md` | The start step for the registry, the local lead homes, and all records of the table of tasks and instructions, with a new `arm` for each old generated check file | For each record, the test makes it with its real script, copies the home, and runs the start step. No listed record has the old path. The text that `fm-spawn.sh` gives to a lead has no old path. A lead home with `state/parent-route/` is also corrected. A lead that is absent, and a check file that an agent wrote, are reported by name and stay unchanged. Each row of the table of replacements is a case. A second run changes no byte, and an interrupted run is completed. |
+| H2 | - | `bin/fm-mail-check.sh`, `bin/fm-startup-growth-check.sh`, `bin/fm-tool-update-check.sh`, `bin/fm-usage-warner.sh`, `bin/fm-contributions.sh`, `bin/fm-pr-health.sh`, `bin/fm-pr-follow.sh`, `bin/fm-x-lib.sh`, `bin/fm-check-lib.sh`, `bin/fm-bootstrap.sh`, `bin/fm-watch.sh`, `bin/fm-wake-lib.sh`, `tests/fm-check-home.test.sh`, and the present test file of each check | The check files find the home from their own folder. The wake key is the file name. | In a copied home, the watcher runs each check, and a stand-in script receives the new `FM_HOME`. The test runs with and without the old home. |
+| H3 | H1, H2 | `bin/fm-home-paths.sh`, `bin/fm-session-start.sh`, `bin/fm-bootstrap.sh`, `bin/fm-remote-secondmate-control.sh`, `bin/fm-spawn.sh` for the relative link, `tests/fm-home-paths.test.sh`, `docs/scripts.md`, `docs/configuration.md`, `.agents/skills/operational-home-layout/SKILL.md` | The start step for the registry, the local lead homes, and all records of the table of tasks and instructions, with a new `arm` for each old generated check file | For each record, the test makes it with its real script, copies the home, and runs the start step. No listed record has the old path. The text that `fm-spawn.sh` gives to a lead has no old path. A lead home with `state/parent-route/` is also corrected. A lead that is absent, and a check file that an agent wrote, are reported by name and stay unchanged. Bootstrap does not start the reported lead. Each row of the table of replacements is a case. A second run changes no byte, and an interrupted run is completed. |
 | H4 | H3 | `docs/verification/supervision.md`, `docs/architecture/agent-hierarchy-build-plan.md` | Prove the row G1 in a laboratory home | A copied home with one lead and one worker starts below a different path. An order to the lead gets its reply in the copy, and the old home has no changed file. |
 
 - H4 proves a local lead. G3 proves a lead on a different computer.

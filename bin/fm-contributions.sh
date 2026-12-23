@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Observe published contributions owned by this home's durable task records.
+# shellcheck source-path=SCRIPTDIR
 #
 # Usage:
 #   fm-contributions.sh snapshot <input.json> [--all]
@@ -216,6 +217,7 @@ case "$CONFIG" in /*) ;; *) CONFIG="$(pwd -P)/$CONFIG" ;; esac
 export FM_HOME FM_STATE_OVERRIDE="$STATE"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+. "$SCRIPT_DIR/fm-check-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-path-lib.sh
@@ -935,10 +937,10 @@ arm() {
   fm_pr_regular_destination_on_device_or_absent "$STATE/contributions.check.sh" "$device" || fail 'unsafe check destination'
   staged=$(umask 077; mktemp "$STATE/.contributions-check.XXXXXX")
   shim=('#!/usr/bin/env bash'
-    "export FM_HOME=$(printf '%q' "$FM_HOME")"
-    "export FM_STATE_OVERRIDE=$(printf '%q' "$STATE")"
-    "export FM_DATA_OVERRIDE=$(printf '%q' "$DATA")"
-    "export FM_CONFIG_OVERRIDE=$(printf '%q' "$CONFIG")")
+    "$(fm_check_home_text "$FM_HOME" "$STATE")"
+    "export FM_STATE_OVERRIDE=$(fm_check_path_text "$FM_HOME" "$STATE")"
+    "export FM_DATA_OVERRIDE=$(fm_check_path_text "$FM_HOME" "$DATA")"
+    "export FM_CONFIG_OVERRIDE=$(fm_check_path_text "$FM_HOME" "$CONFIG")")
   if [ -n "${FM_CONTRIBUTIONS_BUDGET:-}" ]; then
     shim+=("export FM_CONTRIBUTIONS_BUDGET=$(printf '%q' "$FM_CONTRIBUTIONS_BUDGET")")
   fi
@@ -948,7 +950,7 @@ arm() {
   if [ -n "${FM_CONTRIBUTIONS_RERAISE_INTERVAL:-}" ]; then
     shim+=("export FM_CONTRIBUTIONS_RERAISE_INTERVAL=$(printf '%q' "$FM_CONTRIBUTIONS_RERAISE_INTERVAL")")
   fi
-  shim+=("exec $(printf '%q' "$SCRIPT_DIR/fm-contributions.sh") poll")
+  shim+=("exec $(fm_check_path_text "$FM_HOME" "$SCRIPT_DIR/fm-contributions.sh") poll")
   printf '%s\n' "${shim[@]}" > "$staged"
   chmod 700 "$staged"
   mv -f -- "$staged" "$STATE/contributions.check.sh"
