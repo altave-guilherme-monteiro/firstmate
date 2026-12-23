@@ -656,6 +656,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/fm-hc"
           bin/fm-hc-ci-cleanup.sh snapshot "$RUNNER_TEMP/fm-hc/sessions-before.txt"
       - name: Run hc family (serial, required)
+        if: steps.select.outputs.run == 'true'
         id: run-real-hc-family
         # Heavy tier step tripwire: above the healthy wall and far below the
         # job backstop, so a hang fails this step and cleanup runs.
@@ -778,7 +779,10 @@ jobs:
             printf '%s\n' "$scope"
             case "$scope" in
               full*) ;;
-              *) git diff --name-only "$FM_AFFECTED_BASE...HEAD" | grep -q '\.sh$' || run=false ;;
+              *)
+                changed=$(git diff --name-only "$FM_AFFECTED_BASE...HEAD")
+                grep -q '\.sh$' <<<"$changed" || run=false
+                ;;
             esac
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"

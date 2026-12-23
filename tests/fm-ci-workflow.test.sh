@@ -986,6 +986,72 @@ test_invariants_run_the_document_check() {
   pass "the invariants job runs the document check and follows its result"
 }
 
+SELECTING_JOBS='tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial tests-herdr tests-hc macos-stock-bash'
+
+# Print, for each job that selects its own tests, each later step that does not
+# follow the selection: "<job>: <step>" when a step runs although nothing is
+# selected, or does not run although something is. A step with always() is a
+# cleanup, and its script must end at once without a selection.
+steps_that_ignore_the_selection() {
+  ruby -ryaml -ropen3 -rtmpdir -e "$EXPRESSION_RUBY" -e "$CONTEXT_RUBY" -e '
+doc = YAML.load_file(ARGV.shift)
+base = simulated_context(doc.fetch("name"), ["association=OWNER"])
+selecting = doc.fetch("jobs").select { |_, job| job.fetch("steps").any? { |step| step["id"] == "select" } }
+raise "unexpected selecting jobs: #{selecting.keys.join(" ")}" unless selecting.keys.sort == ARGV.sort
+selecting.each do |id, job|
+  steps = job.fetch("steps")
+  steps.drop(steps.index { |step| step["id"] == "select" } + 1).each do |step|
+    on, off = %w[true false].map { |run| base.merge("steps.select.outputs.run" => run) }
+    follows = Expression.condition(step["if"], on)
+    if Expression.condition(step["if"], off)
+      cleanup = step["if"].to_s.include?("always()") && step.key?("run")
+      env = step.fetch("env", {}).transform_values { |value| interpolate(value, off) } if cleanup
+      follows &&= cleanup && Dir.mktmpdir { |dir|
+        Open3.capture2e(env.merge("PATH" => "/usr/bin:/bin"), "bash", "-c", step.fetch("run"), chdir: dir).last.success?
+      }
+    end
+    puts "#{id}: #{step["name"] || step["uses"]}" unless follows
+  end
+end
+' "$CI_WORKFLOW" "$@"
+}
+
+test_every_lane_step_follows_the_selection() {
+  local ignored
+  # shellcheck disable=SC2086
+  ignored=$(steps_that_ignore_the_selection $SELECTING_JOBS) || fail "could not read the lane steps"
+  [ -z "$ignored" ] || fail "these steps ignore the selection of their lane:"$'\n'"$ignored"
+  pass "every step after a lane selection runs only when the lane has a selected test"
+}
+
+test_a_failed_lane_selection_stays_red() {
+  local tmp job script answer
+  tmp=$(fm_test_tmproot fm-ci-select)
+  mkdir -p "$tmp/bin"
+  cat >"$tmp/bin/fm-test-run.sh" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = --ci-scope ] || exit 3
+printf 'affected\t3\n'
+exit "$(cat scope-exit)"
+STUB
+  chmod +x "$tmp/bin/fm-test-run.sh"
+  for job in $SELECTING_JOBS; do
+    script=$(ruby -ryaml -e '
+puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("steps").find { |step| step["id"] == "select" }.fetch("run")
+' "$CI_WORKFLOW" "$job") || fail "could not read the selection of $job"
+    for answer in 3 0; do
+      printf '%s\n' "$answer" >"$tmp/scope-exit"
+      : >"$tmp/output"
+      if (cd "$tmp" && GIT_CEILING_DIRECTORIES=${tmp%/*} GITHUB_OUTPUT="$tmp/output" FM_AFFECTED_BASE=origin/main \
+        FM_SERIAL_LANE=portable-serial-1of19 bash -e -c "$script") >/dev/null 2>&1; then
+        fail "$job must fail when its selection fails (scope exit $answer), got: $(cat "$tmp/output")"
+      fi
+      [ ! -s "$tmp/output" ] || fail "$job must not skip its lane when its selection fails, got: $(cat "$tmp/output")"
+    done
+  done
+  pass "a lane whose selection fails is red and never skips its tests"
+}
+
 test_ci_matrices_match_executable_partitions
 test_ci_keeps_the_timecap_safeguards
 test_pr_pushes_supersede_within_one_pr
@@ -1010,3 +1076,5 @@ test_scope_output_starts_or_skips_the_lanes
 test_a_scope_job_without_success_fails_the_verdict
 test_changed_files_select_the_run
 test_invariants_run_the_document_check
+test_every_lane_step_follows_the_selection
+test_a_failed_lane_selection_stays_red
