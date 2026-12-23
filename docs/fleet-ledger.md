@@ -65,7 +65,10 @@ Every member is present, and `null` means that the value is not known.
 `result` is the claim of the worker or the verdict of the reviewer, not the acceptance of the work.
 A worker's result is `pass` only when each success criterion is `pass`.
 The contract and the final message are not used when they name a different task, and a final message for an older contract version is not used.
-They are read only when each is a regular file and not a link, all reads share a limit of 10 seconds, and a source that is not read gives `null`.
+They are read only when each is a regular file and not a link, all reads share a limit of 10 seconds, at most 1 MiB of each is read, and a source that is not read gives `null`.
+A final message that is not newer than the task's last `task.dispatched` record is from an earlier run of a reused task name.
+The event then has `result` `not-run`, and it takes no other value from that message.
+Without a `task.dispatched` record, the message is used.
 A damaged source never stops the cleanup or `task.cleaned_up`.
 A cleanup that runs again can write the event again, and the first one after the task's last `task.dispatched` counts.
 
@@ -96,6 +99,8 @@ Example:
 - When a home turns the ledger on, status lines already in a live task's log are recorded on that task's next capture (which may be a worker status command, PR registration, merge, cleanup, or monitor poll); tasks dispatched or cleaned up while the flag was absent have no record of that.
 - There is no sequence number and no gap detection.
 - Writes are plain appends with no forced flush to disk, so a machine crash can lose the newest records.
+- A write that stops early, for example on a full disk, can leave a part of a line.
+  The next record starts on its own line, so a reader can skip the line that is not JSON.
 - The file is never rotated and grows until truncated.
   To truncate it, stop reading, then empty it with `: > state/fleet-ledger.jsonl`; later records append to the empty file.
 - The ledger copies status text verbatim from the home's `state/` directory and adds no scrubbing, and it copies a lesson that a worker wrote, so give its readers exactly the trust you give `state/`.

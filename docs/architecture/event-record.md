@@ -1,6 +1,6 @@
 # Event record of a finished task
 
-Status: proposed on 2026-12-23. The tasks R1 and R2 are built, and the other parts are planned.
+Status: proposed on 2026-12-23. The event `task.finished` of build task R1 and the lesson field of R2 are active, and all other parts are planned.
 This document is the design of task D11 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the form and the source of each new field, the lesson, the token count, and the link to each KPI.
 [`../fleet-ledger.md`](../fleet-ledger.md) owns the event record that exists now, and it gets the new event when the build is complete.
@@ -153,6 +153,9 @@ The column "Source" names who wrote the value before that time.
 - The task record has priority over the contract, because the start script enforced the value there.
 - A contract or a message that names a different task is not used.
   A message for an older version of the contract is also not used, because a later change can make it false.
+- A `result.json` that is not newer than the last `task.dispatched` event of the task is from an earlier run of a reused task name.
+  `result` is then `not-run`, and the event takes no other value from that message.
+  Without a `task.dispatched` event, the message is used.
 - The script examines the form of each value again. A damaged value becomes `null`, and the other fields stay.
 - An `item` or a lesson with an email address also becomes `null`.
 - A lead gets no `task.finished`, because it is not a task. Its record has `kind=secondmate`.
@@ -473,7 +476,7 @@ A lesson that must change a public rule is written again in the PR, without priv
 
 ## Build tasks
 
-R1 and R2 are built, and the other tasks are planned.
+R1 and R2 are built, and all other tasks are planned.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
