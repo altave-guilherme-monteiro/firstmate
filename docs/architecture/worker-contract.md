@@ -385,7 +385,8 @@ Invalid `wait`: it has no end time.
 
 ### Result
 
-It adds `delivery`, `head`, `success`, `skills_used`, `open`, and optionally `record`.
+It adds `delivery`, `head`, `success`, `skills_used`, `open`, `lesson`, and optionally `record`.
+[`lesson`](event-record.md#lesson) is `"none"`, or one short text with its evidence.
 `success` has exactly the names of the contract.
 Each criterion has a `state` and a `proof`, and a failure also has `why`.
 A criterion that passes has no `why`.
@@ -411,7 +412,8 @@ Valid `result`:
     "TEST_PackageAccess": { "state": "fail", "proof": "https://example.com/runs/2", "why": "The package is not on the main branch" }
   },
   "skills_used": ["ponytail", "ponytail-review"],
-  "open": ["Use the main branch of the package after its merge"]
+  "open": ["Use the main branch of the package after its merge"],
+  "lesson": "none"
 }
 ```
 
@@ -432,7 +434,8 @@ Invalid `result`: one criterion of the contract is absent, and the other one has
     "TEST_LockBehind": { "state": "pass", "proof": "" }
   },
   "skills_used": ["ponytail"],
-  "open": []
+  "open": [],
+  "lesson": "none"
 }
 ```
 
@@ -440,7 +443,7 @@ Invalid `result`: one criterion of the contract is absent, and the other one has
 
 It is the final message of a `reviewer` type, in the place of a result.
 Only the type `reviewer` sends a proof, so `flow-reviewer` sends a result.
-It adds `of`, `head`, `verdict`, and `success` with the form of a result.
+It adds `of`, `head`, `verdict`, `success` with the form of a result, and [`lesson`](event-record.md#lesson).
 A criterion of a proof can also have the state `not-run`, which has `why` and no `proof`.
 The names in `success` are those of the contract of the reviewer task.
 `of` is the task that did the work, and `head` is the commit that the reviewer ran, or `null`.
@@ -470,7 +473,8 @@ Valid `proof`:
   "success": {
     "TEST_LockBehind": { "state": "pass", "proof": "https://example.com/runs/3" },
     "TEST_PackageAccess": { "state": "fail", "proof": "https://example.com/runs/4", "why": "The registry returns 404" }
-  }
+  },
+  "lesson": "none"
 }
 ```
 
@@ -491,7 +495,8 @@ Invalid `proof`: the verdict does not agree with the criteria.
   "success": {
     "TEST_LockBehind": { "state": "pass", "proof": "https://example.com/runs/3" },
     "TEST_PackageAccess": { "state": "fail", "proof": "https://example.com/runs/4", "why": "The registry returns 404" }
-  }
+  },
+  "lesson": "none"
 }
 ```
 

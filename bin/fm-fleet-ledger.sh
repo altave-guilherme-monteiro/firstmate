@@ -46,8 +46,15 @@
 # so a reused task id starts at byte 0 of its fresh log.
 # Every write holds state/.fleet-ledger.lock.
 #
-# Environment: FM_HOME, FM_STATE_OVERRIDE, and FM_CONFIG_OVERRIDE resolve the
-# home exactly as the other bin/ scripts do.
+# cleaned_up also appends one task.finished record before task.cleaned_up,
+# except for a secondmate. It reads the task record, data/<task>/contract.json,
+# data/<task>/result.json, and config/account-labels before it takes the lock.
+# The last three can be written by others, so each is read only when it is a
+# regular file and not a link, and all reads together get READ_SECONDS. A source
+# that is not read gives null for its fields.
+#
+# Environment: FM_HOME, FM_STATE_OVERRIDE, FM_DATA_OVERRIDE, and
+# FM_CONFIG_OVERRIDE resolve the home exactly as the other bin/ scripts do.
 #
 # Exit status: 0 on success or when off, 2 on a usage error, 1 when a record
 # could not be written. Producers ignore a failure so it never changes theirs.
@@ -60,9 +67,12 @@ FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 LEDGER="$STATE/fleet-ledger.jsonl"
 LOCK="$STATE/.fleet-ledger.lock"
 TEXT_MAX_CHARS=2000
+READ_SECONDS=10
+SOURCE_MAX_BYTES=1048576
 
 usage() {
   echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
@@ -147,6 +157,7 @@ append() {
   line=$(jq -cn --arg event "$event" --arg task "$task" "$@" \
     "def n: if . == \"\" then null else . end; {v: 1, ts: (now | floor), event: \$event, task: \$task} + ($extra)") \
     || return 1
+  [ ! -s "$LEDGER" ] || [ "$(tail -c 1 "$LEDGER" | wc -l)" -eq 1 ] || printf '\n' >> "$LEDGER" || return 1
   printf '%s\n' "$line" >> "$LEDGER"
 }
 
@@ -187,12 +198,131 @@ capture_task() { # <task>; caller holds the lock
   printf '%s\n' "$offset" > "$saved.tmp" && mv -f "$saved.tmp" "$saved"
 }
 
+meta_value() {
+  local file="$STATE/$1.meta" line value=''
+  [ -f "$file" ] && [ ! -L "$file" ] || return 0
+  while IFS= read -r line; do
+    case "$line" in "$2="*) value=${line#*=} ;; esac
+  done < "$file"
+  printf '%s' "$value"
+}
+
+read_source() {
+  local left=$((READ_DEADLINE - SECONDS))
+  SOURCE_TEXT=''
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$left" -gt 0 ] || return 0
+  SOURCE_TEXT=$(fm_run_timed "$left" head -c "$SOURCE_MAX_BYTES" -- "$1" 2>/dev/null) || SOURCE_TEXT=''
+}
+
+label_line() {
+  local label=${1%% *} account=''
+  case "$1" in *' '*) account=${1#* } ;; esac
+  case "$label" in ''|*[!A-Za-z0-9-]*) return 1 ;; esac
+  case "$account" in ordinary|/*) ;; *) return 1 ;; esac
+  LABEL=$label
+  LABEL_ACCOUNT=$account
+}
+
+account_label() {
+  local wanted=$1 line number=0 found=''
+  while IFS= read -r line; do
+    number=$((number + 1))
+    [ -n "$line" ] || continue
+    if ! label_line "$line"; then
+      echo "fm-fleet-ledger: config/account-labels line $number is not '<label> <account>'; it gives no label" >&2
+      continue
+    fi
+    [ "$LABEL_ACCOUNT" = "$wanted" ] || continue
+    case "$found" in ''|"$LABEL") found=$LABEL ;; *) return 0 ;; esac
+  done <<< "$2"
+  printf '%s' "$found"
+}
+
+read -r -d '' FINISHED_PROGRAM <<'JQ' || :
+include "fm-form";
+def parsed: try (fromjson | objects) catch null;
+def of_task: . != null and .worker == $task;
+def valid(check): if . != null and check then . else null end;
+def tenant_name: matches("^[A-Za-z0-9-]+\\z");
+def word: matches("^[A-Za-z0-9._-]+\\z") and . != "default";
+def item_line: one_line and length <= 200 and (has_email | not);
+def final_message($version):
+  select(of_task and (.type == "result" or .type == "proof")
+    and ((has("contract") | not) or $version == null or .contract == $version));
+def outcome:
+  if .type == "proof" then .verdict
+  else [.success | objects | .[] | if type == "object" then .state else null end]
+    | if length == 0 then null elif any(. == "fail") then "fail" elif all(. == "pass") then "pass" else "not-run" end
+  end
+  | valid(one_of(["pass", "fail", "not-run"]));
+($contract | parsed | select(of_task) // {}) as $terms
+| ($message | parsed | final_message($terms.version) // {}) as $final
+| {
+    type: ($worker_type | if . == "" then $terms.type else . end | valid(type_name)),
+    tenant: ($tenant | if . == "" then ($terms | try .record.tenant catch null) else . end | valid(tenant_name)),
+    item: ($terms.item | valid(item_line)),
+    effort: ($effort | valid(word)),
+    machine: ($machine | valid(word)),
+    account: ($account | valid(tenant_name)),
+    tokens: null,
+    result: (if $stale == "" then $final | outcome else "not-run" end),
+    of: (if $final.type == "proof" then $final.of | valid(task_name) else null end),
+    lesson: ($final.lesson | if [lesson_problems("lesson")] == [] then . else null end)
+  }
+JQ
+
+from_an_earlier_start() {
+  local line written
+  [ -f "$LEDGER" ] || return 1
+  line=$(grep -aF -- "\"event\":\"task.dispatched\",\"task\":\"$1\"," "$LEDGER" | tail -n 1)
+  line=${line##*'"ts":'}
+  line=${line%%,*}
+  case "$line" in ''|*[!0-9]*) return 1 ;; esac
+  written=$(fm_path_mtime "$2") || return 1
+  [ "$written" -le "$line" ]
+}
+
+finished_record() {
+  local task=$1 account='' labels='' contract message machine stale=''
+  [ "$(meta_value "$task" kind)" != secondmate ] || return 0
+  READ_DEADLINE=$((SECONDS + READ_SECONDS))
+  read_source "$CONFIG/account-labels"
+  labels=$SOURCE_TEXT
+  account=$(meta_value "$task" account)
+  [ -z "$account" ] || account=$(account_label "$account" "$labels")
+  read_source "$DATA/$task/contract.json"
+  contract=$SOURCE_TEXT
+  read_source "$DATA/$task/result.json"
+  message=$SOURCE_TEXT
+  if [ -n "$message" ] && from_an_earlier_start "$task" "$DATA/$task/result.json"; then
+    message=''
+    stale=yes
+  fi
+  machine=$(hostname 2>/dev/null) || machine=''
+  jq -cn -L "$SCRIPT_DIR" --arg task "$task" --rawfile contract <(printf '%s' "$contract") \
+    --rawfile message <(printf '%s' "$message") \
+    --arg worker_type "$(meta_value "$task" worker_type)" --arg tenant "$(meta_value "$task" tenant)" \
+    --arg effort "$(meta_value "$task" effort)" --arg machine "${machine%%.*}" --arg account "$account" \
+    --arg stale "$stale" \
+    "$FINISHED_PROGRAM"
+}
+
+append_finished() {
+  [ -n "$FINISHED" ] || return 0
+  append task.finished "$1" "\$finished" --argjson finished "$FINISHED"
+}
+
 if [ "$cmd" = capture ]; then
   grown=$(grown_logs) || exit 1
   [ -n "$grown" ] || exit 0
 fi
 
 load_libs || exit 1
+FINISHED=''
+unrecorded=0
+if [ "$cmd" = cleaned_up ]; then
+  FINISHED=$(finished_record "$2") || unrecorded=1
+fi
 fm_lock_acquire_wait "$LOCK" || exit 1
 trap 'fm_lock_release "$LOCK"' EXIT
 rc=0
@@ -229,9 +359,14 @@ case "$cmd" in
     ;;
   cleaned_up)
     capture_task "$2" || rc=1
+    append_finished "$2" || unrecorded=1
     append task.cleaned_up "$2" '{}' || rc=1
     [ "$rc" -ne 0 ] || rm -f -- "$(offset_path "$2")"
     ;;
 esac
 [ "$rc" -eq 0 ] || echo "fm-fleet-ledger: could not record $cmd${2:+ for $2}; the ledger may be missing records" >&2
+if [ "$unrecorded" -ne 0 ]; then
+  echo "fm-fleet-ledger: could not record task.finished for $2" >&2
+  rc=1
+fi
 exit "$rc"
