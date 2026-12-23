@@ -331,7 +331,8 @@ make_master() {
       "$ROOT/bin/fm-home-seed.sh" "$SM_ID" "$LAB/master" --no-projects
 }
 make_master > "$LAB/evidence/master.seed" 2>&1 || fail "the Scrum Master home was not made: $(cat "$LAB/evidence/master.seed")"
-mkdir -p "$LAB/master/data/out"
+mkdir -p "$LAB/master/data/out" "$LAB/master/.claude/skills"
+cp -R "$LAB/project/.claude/skills/tenant-probe" "$LAB/master/.claude/skills/tenant-probe"
 printf '<title>%s-page</title>' "$OWN" > "$LAB/master/data/out/own.html"
 lab_spawn "$LAB/limited" "$SM_ID" --secondmate > "$LAB/evidence/$SM_ID.spawn" ||
   fail "the start of the Scrum Master failed: $(cat "$LAB/evidence/$SM_ID.spawn")"
