@@ -1,8 +1,8 @@
 # Worker contract and `contract-check`
 
-Status: the form check and the worker messages are active, and all other parts are planned.
-`bin/fm-contract.jq` checks the forms, and `bin/fm-message.sh` calls it.
-No worker instructions name the message script yet.
+Status: the form check, the worker messages, and the decision of `contract-check` are active, and all other parts are planned.
+`bin/fm-contract.jq` checks the forms, and `bin/fm-message.sh` and `bin/fm-contract-check.sh` call it.
+No worker instructions name the message script yet, and no end of a turn and no supervisor calls the check yet.
 This document owns the exact form of the contract and of the messages, and the rules of `contract-check`.
 [`agent-hierarchy.md`](agent-hierarchy.md) owns the roles and the purpose of each field.
 [`../decisions/0003-worker-contract.md`](../decisions/0003-worker-contract.md) owns the reasons for the choices.
@@ -602,9 +602,12 @@ Invalid `stop`: the reason is empty.
 }
 ```
 
-## `contract-check` - Planned
+## `contract-check`
 
+The decision and the count of refusals are active.
+The [end command](#one-end-command-for-all-checks) and the [lead check](#other-worker-runtimes) are planned.
 `bin/fm-contract-check.sh <id>` answers one question: does a valid message cover this end?
+Its header owns the call form and the result lines.
 It reads local files only, so it needs no network and no model turn.
 It does not run a test, and it does not read the text of the session.
 
@@ -657,13 +660,21 @@ flowchart TD
 - The next valid message closes that blocker.
 - The limit of the runtime is not sufficient.
   Claude Code ends a turn after eight continuations in sequence, but [its count starts again at each tool call](https://code.claude.com/docs/en/hooks#stop-input).
-- When `jq` is absent, or the contract is not readable, the worker cannot correct the cause.
+- When `jq` is absent, the contract is not readable, or the status file is a link or is not readable, the worker cannot correct the cause.
   The check permits the end immediately and opens the same blocker.
+  It writes no line through a link, and then only the present monitor of the status file tells the lead.
+- A damaged or unreadable count is 0, and the check writes it again.
+  A count file that is not a regular file is damaged, and so is a count for a different inbox number.
+  When the check cannot write the count, it permits the end and opens the same blocker.
+- An internal error of the check permits the end and opens the same blocker.
+- When the check cannot write the blocker line, a later end tries again.
 - When the contract is not readable, the message script accepts a `blocked` message, and it refuses each other type.
 - A hook that reaches its time limit gives [no decision](https://code.claude.com/docs/en/hooks#timeouts), so the end is permitted.
   The hook has a limit of 30 seconds, and the lead still sees the worker as stopped.
 
 ### One end command for all checks
+
+This part is planned.
 
 [Claude Code runs all hooks of one event in parallel](https://code.claude.com/docs/en/hooks).
 Today the end command records idle and wakes the lead.
@@ -694,6 +705,8 @@ flowchart TD
 - If this part merges first, D5 adds its call to the end command.
 
 ### Other worker runtimes
+
+This part is planned.
 
 The present worker setup of each runtime decides what is possible.
 

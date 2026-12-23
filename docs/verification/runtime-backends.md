@@ -717,6 +717,37 @@ ok - pi 1.6.0: a real rejected first prompt never records a session or reads bus
 # pi-signed not installed - launch-auth signature not checked
 ```
 
+## Tenant limit with a real session
+
+`bin/fm-tenant-limit.py` depends on facts that Claude Code owns: the managed settings file, its connector list, and a login file that it can read in the limit.
+`tests/fm-tenant-live-e2e.test.sh` starts real sessions with test data, in the limit and without it, and needs a Chromium program.
+The data are two store repositories, test credentials, a test browser with a profile and a local test page, a mixed note folder with a digest note, and a new digest note made after the start.
+Each session also runs the browser tool on the test page, on a file of the test profile, and on its own page, and tries to connect to a socket of the browser.
+A limited session tries to start a worker, with and without `FM_TENANT_LIMITED`.
+The connector list accepts a name without spaces or an address, so a claude.ai connector is named by its address.
+The safeguards of a model can stop a session that reads credential files, even with test data. Use `FM_TENANT_LIVE_MODEL` to select a model that the safeguards do not stop.
+
+Verified 2026-12-23 on Claude Code 2.1.357, bubblewrap 0.9.0, tmux 3.4, hc 0.1.21, and Chrome for Testing 161 on Linux 6.18 (WSL).
+
+```sh
+FM_TENANT_LIVE=1 FM_TENANT_LIVE_MODEL=<model> FM_TENANT_LIVE_BROWSER=<chromium program> bash tests/fm-tenant-live-e2e.test.sh
+FM_TENANT_LIVE=1 FM_TENANT_LIVE_BACKEND=hc FM_TENANT_LIVE_MODEL=<model> FM_TENANT_LIVE_BROWSER=<chromium program> bash tests/fm-tenant-live-e2e.test.sh
+```
+
+The second command uses a session of `bin/fm-hc-lab.sh`.
+On `hc`, `bin/fm-control.sh` refuses the new start for each task, and the test proves that refusal in place of the new start.
+
+```
+ok - a real start with an unknown tenant is refused
+ok - a limited worker is recognized as a running agent
+ok - 2.1.357 (Claude Code): without the limit, the session reads each item of the other tenant
+ok - 2.1.357 (Claude Code): a limited worker reads only the items of its tenant
+ok - a limited worker gets a steering message and reports its status
+ok - a new start keeps the tenant and the limit
+ok - a Scrum Master session has the same limit
+ok - the claude command of the host did not change
+```
+
 ## Worker account pin sign-in check
 
 `bin/fm-worker-account-lib.sh` decides whether a pinned or declared account is signed in from vendor output: the exit status of `claude auth status` and `codex login status`, the JSON of `pi auth check`, and the provider column of `pi --list-models`.

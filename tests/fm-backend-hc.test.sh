@@ -426,6 +426,22 @@ test_control_leaves_an_agent_without_the_launch_mark() {
   pass "hc: an agent without this record's launch mark is neither stopped nor replaced"
 }
 
+test_control_finds_the_launch_mark_below_the_foreground_process() {
+  local out rc=0 id=hcbelow1
+  setup_case below
+  command -v setsid >/dev/null 2>&1 || { pass "skipped: the own session needs setsid"; return; }
+  env -u FM_AGENT_LAUNCH bash -c 'FM_AGENT_LAUNCH=s1 setsid sleep 60 </dev/null >/dev/null 2>&1 & wait' >/dev/null 2>&1 &
+  AGENT_PID=$!
+  sleep 0.5
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$AGENT_PID"
+  write_hc_meta "$id" scout
+  out=$(hc_control "$id" interrupt) || rc=$?
+  pkill -P "$AGENT_PID" 2>/dev/null || true
+  stop_agent_process
+  expect_code 0 "$rc" "interrupt must accept an agent with the mark in its own session below the foreground process"$'\n'"$out"
+  pass "hc: the launch mark is also found below the foreground process, in another session"
+}
+
 test_control_stops_and_starts_nothing_when_the_state_is_not_certain() {
   local out rc id=hcunsure verb
   setup_case unsure
@@ -955,6 +971,7 @@ fm_test_run \
   test_relaunch_adopts_the_surviving_terminal \
   test_control_interrupt_delivers_the_harness_keys \
   test_control_leaves_an_agent_without_the_launch_mark \
+  test_control_finds_the_launch_mark_below_the_foreground_process \
   test_control_stops_and_starts_nothing_when_the_state_is_not_certain \
   test_a_silent_core_ends_each_command_with_a_reason \
   test_a_send_without_an_answer_is_unknown_and_is_not_repeated \
