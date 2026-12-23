@@ -154,7 +154,7 @@ test_note_has_the_calculated_values() {
   expect_field "$home" pr_open_to_merge 'median 2 h 0 min of 1 merges; no value: 1 homes, 1 records'
   expect_field "$home" tokens_for_each_accepted_item 'average for 1 items: input 111, output 222, cache read 333, cache write 444; no value: 1 homes, 0 records'
   expect_field "$home" work_account_part 'work 1 of 4 work tasks, personal 1; no value: 1 homes, 2 records'
-  expect_field "$home" skills_for_each_type 'back-end@v1: git 1, ponytail 1; front-end@v2: git 1; no value: 1 homes, 0 records'
+  expect_field "$home" skills_for_each_type 'back-end@v1: git 1, ponytail 1; front-end@v2: git 1; no value: 1 homes, 0 records; 2 reviews have no source for their skills'
   expect_field "$home" user_corrections 'unknown - no item has a field for corrections'
   ! grep -rq 'work/items\|review-1\|example.com\|criterion' "$home/store/kpi" || fail "an item, a task, or a text is in the note"
   first=$(cat "$home/store/kpi/$DAY.md")
@@ -179,7 +179,7 @@ test_empty_homes_give_unknown() {
 test_values_without_a_source_are_unknown() {
   local home
   home=$(new_root_home null-tokens)
-  event "$home" 100 task.dispatched review '"kind":"scout"'
+  event "$home" -100 task.dispatched review '"kind":"scout"'
   finished "$home" 200 review '"type":"reviewer@v1","item":"i","result":"pass","of":"gone"'
   note "$home" write "$DAY" || fail "the note was not written"
   expect_field "$home" tokens_for_each_accepted_item 'unknown - no accepted item has a complete token count; no value: 0 homes, 1 records'
@@ -196,7 +196,7 @@ test_damaged_sources_do_not_stop_the_note() {
   printf '%s\n' '- damaged line' >> "$home/data/secondmates.md"
   signal "$home" 10 agent 'bad name' up
   signal "$home" 20 machine box 'mem_avail_mb=x'
-  event "$home" 100 task.dispatched solo '"kind":"ship"'
+  event "$home" -100 task.dispatched solo '"kind":"ship"'
   finished "$home" 200 solo '"type":7,"tenant":"work","account":["x"],"tokens":{"input":"x"}'
   mkdir -p "$home/data/solo"
   mkfifo "$home/data/solo/result.json"
@@ -206,6 +206,69 @@ test_damaged_sources_do_not_stop_the_note() {
   expect_field "$home" work_account_part 'unknown - no work task has an account label; no value: 2 homes, 1 records'
   ! grep -q 'bad name' "$home/store/kpi/$DAY.md" || fail "an incorrect name is in the note"
   pass "write: damaged sources give no value and do not stop the note"
+}
+
+test_undated_decisions_are_not_zero() {
+  local home
+  home=$(new_root_home undated)
+  printf '{"items":[{"held":true,"status":"open","hold_set":null},{"held":true,"status":"open","hold_set":null}]}\n' \
+    > "$home/state/decisions.json"
+  note "$home" write "$DAY" || fail "the note was not written"
+  expect_field "$home" waiting_for_the_user 'unknown - no open decision has a date; no value: 0 homes, 2 records'
+
+  home=$(new_root_home no-decisions)
+  printf '{"items":[{"held":true,"status":"open","hold_set":"2026-03-11T00:05:00Z"}]}\n' > "$home/state/decisions.json"
+  note "$home" write "$DAY" || fail "the note was not written"
+  expect_field "$home" waiting_for_the_user '0 open decisions; no value: 0 homes, 0 records'
+  pass "write: open decisions without a date are unknown, and never zero"
+}
+
+test_later_write_keeps_the_known_values() {
+  local home name before after
+  home=$(new_root_home later)
+  seed_root "$home"
+  printf '\n' >> "$home/state/fleet-ledger.jsonl"
+  event "$home" 100 task.start_refused next '"answer":"memory"'
+  note "$home" write "$DAY" || fail "the note was not written"
+  before=$(cat "$home/store/kpi/$DAY.md")
+  rm "$home/state/uptime/"*.tsv "$home/config/fleet-ledger"
+  CLOCK=$((NOW + 10 * 86400)) note "$home" write "$DAY" 2>/dev/null || fail "the later write failed"
+  for name in $KPIS; do
+    after=$(field "$home" "$name")
+    grep -qxF "$name: $after" <<<"$before" || fail "a later write replaced $name with '$after'"
+  done
+
+  : > "$home/config/fleet-ledger"
+  event "$home" 200 task.start_refused other '"answer":"memory"'
+  CLOCK=$((NOW + 10 * 86400)) note "$home" write "$DAY" 2>/dev/null || fail "the write with a new event failed"
+  case "$(field "$home" early_stops_and_refused_starts)" in *'refused starts: 2;'*) ;; *) fail "a new known value was not written" ;; esac
+  pass "write: a later write replaces a known value only with a known value"
+}
+
+test_result_without_a_skill() {
+  local home
+  home=$(new_root_home no-skill)
+  event "$home" -100 task.dispatched solo '"kind":"ship"'
+  finished "$home" 200 solo '"type":"front-end@v2"'
+  message "$home" solo 100 result '[]'
+  note "$home" write "$DAY" || fail "the note was not written"
+  expect_field "$home" skills_for_each_type 'front-end@v2: no skill opened; no value: 0 homes, 0 records'
+  pass "write: a result without a skill is not a result without a source"
+}
+
+test_first_day_of_the_record() {
+  local home name value
+  home=$(new_root_home first-day)
+  event "$home" 40000 task.dispatched solo '"kind":"ship"'
+  event "$home" 40600 task.status solo '"state":"done","key":null,"text":" ready"'
+  note "$home" write "$DAY" || fail "the note was not written"
+  expect_field "$home" order_to_result 'median 0 h 10 min of 1 tasks; no value: 0 homes, 0 records; the event record of 1 homes started during this day'
+  for name in early_stops_and_refused_starts order_to_result accepted_at_first_proof reviews_for_each_item pr_open_to_merge tokens_for_each_accepted_item work_account_part skills_for_each_type; do
+    value=$(field "$home" "$name")
+    case "$value" in *'; the event record of 1 homes started during this day') ;; *) fail "$name does not name the part of the day: $value" ;; esac
+  done
+  case "$(field "$home" uptime)" in *'started during'*) fail "the uptime does not come from the event record" ;; esac
+  pass "write: the first note names a record that started during its day"
 }
 
 daily() {
@@ -277,6 +340,10 @@ test_note_has_the_calculated_values
 test_empty_homes_give_unknown
 test_values_without_a_source_are_unknown
 test_damaged_sources_do_not_stop_the_note
+test_undated_decisions_are_not_zero
+test_later_write_keeps_the_known_values
+test_result_without_a_skill
+test_first_day_of_the_record
 test_daily_run
 test_daily_failure
 test_daily_is_off_without_its_files

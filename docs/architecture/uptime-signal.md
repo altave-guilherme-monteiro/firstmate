@@ -158,7 +158,7 @@ It is on only in a home with `config/uptime` and the line `scope=kpi` in `config
 - **Time:** the first liveness pass of the watcher after 00:10 local time starts it in the background.
   When the computer is off at that time, the first pass after the start does it.
 - **Missed days:** it writes one note for each missed day, for seven days at most.
-- **Again:** a second run replaces the same note. The file `state/uptime/last-note` holds the last completed day.
+- **Again:** a second run writes the same note again. The file `state/uptime/last-note` holds the last completed day.
   A failed run is tried again after 30 minutes, and the first failure of a day gives one wake.
 - **Collection:** `bin/fm-kpi-note.sh count <date>` prints the numbers of one home as JSON.
   The script runs it for the root home and for each registered local home. For a home on the other computer, it uses `bin/fm-on.sh`.
@@ -190,13 +190,21 @@ Each value also has the number of homes and of records that gave no value.
 | Corrections from the user | Item | - | An item has a field for corrections. No design has that field now. |
 
 - A home without `config/fleet-ledger`, or without an event before the end of the day, has no numbers of the event record. The note counts it as a home without a value.
-- The note uses only events before the end of its day, so a later run gives the same values.
+- The note uses only events before the end of its day, so a later run gives the same values from the event record.
+  A known value stays when a later run finds it, or a part of it, `unknown`.
 - No event shows that a home can record refused starts. A home without such an event thus gives no value, and not zero.
 - An item with a review on that day is accepted when the last review of each examined task is `pass`.
   A task of that item that still runs has no `task.finished`, so its tokens are not in the sum.
 - A line of the signal is valid until the next line, for 120 s at most. The remaining time is not measured.
 - `planned` and time that is not measured do not change the part with `up`.
-- An item counts on the day of its last review. The numbers of an item come only from the home of its tasks.
+- An item counts in the note of each day on which one of its reviews ends, with all its reviews until the end of that day.
+  An item with reviews on two days thus counts in both notes, so do not add the notes of different days.
+  The numbers of an item come only from the home of its tasks.
+- Only a home with `config/uptime` measures agents, and only one with `config/machine-guard` measures its machine.
+  Each other lead home thus counts as a home without a value for these two KPIs, also when the note is complete.
+- The final message of a reviewer has no field for skills. The note gives the number of these reviews without a source.
+- When the event record of a home has its first event during the day, each KPI from that record says it. The values are then for a part of the day.
+- When all open decisions have no date, the value is `unknown`, and not zero.
 - The `machine` lines have one of six measurements, so a shorter low value can be absent.
 - When two homes give the same machine, the note uses it one time.
 

@@ -120,7 +120,8 @@ def record_values($start; $end; $leads):
   events($end)
   | if . == [] then null
     else . as $events | runs($leads)
-    | {early_stops: ($events | map(select(.event == "task.status" and .key == "early-stop" and .state == "blocked" and (.ts | in_day))
+    | {record_started: ($events | map(.ts) | min > $start),
+       early_stops: ($events | map(select(.event == "task.status" and .key == "early-stop" and .state == "blocked" and (.ts | in_day))
          | [.task, .text]) | unique | length),
        refused_starts: ($events | map(select(.event == "task.start_refused").ts)
          | if . == [] then null else map(select(in_day)) | length end),
@@ -136,14 +137,16 @@ def record_values($start; $end; $leads):
 
 def skills_of($run):
   try fromjson catch null
-  | if type == "object" and .worker == $run.task and (.at | amount) and .at >= ($run.start // 0) and .at <= $run.at then
-      if .type == "proof" then empty
+  | if $run.type | matches("^reviewer@v") then {review: true}
+    elif type == "object" and .worker == $run.task and (.at | amount) and .at >= ($run.start // 0) and .at <= $run.at then
+      if .type == "proof" then {review: true}
       elif (.skills_used | type == "array" and all(name)) and ($run.type | worker_type) then {type: $run.type, skills: (.skills_used | unique)}
       else null end
     else null end;
 
 def skill_values:
-  {types: (map(values) | group_by(.type) | map({key: .[0].type, value: (map(.skills[]) | tally)}) | from_entries),
+  {types: (map(values | select(.review | not)) | group_by(.type) | map({key: .[0].type, value: (map(.skills[]) | tally)}) | from_entries),
+   reviews: (map(values | select(.review)) | length),
    missing: (map(select(. == null)) | length)};
 
 def decision_values($end):
@@ -166,7 +169,9 @@ def note_values($day_seconds):
       counts($key) as $counts
       | "\($counts | body // "unknown - \($why)"); no value: \(($homes | length) - ($counts | length)) homes, \([$counts[] | objects | .missing? | numbers] | add // 0) records";
     def all_seconds: map(.seconds[]);
-  {
+    ([$homes[] | select(.count.record_started? == true)] | length) as $started
+  | (if $started == 0 then "" else "; the event record of \($started) homes started during this day" end) as $part_of_day
+  | {
     uptime: (([$homes[] | .home as $home | .count.agents? | values | to_entries[]
         | {name: (if $home == "" then .key else "\($home)/\(.key)" end)} + .value]) as $agents
       | line("agents";
@@ -183,45 +188,48 @@ def note_values($day_seconds):
       end;
       "no machine was measured on this day"),
     early_stops_and_refused_starts:
-      "early stops: \(line("early_stops"; if . == [] then null else add end; "no home has an event record")); refused starts: \(line("refused_starts"; if . == [] then null else add end; "no home records refused starts"))",
-    order_to_result: line("order_to_result";
+      "early stops: \(line("early_stops"; if . == [] then null else add end; "no home has an event record")); refused starts: \(line("refused_starts"; if . == [] then null else add end; "no home records refused starts"))\($part_of_day)",
+    order_to_result: (line("order_to_result";
       all_seconds | if . == [] then null else "median \(median | duration) of \(length) tasks" end;
-      "no task had a first result on this day"),
-    accepted_at_first_proof: line("first_proofs";
+      "no task had a first result on this day") + $part_of_day),
+    accepted_at_first_proof: (line("first_proofs";
       (map(.total) | add // 0) as $total | if $total == 0 then null else "\(map(.accepted) | add) of \($total)" end;
-      "no first proof with a verdict on this day"),
-    reviews_for_each_item: line("reviews";
+      "no first proof with a verdict on this day") + $part_of_day),
+    reviews_for_each_item: (line("reviews";
       map(.counts[]) | if . == [] then null else "average \(add / length | tenth) for \(length) items" end;
-      "no review of an item ended on this day"),
+      "no review of an item ended on this day") + $part_of_day),
     waiting_for_the_user: line("decisions";
-      if . == [] then null
-      else (map(.open) | add) as $open | "\($open) open decisions\(if $open == 0 then "" else ", the oldest \(map(.oldest | values) | max | duration)" end)"
-      end;
-      "no home gave its open decisions of this day"),
-    pr_open_to_merge: line("pr_to_merge";
+      (map(.open) | add // 0) as $open
+      | if $open > 0 then "\($open) open decisions, the oldest \(map(.oldest | values) | max | duration)"
+        elif . == [] or any(.missing > 0) then null
+        else "0 open decisions" end;
+      if any((.count.decisions.missing? // 0) > 0) then "no open decision has a date" else "no home gave its open decisions of this day" end),
+    pr_open_to_merge: (line("pr_to_merge";
       all_seconds | if . == [] then null else "median \(median | duration) of \(length) merges" end;
-      "no merge with a known start on this day"),
-    tokens_for_each_accepted_item: line("tokens";
+      "no merge with a known start on this day") + $part_of_day),
+    tokens_for_each_accepted_item: (line("tokens";
       map(.items[]) | if . == [] then null
         else length as $items
         | def average(value): map(value) | add / $items | floor;
           "average for \($items) items: input \(average(.input)), output \(average(.output)), cache read \(average(.cache_read)), cache write \(average(.cache_write))"
         end;
-      "no accepted item has a complete token count"),
-    work_account_part: line("accounts";
+      "no accepted item has a complete token count") + $part_of_day),
+    work_account_part: (line("accounts";
       (map(.total) | add // 0) as $total
       | (reduce (.[] | .labels | to_entries[]) as $label ({}; .[$label.key] += $label.value)) as $labels
       | if $labels == {} then null
         else ["work \($labels.work // 0) of \($total) work tasks"] + ($labels | del(.work) | to_entries | map("\(.key) \(.value)")) | joined(", ")
         end;
-      if map(.count.accounts.total? // 0) | add > 0 then "no work task has an account label" else "no work task ended on this day" end),
-    skills_for_each_type: line("skills";
-      (reduce (.[] | .types | to_entries[] | .key as $type | .value | to_entries[] | {type: $type} + .) as $skill ({};
-        .[$skill.type][$skill.key] += $skill.value))
-      | if . == {} then null
-        else to_entries | map("\(.key): \(.value | to_entries | sort_by(.key) | map("\(.key) \(.value)") | joined(", "))") | joined("; ")
+      if map(.count.accounts.total? // 0) | add > 0 then "no work task has an account label" else "no work task ended on this day" end) + $part_of_day),
+    skills_for_each_type: (line("skills";
+      map(.types | to_entries[]) | group_by(.key)
+      | if . == [] then null
+        else map("\(.[0].key): \(map(.value | to_entries[]) | group_by(.key) | map("\(.[0].key) \(map(.value) | add)") | if . == [] then "no skill opened" else joined(", ") end)")
+          | joined("; ")
         end;
-      "no result with its skills and type on this day"),
+      "no result with its skills and type on this day")
+      + ([$homes[] | .count.skills.reviews? // 0] | add // 0 | if . == 0 then "" else "; \(.) reviews have no source for their skills" end)
+      + $part_of_day),
     user_corrections: "unknown - no item has a field for corrections"
   }
   | to_entries[] | "\(.key)=\(.value | gsub("[[:cntrl:]]"; " "))";

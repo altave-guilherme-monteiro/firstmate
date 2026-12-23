@@ -15,6 +15,7 @@ usage() {
     '       config/uptime, or when config/context-store has no scope=kpi line.' \
     '       A failure is tried again after 30 minutes, and gives one wake a day.' \
     'write  Write or replace kpi/<date> in the context store. The day must be over.' \
+    '       An unknown value never replaces a known one.' \
     'count  Print the numbers of this home as JSON, without a text of a task.' \
     '' \
     'Exit 0 success, 1 failure, 2 incorrect usage.'
@@ -198,15 +199,35 @@ all_counts() {
   done < "$registry"
 }
 
+unknown_parts() {
+  local rest=${1//unknown/}
+  printf '%s\n' "$(((${#1} - ${#rest}) / 7))"
+}
+
+loses_a_known_value() {
+  local old=$1 new=$2
+  case "$old" in ''|unknown*) return 1 ;; esac
+  case "$new" in unknown*) return 0 ;; esac
+  [ "$(unknown_parts "$new")" -gt "$(unknown_parts "$old")" ]
+}
+
 write() {
-  local day=$1 counts values value fields=()
+  local day=$1 counts values value name old fields=()
   . "$SCRIPT_DIR/fm-timeout-lib.sh"
   . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
   set_day_limits "$day"
   [ "$NOW" -ge "$DAY_END" ] || die "the day $day is not over"
   counts=$(all_counts "$day" | jq -sc .) || die "cannot count the values of $day"
   values=$(render "$((DAY_END - DAY_START))" <<<"$counts") || die "cannot calculate the values of $day"
-  while IFS= read -r value; do fields+=("$value"); done <<<"$values"
+  while IFS= read -r value; do
+    name=${value%%=*}
+    old=$("$SCRIPT_DIR/fm-context.sh" get "kpi/$day" "$name" 2>/dev/null </dev/null) || old=''
+    if loses_a_known_value "$old" "${value#*=}"; then
+      printf 'fm-kpi-note: %s of %s keeps its known value\n' "$name" "$day" >&2
+    else
+      fields+=("$value")
+    fi
+  done <<<"$values"
   "$SCRIPT_DIR/fm-context.sh" set "kpi/$day" source=fm-kpi-note.sh "${fields[@]}" || die "the note of $day was not written"
 }
 
