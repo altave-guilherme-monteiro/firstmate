@@ -73,12 +73,12 @@ send_wait() {
 send_result() {
   send "$1" --arg head "${2:-}" '{type: "result", summary: "The report is ready", delivery: "report.md",
     head: (if $head == "" then null else $head end), success: {TEST_A: {state: "pass", proof: "p"}},
-    skills_used: [], open: []}'
+    skills_used: [], open: [], lesson: "none"}'
 }
 
 send_proof() {
   send "$1" '{type: "proof", summary: "One criterion fails", of: "worker-b", head: null,
-    verdict: "fail", success: {TEST_A: {state: "fail", proof: "p", why: "w"}}}'
+    verdict: "fail", success: {TEST_A: {state: "fail", proof: "p", why: "w"}}, lesson: "none"}'
 }
 
 inbox_record() {
@@ -617,8 +617,19 @@ proven_home() {
   home=$(reviewer_home)
   FM_HOME="$home" bash "$ROOT/bin/fm-proof.sh" run "$ID" price-1 -- true >/dev/null 2>&1
   send "$home" '{type: "proof", summary: "The price was examined", of: "worker-b", head: null,
-    verdict: "pass", success: {TEST_A: {state: "pass", proof: "price-1"}}}'
+    verdict: "pass", success: {TEST_A: {state: "pass", proof: "price-1"}}, lesson: "none"}'
   printf '%s' "$home"
+}
+
+test_a_final_message_without_lesson_refuses_the_end() {
+  local home
+  home=$(new_home)
+  send_result "$home"
+  jq 'del(.lesson)' "$home/data/$ID/result.json" > "$home/result.json" \
+    && cp "$home/result.json" "$home/data/$ID/result.json"
+  assert_refuse "a result without lesson" "$home" 'message.lesson: is necessary, use '
+  assert_contains "$OUTPUT" 'or an object with text and evidence' "the refusal does not say what to use"
+  pass "the end is refused for a final message without lesson"
 }
 
 test_the_line_with_the_verdict_covers() {
@@ -827,6 +838,7 @@ fm_test_run \
   test_an_inbox_that_is_not_readable_covers_nothing \
   test_a_further_check_of_a_result \
   test_a_further_check_that_dies_covers_nothing \
+  test_a_final_message_without_lesson_refuses_the_end \
   test_result_and_proof \
   test_only_the_line_of_the_message_covers \
   test_a_covered_end_starts_the_count_again \
