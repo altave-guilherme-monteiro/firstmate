@@ -220,7 +220,7 @@ test_a_copy_does_not_take_the_worker_copy_of_an_old_home() {
   copy_old_homes copied-beside
   before=$(files_of "$OLD")
   expect_step "$MAIN" 1 "the step beside the old home"
-  assert_contains "$STEP_OUT" "$POOL/alpha-1 still belongs to the old home" "the report"
+  assert_contains "$STEP_OUT" "$POOL/alpha-1 uses the Git data of the old home $OLD/main" "the report"
   assert_equals "$before" "$(files_of "$OLD")" "the old home or its worker copy changed"
   assert_equals '' "$(files_with_old_path | grep -v 'state/.home-path')" "files with the old path"
   assert_equals '' "$(cat "$MAIN/state/.home-path-reported")" "the lead is reported"
@@ -229,6 +229,99 @@ test_a_copy_does_not_take_the_worker_copy_of_an_old_home() {
   expect_step "$MAIN" 0 "the run after the correction by hand"
   assert_equals "$MAIN" "$(cat "$MAIN/state/.home-path")" "the recorded path"
   pass "a copy does not take the worker copy of an old home that still exists"
+}
+
+seed_linked_homes() {
+  LINKED="$TMP_ROOT/$1/old"
+  LINKED_POOL="$TMP_ROOT/$1/pool"
+  mkdir -p "$LINKED" "$LINKED_POOL"
+  cp -R "$SEEDED/main" "$LINKED/main"
+  sed "s#$SEEDED#$LINKED#g" "$SEEDED/main/data/secondmates.md" >"$LINKED/main/data/secondmates.md"
+  fm_git_init_commit "$LINKED/main"
+  git -C "$LINKED/main" remote add origin "$LINKED/main"
+  git -C "$LINKED/main" worktree add -q --detach "$LINKED/lead"
+  (cd "$SEEDED/lead" && tar cf - --exclude=./.git .) | (cd "$LINKED/lead" && tar xf -)
+  sed "s#$SEEDED#$LINKED#g" "$SEEDED/lead/data/charter.md" >"$LINKED/lead/data/charter.md"
+  git -C "$LINKED/main/projects/alpha" worktree add -q --detach "$LINKED/main/copies/inside"
+  git -C "$LINKED/main/projects/alpha" worktree add -q --detach "$LINKED_POOL/task"
+  git -C "$LINKED/main/projects/alpha" worktree add -q --detach "$LINKED_POOL/idle"
+  printf 'kind=ship\nproject=%s\nworktree=%s\n' "$LINKED/main/projects/alpha" "$LINKED/main/copies/inside" >"$LINKED/main/state/inside.meta"
+  printf 'kind=ship\nproject=%s\nworktree=%s\n' "$LINKED/main/projects/alpha" "$LINKED_POOL/task" >"$LINKED/main/state/task.meta"
+  expect_step "$LINKED/main" 0 "the first run of the linked homes"
+  CASE="$TMP_ROOT/$1/new"
+  MAIN="$CASE/main"
+  LEAD="$CASE/lead"
+  mkdir "$CASE"
+  cp -pR "$LINKED/main" "$LINKED/lead" "$CASE/"
+}
+
+git_home_of() { git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>&1; }
+
+test_a_copy_beside_the_old_home_changes_no_git_link() {
+  local before new_links
+  seed_linked_homes linked-beside
+  before=$(files_of "$TMP_ROOT/linked-beside/old"; files_of "$LINKED_POOL")
+  new_links=$(cat "$LEAD/.git" "$MAIN/copies/inside/.git"; files_of "$MAIN/.git"; files_of "$MAIN/projects/alpha/.git")
+  expect_step "$MAIN" 1 "the step beside the old linked homes"
+  [ "$before" = "$(files_of "$TMP_ROOT/linked-beside/old"; files_of "$LINKED_POOL")" ] || fail "the old homes or the pool changed"
+  [ "$new_links" = "$(cat "$LEAD/.git" "$MAIN/copies/inside/.git"; files_of "$MAIN/.git"; files_of "$MAIN/projects/alpha/.git")" ] ||
+    fail "a git link of the copy changed"
+  for copy in "$LEAD" "$MAIN/copies/inside" "$LINKED_POOL/task"; do
+    assert_contains "$STEP_OUT" "$copy uses the Git data of the old home $LINKED/main" "the report of $copy"
+  done
+  assert_contains "$STEP_OUT" 'Move the old home away' "the instruction for the person"
+  assert_equals mate "$(cat "$MAIN/state/.home-path-reported")" "the reported lead"
+  assert_equals "$LINKED/main/.git" "$(git_home_of "$LINKED/lead")" "the old lead home"
+  assert_equals "$LINKED/main/projects/alpha/.git" "$(git_home_of "$LINKED_POOL/idle")" "the idle copy"
+  pass "a copy beside the old home changes no git link, and says what a person must do"
+}
+
+test_linked_copies_of_a_moved_home_get_their_new_links() {
+  local idle
+  seed_linked_homes linked-moved
+  idle=$(files_of "$LINKED_POOL/idle")
+  mv "$LINKED" "$TMP_ROOT/linked-moved/away"
+  expect_step "$MAIN" 0 "the step in the moved linked homes"
+  assert_equals "$MAIN/.git" "$(git_home_of "$LEAD")" "the lead home"
+  assert_equals "$MAIN/projects/alpha/.git" "$(git_home_of "$MAIN/copies/inside")" "the copy in the home"
+  assert_equals "$MAIN/projects/alpha/.git" "$(git_home_of "$LINKED_POOL/task")" "the copy in the pool"
+  assert_equals "$LEAD/.git" "$(cat "$MAIN/.git/worktrees/lead/gitdir")" "the record of the lead home"
+  assert_equals "$MAIN/copies/inside/.git" "$(cat "$MAIN/projects/alpha/.git/worktrees/inside/gitdir")" "the record of the copy in the home"
+  assert_equals "$idle" "$(files_of "$LINKED_POOL/idle")" "a copy without a task record changed"
+  assert_equals "$LINKED/main" "$(git -C "$MAIN" remote get-url origin)" "the origin that the lead shares with its parent"
+  pass "the linked copies of a moved home get their new links, and no other copy changes"
+}
+
+test_an_old_place_that_cannot_be_examined_changes_no_link() {
+  local before
+  seed_linked_homes linked-closed
+  before=$(cat "$LINKED_POOL/task/.git" "$LEAD/.git")
+  chmod 000 "$LINKED"
+  if [ -e "$LINKED/main" ]; then
+    chmod 755 "$LINKED"
+    printf 'note: this user can read each folder, so the closed folder was not tested\n'
+    return 0
+  fi
+  step "$MAIN"
+  chmod 755 "$LINKED"
+  assert_equals 1 "$STEP_CODE" "the step with a closed old folder: $STEP_OUT"
+  assert_equals "$before" "$(cat "$LINKED_POOL/task/.git" "$LEAD/.git")" "a link changed"
+  pass "an old place that cannot be examined changes no link"
+}
+
+test_an_arm_that_hangs_does_not_stop_the_step() {
+  local started=$SECONDS
+  copy_old_homes hanging
+  rm "$MAIN/state/worker.meta"
+  mkdir "$MAIN/bin"
+  printf '#!/usr/bin/env bash\nexec sleep 60\n' >"$MAIN/bin/fm-mail-check.sh"
+  chmod +x "$MAIN/bin/fm-mail-check.sh"
+  STEP_CODE=0
+  STEP_OUT=$(FM_HOME_PATHS_ARM_SECONDS=1 FM_HOME="$MAIN" "$ROOT/bin/fm-home-paths.sh" 2>&1) || STEP_CODE=$?
+  assert_equals 1 "$STEP_CODE" "the step with an arm that hangs: $STEP_OUT"
+  assert_contains "$STEP_OUT" "$MAIN/state/mail.check.sh" "the report"
+  [ $((SECONDS - started)) -lt 40 ] || fail "the arm had no time limit"
+  pass "an arm that hangs does not stop the step"
 }
 
 test_a_lead_that_is_not_clear_stays_unchanged() {
@@ -396,6 +489,10 @@ seed_old_homes
 test_the_first_run_writes_only_the_path
 test_a_moved_home_uses_its_new_path_in_each_record
 test_a_copy_does_not_take_the_worker_copy_of_an_old_home
+test_a_copy_beside_the_old_home_changes_no_git_link
+test_linked_copies_of_a_moved_home_get_their_new_links
+test_an_old_place_that_cannot_be_examined_changes_no_link
+test_an_arm_that_hangs_does_not_stop_the_step
 test_a_lead_that_is_not_clear_stays_unchanged
 test_a_record_that_the_step_cannot_correct_is_reported
 test_an_interrupted_run_is_completed

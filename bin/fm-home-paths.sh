@@ -4,6 +4,7 @@ set -u
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 . "${SCRIPT_DIR%/*}/bin/fm-secondmate-registry-lib.sh"
 . "${SCRIPT_DIR%/*}/bin/fm-secondmate-parent-lib.sh"
+. "${SCRIPT_DIR%/*}/bin/fm-timeout-lib.sh"
 
 PATH_FORM='^(/[A-Za-z0-9._~+@%-]+)+$'
 GENERATED_CHECKS='mail:fm-mail-check startup-growth:fm-startup-growth-check tool-updates:fm-tool-update-check
@@ -246,30 +247,75 @@ correct_check_files() {
     fi
     [ ! -x "$TARGET/bin/$script.sh" ] || script="$TARGET/bin/$script"
     [ "${script#/}" != "$script" ] || script="$SCRIPT_DIR/$script"
-    if ! env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
+    if ! fm_run_timed "${FM_HOME_PATHS_ARM_SECONDS:-20}" env -u FM_ROOT_OVERRIDE -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
       FM_HOME="$TARGET" "$script.sh" arm >/dev/null 2>&1 </dev/null || still_names_old_path "$file"; then
       report "$file names an old path, and ${script##*/}.sh arm did not write it again"
     fi
   done
 }
 
-repair_git_link() {
-  local clone=$1 copy=$2 link old found=
+locate() {
+  local old new
+  OLD_PLACE=
+  NEW_PATH=$1
+  while IFS=$'\t' read -r old new; do
+    if is_at_or_below "$1" "$old" && [ "${#old}" -gt "${#OLD_PLACE}" ]; then
+      OLD_PLACE=$old
+      NEW_PATH=$new${1#"$old"}
+    fi
+  done <<EOF
+$PAIRS
+EOF
+}
+
+is_gone() {
+  local place=$1
+  [ ! -e "$place" ] && [ ! -L "$place" ] || return 1
+  while [ ! -e "$place" ]; do
+    place=${place%/*}
+    place=${place:-/}
+  done
+  [ -d "$place" ] && [ -x "$place" ]
+}
+
+common_git_folder() {
+  real_folder "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || printf '/dev/null')"
+}
+
+report_old_git_data() {
+  report "$1 uses the Git data of the old home $2, and that home is still there or cannot be examined. No Git link was changed. Move the old home away and start again, or end the use of $1. Do not run git worktree repair: it also changes the copies of the old home"
+}
+
+correct_git_link() {
+  local clone=$1 copy=$2 link record back wanted common
   [ -f "$copy/.git" ] || return 0
   link=$(sed -n 's/^gitdir: //p' "$copy/.git")
-  while IFS= read -r old; do
-    ! is_at_or_below "$link" "$old" || found=1
-  done <<EOF
-$OLD_PATHS
-EOF
-  [ -n "$found" ] || return 0
-  if [ -d "$link" ] && ! is_at_or_below "$(real_folder "$copy")" "$TARGET"; then
-    report "the worker copy $copy still belongs to the old home"
+  common=$(common_git_folder "$clone") || common=
+  if [ "${link#/}" = "$link" ]; then
+    [ -n "$common" ] && [ "$(common_git_folder "$copy")" = "$common" ] || report "the Git link of $copy is not clear"
     return 0
   fi
-  git -C "$clone" worktree repair "$copy" >/dev/null 2>&1
-  link=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || link=
-  if [ -z "$link" ] || ! is_at_or_below "$(real_folder "$link")" "$(real_folder "$clone")"; then
+  locate "$link"
+  record=$NEW_PATH
+  if [ -n "$OLD_PLACE" ] && ! is_gone "$OLD_PLACE"; then
+    report_old_git_data "$copy" "$OLD_PLACE"
+    return 0
+  fi
+  wanted="$(real_folder "$copy")/.git"
+  back=$(cat "$record/gitdir" 2>/dev/null) || back=
+  [ "$link" != "$record" ] || [ "$back" != "$wanted" ] || return 0
+  locate "$back"
+  if [ -z "$common" ] || [ "$(real_folder "$record/../..")" != "$common" ] || [ "$NEW_PATH" != "$wanted" ]; then
+    report "the Git data of $clone does not belong to $copy. No Git link was changed"
+    return 0
+  fi
+  if [ -n "$OLD_PLACE" ] && ! is_gone "$OLD_PLACE"; then
+    report_old_git_data "$copy" "$OLD_PLACE"
+    return 0
+  fi
+  if ! { [ "$back" = "$wanted" ] || printf '%s\n' "$wanted" | write_file "$record/gitdir"; } ||
+    ! { [ "$link" = "$record" ] || printf 'gitdir: %s\n' "$record" | write_file "$copy/.git"; } ||
+    [ "$(common_git_folder "$copy")" != "$common" ]; then
     report "git cannot connect $copy to $clone"
   fi
 }
@@ -280,7 +326,7 @@ repair_worker_copies() {
   local meta
   for meta in "$TARGET"/state/*.meta "$TARGET"/state/parent-route/*.meta; do
     [ -f "$meta" ] && [ "$(last_value "$meta" kind)" != secondmate ] || continue
-    repair_git_link "$(last_value "$meta" project)" "$(last_value "$meta" worktree)"
+    correct_git_link "$(last_value "$meta" project)" "$(last_value "$meta" worktree)"
   done
 }
 
@@ -290,8 +336,8 @@ correct_lead_links() {
     ln -sfn "$(fm_secondmate_parent_relative "$TARGET/config" "$main_new/config")/t3code-token" "$link" ||
       report "$link cannot be written"
   fi
-  repair_git_link "$main_new" "$TARGET"
-  [ "$(git -C "$TARGET" rev-parse --show-toplevel 2>/dev/null)" = "$TARGET" ] || return 0
+  correct_git_link "$main_new" "$TARGET"
+  [ "$(common_git_folder "$TARGET")" = "$TARGET/.git" ] || return 0
   url=$(git -C "$TARGET" config --get remote.origin.url) || return 0
   [ "$url" != "$main_old" ] || git -C "$TARGET" remote set-url origin "$main_new" ||
     report "origin of $TARGET cannot be written"

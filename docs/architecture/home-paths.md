@@ -102,7 +102,7 @@ A line number is a line in `bin/` at the commit above.
 | Pending notice of changed configuration | `fm-config-inherit-lib.sh:1072` | Lines 1093-1096 and 1129-1132 | Reported as mismatched | Start step |
 | Wake rows with the path of a check file as key | `fm-watch.sh:5188`, `5199` | `fm-wake-lib.sh:3093` | An old row is not matched with its check. | Use the file name as key, not the path |
 | `config/t3code-token` in a lead home, a symbolic link | `fm-spawn.sh:5875` | The T3 Code backend | The link points to the credential of the old home, or to nothing. | A relative link |
-| Git links between a project clone and its worker copies | Git | Git | The worker copy uses the old clone, or Git does not operate. | `git worktree repair <copy>` in the start step, only when the old clone is gone or the worker copy is in the home. In all other cases the copy is reported. |
+| Git links between a project clone and its worker copies | Git | Git | The worker copy uses the old clone, or Git does not operate. | The start step writes the two link files of this one copy, only when the old home is gone. In all other cases it changes nothing and reports the copy. |
 | `origin` of a lead home that was cloned from the Orchestrator home | `fm-home-seed.sh:418` | An update that fetches `origin` | The update reads the old home, or fails. | Start step, `git remote set-url`, only when the value is the old path |
 
 ### Files that are written again without a correction
@@ -173,12 +173,24 @@ Bootstrap and the watcher read this file and do not start a local lead that is i
 They also start no local lead when the path is different and the step did not run yet.
 Each run that finds a different path writes the file again, and a run without a reported lead makes it empty.
 
-### A worker copy of an old home
+### Git links of a copy
 
-A worker copy is in a pool outside the home, and it has one link to one project clone.
-When the old home still exists, a repair from the new home takes the worker copy away from the old home.
-The step thus repairs the link only when the old clone is gone.
-In all other cases it reports the worker copy and does not change it.
+A worker copy, and a lead home that is a linked copy, have two link files.
+One is `.git` in the copy, and one is `gitdir` in the Git data of its clone.
+The rules are:
+
+- The step never writes in a home that still exists at its old path.
+- It corrects the two link files of a copy only when the old home is gone.
+- When the old home is there, or its folder cannot be examined, the step changes no link and reports the copy.
+  A person then moves the old home away and starts again, or ends the use of the copy.
+- The step does not use `git worktree repair`, because that command also changes the other copies that the Git data names.
+- A pool copy without a task record does not change.
+
+### A home behind a symbolic link
+
+The step refuses a home whose `FM_HOME` goes through a symbolic link, and it does not record the path.
+Such a home operates as before, but after a move its records are not corrected.
+Use the real path in `FM_HOME` before the move.
 
 ### The replacement
 
