@@ -40,6 +40,7 @@ It is the one optional member of `limits`: `write`, `hidden`, and `forbidden` st
 | No contract, or another type without the list | No change |
 | A contract or a list that cannot be read | Refused |
 
+A `devops` task without a remote host writes the empty list `[]`.
 A task without a contract has no known type, so the refusal does not apply to it.
 The list is fixed at each start.
 A changed contract applies at the next start of the task.
