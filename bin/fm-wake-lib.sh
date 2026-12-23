@@ -2572,9 +2572,6 @@ fm_autoarm_claim_next() {  # <state-dir> [grace] [claude-session]
     fm_lock_release "$lock"
     return 2
   fi
-  # Only interrupted hooks bind their notice to a session. A new lock holder
-  # retires that episode before its first claim, so a teardown cannot consume
-  # the replacement's real failure notice. Empty legacy markers stay unchanged.
   interrupted_identity=$(sed -n 's/^session_identity=//p' "$state/.claude-autoarm-failure-notified" 2>/dev/null || true)
   interrupted_session=$(sed -n 's/^session_id=//p' "$state/.claude-autoarm-failure-notified" 2>/dev/null || true)
   if [ -n "$interrupted_identity" ] && [ -n "$lock_identity" ] \

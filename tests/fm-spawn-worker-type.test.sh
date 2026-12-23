@@ -117,6 +117,10 @@ test_a_start_that_cannot_use_a_type_makes_no_terminal() {
   new_case gate-line
   printf '\nSkill gate: first=ponytail\n' >> "$HOME_DIR/data/$ID/brief.md"
   refused "Skill gate:" --worker-type back-end
+  new_case damaged-user
+  mkdir -p "$HOME_DIR/user-home/.claude"
+  printf '{' > "$HOME_DIR/user-home/.claude/settings.json"
+  refused "a source of the user is damaged or not readable" --worker-type back-end
   new_case a-lead
   refused "only for a worker" --secondmate --worker-type back-end
   pass "a start that cannot use a type is refused before a terminal exists"

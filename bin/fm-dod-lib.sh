@@ -287,10 +287,14 @@ Blocked:
 Wait. \`on\` is \`session-job\` for a job of your session, or \`external\`. \`until\` is the UTC time when you expect the end:
    {"type":"wait","summary":"The test run continues","key":"test-run","on":"session-job","until":"2030-01-01T05:00Z","clears":"The test run ends"}
 Result. \`success\` has one entry for each criterion of the contract. A \`fail\` also has \`why\`, and it makes the report \`failed\`:
-   {"type":"result","summary":"$summary","delivery":"$target","head":$head,"success":{"intent":{"state":"pass","proof":"https://example.com/runs/1"}},"skills_used":[],"open":[]}
+   {"type":"result","summary":"$summary","delivery":"$target","head":$head,"success":{"intent":{"state":"pass","proof":"https://example.com/runs/1"}},"skills_used":[],"open":[],"lesson":"none"}
 $handoff
 Proof, in the place of a result, only when the contract type is \`reviewer\`:
-   {"type":"proof","summary":"One criterion fails","of":"other-task","head":null,"verdict":"fail","success":{"intent":{"state":"fail","proof":"https://example.com/runs/2","why":"The run returns 404"}}}
+   {"type":"proof","summary":"One criterion fails","of":"other-task","head":null,"verdict":"fail","success":{"intent":{"state":"fail","proof":"https://example.com/runs/2","why":"The run returns 404"}},"lesson":"none"}
+A result and a proof need \`lesson\`. It is one short lesson of this task with its evidence, or \`"none"\` when you know no lesson:
+   {"text":"The install step needs a login","evidence":"https://example.com/runs/2"}
+\`text\` is one line of 200 characters at most. \`evidence\` is an \`https://\` URL, or the path of a file in \`$data/$id/\`, relative to that folder.
+Put no email address into them.
 
 The lead sends these records to your inbox. Do not send them.
    {"schema":"fm-message.v1","type":"answer","worker":"$id","contract":1,"key":"package-branch","choice":"main"}

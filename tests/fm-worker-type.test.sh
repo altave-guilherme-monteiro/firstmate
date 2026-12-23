@@ -253,7 +253,10 @@ home.dropped.plugins: must also name guard@example-plugins'
   assert_change home '.claude.permissions = []' 'home.claude.permissions: must be an object'
   reason='must be a list of texts, each one line, without control or direction characters'
   assert_change home '.claude.permissions.deny = "a"' "home.claude.permissions.deny: $reason"
-  assert_change home '.dropped.deny = [1]' "home.dropped.deny: $reason"
+  assert_change home '.dropped.deny = ["Bash(rm *)"]' 'home.dropped."deny": is not a field'
+  assert_change home '.dropped.preToolUse = [1]' "home.dropped.preToolUse: $reason"
+  assert_change home '.dropped.hooks.PreToolUse = []' \
+    'home.dropped.hooks.PreToolUse: name the hook in home.dropped.preToolUse'
   for value in '"a"' '["notes"]' '["a@"]' '["@a"]' '["a b@c"]'; do
     assert_change home "del(.claude.pluginHooks) | .dropped.plugins = $value" \
       'home.dropped.plugins: must be a list of name@source'
@@ -271,15 +274,15 @@ test_hook_form() {
   assert_change home '.claude.pluginHooks.notes = {}' 'home.claude.pluginHooks["notes"]: is not a name@source'
   assert_change home '.claude.pluginHooks["guard@example-plugins"] = []' \
     'home.claude.pluginHooks["guard@example-plugins"]: must be an object'
-  for at in '.claude.hooks' '.claude.pluginHooks["guard@example-plugins"]' '.dropped.hooks'; do
-    assert_change home "$at.PreToolUse = {}" "home$at.PreToolUse: must be a list"
-    assert_change home "$at.PreToolUse = [1]" "home$at.PreToolUse[0]: must be an object"
-    assert_change home "$at.PreToolUse = [{}]" "home$at.PreToolUse[0].hooks: is necessary"
-    assert_change home "$at.PreToolUse = [{hooks: []}]" "home$at.PreToolUse[0].hooks: needs one or more hooks"
-    assert_change home "$at.PreToolUse = [{hooks: [1]}]" "home$at.PreToolUse[0].hooks[0]: must be an object"
-    assert_change home "$at.PreToolUse = [{hooks: [{command: \"c\"}]}]" "home$at.PreToolUse[0].hooks[0].type: is necessary"
-    assert_change home "$at.PreToolUse = [{matcher: 1, hooks: [{type: \"command\"}]}]" \
-      "home$at.PreToolUse[0].matcher: must be one line, without control or direction characters"
+  for at in '.claude.hooks.PreToolUse' '.claude.pluginHooks["guard@example-plugins"].PreToolUse' '.dropped.hooks.Stop'; do
+    assert_change home "$at = {}" "home$at: must be a list"
+    assert_change home "$at = [1]" "home$at[0]: must be an object"
+    assert_change home "$at = [{}]" "home$at[0].hooks: is necessary"
+    assert_change home "$at = [{hooks: []}]" "home$at[0].hooks: needs one or more hooks"
+    assert_change home "$at = [{hooks: [1]}]" "home$at[0].hooks[0]: must be an object"
+    assert_change home "$at = [{hooks: [{command: \"c\"}]}]" "home$at[0].hooks[0].type: is necessary"
+    assert_change home "$at = [{matcher: 1, hooks: [{type: \"command\"}]}]" \
+      "home$at[0].matcher: must be one line, without control or direction characters"
   done
   assert_change home '.dropped.hooks["a b"] = []' 'home.dropped.hooks.a b: is not an event name'
   assert_change home '.claude.hooks.Stop = [{matcher: "", hooks: [{type: "a new type", newKey: {n: 1}}]}]' ''
@@ -298,7 +301,7 @@ test_line_control_and_direction_characters_are_refused() {
   local -a fields=(
     'type .model a' 'type .skills[0].name a' 'type .tools[0] A' 'type .limits.forbidden[0] a'
     'home .skills.ponytail /a' 'home .rules[0] /a' 'home .claude.permissions.deny[0] a'
-    'home .dropped.deny[0] a' 'home .dropped.plugins[3] p@s' 'home .claude.hooks.PreToolUse[0].matcher a'
+    'home .dropped.preToolUse[0] a' 'home .dropped.plugins[3] p@s' 'home .claude.hooks.PreToolUse[0].matcher a'
     'home .claude.hooks.PreToolUse[0].hooks[0].type a'
   )
   local -a keys=(
@@ -698,16 +701,96 @@ test_a_damaged_source_of_the_user_is_refused() {
   pass "a damaged source of the user refuses the start before the runtime is asked"
 }
 
-test_a_hook_or_rule_of_the_user_needs_a_decision() {
+session_has_rule() {
+  [ "$(jq --arg rule "$1" '[.permissions.deny[] | select(. == $rule)] | length' "$SESSION/settings.json")" = 1 ] \
+    || fail "the session does not have the deny rule $1: $(setting .permissions.deny)"
+}
+
+test_the_session_has_each_deny_rule_of_the_user() {
+  home_new user-rules
+  printf '%s\n' '{"permissions":{"deny":["Bash(deploy-example *)","Read(/kept-example/**)","Edit(//srv/example/**)",
+    "Read(~/example/**)","Read(./example/**)","Bash(/usr/bin/example *)"]}}' > "$ACCOUNT/settings.json"
+  printf '%s\n' '{"permissions":{"deny":["Write(/local-example/**)","Bash(deploy-example *)"]}}' \
+    > "$PROJECT/.claude/settings.local.json"
+  assert_built
+  local rule account copy
+  account=$ACCOUNT
+  copy=$(cd "$COPY" && pwd -P)
+  for rule in "Bash(deploy-example *)" "Read(/$account/kept-example/**)" "Edit(//srv/example/**)" \
+    "Read(~/example/**)" "Read(./example/**)" "Bash(/usr/bin/example *)" "Write(/$copy/local-example/**)"; do
+    session_has_rule "$rule"
+  done
+  home_set '.claude = {permissions: {deny: ["Bash(deploy-example *)"]}}'
+  assert_built
+  session_has_rule "Bash(deploy-example *)"
+  pass "the session has each deny rule of the user, with the same target"
+}
+
+session_guards() {
+  jq -r '[.hooks.PreToolUse[]?.hooks[].command] | join("\n")' "$SESSION/settings.json"
+}
+
+test_a_hook_of_the_user_before_a_tool_stays() {
+  home_new guards
+  printf '%s\n' '{"hooks":{"PreToolUse":[
+    {"matcher":"Write","hooks":[{"type":"command","command":"bash /opt/example/scan-example.sh"}]},
+    {"matcher":"Bash","hooks":[{"type":"command","command":"KEY=not-a-name guard-example --token not-a-name"}]}]},
+    "enabledPlugins":{"guard@example":true}}' > "$ACCOUNT/settings.json"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"python3 local-example.py"}]}]}}' \
+    > "$PROJECT/.claude/settings.local.json"
+  mkdir -p "$H/plugin/hooks"
+  printf '#!/bin/sh\n' > "$H/plugin/hooks/plug-example.sh"
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"sh ${CLAUDE_PLUGIN_ROOT}/hooks/plug-example.sh"}]}]}}' \
+    > "$H/plugin/hooks/hooks.json"
+  jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
+  home_set '.dropped = {plugins: ["guard@example"]}'
+  assert_built
+  local name
+  for name in scan-example.sh guard-example local-example.py plug-example.sh; do
+    assert_contains "$(session_guards)" "$name" "a hook of the user is absent from the session"
+  done
+  assert_grep "guard-example, guard@example:plug-example, local-example, scan-example" "$H/home/state/t1.status" \
+    "the start does not print the names of the hooks"
+  home_set '.dropped.preToolUse = ["scan-example", "guard@example:plug-example"]'
+  assert_built
+  assert_not_contains "$(session_guards)" scan-example.sh "a hook removed by name is in the session"
+  assert_not_contains "$(session_guards)" plug-example.sh "a plugin hook removed by name is in the session"
+  assert_contains "$(session_guards)" guard-example "a removal by name removed another hook"
+  assert_contains "$OUTPUT" "without these hooks of the user: guard@example:plug-example, scan-example" \
+    "the start does not print the removed names"
+  assert_not_contains "$(cat "$H/home/state/t1.status")" not-a-name "a name shows an argument of a command"
+  pass "a hook of the user before a tool stays, and only its name removes it"
+}
+
+test_user_settings_that_cannot_be_read_refuse_the_start() {
+  home_new unreadable
+  assert_built
+  printf '{"permissions":{"deny":["Bash(deploy-example *)"]}}\n' > "$ACCOUNT/settings.json"
+  if [ "$(id -u)" != 0 ]; then
+    chmod 000 "$ACCOUNT/settings.json"
+    assert_no_build "$ACCOUNT/settings.json"
+    chmod 600 "$ACCOUNT/settings.json"
+    chmod 000 "$ACCOUNT"
+    assert_no_build "$ACCOUNT/settings.json"
+    chmod 700 "$ACCOUNT"
+  fi
+  printf '{"enabledPlugins":{"guard@example":true}}\n' > "$ACCOUNT/settings.json"
+  mkdir -p "$H/plugin/hooks"
+  printf '{' > "$H/plugin/hooks/hooks.json"
+  jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
+  home_set '.dropped = {plugins: ["guard@example"]}'
+  assert_no_build "cannot read the hooks of the plugin guard@example"
+  pass "user settings or plugin hooks that cannot be read refuse the start"
+}
+
+test_a_hook_of_the_user_needs_a_decision() {
   home_new decisions
-  printf '%s\n' '{"hooks":{"Stop":[{"matcher":"*","hooks":[{"url":"http://localhost:9/s","type":"http"}]}]},"permissions":{"deny":["Bash(rm *)"]}}' \
+  printf '%s\n' '{"hooks":{"Stop":[{"matcher":"*","hooks":[{"url":"http://localhost:9/s","type":"http"}]}]}}' \
     > "$ACCOUNT/settings.json"
   local unit='{"hooks":[{"type":"http","url":"http://localhost:9/s"}],"matcher":"*"}'
-  assert_no_build "has no decision for 2 entries of the user settings"
+  assert_no_build "has no decision for 1 entry of the user settings"
   assert_contains "$OUTPUT" 'Stop hook  {"matcher":"*","type":"http","url":"http://localhost:9"}' "the entry of the user"
   assert_contains "$OUTPUT" "include in claude.hooks.Stop, or drop in dropped.hooks.Stop" "the two choices"
-  assert_contains "$OUTPUT" 'deny rule  "Bash(rm ...)"' "the deny rule of the user"
-  assert_contains "$OUTPUT" "include in claude.permissions.deny, or drop in dropped.deny" "the choices for a rule"
   assert_contains "$OUTPUT" "start it with --worker-type none" "the step for a first start"
   assert_no_build "relaunch --worker-type none" back-end --relaunch
   assert_absent "$H/fake/calls" "the runtime was asked without a decision"
@@ -715,14 +798,14 @@ test_a_hook_or_rule_of_the_user_needs_a_decision() {
   home_set --argjson unit "$unit" '.claude = {hooks: {Stop: [$unit]}, permissions: {deny: ["Bash(rm *)"]}}'
   assert_built
   [ "$(setting '[.hooks.Stop[].hooks[0].type]')" = '["command","http"]' ] || fail "the included hook is absent"
-  setting '.permissions.deny' | grep -qF 'Bash(rm *)' || fail "the included deny rule is absent"
+  session_has_rule "Bash(rm *)"
   cp "$H/base.json" "$H/home/config/worker-types.json"
-  home_set --argjson unit "$unit" '.dropped = {hooks: {Stop: [$unit]}, deny: ["Bash(rm *)"]}'
+  home_set --argjson unit "$unit" '.dropped = {hooks: {Stop: [$unit]}}'
   assert_built
   [ "$(setting '[.hooks.Stop[].hooks[0].type]')" = '["command"]' ] || fail "a dropped hook is in the session"
   home_set '.dropped.hooks.Stop[0].matcher = "Bash"'
   assert_no_build "has no decision for 1 entry of the user settings"
-  pass "a hook or a deny rule of the user needs a decision of the home"
+  pass "a hook of the user for another event needs a decision of the home"
 }
 
 test_rules_gives_the_rules_to_a_runtime_without_limits() {
@@ -875,10 +958,10 @@ test_a_refusal_prints_no_secret_of_the_user() {
     enabledPlugins: {"guard@example": true}
   }' > "$ACCOUNT/settings.json"
   mkdir -p "$H/plugin/hooks"
-  jq -n --arg t "$token" '{hooks: {PreToolUse: [{matcher: "Write", hooks: [{type: "command", command: "scan --key \($t)"}]}]}}' \
+  jq -n --arg t "$token" '{hooks: {PostToolUse: [{matcher: "Write", hooks: [{type: "command", command: "scan --key \($t)"}]}]}}' \
     > "$H/plugin/hooks/hooks.json"
   jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
-  assert_no_build "has no decision for 8 entries of the user settings"
+  assert_no_build "has no decision for 6 entries of the user settings"
   assert_not_contains "$OUTPUT" "$token" "a secret in the refusal for a missing decision"
   assert_contains "$OUTPUT" '{"matcher":"*","type":"http","headers":["Authorization"],"url":"https://hooks.example.invalid:8443"}' "the HTTP hook"
   assert_contains "$OUTPUT" '{"matcher":"*","type":"http","url":"https://..."}' "an address that cannot be read"
@@ -985,7 +1068,8 @@ test_a_plugin_of_the_user_needs_a_decision() {
 guard_plugin() {
   local dir="$H/cache/guard/$1"
   mkdir -p "$dir/hooks"
-  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}]}]}}' \
+  printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}]}],
+    "PostToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/log.sh"}]}]}}' \
     > "$dir/hooks/hooks.json"
   [ -z "${2:-}" ] || printf 'true\n' > "$dir/hooks/scan.sh"
   jq -n --arg dir "$dir" --arg version "$1" \
@@ -999,10 +1083,15 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   local unit='{"hooks":[{"command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh","type":"command"}],"matcher":"Write"}'
   assert_no_build 'drop, in dropped.plugins:  "guard@example"'
   local shown='{"matcher":"Write","type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}'
-  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PreToolUse:  $shown" "the line that keeps the hook"
-  home_set --argjson unit "$unit" \
-    '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}} | .dropped = {plugins: ["guard@example"]}'
+  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PostToolUse:  ${shown/scan.sh/log.sh}" \
+    "the line that keeps the hook"
+  assert_not_contains "$OUTPUT" "].PreToolUse:" "a hook before a tool needs no decision"
+  home_set '.dropped = {plugins: ["guard@example"]}'
   assert_built
+  assert_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/1.0.0" "a hook of a plugin before a tool stays"
+  home_set --argjson unit "$unit" '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}}'
+  assert_built
+  [ "$(setting '.hooks.PreToolUse | length')" = 1 ] || fail "a hook that the home also keeps runs two times"
   local command
   command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SESSION/settings.json")
   [ "$command" = "export CLAUDE_PLUGIN_ROOT='$H/cache/guard/1.0.0'; \"$H/cache/guard/1.0.0\"/hooks/scan.sh" ] \
@@ -1077,7 +1166,10 @@ fm_test_run \
   test_a_list_that_differs_from_the_type \
   test_damaged_session_settings_are_refused \
   test_a_damaged_source_of_the_user_is_refused \
-  test_a_hook_or_rule_of_the_user_needs_a_decision \
+  test_a_hook_of_the_user_needs_a_decision \
+  test_the_session_has_each_deny_rule_of_the_user \
+  test_a_hook_of_the_user_before_a_tool_stays \
+  test_user_settings_that_cannot_be_read_refuse_the_start \
   test_a_refusal_prints_no_secret_of_the_user \
   test_a_link_that_leaves_the_skill_folder_is_refused \
   test_the_settings_of_the_session_are_private \

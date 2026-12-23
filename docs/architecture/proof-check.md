@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: the form rules of build task P1, the commands of build task P2, and the calls of build task P3 are active, and all other parts are planned.
+Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, and the written contract of build task P5 are active, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -208,7 +208,8 @@ Valid `proof`:
   "success": {
     "TEST_Price": { "state": "fail", "proof": "price-1", "why": "The program gives 60, and 75 is correct" },
     "TEST_Browser": { "state": "not-run", "why": "This computer has no browser" }
-  }
+  },
+  "lesson": "none"
 }
 ```
 
@@ -229,7 +230,8 @@ Invalid `proof`: the evidence is an opinion about the code and not a run.
   "success": {
     "TEST_Price": { "state": "pass", "proof": "I read the code and it looks correct" },
     "TEST_Browser": { "state": "pass", "proof": "I read the page and it looks correct" }
-  }
+  },
+  "lesson": "none"
 }
 ```
 

@@ -203,7 +203,11 @@ A lead home does not inherit it.
 |---|---|
 | The name of an external skill, and when it must open | The folder of that skill |
 | The global rules of the fork | The additional rules of the user |
-| The names of the hooks | The hooks and the deny rules of the user, and the list of those that a worker does not need |
+| The names of the hooks | The additional hooks and deny rules of a typed worker, and the list of the hooks of the user that a worker does not need |
+
+Only the user turns this design on, in each home.
+The user does this when they write `config/worker-types.json`.
+No start, worker, or update writes this file.
 
 Valid `config/worker-types.json`:
 
@@ -237,7 +241,7 @@ Valid `config/worker-types.json`:
         { "matcher": "*", "hooks": [{ "type": "http", "url": "http://localhost:9000/sound" }] }
       ]
     },
-    "deny": ["Bash(rm *)"],
+    "preToolUse": ["sound-notice"],
     "plugins": ["guard@example-plugins", "notes@example-plugins", "status@skills-dir"]
   }
 }
@@ -254,14 +258,16 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 ```
 
 - `claude` permits only `hooks`, `pluginHooks`, and `permissions.deny`. These can add a refusal, and they cannot remove one.
-- `dropped` contains each hook, deny rule, or plugin of the user that a worker does not get.
-  A dropped hook has its event and its complete content, so a reader of the file sees what is dropped.
+- `dropped` contains each hook or plugin of the user that a worker does not get.
+  `dropped.preToolUse` names each hook of the user that runs before a tool and that a worker does not get.
+  A different dropped hook has its event and its complete content, so a reader of the file sees what is dropped.
+  No entry drops a deny rule.
 - The file contains no secret. The login stays in the account folder, and the present account settings select it.
 - A user with a login in the user settings, for example in `apiKeyHelper` or `env`, cannot use a type at first. See [Limits of this design](#limits-of-this-design).
 
 ### Hooks and deny rules of the user
 
-A safety hook must not disappear without a report.
+A typed session loses no deny rule of the user, and no hook of the user that runs before a tool without a decision.
 Before the terminal exists, the start reads each source that a worker loads today and that a session with a type does not load:
 
 | Source | What the start reads |
@@ -271,15 +277,40 @@ Before the terminal exists, the start reads each source that a worker loads toda
 | Each folder with `.claude-plugin/plugin.json` below `skills/` of the account folder (X27) | The plugin, as `<name>@skills-dir` |
 | Each plugin folder below `plugins/synced/` of the account folder | The plugin, as `<name>@synced` |
 
-The start then compares each entry with the home file:
+Two entries go into the session without a decision of the home:
+
+| Entry | What the session gets |
+|---|---|
+| Each deny rule of the user settings and of the local settings | The rule, also when the home file does not name it |
+| Each `PreToolUse` hook of these two files, and of each plugin that is on | The hook, unless `dropped.preToolUse` names it |
+
+A rule of the user settings such as `Read(/x)` names a path below the account folder.
+A rule of the local settings such as `Read(/x)` names a path below the copy.
+The session settings are in a different folder, so the start writes each such rule with its absolute path, `Read(//<folder>/x)`.
+This applies to the tools `Read`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Glob`, and `Grep`.
+Each other rule keeps its text.
+
+A hook gets its name from its command, never from an argument:
+
+| Hook | Name |
+|---|---|
+| A command with a script file | The file name of the first script, without folder and extension: `secret-scan` for `bash /home/me/hooks/secret-scan.sh` |
+| A different command | The program name: `guard` for `guard --mode bash` |
+| An HTTP hook | The host and the port |
+| A different hook | Its type, for example `prompt` |
+| A hook of a plugin | The plugin and the name above: `guard@example-plugins:scan` |
+
+A name in `dropped.preToolUse` removes each hook with that name.
+The start prints the names of the hooks that run and of the hooks that it removes, and writes them to the status file.
+
+The start compares each other entry with the home file:
 
 | Entry | Unit of the comparison | The home file must contain |
 |---|---|---|
-| A hook of each type, also without a command | Event, matcher, and the complete entry of one hook, with sorted keys | The same unit in `claude.hooks` or in `dropped.hooks` |
-| A deny rule | The complete text | The same text in `claude.permissions.deny` or in `dropped.deny` |
+| A hook of a different event, also without a command | Event, matcher, and the complete entry of one hook, with sorted keys | The same unit in `claude.hooks` or in `dropped.hooks` |
 | A plugin that a settings file does not turn off | Its name with its source | The name in `dropped.plugins`, because a plugin can contain a hook |
 
-The start is **refused** for each other entry.
+The start is **refused** for each entry without a decision.
 A refusal never prints a secret of the user. It therefore prints no complete entry:
 
 | Entry | What the error prints |
@@ -287,7 +318,6 @@ A refusal never prints a secret of the user. It therefore prints no complete ent
 | A hook | The event, the matcher, the type, and the names of the header fields without values |
 | The address of an HTTP hook | The scheme and the host, without the user, the path, and the query |
 | The command of a command hook | Only the first word, without the arguments |
-| A deny rule | The tool and the first word of its content |
 
 The home copies a complete entry from its source file:
 
@@ -301,22 +331,25 @@ error: config/worker-types.json has no decision for 1 entry of the user settings
 ```
 
 - For a first start, the last line says to start without `--worker-type`.
-- A new hook of the user refuses the next start until the home decides. A plugin update alone does not, because the name has no version.
-- An included hook runs for each project of the home, also when it comes from the local settings of one project.
-- A source that is damaged or not readable also refuses the start. An absent source has no entries.
+- A new hook of the user for a different event refuses the next start until the home decides. A plugin update alone does not, because the name has no version.
+- A hook in `claude.hooks` runs for each project of the home. A hook from the local settings runs for its project only.
+- A source that is damaged or not readable also refuses the start and the relaunch, before a terminal exists.
+  This includes a file without read rights, a folder without search rights, and a damaged hook file of a plugin that is on.
+- An absent settings file has no entries: the user has no rule and no hook there, so the start continues.
 - The start reads only these entries. It never writes one of these sources.
 
 #### Hooks of a plugin
 
 A session with a type loads no plugin of the user, so each plugin needs its name in `dropped.plugins`.
-The home keeps one of its hooks with an entry in `claude.pluginHooks`, below the name of the plugin with its source.
+Its `PreToolUse` hooks stay in the session, unless `dropped.preToolUse` names them.
+The home keeps a hook of a different event with an entry in `claude.pluginHooks`, below the name of the plugin with its source.
 The error prints both lines:
 
 ```text
 error: config/worker-types.json has no decision for 1 entry of the user settings
   plugin guard@example-plugins
     drop, in dropped.plugins:  "guard@example-plugins"
-    To keep its hook, add it also in claude.pluginHooks["guard@example-plugins"].PreToolUse:  {"matcher":"Write","type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh"}
+    To keep its hook, add it also in claude.pluginHooks["guard@example-plugins"].PostToolUse:  {"matcher":"Write","type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/log.sh"}
 ```
 
 - The start reads the hooks from `hooks/hooks.json` and from `plugin.json`, where they are inline or in a named file.
@@ -736,8 +769,10 @@ They are decisions of the Orchestrator, and not the word of the user.
 ## Limits of this design
 
 - The proof of a skill list is from the start of the session. A later change by the worker is possible (X13).
-- A private rule file or skill that the home does not name is absent without a report, when no type names it. A hook, a deny rule, or a plugin gives a refusal.
-- An update can change or add a hook of a plugin in `dropped.plugins`, and no report says so.
+- A type is no protection for the shell before task T8. A shell command can write outside the folders and use the network.
+- A private rule file or skill that the home does not name is absent without a report, when no type names it.
+- An update can change or add a hook of a plugin, and only the names at the start show it. A hook of a different event than `PreToolUse` is not reported.
+- A hook of the user that needs a value of the `env` block of the user settings does not get it.
 - Managed settings are not in the comparison, because Claude Code loads them in each session.
 - The comparison does not include the sandbox settings and the `ask` rules of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.

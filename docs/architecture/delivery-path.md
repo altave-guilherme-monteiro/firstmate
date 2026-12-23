@@ -356,7 +356,8 @@ The proof of this contract, as the merge script reads it:
     "price": { "state": "pass", "proof": "price-1" },
     "project-checks": { "state": "pass", "proof": "checks-1" },
     "security-scan": { "state": "pass", "proof": "scan-1" }
-  }
+  },
+  "lesson": "none"
 }
 ```
 
