@@ -1043,6 +1043,46 @@ test_replacement_retires_interrupted_session_episode() {
   pass "auto-arm: HUP, TERM and INT episodes do not consume the replacement session's notice"
 }
 
+run_autoarm_as_session() {
+  local dir=$1 session=$2
+  printf '{"session_id":"%s","stop_hook_active":false}\n' "$session" \
+    | FM_HOME="$dir" FIXTURE_SESSION="$session" "$FAKE_CLAUDE" -c '
+        export CLAUDE_CODE_SESSION_ID=$FIXTURE_SESSION CLAUDE_PID=$$
+        printf "%s\n" "$$" > "$FM_HOME/state/.lock"
+        printf "%s\n" "$FIXTURE_SESSION" > "$FM_HOME/state/.lock-session"
+        "$FM_HOME/bin/fm-claude-stop-autoarm.sh"
+        exit "$?"
+      ' 2>&1
+}
+
+test_replacement_retires_alarmed_ordinary_failure_episode() {
+  local dir out status
+  dir=$(make_primary_dir "$TMP_ROOT/replaced-alarmed")
+  : > "$dir/state/task.meta"
+  write_arm_fixture "$dir" failed
+  out=$(run_autoarm_as_session "$dir" sess-old); status=$?
+  expect_code 2 "$status" "the first ordinary failure must notify: $out"
+  printf 'session=sess-old\ncount=4\nepoch=1\n' > "$dir/state/.turnend-claude-blocks"
+  out=$(run_autoarm_as_session "$dir" sess-old); status=$?
+  expect_code 2 "$status" "the exhausted episode must deliver its final rewake: $out"
+  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "the exhausted episode did not commit its alarm"
+
+  write_arm_fixture "$dir" actionable
+  out=$(run_autoarm_as_session "$dir" sess-old); status=$?
+  expect_code 0 "$status" "the alarmed session must stay suppressed: $out"
+  assert_present "$dir/state/.claude-autoarm-failure-alarmed" "the alarmed session lost its own alarm"
+  assert_present "$dir/state/.claude-autoarm-failure-notified" "the alarmed session lost its own notice"
+  assert_present "$dir/state/.turnend-claude-blocks" "the alarmed session lost its own block budget"
+
+  out=$(run_autoarm_as_session "$dir" sess-new); status=$?
+  expect_code 2 "$status" "the replacement session must receive its first wake: $out"
+  [ "$(epoch_outcome "$dir")" = rewake ] || fail "the replacement recorded $(epoch_outcome "$dir") instead of rewake"
+  assert_absent "$dir/state/.claude-autoarm-failure-alarmed" "the replacement kept the old alarm"
+  assert_absent "$dir/state/.claude-autoarm-failure-notified" "the replacement kept the old notice"
+  assert_absent "$dir/state/.turnend-claude-blocks" "the replacement kept the old block budget"
+  pass "auto-arm: a replacement session retires the alarmed episode of an ordinary failure"
+}
+
 # An interrupted failure belongs to the session, including when fm-lock moves
 # its live anchor to the current model process within that same session.
 test_same_session_lock_move_preserves_interrupted_episode() {
@@ -2464,6 +2504,7 @@ test_arms_for_registered_custom_check_without_inflight
 test_single_flight_admits_exactly_one_owner
 test_term_mid_arm_commits_failure_and_rewakes
 test_replacement_retires_interrupted_session_episode
+test_replacement_retires_alarmed_ordinary_failure_episode
 test_reused_identity_with_new_session_retires_interrupted_episode
 test_same_session_lock_move_preserves_interrupted_episode
 test_missing_lock_interruption_is_silent

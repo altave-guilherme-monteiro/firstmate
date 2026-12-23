@@ -1453,6 +1453,12 @@ A program of the user can inherit the marker from a terminal server that a worke
 Thus these heavy tests are not found: a detached test outside the copy, and a test in a terminal server that the worker started.
 
 The machine identifies a worker only when its agent started after the `early-stop` line was added, so restart or finish older workers.
+An older worker has no launch marker, so it is not protected, and the early stop never ends it.
+The record that no identified worker remains names each such ship or scout worker, and gives this cause.
+It names a worker only when its agent runs on the recorded terminal of the task and holds no session lock, and it gives the home of a task of a lead home.
+When that terminal cannot be read, a separate record names the task and the cause.
+The early stop examines these workers only when it writes that no identified worker remains, so they never change which worker it stops.
+It also names a worker that a compound launch command started, because that command carries no marker.
 A raw launch command with `;`, `&`, `|`, or a line break is not identified.
 The early stop needs the Linux `/proc`, and it reports another system as not supported.
 An older Orchestrator code refuses a file with these lines, so update all homes of the machine first.
@@ -2590,6 +2596,8 @@ The other values are general, so edit them before the task starts when the task 
 | `success` | One criterion, `intent` |
 
 The result example in the instructions names the criterion `intent`, and the worker takes the names from the contract.
+For a reviewer, `bin/fm-brief.sh --scout --worker-type reviewer --examines <task>:<commit|none>:<work>` writes the `type` `reviewer@v<number>` and the field `examines`, which [`docs/architecture/proof-check.md`](architecture/proof-check.md#contract-field-examines) owns.
+`bin/fm-brief.sh`'s header owns the warnings and refusals of the two options.
 `bin/fm-promote.sh` writes the next version for a task that has a contract, also when the home no longer has the setting.
 [`docs/architecture/worker-contract.md`](architecture/worker-contract.md) owns the form of the contract and of each message.
 
