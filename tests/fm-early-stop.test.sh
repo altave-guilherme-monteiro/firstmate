@@ -131,13 +131,54 @@ write_measurement() {
   printf 'epoch=%s mem_avail_mb=%s load1=0.10 cores=1 disk_free_mb=99999\n' "$epoch" "$avail" >"$H/state/.machine-sample"
 }
 
-measure() {
+next_measurement() {
   local avail=$1 swapped=${2:-0}
   EPOCH=$((EPOCH + 1))
   PSWPIN=$((PSWPIN + swapped))
   write_measurement "$avail" "$EPOCH"
   printf 'pswpin %s\n' "$PSWPIN" >"$W/proc/vmstat"
+}
+
+measure() {
+  next_measurement "$@"
   early_stop step 2>"$W/stderr" || fail "step failed: $(cat "$W/stderr")"
+}
+
+process_state() {
+  local line=''
+  { IFS= read -r line <"/proc/$1/stat"; } 2>/dev/null || return 1
+  line=${line##*) }
+  printf '%s' "${line%% *}"
+}
+
+frozen() {
+  [ "$(process_state "$1")" = T ]
+}
+
+kill_tree() {
+  local kid
+  kill -STOP "$1" 2>/dev/null || return 0
+  for kid in $(pgrep -P "$1"); do
+    kill_tree "$kid"
+  done
+  kill -KILL "$1" 2>/dev/null || true
+}
+
+interrupt_stop() {
+  local worker=$1 delay=${2:-0} step tries=2000
+  measure_times 2 1000
+  next_measurement 1000
+  early_stop step 2>"$W/stderr" &
+  step=$!
+  while ! frozen "$worker"; do
+    tries=$((tries - 1))
+    [ "$tries" -gt 0 ] || fail "the stop did not freeze the worker"
+    sleep 0.005
+  done
+  sleep "$delay"
+  kill_tree "$step"
+  wait "$step" 2>/dev/null || true
+  frozen "$worker" || fail "the stop was not interrupted before the kill of the worker"
 }
 
 measure_times() {
@@ -658,6 +699,104 @@ check_endpoint_backend() {
   ! process_running "$AGENT" || fail "$backend: the agent in the recorded terminal did not stop"
 }
 
+test_a_newer_worker_without_identification_protects_the_older_ones() {
+  local older newer heavy
+  make_world newer
+  start_agent "$H" fix-a1 ship bash "$W/fm-proof-heavy.sh"
+  older=$AGENT
+  wait_until has_child "$older" fm-proof-heavy || fail "the heavy test did not start"
+  heavy=$(child_of "$older" fm-proof-heavy)
+  start_agent "$H" fix-b2 ship
+  newer=$AGENT
+  write_record "$H" old-c3 ship gen-old-c3
+  sed -i 's/^window=.*/window=fm:gone/' "$H/state/old-c3.meta" "$H/state/fix-b2.meta"
+  measure_times 3 1000
+  ! process_running "$heavy" || fail "the heavy test of an identified worker is still running"
+  measure_times 3 1000
+  { process_running "$older" && process_running "$newer"; } ||
+    fail "a worker stopped while a newer worker cannot be identified"
+  assert_equals 1 "$(wake_count 'fix-b2 can be the newest worker and cannot be identified, so no worker is stopped')" \
+    "one record with the true reason"
+  kill -KILL "$newer"
+  sleep 0.5
+  measure_times 3 1000
+  ! process_running "$older" || fail "a task whose agent is gone blocked the stop"
+  pass "a newer worker that cannot be identified protects the older workers"
+}
+
+test_a_terminal_tool_without_an_answer_does_not_hold_the_step() {
+  local server watchdog started rc=0
+  make_world silent
+  start_agent "$H" fix-a1 ship
+  server=$(tmux display-message -p '#{pid}')
+  measure_times 2 1000
+  kill -STOP "$server"
+  (sleep 30; kill -CONT "$server") &
+  watchdog=$!
+  started=$SECONDS
+  measure 1000
+  kill -CONT "$server"
+  kill "$watchdog" 2>/dev/null || true
+  [ $((SECONDS - started)) -lt 15 ] || fail "a terminal tool without an answer held the step"
+  process_running "$AGENT" || fail "a worker stopped without identification"
+  assert_equals 1 "$(wake_count 'the tmux tool gave no answer')" "the record names the true cause"
+  assert_equals 0 "$(wake_count 'no identified worker remains')" "no wrong record"
+  assert_equals 0 "$(wake_count 'not in the recorded terminal')" "no wrong record"
+
+  measure_times 2 1000
+  next_measurement 1000
+  kill -STOP "$server"
+  (sleep 30; kill -CONT "$server") &
+  watchdog=$!
+  started=$SECONDS
+  FM_EARLY_STOP_STEP_SECONDS=1 early_stop step 2>"$W/stderr" || rc=$?
+  kill -CONT "$server"
+  kill "$watchdog" 2>/dev/null || true
+  [ "$rc" -ne 0 ] && [ $((SECONDS - started)) -lt 5 ] || fail "the whole step has no limit"
+  pass "a terminal tool without an answer is left with its true cause, and the step has a limit"
+}
+
+test_an_interrupted_stop_runs_again_when_memory_is_normal() {
+  local worker mine
+  make_world resume
+  start_agent "$H" fix-a1 ship sleep 77
+  worker=$AGENT
+  wait_until has_child "$worker" 'sleep 77' || fail "the child did not start"
+  mine=$(child_of "$worker" 'sleep 77')
+  kill -STOP "$mine"
+  interrupt_stop "$worker"
+  measure 9000
+  ! frozen "$worker" || fail "the worker stayed frozen with normal memory"
+  process_running "$worker" || fail "the worker did not continue"
+  frozen "$mine" || fail "a process that the early stop did not freeze runs again"
+  kill -CONT "$mine"
+  assert_absent "$H/state/fix-a1.early-stop" "the record of a stop that did not happen is gone"
+  assert_grep "resolved [key=early-stop]" "$H/state/fix-a1.status" "the owner learns that the worker runs"
+  pass "an interrupted stop runs again when memory is normal, and nothing else does"
+}
+
+test_an_interrupted_stop_is_completed_when_memory_is_low() {
+  local worker git_pid newer
+  make_world complete
+  cp "$(command -v bash)" "$W/bin/git"
+  printf '%s\n' 'trap "" TERM' 'while :; do sleep 0.2; done' >"$W/slow-git.sh"
+  start_agent "$H" fix-a1 ship "$W/bin/git" "$W/slow-git.sh"
+  worker=$AGENT
+  wait_until has_child "$worker" slow-git || fail "the fake git did not start"
+  git_pid=$(child_of "$worker" slow-git)
+  interrupt_stop "$worker" 1
+  start_agent "$H" fix-b2 ship
+  newer=$AGENT
+  measure 1000
+  ! process_running "$worker" || fail "the interrupted stop was not completed"
+  ! process_running "$git_pid" || fail "a process of the interrupted stop is still there"
+  process_running "$newer" || fail "a second worker stopped for the same decision"
+  assert_grep "blocked [key=early-stop]" "$H/state/fix-a1.status" "the owner learns of the stop"
+  assert_present "$H/state/fix-a1.early-stop" "the record stays for the new start"
+  assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the stop"
+  pass "the next low measurement completes an interrupted stop"
+}
+
 test_the_recorded_terminal_of_hc_and_herdr() {
   command -v jq >/dev/null 2>&1 || { pass "skipped: the hc and herdr endpoints need jq"; return; }
   check_endpoint_backend hc default:t1 '{"foreground":{"pid":PID}}'
@@ -690,4 +829,8 @@ fm_test_run \
   test_the_children_of_a_nested_session_holder_continue \
   test_text_in_an_argument_is_not_a_heavy_command \
   test_the_record_stays_until_the_new_agent_works \
-  test_the_recorded_terminal_of_hc_and_herdr
+  test_the_recorded_terminal_of_hc_and_herdr \
+  test_a_newer_worker_without_identification_protects_the_older_ones \
+  test_a_terminal_tool_without_an_answer_does_not_hold_the_step \
+  test_an_interrupted_stop_runs_again_when_memory_is_normal \
+  test_an_interrupted_stop_is_completed_when_memory_is_low
