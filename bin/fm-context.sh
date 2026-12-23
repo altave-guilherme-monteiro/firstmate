@@ -38,8 +38,12 @@ Usage:
       Create the note, or replace the named fields. Other fields and the body
       stay. Each write makes one Git commit.
   fm-context.sh add <tenant>/<subject> kind=<kind> claim=<sentence> how=<how>
-      origin=<origin> [date=] [note=] [valid_from=] [review_by=]
+      origin=<origin> [date=] [note=] [valid_from=] [review_by=] [different=]
       Write one claim as one note, in one Git commit.
+  fm-context.sh find <tenant> <word>... [limit=<tokens>] [replaced=yes]
+      Print the current claims of all subjects with the most words of the
+      question. The limit is 500 tokens without a value. replaced=yes also
+      prints replaced claims and hidden unverified claims.
   fm-context.sh brief <tenant>/<subject> [limit=<tokens>]
       Print one line for each current claim of the subject, the disputed
       claims first. The limit is 1500 tokens without a value, at one token for
@@ -63,7 +67,7 @@ Rules:
 
 Claims (docs/architecture/knowledge-base.md owns the form and the level):
   A claim is in <tenant>/claims/<subject>/<id>.md. <tenant> is work or
-  personal, and it is equal to scope= for add, brief and get.
+  personal, and it is equal to scope= for add, brief, find and get.
   <subject> has a note <tenant>/subjects/<subject>.md, which set makes.
   kind=   fact, decision, lesson ("When X, do Y, because Z") or question ("?").
   claim=  one sentence, 200 characters at most.
@@ -73,11 +77,14 @@ Claims (docs/architecture/knowledge-base.md owns the form and the level):
   add refuses a claim that is equal to one in the store, a possible secret, a
   control character, a date after today, and a decision or lesson without
   "because", except a lesson with a task: origin.
+  add also refuses a claim that is similar to a current claim of the subject.
+  different="<id>: <reason of three words or more>" passes it: name each
+  printed claim, with "|" between two of them. It never passes an equal claim.
 
 Config, private and local, in $FM_HOME/config/context-store (or below
 FM_CONFIG_OVERRIDE). Blank lines and "#" lines are ignored:
   path=<absolute path of the store repository>
-  scope=<work|personal|kpi>    necessary for set, add, brief and a claim
+  scope=<work|personal|kpi>    necessary for set, add, brief, find and a claim
 
 Exit status: 0 success, 1 refusal or defects, 2 incorrect usage.
 USAGE
@@ -347,6 +354,16 @@ cmd_brief() {
   claims brief "$STORE" "$tenant" "$subject" "$@"
 }
 
+cmd_find() {
+  local tenant
+  [ "$#" -ge 2 ] || usage_error
+  tenant=$1
+  shift
+  load_config
+  require_claim_tenant "$tenant"
+  claims find "$STORE" "$tenant" "$@"
+}
+
 cmd_list() {
   local folder
   [ "$#" -le 1 ] || usage_error
@@ -430,7 +447,7 @@ cmd_check() {
 }
 
 case "${1:-}" in
-  get|set|add|brief|list|check)
+  get|set|add|brief|find|list|check)
     verb=$1
     shift
     "cmd_$verb" "$@"

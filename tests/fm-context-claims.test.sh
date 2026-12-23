@@ -8,6 +8,7 @@ set -u
 fm_git_identity
 
 TMP_ROOT=$(fm_test_tmproot fm-context-claims-tests)
+PAIRS="$ROOT/tests/fixtures/fm-context-pairs.tsv"
 CONTEXT="$ROOT/bin/fm-context.sh"
 REAL_GIT=$(command -v git)
 SUBJECT=personal/build-tools
@@ -215,6 +216,127 @@ test_add_refuses_an_equal_claim() {
   pass "add refuses an equal claim and a key that is in use"
 }
 
+SIMILAR_REFUSAL='fm-context: similar claims exist; confirm, contradict or replace one, or give different="<id>: <reason>" for each'
+
+test_add_refuses_a_similar_claim() {
+  local out
+  new_world similar
+  told fact 'The packer version of the demo project is 4.2.' >/dev/null || fail "seed"
+  out=$(context add "$SUBJECT" kind=fact claim='The demo project uses packer version 4.2.' how=told \
+    origin=https://example.org/notes 2>&1) && fail "a similar claim must be refused"
+  [ "$out" = "$SIMILAR_REFUSAL
+  personal/c7d03b16 reported: The packer version of the demo project is 4.2." ] || fail "similar refusal"$'\n'"$out"
+
+  new_world different
+  context add "$SUBJECT" kind=fact how=seen origin=task:demo-build/v5.log note='packer --version => 5.0.1' \
+    claim='The packer version of the demo project is 5.0.' >/dev/null 2>&1 || fail "seed"
+  refuses "personal/193810ec confirmed: The packer version of the demo project is 5.0." "a changed value" \
+    add "$SUBJECT" kind=fact how=told origin=user claim='The packer version of the test project is 5.0.'
+  refuses 'different needs "<id>: <reason of three words or more>"' "a short reason" add "$SUBJECT" kind=fact \
+    how=told origin=user different='193810ec: other project' claim='The packer version of the test project is 5.0.'
+  refuses "different names a claim that is not similar" "an id that was not printed" add "$SUBJECT" kind=fact \
+    how=told origin=user different='193810ec: the test project is separate|00000000: it is not the same' \
+    claim='The packer version of the test project is 5.0.'
+  refuses "possible secret" "a secret in a reason" add "$SUBJECT" kind=fact how=told origin=user \
+    different="193810ec: the pin is 4821 here" claim='The packer version of the test project is 5.0.'
+  refuses "already in the store" "different cannot pass an equal claim" add "$SUBJECT" kind=fact how=told \
+    origin=user different='193810ec: the test project is separate' claim='The packer version of the demo project is 5.0!'
+
+  out=$(told fact 'The packer version of the test project is 5.0.' \
+    different='193810ec: the test project is a separate project') || fail "different: $out"
+  [ "$out" = "added personal/e1e467aa reported: The packer version of the test project is 5.0." ] || fail "$out"
+  assert_contains "$(context get personal/e1e467aa)" \
+    "~ $(days_from_today 0) 193810ec the test project is a separate project" "the note keeps the reason"
+  refuses "personal/e1e467aa" "each similar claim is named" add "$SUBJECT" kind=fact how=told origin=user \
+    different='193810ec: the old project is separate' claim='The packer version of the old project is 5.0.'
+  told fact 'The packer version of the old project is 5.0.' \
+    different='193810ec: the old project is separate|e1e467aa: the old project is separate' >/dev/null \
+    || fail "two named claims"
+  pass "add refuses a similar claim, and different names each one with a reason"
+}
+
+PAIR_ERROR_LIMITS=('first 0 1' 'second 1 1' 'third 0 1' 'reviewer 3 7' 'cross 5 0')
+
+test_the_invented_pairs_give_no_more_errors_than_the_design() {
+  local set label first second index kind out results limit missed false_hits max_missed max_false
+  new_world pairs
+  index=0
+  while IFS=$'\t' read -r set label first second; do
+    index=$((index + 1))
+    kind=fact
+    [[ $first != *'?' ]] || kind=question
+    printf '%s\n' --- 'source: user' --- > "$STORE/personal/subjects/p$index.md"
+    write_note "personal/claims/p$index/$(printf '%08d' "$index")" "$kind" "$first" "" '+ 2026-01-01 told user'
+  done < "$PAIRS"
+  commit_store
+  results="$WORLD/results"
+  index=0
+  while IFS=$'\t' read -r set label first second; do
+    index=$((index + 1))
+    kind=fact
+    [[ $second != *'?' ]] || kind=question
+    if out=$(context add "personal/p$index" "kind=$kind" "claim=$second" how=told origin=user 2>&1); then
+      printf '%s %s accepted\n' "$set" "$label"
+    else
+      case "$out" in
+        *'similar claims exist'* | *'already in the store'*) printf '%s %s refused\n' "$set" "$label" ;;
+        *) fail "pair $index: $out" ;;
+      esac
+    fi
+  done < "$PAIRS" > "$results"
+  [ "$(wc -l < "$results")" = 177 ] || fail "the test needs 177 pairs: $(tail -n 3 "$results")"
+  for limit in "${PAIR_ERROR_LIMITS[@]}"; do
+    read -r set max_missed max_false <<< "$limit"
+    missed=$(awk -v set="$set" '$1 == set && $2 != "diff" && $3 == "accepted"' "$results" | wc -l)
+    false_hits=$(awk -v set="$set" '$1 == set && $2 == "diff" && $3 == "refused"' "$results" | wc -l)
+    [ "$missed" -le "$max_missed" ] || fail "$set: $missed missed, at most $max_missed"
+    [ "$false_hits" -le "$max_false" ] || fail "$set: $false_hits false hits, at most $max_false"
+    printf '# %s: %s missed, %s false hits\n' "$set" "$missed" "$false_hits"
+  done
+  pass "the invented pairs give no more errors than the design states"
+}
+
+test_find_gives_the_lines_of_the_design() {
+  local out first second
+  new_world find
+  write_note "$CLAIMS_DIR/c7d03b16" fact 'The packer version of the demo project is 4.2.' \
+    "ended: 2026-12-23 193810ec" '+ 2026-01-01 told user'
+  commit_store
+  context add "$SUBJECT" kind=fact how=seen origin=task:demo-build/v5.log note='packer --version => 5.0.1' \
+    claim='The packer version of the demo project is 5.0.' >/dev/null 2>&1 || fail "5.0"
+  told question 'Does the packer support two targets?' >/dev/null || fail "question"
+  context add "$SUBJECT" kind=fact how=heard origin=note:list claim='The packer keeps seven old outputs.' >/dev/null \
+    || fail "heard"
+  first='193810ec confirmed: The packer version of the demo project is 5.0. [build-tools]'
+  second='60e3fea3 open: Does the packer support two targets? [build-tools]'
+  out=$(context find personal packer version limit=60) || fail "find"
+  [ "$out" = "$first
+$second
+1 more; use other words or a higher limit" ] || fail "find"$'\n'"$out"
+  out=$(context find personal packer version limit=60 replaced=yes) || fail "find replaced"
+  [ "$out" = "$first
+c7d03b16 replaced: The packer version of the demo project is 4.2. [build-tools]
+2 more; use other words or a higher limit" ] || fail "find replaced"$'\n'"$out"
+  assert_not_contains "$(context find personal packer)" "c7d03b16" "find hides a replaced claim"
+  assert_contains "$(context find personal tools)" "[build-tools]" "the subject name is searched"
+  out=$(context find personal zebra) || fail "find without a match"
+  [ -z "$out" ] || fail "no match prints nothing: $out"
+
+  context add "$SUBJECT" kind=fact how=heard origin=note:old-list review_by=2026-01-01 \
+    claim='The linter has a dark mode.' >/dev/null || fail "old doubt"
+  out=$(context find personal dark mode) || fail "find hidden"
+  [ "$out" = "hidden unverified claims past the review date: 1; use replaced=yes" ] || fail "$out"
+  assert_contains "$(context find personal dark mode replaced=yes)" \
+    "unverified (review 2026-01-01): The linter has a dark mode. [build-tools]" "replaced=yes shows a hidden claim"
+
+  refuses "outside the scope" "find in the other tenant" find work packer
+  refuses "one or more words" "find without a word" find personal limit=60
+  refuses "limit must be a number of tokens" "find with a bad limit" find personal packer limit=x
+  refuses "replaced takes only yes" "find with a bad replaced" find personal packer replaced=no
+  refuses "unknown field: colour" "find with an unknown field" find personal packer colour=blue
+  pass "find gives the lines of the design"
+}
+
 repeat() {
   local text='' index
   for ((index = 0; index < $2; index++)); do text+=$1; done
@@ -266,8 +388,8 @@ test_add_refuses_a_bad_form() {
     valid_from=20260101 claim='The packer is fast.'
   refuses "review_by is not a date" "bad review_by" add "$SUBJECT" kind=fact how=told origin=user \
     review_by=2026-02-30 claim='The packer is fast.'
-  refuses "unknown field: different" "a field of a later task" add "$SUBJECT" kind=fact how=told origin=user \
-    different=x claim='The packer is fast.'
+  refuses "unknown field: colour" "an unknown field" add "$SUBJECT" kind=fact how=told origin=user \
+    colour=x claim='The packer is fast.'
   refuses "two times" "a repeated field" add "$SUBJECT" kind=fact kind=fact how=told origin=user claim='The packer is fast.'
   refuses "name=value" "an argument without =" add "$SUBJECT" kind=fact how=told origin=user 'The packer is fast.'
   refuses "control or direction" "tab" add "$SUBJECT" kind=fact how=told origin=user claim=$'The packer\tis fast.'
@@ -574,8 +696,9 @@ test_a_write_commits_only_its_own_files() {
 test_parallel_adds_make_one_claim_each() {
   local index pids=() failures=0
   new_world parallel
-  for index in 1 2 3 4; do
-    told fact "Writer $index has one claim of its own." >/dev/null &
+  for index in 'The blue lamp hangs near the door.' 'Backups run each night at two.' \
+    'Port 8080 serves the demo.' 'Each report lists five results.'; do
+    told fact "$index" >/dev/null &
     pids+=($!)
     told fact 'All writers have the same claim.' >/dev/null 2>&1 &
     pids+=($!)
@@ -636,6 +759,9 @@ fm_test_run \
   test_each_row_of_the_level_table \
   test_add_refuses_an_equal_claim \
   test_add_refuses_a_bad_form \
+  test_add_refuses_a_similar_claim \
+  test_the_invented_pairs_give_no_more_errors_than_the_design \
+  test_find_gives_the_lines_of_the_design \
   test_add_refuses_a_possible_secret \
   test_add_marks_a_missing_reason_and_a_missing_origin \
   test_brief_hides_old_unverified_claims \

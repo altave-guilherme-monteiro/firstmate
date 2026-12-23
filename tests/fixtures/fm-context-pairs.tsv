@@ -1,0 +1,177 @@
+first	same	The packer version of the demo project is 4.2.	The demo project uses packer version 4.2.
+first	same	The nightly backup starts at 02:00.	Backups start each night at 02:00.
+first	same	The demo service listens on port 8080.	Port 8080 is the port of the demo service.
+first	same	The test suite needs 4 GB of memory.	4 GB of memory are necessary for the test suite.
+first	same	The garden sensor sends one value each ten minutes.	Each ten minutes the garden sensor sends a value.
+first	same	The library card expires in March 2027.	The card of the library is valid until March 2027.
+first	same	O backup da casa começa às 02:00.	O backup da casa inicia às 02:00 todos os dias.
+first	same	A versão do empacotador do projeto demo é 4.2.	O projeto demo usa a versão 4.2 do empacotador.
+first	same	O sensor do jardim envia um valor a cada dez minutos.	A cada dez minutos, o sensor do jardim manda um valor.
+first	same	A reunião do clube de leitura é na terça-feira.	O clube de leitura se reúne na terça-feira.
+first	value	The packer version of the demo project is 4.2.	The packer version of the demo project is 5.0.
+first	value	The nightly backup starts at 02:00.	The nightly backup starts at 03:30.
+first	value	The demo service is enabled on the test machine.	The demo service is not enabled on the test machine.
+first	value	The main branch of the demo project is called trunk.	The main branch of the demo project is called main.
+first	value	O backup da casa começa às 02:00.	O backup da casa começa às 04:00.
+first	value	O roteador da sala usa o canal 6.	O roteador da sala usa o canal 11.
+first	value	A assinatura do jornal custa 20 por mês.	A assinatura do jornal custa 25 por mês.
+first	diff	The packer version of the demo project is 4.2.	The demo project keeps its packer output in the dist folder.
+first	diff	The nightly backup starts at 02:00.	The nightly backup keeps seven copies.
+first	diff	The demo service listens on port 8080.	The demo service writes its log to the journal.
+first	diff	The test suite needs 4 GB of memory.	The test suite needs no network.
+first	diff	The garden sensor sends one value each ten minutes.	The garden sensor has a battery that lasts two years.
+first	diff	The library card expires in March 2027.	The library opens at 09:00 on Saturday.
+first	diff	O backup da casa começa às 02:00.	O backup da casa guarda sete cópias.
+first	diff	A versão do empacotador do projeto demo é 4.2.	O projeto demo guarda a saída do empacotador na pasta dist.
+first	diff	O sensor do jardim envia um valor a cada dez minutos.	O sensor do jardim tem uma bateria de dois anos.
+first	diff	A reunião do clube de leitura é na terça-feira.	O clube de leitura tem doze membros.
+first	diff	O roteador da sala usa o canal 6.	O roteador da sala fica atrás da estante.
+second	same	The invoice tool rounds each amount to two decimals.	Amounts in the invoice tool are rounded to two decimals.
+second	same	The staging database is deleted each Sunday.	Each Sunday the staging database is removed.
+second	same	The mobile build needs Java 17.	Java 17 is required to build the mobile app.
+second	same	The weather page reads its data from a public server.	A public server supplies the data of the weather page.
+second	same	Only the build account can publish the demo package.	The demo package can be published only by the build account.
+second	same	The heating of the house switches off at 23:00.	At 23:00 the house heating turns off.
+second	same	The photo archive is on the external disk.	The external disk holds the photo archive.
+second	same	When the lock file is old, install again, because the build uses the lock file.	When the lock file is out of date, run the install again, because the build reads the lock file.
+second	same	The user chose plain text files because a database needs a server.	Plain text files were chosen by the user because a database would need a server.
+second	same	Does the demo service support IPv6?	Is IPv6 supported by the demo service?
+second	same	The car inspection is due in May 2027.	The car must pass its inspection by May 2027.
+second	same	O portão da garagem abre com o cartão azul.	O cartão azul abre o portão da garagem.
+second	same	A lista de compras fica no aplicativo de notas.	O aplicativo de notas guarda a lista de compras.
+second	same	O contador entrega a declaração em abril.	A declaração é entregue pelo contador em abril.
+second	same	O teste de carga usa duzentos usuários.	Duzentos usuários são usados no teste de carga.
+second	same	O filtro da piscina muda a cada seis meses.	A cada seis meses o filtro da piscina é trocado.
+second	same	O curso de cerâmica termina em junho.	O fim do curso de cerâmica é em junho.
+second	same	Quando o disco enche, apague os registros antigos, porque o serviço para.	Quando o disco fica cheio, remova os registros antigos, porque o serviço para.
+second	same	O usuário escolheu o plano anual porque custa menos.	O plano anual foi escolhido pelo usuário porque é mais barato.
+second	same	A planta da varanda precisa de água duas vezes por semana.	Regue a planta da varanda duas vezes por semana.
+second	value	The staging database is deleted each Sunday.	The staging database is deleted each Friday.
+second	value	The mobile build needs Java 17.	The mobile build needs Java 21.
+second	value	The invoice tool rounds each amount to two decimals.	The invoice tool rounds each amount to three decimals.
+second	value	The photo archive is on the external disk.	The photo archive is on the home server.
+second	value	The demo service supports IPv6.	The demo service does not support IPv6.
+second	value	The heating of the house switches off at 23:00.	The heating of the house switches off at 22:00.
+second	value	O portão da garagem abre com o cartão azul.	O portão da garagem abre com o cartão verde.
+second	value	O contador entrega a declaração em abril.	O contador entrega a declaração em maio.
+second	value	O teste de carga usa duzentos usuários.	O teste de carga usa quinhentos usuários.
+second	value	O curso de cerâmica termina em junho.	O curso de cerâmica termina em agosto.
+second	value	A lista de compras fica no aplicativo de notas.	A lista de compras fica na porta da geladeira.
+second	diff	The invoice tool rounds each amount to two decimals.	The invoice tool sends a copy of each invoice by mail.
+second	diff	The staging database is deleted each Sunday.	The staging database has no real customer data.
+second	diff	The mobile build needs Java 17.	The mobile build takes nine minutes.
+second	diff	The weather page reads its data from a public server.	The weather page shows five days.
+second	diff	Only the build account can publish the demo package.	The demo package contains the shared schemas.
+second	diff	The heating of the house switches off at 23:00.	The heating of the house uses gas.
+second	diff	The photo archive is on the external disk.	The photo archive has a copy at the office.
+second	diff	When the lock file is old, install again, because the build uses the lock file.	When the build fails, read the first error, because the later errors follow from it.
+second	diff	The user chose plain text files because a database needs a server.	The user chose weekly reviews because daily reviews took too much time.
+second	diff	Does the demo service support IPv6?	Does the demo service keep its log after a restart?
+second	diff	The car inspection is due in May 2027.	The car insurance is paid each January.
+second	diff	O portão da garagem abre com o cartão azul.	O portão da garagem faz barulho no inverno.
+second	diff	A lista de compras fica no aplicativo de notas.	O aplicativo de notas sincroniza com o celular.
+second	diff	O contador entrega a declaração em abril.	O contador cobra um valor fixo por ano.
+second	diff	O teste de carga usa duzentos usuários.	O teste de carga roda somente no servidor de teste.
+second	diff	O filtro da piscina muda a cada seis meses.	O motor da piscina reinicia sozinho aos domingos.
+second	diff	O curso de cerâmica termina em junho.	O curso de cerâmica tem oito alunos.
+second	diff	Quando o disco enche, apague os registros antigos, porque o serviço para.	Quando o serviço para, leia o registro, porque ele mostra a causa.
+second	diff	O usuário escolheu o plano anual porque custa menos.	O usuário escolheu reuniões curtas porque cansam menos.
+second	diff	A planta da varanda precisa de água duas vezes por semana.	A planta da varanda não gosta de sol direto.
+third	same	The scanner in the hall saves each page as a PDF file.	Each page is saved as a PDF file by the scanner in the hall.
+third	same	The release notes are written by the test team.	The test team writes the release notes.
+third	same	The solar panel gives the most power in June.	In June the solar panel gives its highest power.
+third	same	The archive job needs read access to the mail folder.	Read access to the mail folder is necessary for the archive job.
+third	same	The bicycle lock has a code with four digits.	A code with four digits opens the bicycle lock.
+third	same	The user wants short reports because long reports are not read.	Short reports are the choice of the user because nobody reads long ones.
+third	same	A impressora do corredor aceita somente papel A4.	Somente papel A4 é aceito pela impressora do corredor.
+third	same	O contrato da internet termina em outubro.	Em outubro termina o contrato da internet.
+third	same	O relatório mensal vai para a equipe azul.	A equipe azul recebe o relatório mensal.
+third	same	A bomba do aquário faz barulho à noite.	À noite a bomba do aquário é barulhenta.
+third	value	The bicycle lock has a code with four digits.	The bicycle lock has a code with six digits.
+third	value	The release notes are written by the test team.	The release notes are written by the design team.
+third	value	The scanner in the hall saves each page as a PDF file.	The scanner in the hall saves each page as an image file.
+third	value	The archive job runs after the export.	The archive job does not run after the export.
+third	value	O contrato da internet termina em outubro.	O contrato da internet termina em dezembro.
+third	value	A impressora do corredor aceita somente papel A4.	A impressora do corredor aceita somente papel A3.
+third	value	O relatório mensal vai para a equipe azul.	O relatório mensal vai para a equipe verde.
+third	value	O aluguel da garagem custa 90 por mês.	O aluguel da garagem custa 110 por mês.
+third	diff	The scanner in the hall needs a restart after ten days.	The coffee machine needs a restart after ten days.
+third	diff	The archive job ends in June and has no successor.	The solar panel ends in June and has no successor.
+third	diff	The release notes are written by the test team.	The menu cards are written by the test team.
+third	diff	The bicycle lock has a code with four digits.	The mail box has a code with four digits.
+third	diff	The archive job needs read access to the mail folder.	The search index needs read access to the mail folder.
+third	diff	The login page keeps its history for six weeks.	The report page keeps its history for six weeks.
+third	diff	The solar panel gives the most power in June.	The solar panel has a warranty of ten years.
+third	diff	A impressora do corredor aceita somente papel A4.	O fax da recepção aceita somente papel A4.
+third	diff	O contrato da internet termina em outubro.	O curso de pintura termina em outubro.
+third	diff	O relatório mensal vai para a equipe azul.	A lista de férias vai para a equipe azul.
+third	diff	A bomba do aquário faz barulho à noite.	O portão do vizinho faz barulho à noite.
+third	diff	O aluguel da garagem custa 90 por mês.	O seguro da bicicleta custa 90 por mês.
+third	diff	A bomba do aquário faz barulho à noite.	A bomba do aquário tem dois anos de garantia.
+cross	same	The nightly backup starts at 02:00.	O backup noturno começa às 02:00.
+cross	same	The mobile build needs Java 17.	A compilação do aplicativo precisa do Java 17.
+cross	same	The garden sensor sends one value each ten minutes.	O sensor do jardim envia um valor a cada dez minutos.
+cross	same	The photo archive is on the external disk.	O arquivo de fotos fica no disco externo.
+cross	same	The demo service listens on port 8080.	O serviço demo escuta na porta 8080.
+cross	same	The heating of the house switches off at 23:00.	O aquecimento da casa desliga às 23:00.
+reviewer	same	The backup of the photo archive runs at 02:00.	The photo archive backup starts at 02:00 each night.
+reviewer	same	The garage door opens with the green remote.	You open the garage door with the green remote.
+reviewer	same	The demo server has 16 GB of memory.	Memory of the demo server is 16 GB.
+reviewer	same	The invoice template is in the shared folder.	The shared folder holds the invoice template.
+reviewer	same	The test suite needs Python 3.11.	Python 3.11 is necessary for the test suite.
+reviewer	same	The router restarts every Sunday.	Each Sunday the router reboots.
+reviewer	same	The boiler service is due in March.	In March the boiler needs its service.
+reviewer	same	The release branch is called stable.	The name of the release branch is stable.
+reviewer	same	The camera records at 30 frames each second.	The camera has a frame rate of 30.
+reviewer	same	The parser ignores empty lines.	Empty lines are skipped by the parser.
+reviewer	same	The nightly job writes its log to the results folder.	The log of the nightly job goes to the results folder.
+reviewer	same	The office closes at 18:00 on Friday.	On Friday the office shuts at 18:00.
+reviewer	same	The user prefers short reports.	Short reports are the preference of the user.
+reviewer	same	The scanner is slow.	The scanner has low speed.
+reviewer	same	The demo database is PostgreSQL.	PostgreSQL is the demo database.
+reviewer	value	The demo server has 16 GB of memory.	The demo server has 32 GB of memory.
+reviewer	value	The backup of the photo archive runs at 02:00.	The backup of the photo archive runs at 04:30.
+reviewer	value	The release branch is called stable.	The release branch is called production.
+reviewer	value	The parser ignores empty lines.	The parser does not ignore empty lines.
+reviewer	value	The scanner supports colour.	The scanner does not support colour.
+reviewer	value	The test suite needs Python 3.11.	The test suite needs Python 3.13.
+reviewer	value	The garage door is open at night.	The garage door is closed at night.
+reviewer	value	The demo database is PostgreSQL.	The demo database is MariaDB.
+reviewer	value	The gateway uses port 8080.	Port 9090 is used by the gateway.
+reviewer	value	The licence ends in June.	The licence ends in October.
+reviewer	value	The deploy needs an approval.	The deploy needs no approval.
+reviewer	diff	The demo server has 16 GB of memory.	The demo server is in the cellar.
+reviewer	diff	The backup of the photo archive runs at 02:00.	The backup of the mail archive runs at 03:00.
+reviewer	diff	The parser ignores empty lines.	The parser refuses long lines.
+reviewer	diff	The router restarts every Sunday.	The router has four ports.
+reviewer	diff	The camera records at 30 frames each second.	The camera records sound.
+reviewer	diff	The north pump has two valves.	The south pump has two valves.
+reviewer	diff	The office closes at 18:00 on Friday.	The office opens at 08:00 on Monday.
+reviewer	diff	The invoice template is in the shared folder.	The contract template is in the shared folder.
+reviewer	diff	The nightly job writes its log to the results folder.	The nightly job needs 2 GB of memory.
+reviewer	diff	The deploy needs an approval.	The deploy takes ten minutes.
+reviewer	diff	The scanner is slow.	The printer is slow.
+reviewer	diff	The licence of the editor ends in June.	The licence of the compiler ends in October.
+reviewer	diff	The test suite needs Python 3.11.	The test suite has 40 files.
+reviewer	diff	The blue car has winter tires.	The red car has winter tires.
+reviewer	same	O backup das fotos roda às 02:00.	O backup das fotos começa às 02:00 todo dia.
+reviewer	same	O portão da garagem abre com o controle verde.	O controle verde abre o portão da garagem.
+reviewer	same	O servidor de teste tem 16 GB de memória.	A memória do servidor de teste é de 16 GB.
+reviewer	same	A revisão da caldeira é em março.	A caldeira precisa de revisão em março.
+reviewer	same	O usuário prefere relatórios curtos.	Relatórios curtos são a preferência do usuário.
+reviewer	same	O contrato de luz vence em maio.	Em maio termina o contrato de luz.
+reviewer	same	A impressora fica no escritório.	A impressora está no escritório.
+reviewer	same	O analisador ignora linhas vazias.	As linhas vazias são ignoradas pelo analisador.
+reviewer	value	O servidor de teste tem 16 GB de memória.	O servidor de teste tem 32 GB de memória.
+reviewer	value	O contrato de luz vence em maio.	O contrato de luz vence em agosto.
+reviewer	value	A impressora aceita papel A3.	A impressora não aceita papel A3.
+reviewer	value	O analisador ignora linhas vazias.	O analisador não ignora linhas vazias.
+reviewer	value	A porta do serviço é 8080.	O serviço usa a porta 9090.
+reviewer	value	A chave reserva fica na gaveta.	A chave reserva fica no carro.
+reviewer	diff	O servidor de teste tem 16 GB de memória.	O servidor de teste fica no porão.
+reviewer	diff	O contrato de luz vence em maio.	O contrato de água vence em agosto.
+reviewer	diff	A impressora aceita papel A3.	A impressora está sem tinta.
+reviewer	diff	O portão da garagem abre com o controle verde.	O portão do jardim abre com a chave azul.
+reviewer	diff	A revisão da caldeira é em março.	A caldeira usa gás.
+reviewer	diff	O carro azul tem pneus novos.	O carro vermelho tem pneus novos.
+reviewer	diff	O backup das fotos roda às 02:00.	O backup dos emails roda às 03:00.
