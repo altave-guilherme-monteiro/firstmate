@@ -3135,7 +3135,7 @@ test_expected_head_keeps_existing_refusals() {
   write_away_record "$case_dir" --words 'merge task-x1 when green'
   set +e
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/215 \
-    --expected-head "$head" --allow-red lint \
+    --expected-head "$head" --allow-red lint --instruction waiver-lint \
     > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
