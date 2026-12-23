@@ -88,7 +88,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
-. "${SCRIPT_DIR%/bin}/bin/fm-tenant-lib.sh"
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 
 MODE=
 YOLO=
