@@ -734,15 +734,18 @@ flowchart LR
 | 3 | Decision for each way to end | [Decision for each end](#decision-for-each-end) |
 | 4 | Present tasks and a step back | [Present tasks and the step back](#present-tasks-and-the-step-back---planned) |
 | 5 | Small tasks with one main check, and the start before C1 | [Build tasks](#build-tasks---planned) |
-| 6 | Options and a recommendation for each open question | [Open questions for the user](#open-questions-for-the-user) |
+| 6 | Options and a recommendation for each open question. The Orchestrator then decided each one. | [Decisions on the open questions](#decisions-on-the-open-questions) |
 
-## Open questions for the user
+## Decisions on the open questions
 
-| # | Question | Options | Recommendation |
+The Orchestrator made these four decisions on 2026-12-23, under the instruction of the user to continue the roadmap.
+They are not the word of the user. The user is informed and can change each one.
+
+| # | Question | Options | Decision of the Orchestrator |
 |---|---|---|---|
-| 1 | Can K1 to K4 start before C1? The build plan puts all of D3 after C1. | a) Start K1 to K4 now. b) Wait for C1. | a. They change no running session, and a different result of C1 changes only K5 to K9. |
+| 1 | Can K1 to K4 start before C1? The build plan put all of D3 after C1. | a) Start K1 to K4 now. b) Wait for C1. | a. K5 to K9 wait for C1. K1 to K4 change no running session, and a different result of C1 changes only K5 to K9. |
 | 2 | Which tasks get a contract first? | a) Changes and investigations. b) Changes only. | a. Both give a result, and one rule for both is smaller. |
-| 3 | Which homes turn it on first? | a) One lead home for one week, then the others. b) All homes together. | a. A wrong refusal then costs one team only. |
+| 3 | Which homes turn it on first? | a) One lead home for one week, then the others. b) All homes together. | a. The first one is the lead home of the agentic workflow build. A wrong refusal then costs one team only. |
 | 4 | Can a task with a contract use a runtime that cannot refuse an end? | a) Yes, with the lead check. b) No, refuse the start. | a. The lead check still refuses a false `done`, and the choice of runtimes stays complete. |
 
 ## Limits of this design

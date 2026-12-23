@@ -3,6 +3,7 @@
 Status: proposed on 2026-12-23. The build is planned.
 [`../architecture/worker-contract.md`](../architecture/worker-contract.md) owns the design.
 This record owns only the reasons.
+The Orchestrator decided the four open questions of the design, and [the design](../architecture/worker-contract.md#decisions-on-the-open-questions) gives each decision with its options.
 
 ## Context
 
