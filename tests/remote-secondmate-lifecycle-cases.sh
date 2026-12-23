@@ -11,6 +11,7 @@ set -u
 # shellcheck source=tests/rex-fake-fixture.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rex-fake-fixture.sh"
 
+PART=$1
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not found"; exit 0; }
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 TMP_ROOT=$(fm_test_tmproot fm-remote-secondmate-e2e)
@@ -299,6 +300,8 @@ esac
 SH
 chmod +x "$FAKEBIN/fake-ssh"
 
+if [ "$PART" = provision ]; then
+
 # The counted windows below compare $SSH_COUNT before and after a command, so
 # the fake transport must count every call that command makes and none of the
 # background reply source's reads. A wrong host makes each probe exit before
@@ -316,6 +319,7 @@ fake_ssh_probe fm-remote-secondmate-control.sh
 [ "$(cat "$TMP_ROOT/probe.count.reply-source")" = 2 ] \
   || fail "the fake ssh lost count of the reply source's reads"
 pass "the fake ssh counts the reply source's reads apart from every other call"
+fi
 
 publish_healthy_watcher_identity() { # <state> <home> <watch-script>
   local state=$1 home=$2 watch=$3 identity
@@ -365,6 +369,7 @@ remote_env() {
   "$@"
 }
 
+SID='remote-reply-ios'
 reply_owner() {
   remote_env "$ROOT/bin/fm-procevent.sh" list 2>/dev/null \
     | awk -v id="$SID" 'NR > 1 && $1 == id { print $3; exit }'
@@ -395,6 +400,7 @@ newest_remote_inbox_corr() {
     | tail -1 | cut -d= -f2-
 }
 
+if [ "$PART" = provision ]; then
 seed_env() {
   FM_HOME="$TMP_ROOT/seed-parent" \
   FM_ROOT_OVERRIDE="$REMOTE_ROOT" \
@@ -847,6 +853,7 @@ rm -f "$REMOTE_ROOT/bin/git"
 [ -z "$(git -C "$REMOTE_ROOT" status --porcelain)" ] \
   || fail "the fixture origin resolver was left behind in the remote code root"
 pass "seeding carries bitbucket, self-hosted, and scp-like origins through to the remote clone"
+fi
 
 # Provision and register the remote route from the captain-facing primary.
 out=$(FM_SECONDMATE_CHARTER='Own iOS delivery on the build Mac.' \
@@ -870,6 +877,7 @@ fi
 assert_grep "home: $REMOTE_HOME" "$PARENT/data/secondmates.md" "refused remote reassignment changed the durable route"
 pass "remote seed registers the route and provisions the whole home and project clone on that host"
 
+if [ "$PART" = provision ]; then
 PROTOCOL_HOME="$TMP_ROOT/protocol-home"
 mkdir -p "$PROTOCOL_HOME/config" "$PROTOCOL_HOME/data" "$PROTOCOL_HOME/state"
 printf 'complete inherited payload\n' > "$TMP_ROOT/inherit-complete"
@@ -894,6 +902,7 @@ fi
 cmp -s "$TMP_ROOT/inherit-complete" "$PROTOCOL_HOME/config/crew-harness" \
   || fail "superseded inheritance replaced the current payload"
 pass "remote inheritance rejects incomplete and superseded payload generations"
+fi
 
 # Add one local route to prove mixed fleets remain parseable and projected.
 mkdir -p "$LOCAL_HOME/data" "$LOCAL_HOME/state" "$LOCAL_HOME/config" "$LOCAL_HOME/projects" "$LOCAL_HOME/bin"
@@ -939,6 +948,8 @@ publish_healthy_watcher_identity "$PARENT/state" "$PARENT" "$ROOT/bin/fm-watch.s
 [ "$(remote_env "$ROOT/bin/fm-on.sh" ios fm-remote-secondmate-control.sh observe ios)" = idle ] \
   || fail "remote endpoint delivery observation did not execute on its own host"
 pass "remote spawn launches on the remote-local backend and records a host-qualified route"
+
+if [ "$PART" = provision ]; then
 
 remote_route_meta="$REMOTE_HOME/state/parent-route/ios.meta"
 cp "$remote_route_meta" "$TMP_ROOT/remote-ios-before-default-session.meta"
@@ -1101,7 +1112,6 @@ assert_grep "FM_PENDING_REPLY_EXISTING_CORR=$CORR" "$TMP_ROOT/send.err" "ambiguo
 phase=$(grep '^phase=' "$PARENT/state/pending-replies/$CORR" | cut -d= -f2-)
 [ "$phase" = delivery_unknown ] || fail "ambiguous remote send did not preserve its pending expectation"
 printf 'done [corr=%s]: remote build passed\n' "$CORR" >> "$REMOTE_HOME/state/parent-replies.status"
-SID='remote-reply-ios'
 await_reply_result "$PARENT/state/procevent-inbox/$SID.1.result" \
   || fail "remote reply source did not capture the correlated answer"
 RESULT="$PARENT/state/procevent-inbox/$SID.1.result"
@@ -1210,6 +1220,7 @@ CONFIG_RESULT="$PARENT/state/procevent-inbox/$SID.3.result"
 remote_env "$ROOT/bin/fm-procevent-remote-reply.sh" handle ios 3 "$CONFIG_RESULT" >/dev/null \
   || fail "remote config reread acknowledgement was not ingested"
 pass "remote inherited config retains and retries a failed live reread nudge"
+fi
 
 resolve_ios_pending() {
   local pending_record pending_corr pending_result pending_seq before_results now_results pending_seen
@@ -1245,6 +1256,8 @@ resolve_ios_pending() {
   done
 }
 resolve_ios_pending
+
+if [ "$PART" = control ]; then
 
 # Structured fleet state comes from each home's published ledger. The remote
 # host is explicit, and the local route remains alongside it.
@@ -1510,6 +1523,9 @@ launches_after_legacy=$(grep -c '^tab create' "$HERDR_LOG" || true)
 mv -f "$TMP_ROOT/remote-ios-before-liveness-legacy.meta" "$remote_route_meta"
 rm -f "$TMUX_STATE"
 pass "startup reports alive legacy backends without changing their routes"
+fi
+
+if [ "$PART" = rex ]; then
 
 # A remote may instead run a rex second mate on that host's persistent personal
 # rex server: the parent asks for the backend explicitly, and the remote home's
@@ -1709,6 +1725,9 @@ pass "rex retirement refuses server drift and unreadable or unreachable identity
 mv -f "$TMP_ROOT/remote-ios-before-rex.meta" "$remote_route_meta"
 mv -f "$TMP_ROOT/parent-ios-before-rex.meta" "$PARENT/state/ios.meta"
 pass "a remote secondmate may run on rex with strict route validation both ways"
+fi
+
+if [ "$PART" = control ]; then
 
 # Host loss never creates a local replacement. Remove both the published ledger
 # and its parent-side cache so the structured-home read degrades explicitly;
@@ -1983,5 +2002,6 @@ assert_grep 'fm-remote-secondmate-control.sh retire <id> [--force]' "$TMP_ROOT/r
 assert_no_grep 'already-retired' "$TMP_ROOT/retired-bogus.out" "an invalid retire option reported a retirement"
 assert_absent "$REMOTE_HOME" "retiring an absent home recreated it"
 pass "an absent remote home retires only with the dispatcher's arguments and is never recreated"
+fi
 
 echo "ALL TESTS PASSED"
