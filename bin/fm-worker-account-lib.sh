@@ -47,6 +47,14 @@
 #           a root can authenticate; a row whose provider column is exactly
 #           <p> passes. --no-refresh keeps the check from rewriting a root's
 #           tokens while other workers use them.
+# fm_worker_account_login is that check, with three results: 0 signed in,
+# 1 not signed in, and 2 no answer (the time limit, a signal, or a command that
+# does not run). A selected account refuses on 1 and on 2, and only 1 says
+# "not signed in". fm_worker_account_unnamed <harness> <root> <executable>
+# [<provider>] answers for an account the home did not name, where <root> is the
+# root the launch carries, empty for the vendor default: `yes` for a stored
+# login, else `unknown`, also for a runner without a check here. It never
+# refuses, because the worker's terminal can hold a credential it cannot see.
 # A pinned Claude launch also unsets the environment credentials Claude ranks
 # above the root's stored login, so an ambient API key or token cannot outrank
 # the pin. Pi ranks a root's stored credentials above environment variables,
@@ -310,12 +318,16 @@ fm_worker_account_pi_provider() {
   esac
 }
 
-# fm_worker_account_check <harness> <declared> <root> <executable> [<provider>] [<setting>]
-# Returns 0 only when the runner's own check says the selected root is signed
-# in for this launch; otherwise prints one error and returns 1.
-fm_worker_account_check() {
-  local harness=$1 declared=$2 root=$3 executable=$4 provider=${5:-} setting=${6:-} out verdict name
-  [ -n "$setting" ] || setting="config/$(fm_worker_account_file "$harness")"
+fm_worker_account_probe() {
+  local status=0
+  fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "$@" >/dev/null 2>&1 </dev/null || status=$?
+  [ "$status" -ne 0 ] || return 0
+  [ "$status" -lt 124 ] || return 2
+  return 1
+}
+
+fm_worker_account_login() {
+  local harness=$1 root=$2 executable=$3 provider=${4:-} out verdict name status=0 listing=0
   local -a clean=(env -i "HOME=${HOME:-}" "PATH=${PATH:-}")
   for name in TMPDIR USER LOGNAME; do
     [ -z "${!name:-}" ] || clean+=("$name=${!name}")
@@ -323,21 +335,16 @@ fm_worker_account_check() {
   case "$harness" in
   claude)
     [ -z "$root" ] || clean+=("CLAUDE_CONFIG_DIR=$root")
-    if fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${clean[@]}" \
-      "$executable" auth status >/dev/null 2>&1 </dev/null; then
-      return 0
-    fi
-    if [ -n "$root" ]; then
-      echo "error: $setting pins Claude workers to $root, which is not signed in (claude auth status); sign in with CLAUDE_CONFIG_DIR=$root claude, then /login, or change the pin" >&2
-    else
-      echo "error: $setting pins Claude workers to the ordinary account, which is not signed in (claude auth status); sign in with env -u CLAUDE_CONFIG_DIR claude, then /login, or change the pin" >&2
-    fi
-    return 1
+    fm_worker_account_probe "${clean[@]}" "$executable" auth status
+    ;;
+  codex)
+    [ -z "$root" ] || clean+=("CODEX_HOME=$root")
+    fm_worker_account_probe "${clean[@]}" "$executable" login status
     ;;
   pi | pi-signed)
     clean+=("PI_CODING_AGENT_DIR=$root")
     out=$(fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${clean[@]}" \
-      "$executable" auth check --provider "$provider" --json --no-refresh 2>/dev/null </dev/null)
+      "$executable" auth check --provider "$provider" --json --no-refresh 2>/dev/null </dev/null) || status=$?
     verdict=$(printf '%s\n' "$out" | jq -r '
       if type != "object" or (has("status") | not) then "list"
       elif .status == "ready" then "ready"
@@ -346,33 +353,85 @@ fm_worker_account_check() {
       end' 2>/dev/null)
     case "${verdict:-list}" in
     ready) return 0 ;;
-    list)
-      if out=$(fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${clean[@]}" \
-        "$executable" --list-models "$provider" 2>/dev/null </dev/null) &&
-        printf '%s\n' "$out" | awk -v p="$provider" 'NR > 1 && $1 == p { found = 1; exit } END { exit !found }'; then
-        return 0
-      fi
-      verdict="no model listed for provider $provider"
+    list) ;;
+    *)
+      printf '%s\n' "$verdict"
+      return 1
       ;;
     esac
-    echo "error: $setting pins Pi workers to $declared, which is not signed in for provider '$provider' ($verdict); sign in with PI_CODING_AGENT_DIR=$root $harness, then /login, or change the pin" >&2
+    out=$(fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${clean[@]}" \
+      "$executable" --list-models "$provider" 2>/dev/null </dev/null) || listing=$?
+    [ "$listing" -ne 0 ] ||
+      ! printf '%s\n' "$out" | awk -v p="$provider" 'NR > 1 && $1 == p { found = 1; exit } END { exit !found }' ||
+      return 0
+    [ "$status" -lt 124 ] && [ "$listing" -lt 124 ] || return 2
+    printf 'no model listed for provider %s\n' "$provider"
     return 1
     ;;
-  codex)
-    [ -z "$root" ] || clean+=("CODEX_HOME=$root")
-    if fm_run_timed "$FM_WORKER_ACCOUNT_CHECK_SECONDS" "${clean[@]}" \
-      "$executable" login status >/dev/null 2>&1 </dev/null; then
+  esac
+}
+
+fm_worker_account_unnamed() {
+  local harness=$1 root=$2 executable=$3 provider=${4:-}
+  case "$harness" in
+  claude | codex) ;;
+  pi | pi-signed)
+    [ -n "$provider" ] || {
+      printf 'unknown\n'
       return 0
+    }
+    root=${root:-${HOME:-}/.pi/agent}
+    ;;
+  *)
+    printf 'unknown\n'
+    return 0
+    ;;
+  esac
+  if fm_worker_account_login "$harness" "$root" "$executable" "$provider" >/dev/null; then
+    printf 'yes\n'
+  else
+    printf 'unknown\n'
+  fi
+}
+
+# fm_worker_account_check <harness> <declared> <root> <executable> [<provider>] [<setting>]
+# Returns 0 only when the runner's own check says the selected root is signed
+# in for this launch; otherwise prints one error and returns 1.
+fm_worker_account_check() {
+  local harness=$1 declared=$2 root=$3 executable=$4 provider=${5:-} setting=${6:-} verdict status=0 command
+  [ -n "$setting" ] || setting="config/$(fm_worker_account_file "$harness")"
+  case "$harness" in
+  claude) command='claude auth status' ;;
+  codex) command='codex login status' ;;
+  pi | pi-signed) command="$harness auth check" ;;
+  *) return 0 ;;
+  esac
+  verdict=$(fm_worker_account_login "$harness" "$root" "$executable" "$provider") || status=$?
+  [ "$status" -ne 0 ] || return 0
+  if [ "$status" -eq 2 ]; then
+    echo "error: $setting pins $(fm_worker_account_label "$harness") workers to ${root:-the ordinary account}, and the sign-in check ($command) gave no answer within $FM_WORKER_ACCOUNT_CHECK_SECONDS s, so the sign-in is not known; run that check for this account, or change $setting" >&2
+    return 1
+  fi
+  case "$harness" in
+  claude)
+    if [ -n "$root" ]; then
+      echo "error: $setting pins Claude workers to $root, which is not signed in (claude auth status); sign in with CLAUDE_CONFIG_DIR=$root claude, then /login, or change the pin" >&2
+    else
+      echo "error: $setting pins Claude workers to the ordinary account, which is not signed in (claude auth status); sign in with env -u CLAUDE_CONFIG_DIR claude, then /login, or change the pin" >&2
     fi
+    ;;
+  pi | pi-signed)
+    echo "error: $setting pins Pi workers to $declared, which is not signed in for provider '$provider' ($verdict); sign in with PI_CODING_AGENT_DIR=$root $harness, then /login, or change the pin" >&2
+    ;;
+  codex)
     if [ -n "$root" ]; then
       echo "error: $setting pins Codex workers to $root, which is not signed in (codex login status); sign in with CODEX_HOME=$root codex login, or change $setting" >&2
     else
       echo "error: $setting pins Codex workers to the ordinary account, which is not signed in (codex login status); sign in with env -u CODEX_HOME codex login, or change $setting" >&2
     fi
-    return 1
     ;;
   esac
-  return 0
+  return 1
 }
 
 # fm_worker_account_request_valid <account> [<harness>]
