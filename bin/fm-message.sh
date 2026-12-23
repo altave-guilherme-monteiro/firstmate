@@ -74,7 +74,8 @@ printable() {
     def hex4: . as $code | "\\u" + ([4096, 256, 16, 1]
       | map((($code / .) | floor) % 16 | "0123456789abcdef"[.:. + 1]) | join(""));
     explode
-    | map(if . < 32 or (. >= 127 and . < 160) or . == 8232 or . == 8233 then hex4 else [.] | implode end)
+    | map(if . < 32 or (. >= 127 and . < 160) or . == 1564 or . == 8206 or . == 8207
+        or (. >= 8232 and . <= 8238) or (. >= 8294 and . <= 8297) then hex4 else [.] | implode end)
     | join("")
     | if length > $max then .[0:$max] + "..." else . end'
 }
