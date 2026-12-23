@@ -108,7 +108,7 @@ C3 and the personal test path do not wait for that consent.
 | D9 | Tracked | D8 | Start one worker on another machine, with the ordered list. | The same task runs on two machines, and the record gives the reason for each choice |
 | D10 | Tracked | D4 | Add the reviewer type and `proof-check`. [`proof-check.md`](proof-check.md) owns the design and the split. | A review without evidence is refused, and a prepared defect is found by a run |
 | D11 | Tracked | D10 | Add type, tenant, item, effort, machine, account, tokens, and result to the event record. Each finished task saves one short lesson with a link to its evidence, or states that there is none. A lesson never changes a rule by itself; a rule changes only through a PR. [`event-record.md`](event-record.md) owns the design and the split. | One completed task has all fields |
-| D12 | Tracked | D4 | Add `commit-check`, `named-host`, and `card-shape`. | One test for each refusal, and one permitted case |
+| D12 | Tracked | D4 | Add `commit-check`, `named-host`, and `card-shape`. [`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the design of the last two. | One test for each refusal, and one permitted case |
 | D13 | Tracked | C2, D11 | Add the uptime signal and the daily KPI note. | A stopped permanent agent shows as down in two minutes, and the note has all available KPIs |
 
 ### Rules that change after the proofs

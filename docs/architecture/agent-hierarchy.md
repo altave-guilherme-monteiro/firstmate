@@ -196,6 +196,7 @@ A home connects them to its types in private configuration.
 ### Card shape
 
 `bin/fm-youtrack.sh` runs `bin/fm-card-shape.sh` before it sends a new card, and the header of that script owns the checks.
+[`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the design.
 It is not a session hook, so it applies to each caller of the tracker client.
 
 It does not see these routes:
