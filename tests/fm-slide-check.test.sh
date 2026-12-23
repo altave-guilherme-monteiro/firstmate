@@ -99,6 +99,19 @@ test_an_input_outside_the_deck_form_is_not_run() {
   refused_input svg-animate "an animation in a drawing" '<svg><animate attributeName="x"/></svg>'
   refused_input video-loop "a video that repeats" '<video src="a.mp4" loop></video>'
   refused_input iframe "an embedded page" '<iframe src="other.html"></iframe>'
+  refused_input quoted-url "a path outside the folder" '<div style="background:url(&quot;/etc/x.png&quot;)"></div>'
+  refused_input hex-quoted-url "a path outside the folder" '<div style="background:url(&#x27;../x.png&#x27;)"></div>'
+  refused_input image-set "a path outside the folder" \
+    "<div style=\"background:image-set('a.png' 1x, '/etc/x.png' 2x)\"></div>"
+  refused_input table-background "a path outside the folder" '<table background="/etc/x.png"></table>'
+  refused_input meta-refresh "a page that opens a different page" \
+    '<meta http-equiv="refresh" content="0;url=/etc/hostname">'
+  refused_input srcset-second "a path outside the folder" \
+    '<img srcset="data:image/png;base64,AAAA 1x, /etc/x.png 2x">'
+  new_case data-pictures
+  printf '<!doctype html>\n<section class="slide"><img srcset="data:image/jpeg;base64,/9j/4AAQ 1x, bread.png 2x" src="data:image/jpeg;base64,/9j/4AAQ"></section>\n' >"$DECK"
+  check "$DECK"
+  expect_code 0 "$RC" "data pictures are inside the deck form: $OUT"
   new_case style-file
   printf '@import "/tmp/other.css";\n' >"$CASE/deck/deck.css"
   check "$DECK"
@@ -211,6 +224,7 @@ test_browser_each_prepared_defect_is_found() {
 10 accent
 11 gradient
 12 animation
+13 contrast
 13 spill
 14 body
 14 smallest
@@ -247,6 +261,66 @@ test_browser_the_images_have_the_slide_size() {
   pass "browser: the images have the slide size"
 }
 
+test_browser_a_smooth_scroll_deck_is_measured() {
+  real_check "$DECKS/smooth.html"
+  expect_code 1 "$RC" "a deck with smooth scroll: $OUT"
+  assert_contains "$OUT" "slide 2: contrast 1.67" "the pale text of slide 2 was not measured"
+  pass "browser: a smooth scroll deck is measured"
+}
+
+test_browser_text_that_cannot_be_measured_gives_no_image() {
+  local images="$TMP_ROOT/box-images"
+  real_check "$DECKS/scroll-box.html" --images "$images"
+  expect_code 1 "$RC" "a deck in a box with its own scroll: $OUT"
+  assert_contains "$OUT" "slide 2: contrast not measured" "the text of slide 2 passed without a measure"
+  assert_absent "$images" "a deck that was not measured got images"
+  pass "browser: text that cannot be measured gives no image"
+}
+
+last_row_middle() {
+  python3 -I - "$1" <<'PY'
+import struct, sys, zlib
+
+data = open(sys.argv[1], "rb").read()
+position, compressed = 8, b""
+while position < len(data):
+    size = struct.unpack(">I", data[position : position + 4])[0]
+    kind = data[position + 4 : position + 8]
+    body = data[position + 8 : position + 8 + size]
+    if kind == b"IHDR":
+        width, height, _, colour_type = struct.unpack(">IIBB", body[:10])
+    if kind == b"IDAT":
+        compressed += body
+    position += 12 + size
+pixel = 3 if colour_type == 2 else 4
+stride = width * pixel
+raw, previous, offset = zlib.decompress(compressed), bytearray(stride), 0
+for _ in range(height):
+    method, line = raw[offset], bytearray(raw[offset + 1 : offset + 1 + stride])
+    offset += 1 + stride
+    for index in range(stride):
+        left = line[index - pixel] if index >= pixel else 0
+        up = previous[index]
+        corner = previous[index - pixel] if index >= pixel else 0
+        guess = left + up - corner
+        nearest = min((left, up, corner), key=lambda value: abs(guess - value))
+        line[index] = (line[index] + (0, left, up, (left + up) // 2, nearest)[method]) & 255
+    previous = line
+middle = width // 2 * pixel
+print(*previous[middle : middle + 3])
+PY
+}
+
+test_browser_the_images_hold_the_lowest_rows() {
+  local images="$TMP_ROOT/band-images" red green blue
+  real_check "$DECKS/bottom-band.html" --images "$images"
+  expect_code 0 "$RC" "the deck with a band: $OUT"
+  read -r red green blue <<<"$(last_row_middle "$images/flow-01.png")"
+  [ "$red" -lt 80 ] && [ "$green" -lt 130 ] && [ "$blue" -gt 160 ] ||
+    fail "the lowest row of the image is not the band of the slide: $red $green $blue"
+  pass "browser: the images hold the lowest rows"
+}
+
 make_stand_in
 test_an_incorrect_call_gives_the_usage
 test_an_input_outside_the_deck_form_is_not_run
@@ -259,9 +333,12 @@ test_images_are_made_for_each_slide
 test_a_failed_image_gives_status_3_and_no_images
 
 BROWSER=$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)
-[ -n "$BROWSER" ] || printf '%s\n' 'skip: not run without a browser: the correct deck, the prepared defects, the script deck, the real images'
+[ -n "$BROWSER" ] || printf '%s\n' 'skip: not run without a browser: each case whose name starts with browser'
 fm_live_gate default-on FM_SLIDE_CHECK_LIVE "${BROWSER:-chromium}"
 test_browser_the_correct_deck_has_no_report
 test_browser_each_prepared_defect_is_found
 test_browser_a_script_of_the_deck_does_not_change_the_report
 test_browser_the_images_have_the_slide_size
+test_browser_a_smooth_scroll_deck_is_measured
+test_browser_text_that_cannot_be_measured_gives_no_image
+test_browser_the_images_hold_the_lowest_rows

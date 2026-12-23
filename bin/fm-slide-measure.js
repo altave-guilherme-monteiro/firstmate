@@ -231,7 +231,11 @@
 
   const groundsUnder = (element, node) => {
     const box = element.getBoundingClientRect()
-    scrollTo(scrollX + box.left + box.width / 2 - innerWidth / 2, scrollY + box.top + box.height / 2 - innerHeight / 2)
+    scrollTo({
+      left: scrollX + box.left + box.width / 2 - innerWidth / 2,
+      top: scrollY + box.top + box.height / 2 - innerHeight / 2,
+      behavior: 'instant',
+    })
     return linesOf(node).flatMap((line) =>
       [0.1, 0.5, 0.9].flatMap((part) => {
         const stack = document.elementsFromPoint(line.left + line.width * part, line.top + line.height / 2)
@@ -246,6 +250,7 @@
       const ink = inkOf(element)
       if (!ink) return []
       const grounds = groundsUnder(element, node)
+      if (grounds.length === 0) return [defect(number, 'contrast', 'not measured', node.data.trim())]
       if (grounds.includes(null)) return [defect(number, 'ground', 'picture', node.data.trim())]
       const lowest = Math.min(...grounds.map((ground) => contrastOf(mix(ground, ink.rgb, ink.alpha), ground)))
       return lowest < LIMITS.contrast ? [defect(number, 'contrast', lowest.toFixed(2), node.data.trim())] : []

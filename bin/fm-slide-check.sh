@@ -45,8 +45,18 @@ not_run() {
 }
 
 deck_references() {
-  grep -oiE "(src|href|data|poster|srcset)[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*'|[^[:space:]>]+)|url\([^)]*\)|@import[[:space:]]+(\"[^\"]*\"|'[^']*')" |
-    sed -E "s/^[^=(\"']*[=(]?[[:space:]]*//; s/^[\"' ]+//; s/[\"') ]+\$//"
+  local decoded
+  decoded=$(sed -E "s/&(quot|#34|#x22);/\"/g; s/&(apos|#39|#x27);/'/g")
+  {
+    printf '%s\n' "$decoded" |
+      grep -oiE "(src|href|data|poster|srcset|background)[[:space:]]*=[[:space:]]*(\"[^\"]*\"|'[^']*'|[^[:space:]>]+)|url\([^)]*\)|@import[[:space:]]+(\"[^\"]*\"|'[^']*')"
+    printf '%s\n' "$decoded" |
+      grep -oiE 'image-set\(([^()]|\([^()]*\))*\)' |
+      grep -oE "\"[^\"]*\"|'[^']*'"
+  } |
+    sed -E "s/^[^=(\"']*[=(]?[[:space:]]*//; s/^[\"' ]+//; s/[\"') ]+\$//" |
+    awk '{ gsub(/[0-9][wx][[:space:]]*,/, "&\n"); print }' |
+    sed 's/^ *//'
 }
 
 has_element() {
@@ -74,6 +84,7 @@ examine_deck_form() {
     grep -qiE '^(file:|/|\\)|(^|[/\\])\.\.([/\\?#]|$)' || not_run 'a path outside the folder'
   ! has_element '<(animate|animatemotion|animatetransform|set)([[:space:]/>]|$)' || not_run 'an animation in a drawing'
   ! has_element '<video[^>]*[[:space:]]loop([[:space:]=/>]|$)' || not_run 'a video that repeats'
+  ! has_element '<meta[^>]*http-equiv[[:space:]]*=[^>]*refresh' || not_run 'a page that opens a different page'
   ! has_element '<(iframe|frame|object|embed)([[:space:]/>]|$)' || not_run 'an embedded page'
 }
 
