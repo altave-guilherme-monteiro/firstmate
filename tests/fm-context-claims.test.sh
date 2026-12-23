@@ -1045,10 +1045,30 @@ test_find_counts_its_last_line_in_the_limit() {
   pass "find counts the line of the other claims in its limit"
 }
 
+test_add_refuses_each_form_of_a_named_secret() {
+  local value=kq777zm77 claim
+  new_world secret-forms
+  for claim in $'The demo keeps this password:\n'"$value" $'**Password:**\n\n- '"$value" \
+    "| password | $value |" "| **Password** of the demo | \`$value\` |" \
+    "The file has {\"password\": \"$value\"} in it." "The file has {\"Authorization\": \"Bearer $value\"} in it." \
+    "The call sends Authorization: Bearer $value today." "The demo keeps **password**: $value in the file." \
+    "The demo sets pwd: $value in the file." "The demo sets DB_PWD=$value in the file."; do
+    refuses_secret "form: ${claim%%"$value"*}" "$value" origin=user "claim=$claim"
+  done
+  for claim in 'The demo sets secret: none in the file.' 'A lamp of the board uses pin: GPIO17 today.' \
+    'Each model has a limit of token: 2000000 per day.' 'Our plan gives {"secret": "none"} as its value.' \
+    'The command pwd prints the folder of a shell.' 'An Authorization: Bearer header carries the key of each caller.' \
+    '| user | password | expires |'; do
+    context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" >/dev/null || fail "normal text: $claim"
+  done
+  pass "add refuses each form of a named secret, and accepts normal text"
+}
+
 fm_test_run \
   test_replace_into_a_duplicate_keeps_the_closing_evidence \
   test_replace_refuses_an_end_before_the_start \
   test_find_counts_its_last_line_in_the_limit \
+  test_add_refuses_each_form_of_a_named_secret \
   test_add_brief_and_get_show_the_design_examples \
   test_each_row_of_the_level_table \
   test_add_refuses_an_equal_claim \

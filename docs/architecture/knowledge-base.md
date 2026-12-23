@@ -295,9 +295,12 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 A claim that names only the place of a secret is correct: "The password of the demo registry is in the secret manager."
 The refusal of a secret never prints the text. `import` prints only the line number.
 The script applies the secret rule to the claim, the origin, the note, and each reason.
+The rule also finds a value in a table row, in JSON with quotation marks, after a bold name or `pwd:`, in an `Authorization` header, and on the line after its name.
+`none`, a `GPIO` pin name, and a number per unit of time are not values.
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
-The secret rule does not find a password that is a usual word. See [Measurements](#measurements).
+The secret rule does not find each secret.
+It does not find a password that is a usual word. See [Measurements](#measurements).
 The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
 It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.
