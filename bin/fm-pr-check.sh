@@ -370,6 +370,11 @@ case "$PROVIDER:$MODE" in
   *:no-mistakes|*:) DONE_LINE="done: PR $URL checks green" ;;
   *) DONE_LINE="done: PR $URL" ;;
 esac
+if ! { [ "${FM_PR_CHECK_MERGE:-}" = 1 ] && [ "$(fm_dod_meta_value "$META" pr)" = "$URL" ]; } \
+  && ! GATE_REASON=$(fm_contract_accept_done "$STATE" "$ID"); then
+  echo "error: $GATE_REASON" >&2
+  exit 1
+fi
 FM_DOD_REFRESH_REMOTES=1
 # A merge-time re-record runs under the control lock bin/fm-pr-merge.sh already
 # holds (it exports FM_MERGE_HOLDS_CONTROL_LOCK), so the gate is told to skip

@@ -178,6 +178,19 @@ fm_contract_delivery() {
   esac
 }
 
+fm_contract_accept_done() {
+  local state=$1 id=$2 verdict
+  [ -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/worker-contract" ] || return 0
+  verdict=$(FM_HOME="${FM_HOME:-}" FM_STATE_OVERRIDE="$state" \
+    "$FM_DOD_LIB_DIR/fm-contract-check.sh" --read-only "$id" 2>&1)
+  case "$(printf '%s\n' "$verdict" | grep '^permit: ')" in
+    'permit: result'|'permit: proof'|'permit: off') return 0 ;;
+  esac
+  verdict=$(printf '%s\n' "$verdict" | sed -n 's/^missing: //p')
+  printf 'contract: %s\n' "${verdict:-no result covers this end}"
+  return 1
+}
+
 fm_contract_target_ok() {
   [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; } && return 0
   echo "error: $1 must be a regular file" >&2

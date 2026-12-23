@@ -848,6 +848,27 @@ test_unpushed_named_head_refuses_registration() {
   pass "fm-pr-check refuses to register a PR whose named head is only in the worker copy"
 }
 
+test_a_contract_needs_a_result_before_registration() {
+  local dir head url=https://github.com/o/r/pull/4
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  dir=$(make_case contract-result)
+  ln -sf "$REAL_JQ" "$dir/fakebin/jq"
+  write_task_meta "$dir"
+  head=$(git -C "$dir/wt" rev-parse HEAD)
+  fm_test_contract "$dir/home" task-a pr
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    && fail "a PR without a result was registered"
+  assert_grep 'contract: no message covers this stop' "$dir/stderr" "the refusal gives no reason"
+  assert_no_grep "pr=$url" "$dir/home/state/task-a.meta" "a refused PR still recorded pr="
+  fm_test_contract_result "$dir/home" task-a "$head"
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    || fail "a PR with a valid result was refused: $(cat "$dir/stderr")"
+  printf 'text\n' > "$dir/wt/later.txt"
+  FM_PR_CHECK_MERGE=1 FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" \
+    > "$dir/stdout" 2> "$dir/stderr" || fail "the merge record of a registered PR was refused: $(cat "$dir/stderr")"
+  pass "fm-pr-check registers a PR of a task with a contract only with a valid result"
+}
+
 # A direct-PR worker pushes from its own copy: the forge still reports the
 # head pushed when the PR opened, but a later fix committed only in the copy
 # is the named head, so registration is refused.
@@ -5749,6 +5770,7 @@ test_invalid_entrypoints_have_zero_side_effects
 test_draft_pull_request_is_not_armed
 test_secondmate_record_refuses_a_pr_watch
 test_unpushed_named_head_refuses_registration
+test_a_contract_needs_a_result_before_registration
 test_direct_pr_unpushed_commit_refuses_registration
 test_merge_rerecord_refreshes_before_refusing
 test_scan_records_a_pr_reported_in_a_done_line
