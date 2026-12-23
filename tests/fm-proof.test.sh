@@ -215,6 +215,119 @@ test_run_refuses_bad_input() {
   pass 'a run refuses bad input'
 }
 
+test_run_gives_the_command_the_environment_of_the_reviewer() {
+  local values='"$NAME|$ID|$DATA|$WORK|$TOP|$RUN_DIR|$EXAMINED_HEAD|${SCRIPT_DIR-unset}"'
+  new_case environment
+  export NAME=mine ID=i DATA=d WORK=w TOP=t RUN_DIR=r EXAMINED_HEAD=e
+  record price-1 sh -c "echo $values; basename \"\$FM_PROOF_DIR\""
+  unset NAME ID DATA WORK TOP RUN_DIR EXAMINED_HEAD
+  expect run 0
+  assert_equals $'mine|i|d|w|t|r|e|unset\nprice-1' "$(cat "$PROOFS/price-1/output.log")" 'the environment'
+  pass 'a run gives the command the environment of the reviewer'
+}
+
+test_run_fails_when_it_cannot_record_the_files() {
+  local name
+  new_case unrecorded
+  record price-1 ln -sf /dev/null "$PROOFS/price-1/output.log"
+  expect 'log that is a link' 125 'failed: run record: cannot be written'
+  record price-2 mkdir "$PROOFS/price-2/run.json"
+  expect 'folder with the name of the record' 125 'failed: run record: cannot be written'
+  assert_absent "$PROOFS/price-1/run.json" 'the record'
+  if : > "$CASE/$(printf 'bad\377')" 2>/dev/null; then
+    record price-3 touch "$PROOFS/price-3/$(printf 'bad\377')"
+    expect 'name that is not UTF-8' 125 'failed: a file of the run has a name that is not valid UTF-8'
+    assert_absent "$PROOFS/price-3/run.json" 'the record'
+    name=$(printf 'good\357\277\275')
+    record price-4 touch "$PROOFS/price-4/$name"
+    expect 'name with the replacement character' 0
+  fi
+  pass 'a run fails when it cannot record the files'
+}
+
+fault_tool() {
+  local tool=$1 real dir
+  real=$(command -v "$tool")
+  dir=$(mktemp -d "$TMP_ROOT/fault.XXXXXX")
+  printf '%s\n' '#!/usr/bin/env bash' \
+    'count=0' \
+    '[ ! -f "$FAULT_COUNT" ] || read -r count < "$FAULT_COUNT"' \
+    'count=$((count + 1))' \
+    'printf "%s\n" "$count" > "$FAULT_COUNT"' \
+    '[ "$count" -ne "$FAULT_AT" ] || exit 2' \
+    "exec '$real' \"\$@\"" > "$dir/$tool"
+  chmod +x "$dir/$tool"
+  printf '%s' "$dir"
+}
+
+assert_each_fault() {
+  local label=$1 allowed=$2 tool dir at calls path=$PATH
+  for tool in jq cat; do
+    dir=$(fault_tool "$tool")
+    at=1
+    while :; do
+      printf '0\n' > "$CASE/calls"
+      PATH="$dir:$path"
+      FAULT_COUNT="$CASE/calls" FAULT_AT=$at check
+      PATH=$path
+      read -r calls < "$CASE/calls"
+      [ "$calls" -ge "$at" ] || break
+      case " $allowed " in
+        *" $STATUS "*) ;;
+        *) fail "$label: a failed $tool call $at gives status $STATUS: $OUT" ;;
+      esac
+      at=$((at + 1))
+    done
+    [ "$at" -gt 1 ] || fail "$label: no $tool call was made to fail"
+  done
+}
+
+test_an_internal_failure_never_accepts() {
+  necessary_case fault-pass front-end
+  record price-1 sh -c "$SAVE" save desktop-1.png phone-1.png
+  check
+  expect 'correct proof' 0
+  assert_each_fault 'correct proof' 3
+  [ ! -e /dev/full ] || {
+    FM_HOME="$HOME_DIR" "$PROOF" check "$REVIEWER" > /dev/full 2>/dev/null
+    STATUS=$?
+    OUT=''
+    expect 'output that cannot be written' 3
+  }
+  necessary_case fault-files front-end
+  record price-1 true
+  assert_each_fault 'proof without the necessary files' '1 3'
+  necessary_case fault-run back-end
+  record price-1 false
+  assert_each_fault 'proof with a failed run' '1 3'
+  pass 'an internal failure never accepts'
+}
+
+test_a_failed_jq_call_of_a_run_is_not_a_refusal() {
+  local dir path=$PATH at=1 calls
+  new_case run-fault
+  dir=$(fault_tool jq)
+  while :; do
+    printf '0\n' > "$CASE/calls"
+    PATH="$dir:$path"
+    FAULT_COUNT="$CASE/calls" FAULT_AT=$at record "price-$at" true
+    PATH=$path
+    read -r calls < "$CASE/calls"
+    [ "$calls" -ge "$at" ] || break
+    [ ! -f "$PROOFS/price-$at/run.json" ] \
+      || assert_equals "$CORRECT" "$(jq -r .head "$PROOFS/price-$at/run.json")" "call $at: the recorded commit"
+    assert_not_contains "$OUT" 'refused: run name' "call $at"
+    at=$((at + 1))
+  done
+  printf '%s\n' '#!/bin/sh' 'exit 2' > "$dir/jq"
+  PATH="$dir:$path"
+  record never true
+  PATH=$path
+  expect 'jq that cannot run' 125 'not run: jq: cannot be run'
+  assert_absent "$PROOFS/never" 'the run folder'
+  pass 'a failed jq call of a run is not a refusal of the name'
+}
+
 test_an_interrupted_run_is_not_evidence() {
   new_case interrupted
   record price-1 sh -c 'kill -KILL "$PPID"'
@@ -267,6 +380,7 @@ test_check_refuses_an_incomplete_run() {
   cp "$PROOFS/price-1/run.json" "$CASE/record.json"
   echo outside > "$CASE/outside"
   for filter in 'del(.exit)' 'del(.head_after)' 'del(.files["output.log"])' '.command = []' \
+    '.changed = "x"' '.changed = [1]' '.started = "x"' 'del(.ended)' \
     '.name = "price-2"' '.schema = "x"' '.head = "abc"' \
     '.files["../../../../../outside"] = .files["output.log"]' \
     '.files["/etc/hosts"] = .files["output.log"]' '.files["a\u0000b"] = .files["output.log"]'; do
@@ -543,6 +657,10 @@ fm_test_run \
   test_run_refuses_a_link_for_the_proof_folder \
   test_run_refuses_a_folder_that_became_a_link \
   test_run_refuses_bad_input \
+  test_run_gives_the_command_the_environment_of_the_reviewer \
+  test_run_fails_when_it_cannot_record_the_files \
+  test_an_internal_failure_never_accepts \
+  test_a_failed_jq_call_of_a_run_is_not_a_refusal \
   test_an_interrupted_run_is_not_evidence \
   test_an_absent_tool_is_not_a_refusal \
   test_check_accepts_a_correct_pass \
