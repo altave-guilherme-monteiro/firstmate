@@ -3,7 +3,7 @@ include "fm-form" {search: "./"};
 def contract_fields:
   ["schema", "version", "worker", "type", "task", "success", "delivery", "item", "priority",
    "references", "memory", "machine", "model", "effort", "skills", "tools", "hooks", "helper",
-   "limits", "quality", "budget", "record"];
+   "limits", "quality", "budget", "record", "examines"];
 
 def body_fields: {
   "question": ["key", "question", "options", "recommendation", "waits"],
@@ -31,6 +31,9 @@ def real_time:
   | . as $time
   | try (fromdateiso8601 | todateiso8601 == $time) catch false;
 def utc_time: matches("^[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){1,2}Z\\z") and real_time;
+def run_name: key_name;
+def reviewer_type: matches("^reviewer@");
+def proof_outcomes: ["pass", "fail", "not-run"];
 def from_lead: one_of(["answer", "change", "fix-list", "stop"]);
 
 def members($at; $names; check; $reason):
@@ -42,6 +45,18 @@ def check_text_of_criterion:
     elif .value | text then empty
     else "\($at): must be a text"
     end;
+
+def examines_problems:
+  (select(has("examines") and (.type | reviewer_type | not)) | "contract.examines: only a reviewer examines a task"),
+  may("contract"; "examines"; type == "object"; "must be an object"),
+  (.worker as $reviewer
+    | .examines | objects
+    | only("contract.examines"; ["task", "head", "work"]),
+      need("contract.examines"; "task"; task_name; "is not a task identifier"),
+      need("contract.examines"; "head"; . == null or commit; "must be a full commit or null"),
+      need("contract.examines"; "work"; one_of(["back-end", "front-end", "devops", "design", "requirements"]);
+        "must be back-end, front-end, devops, design, or requirements"),
+      (select(has("task") and .task == $reviewer) | "contract.examines.task: must not be the task of the reviewer"));
 
 def contract_problems:
   if type != "object" then "contract: must be an object"
@@ -65,14 +80,15 @@ def contract_problems:
     (.limits | members("contract.limits"; ["write", "hidden", "forbidden"]; texts; "must be a list of texts")),
     (.quality | members("contract.quality"; ["commit", "pr", "proof"]; text; "must be a text")),
     (.budget | members("contract.budget"; ["minutes", "tokens"]; integer_from(1); "must be a positive integer")),
-    may("contract"; "record"; record_values; "each value must be a text, a number, or a boolean")
+    may("contract"; "record"; record_values; "each value must be a text, a number, or a boolean"),
+    examines_problems
   end;
 
 def key_problems:
   need("message"; "key"; key_name; "must have 64 characters at most from letters, digits, dot, hyphen, and underscore"),
   (.key | select(script_key) | "message.key: is a key of a script");
 
-def evaluation_problems($names):
+def evaluation_problems($names; $states; $states_reason; proof_form; $proof_reason):
   need("message"; "success"; type == "object"; "must be an object"),
   (.success | objects
     | (($names - keys)[] | "message.success.\(shown): is absent"),
@@ -82,16 +98,37 @@ def evaluation_problems($names):
         | .value
         | if type != "object" then "\($at): must be an object"
           else
-            only($at; ["state", "proof"] + (if .state == "fail" then ["why"] else [] end)),
-            need($at; "state"; one_of(["pass", "fail"]); "must be pass or fail"),
-            need($at; "proof"; text; "must be a text"),
-            (select(.state == "fail") | need($at; "why"; text; "must be a text"))
+            (.state == "not-run" and ("not-run" | one_of($states))) as $skipped
+            | only($at; ["state"] + (if $skipped then ["why"] elif .state == "fail" then ["proof", "why"] else ["proof"] end)),
+              need($at; "state"; one_of($states); $states_reason),
+              (select($skipped | not) | need($at; "proof"; proof_form; $proof_reason)),
+              (select($skipped or .state == "fail") | need($at; "why"; text; "must be a text"))
           end));
 
+def result_evaluation_problems($names):
+  evaluation_problems($names; ["pass", "fail"]; "must be pass or fail"; text; "must be a text");
+
+def proof_evaluation_problems($contract):
+  ($contract | has("examines")) as $examined
+  | evaluation_problems($contract.success | keys; proof_outcomes; "must be pass, fail, or not-run";
+      if $examined then run_name else text end;
+      if $examined then "must be the name of a run" else "must be a text" end);
+
+def examined_problems($examines):
+  select($examines != null)
+  | may("message"; "of"; . == $examines.task; "must be the examined task of the contract"),
+    may("message"; "head"; . == $examines.head; "must be the examined commit of the contract");
+
+def expected_verdict:
+  if all(.[]; .state? == "pass") then "pass"
+  elif all(.[]; .state? | one_of(["pass", "not-run"])) then "not-run"
+  else "fail"
+  end;
+
 def verdict_problems:
-  need("message"; "verdict"; one_of(["pass", "fail"]); "must be pass or fail"),
-  (select((.verdict | one_of(["pass", "fail"])) and (.success | type == "object"))
-    | select(.verdict != (if all(.success[]; .state? == "pass") then "pass" else "fail" end))
+  need("message"; "verdict"; one_of(proof_outcomes); "must be pass, fail, or not-run"),
+  (select((.verdict | one_of(proof_outcomes)) and (.success | type == "object"))
+    | select(.verdict != (.success | expected_verdict))
     | "message.verdict: does not agree with the criteria");
 
 def result_head_problems($contract):
@@ -101,7 +138,7 @@ def result_head_problems($contract):
   end;
 
 def sender_problems($kind; $contract):
-  ($contract.type | startswith("reviewer@")) as $reviewer
+  ($contract.type | reviewer_type) as $reviewer
   | if $kind == "proof" and ($reviewer | not) then "message.type: only a reviewer sends a proof"
     elif $kind == "result" and $reviewer then "message.type: a reviewer sends a proof, not a result"
     else empty
@@ -139,14 +176,15 @@ def body_problems($kind; $contract):
   elif $kind == "result" then
     need("message"; "delivery"; text; "must be a text"),
     result_head_problems($contract),
-    evaluation_problems($contract.success | keys),
+    result_evaluation_problems($contract.success | keys),
     need("message"; "skills_used", "open"; texts; "must be a list of texts"),
     may("message"; "record"; record_values; "each value must be a text, a number, or a boolean")
   elif $kind == "proof" then
     need("message"; "of"; task_name; "is not a task identifier"),
     need("message"; "head"; . == null or commit; "must be a full commit or null"),
+    examined_problems($contract.examines),
     verdict_problems,
-    evaluation_problems($contract.success | keys)
+    proof_evaluation_problems($contract)
   elif $kind == "answer" then
     key_problems,
     need("message"; "choice"; text; "must be a text")

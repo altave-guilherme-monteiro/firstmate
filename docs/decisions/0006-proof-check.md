@@ -1,7 +1,7 @@
 # 0006 - Evidence of a review and `proof-check`
 
-Status: proposed on 2026-12-23. The build is planned.
-[`../architecture/proof-check.md`](../architecture/proof-check.md) owns the design, the tests, and the open questions.
+Status: proposed on 2026-12-23. The first build task is active, and the other tasks are planned.
+[`../architecture/proof-check.md`](../architecture/proof-check.md) owns the design, the tests, and the decisions on the open questions.
 This record owns only the reasons.
 
 ## Context
@@ -73,6 +73,18 @@ A logic error makes the test depend on the quality of the reader.
 An old compressed file gives two commits with the same text and a different behavior.
 The test thus proves without a model that a read cannot find the defect.
 The contract of the test says that the program runs without a build, because a build removes the defect.
+
+## Decisions of the Orchestrator on the open questions
+
+The Orchestrator accepted the four recommendations of the design on 2026-12-23.
+They are decisions of the Orchestrator and not the word of the user.
+
+| Decision | Reason |
+|---|---|
+| A flow reviewer gets no proof check. | Its work is an opinion about a flow. |
+| The lead adds a criterion for the security scan to the contract, and D14 selects the tool. | No scan tool is selected, so a fixed run name would block each pass on many computers. |
+| The evidence stays as long as the data folder of the task. | It needs no new code. |
+| The lead runs one command of a proof again only when the change affects access, secrets, or stored data. | It finds a deliberate false record, and the limit keeps the cost small. |
 
 ## Consequences
 
