@@ -791,6 +791,78 @@ test_an_interrupted_stop_is_completed_also_with_normal_memory() {
   pass "an interrupted stop is completed also with normal memory"
 }
 
+record_frozen() {
+  printf '%s\n' epoch=1 worker=fix-a1 "spawn_gen=$(gen_for fix-a1)" 'reason=memory is low' values=old \
+    "agent=$AGENT:$(start_of "$AGENT")" "frozen=$1:$(start_of "$1")" >"$H/state/fix-a1.early-stop"
+}
+
+assert_the_worker_continues() {
+  { process_running "$AGENT" && ! frozen "$AGENT"; } || fail "$1: the worker did not continue"
+  assert_absent "$H/state/fix-a1.early-stop" "$1: the record is dropped"
+  assert_absent "$H/state/fix-a1.status" "$1: no status says that the worker stopped"
+  assert_equals 0 "$(wake_count 'stopped worker fix-a1')" "$1: no record of a stop"
+}
+
+test_an_interrupted_stop_with_nothing_suspended_stops_nothing() {
+  make_world gap
+  start_agent "$H" fix-a1 ship
+  record_frozen "$AGENT"
+  measure 9000
+  assert_the_worker_continues "ended before the signal"
+
+  interrupt_stop "$AGENT"
+  # shellcheck disable=SC2046
+  kill -CONT "$AGENT" $(pgrep -P "$AGENT")
+  measure 9000
+  assert_the_worker_continues "continued by a person"
+  pass "an interrupted stop with nothing suspended stops nothing"
+}
+
+test_an_interrupted_stop_with_one_suspended_process_is_completed() {
+  local child
+  make_world child
+  start_agent "$H" fix-a1 ship bash "$W/fm-proof-heavy.sh"
+  wait_until has_child "$AGENT" fm-proof-heavy || fail "the child did not start"
+  child=$(child_of "$AGENT" fm-proof-heavy)
+  record_frozen "$child"
+  kill -STOP "$child"
+  measure 9000
+  ! process_running "$AGENT" || fail "the stop was not completed"
+  ! process_running "$child" || fail "the suspended process is left"
+  assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the stop"
+  pass "an interrupted stop with one suspended process is completed"
+}
+
+assert_reports() {
+  assert_equals "$1" "$(wake_count 'stopped worker fix-a1')" "$3: records in the wake queue"
+  assert_equals "$2" "$(grep -c 'blocked \[key=early-stop\]' "$H/state/fix-a1.status")" "$3: status lines"
+}
+
+end_the_step_before_stopped() {
+  sed -i '/^stopped=/d' "$H/state/fix-a1.early-stop"
+  measure 9000
+  assert_grep "stopped=1" "$H/state/fix-a1.early-stop" "the report is closed"
+}
+
+test_an_interrupted_report_is_not_repeated_and_not_lost() {
+  make_world twice
+  start_agent "$H" fix-a1 ship
+  measure_times 3 1000
+  assert_reports 1 1 "the stop"
+  end_the_step_before_stopped
+  assert_reports 1 1 "ended after the report"
+  rm "$H/state/fix-a1.status"
+  end_the_step_before_stopped
+  assert_reports 1 1 "ended between the two records"
+  : >"$H/state/.wake-queue"
+  end_the_step_before_stopped
+  assert_reports 0 1 "ended after the report, and the record was acknowledged"
+  sed -i 's/^epoch=.*/epoch=1/' "$H/state/fix-a1.early-stop"
+  end_the_step_before_stopped
+  assert_reports 1 2 "another stop of the same task"
+  pass "one stop gives one report after an interruption, and no report is lost"
+}
+
 test_an_unfinished_record_without_a_frozen_process_is_dropped() {
   make_world drop
   start_agent "$H" fix-a1 ship
@@ -1002,6 +1074,9 @@ fm_test_run \
   test_a_terminal_tool_without_an_answer_does_not_hold_the_step \
   test_an_interrupted_stop_is_completed_also_with_normal_memory \
   test_an_unfinished_record_without_a_frozen_process_is_dropped \
+  test_an_interrupted_stop_with_nothing_suspended_stops_nothing \
+  test_an_interrupted_stop_with_one_suspended_process_is_completed \
+  test_an_interrupted_report_is_not_repeated_and_not_lost \
   test_a_worker_that_started_again_is_not_reported_as_stopped \
   test_a_newer_agent_outside_its_recorded_terminal_protects_the_older_ones \
   test_a_step_that_reaches_its_limit_is_told_once_in_each_period \
