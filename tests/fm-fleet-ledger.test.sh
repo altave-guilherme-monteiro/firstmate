@@ -96,7 +96,9 @@ run_lifecycle() {
     commit -qm 'landed'
   printf 'local_done_head=%s\n' "$(git -C "$WT_DIR" rev-parse HEAD)" >> "$HOME_DIR/state/$TASK.meta"
   out=$(in_home "$ROOT/bin/fm-merge-local.sh" "$TASK" 2>&1) || fail "local merge failed: $out"
+  printf 'p1\t/absent/projects/a/b.jsonl\n' > "$HOME_DIR/state/$TASK.sessions"
   out=$(in_home "$ROOT/bin/fm-teardown.sh" "$TASK" 2>&1) || fail "teardown failed: $out"
+  [ ! -e "$HOME_DIR/state/$TASK.sessions" ] || fail "cleanup left the list of sessions behind"
 }
 
 ledger_rows() {  # <jq filter>: print one compact row per ledger record
@@ -338,6 +340,278 @@ test_a_failed_finished_event_does_not_stop_the_cleanup() {
   pass "a task.finished that cannot be written does not stop task.cleaned_up"
 }
 
+answer_line() {
+  printf '{"type":"assistant","message":{"id":"%s","usage":{"input_tokens":%s,"output_tokens":%s,"cache_read_input_tokens":%s,"cache_creation_input_tokens":%s}}}\n' "$@"
+}
+
+total_line() {
+  printf '{"type":"cost-state","modelUsage":{"main":{"inputTokens":%s,"outputTokens":%s,"cacheReadInputTokens":%s,"cacheCreationInputTokens":%s}}}\n' "$@"
+}
+
+empty_total_line() {
+  printf '{"type":"cost-state","modelUsage":{}}\n'
+}
+
+compaction_line() {
+  printf '{"type":"system","subtype":"compact_boundary"}\n'
+}
+
+session_path() {
+  printf '%s/user-home/.claude/projects/-work/%s.jsonl' "$HOME_DIR" "$1"
+}
+
+session_file() {
+  local path
+  path=$(session_path "$1")
+  mkdir -p "${path%/*}"
+  cat > "$path"
+}
+
+complete_session() {
+  { answer_line m1 1 2 3 4; total_line 1 2 3 4; } | session_file "$1"
+}
+
+list_session() {
+  printf '%s\t%s\n' "$1" "$(session_path "$2")" >> "$HOME_DIR/state/$TASK.sessions"
+}
+
+token_case() {
+  finished_case "tokens-$1"
+  task_record kind=ship harness=claude
+  dispatch_task
+}
+
+listed_case() {
+  token_case "$1"
+  complete_session s1
+  list_session p1 s1
+}
+
+expect_tokens() {
+  clean_up
+  assert_equals "$1" "$(finished .tokens)" "$2"
+}
+
+test_task_finished_sums_the_tokens_of_the_sessions() {
+  token_case sum
+  { answer_line m1 10 20 30 40; answer_line m1 10 20 30 40
+    printf '%s\n' '{"type":"cost-state","modelUsage":{"main":{"inputTokens":6,"outputTokens":15,"cacheReadInputTokens":30,"cacheCreationInputTokens":40},"small":{"inputTokens":4,"outputTokens":5,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}'
+  } | session_file s1
+  { answer_line m2 1 2 3 4; total_line 1 2 3 4; } | session_file s2
+  empty_total_line | session_file unused
+  list_session p1 s1
+  list_session p1 s1
+  list_session p2 s2
+  list_session p1 unused
+  expect_tokens '{"input":11,"output":22,"cache_read":33,"cache_write":44}' \
+    "two sessions, a repeated answer line, and an unused session"
+  pass "task.finished gives the sum of the totals of the sessions"
+}
+
+test_task_finished_has_null_tokens_for_each_condition() {
+  listed_case baseline
+  expect_tokens '{"input":1,"output":2,"cache_read":3,"cache_write":4}' "the case without a defect"
+
+  finished_case tokens-not-started
+  task_record kind=ship harness=claude
+  complete_session s1
+  list_session p1 s1
+  expect_tokens null "no task.dispatched event"
+
+  listed_case cleaned
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" cleaned_up "$TASK" || fail "the first cleanup failed"
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" cleaned_up "$TASK" || fail "the second cleanup failed"
+  assert_equals null "$(finished .tokens | tail -n 1)" "no task.dispatched event after the last cleanup"
+
+  finished_case tokens-event-runtime
+  task_record kind=ship harness=claude
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" dispatched "$TASK" ship sample codex '' || fail "dispatched failed"
+  complete_session s1
+  list_session p1 s1
+  expect_tokens null "the runtime of the start event"
+
+  listed_case record-runtime
+  task_record kind=ship harness=codex
+  expect_tokens null "the runtime of the task record"
+
+  token_case no-list
+  expect_tokens null "no list of sessions"
+  token_case empty-list
+  : > "$HOME_DIR/state/$TASK.sessions"
+  expect_tokens null "an empty list of sessions"
+  token_case zero-sum
+  empty_total_line | session_file s1
+  list_session p1 s1
+  expect_tokens null "a sum of zero"
+
+  listed_case absent-file
+  list_session p1 gone
+  expect_tokens null "an absent session file"
+
+  listed_case no-total
+  answer_line m2 1 1 1 1 | session_file s2
+  list_session p2 s2
+  expect_tokens null "a session without a total"
+  listed_case late-answer
+  { total_line 1 2 3 4; answer_line m2 1 1 1 1; } | session_file s1
+  expect_tokens null "an answer after the last total"
+  listed_case late-compaction
+  { total_line 1 2 3 4; compaction_line; } | session_file s1
+  expect_tokens null "a compaction after the last total"
+  listed_case empty-after-answer
+  { answer_line m2 0 0 0 0; empty_total_line; } | session_file s2
+  list_session p2 s2
+  expect_tokens null "an empty total with an answer"
+  listed_case empty-after-compaction
+  { compaction_line; empty_total_line; } | session_file s2
+  list_session p2 s2
+  expect_tokens null "an empty total with a compaction"
+
+  listed_case below
+  { answer_line m1 5 2 3 4; total_line 4 2 3 4; } | session_file s1
+  expect_tokens null "a total below the answers"
+
+  listed_case two-processes
+  list_session p2 s1
+  expect_tokens null "two processes for one session"
+  token_case unknown-process
+  complete_session s1
+  list_session unknown s1
+  expect_tokens null "an unknown process"
+
+  listed_case damaged-line
+  printf 'not json\n' >> "$(session_path s1)"
+  expect_tokens null "a damaged session line"
+  listed_case unknown-total
+  printf '%s\n' '{"type":"cost-state","modelUsage":{"main":{"in":3}}}' >> "$(session_path s1)"
+  expect_tokens null "a total of an unknown form"
+  listed_case bad-list-line
+  printf 'p1\trelative/projects/a/b.jsonl\n' >> "$HOME_DIR/state/$TASK.sessions"
+  expect_tokens null "an incorrect list line"
+  pass "task.finished has null tokens for each condition"
+}
+
+test_task_finished_counts_only_normal_files_inside_the_limit() {
+  local started
+  listed_case normal-files
+  expect_tokens '{"input":1,"output":2,"cache_read":3,"cache_write":4}' "normal files"
+  listed_case linked-list
+  mv "$HOME_DIR/state/$TASK.sessions" "$HOME_DIR/elsewhere"
+  ln -s "$HOME_DIR/elsewhere" "$HOME_DIR/state/$TASK.sessions"
+  expect_tokens null "a linked list"
+  listed_case linked-session
+  mv "$(session_path s1)" "$HOME_DIR/elsewhere"
+  ln -s "$HOME_DIR/elsewhere" "$(session_path s1)"
+  expect_tokens null "a linked session file"
+  listed_case pipe-session
+  rm "$(session_path s1)"
+  mkfifo "$(session_path s1)"
+  expect_tokens null "a named pipe as a session file"
+  listed_case slow-count
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "case \"\$*\" in *compact_boundary*) exec sleep 60 ;; esac" \
+    "exec '$(command -v jq)' \"\$@\"" > "$FAKEBIN/jq"
+  chmod +x "$FAKEBIN/jq"
+  started=$SECONDS
+  expect_tokens null "a count that does not end"
+  [ "$((SECONDS - started))" -lt 30 ] || fail "the count passed the limit"
+  pass "task.finished counts only normal files, inside the limit of the reads"
+}
+
+hook_command() {
+  printf "printf '{\"transcript_path\":\"%%s\"}' '%s' | '%s' apply '%s' '%s' idle --gen '%s' --source claude-hook --event %s" \
+    "$(session_path "$2")" "$ROOT/bin/fm-busy-event.sh" "$HOME_DIR/state" "$TASK" "$GEN" "$1"
+}
+
+worker_process() {
+  local commands='' event
+  for event in "$@"; do
+    commands+="$(hook_command "${event%:*}" "${event#*:}"); "
+  done
+  [ -e "$HOME_DIR/claude" ] || ln -s "$(command -v bash)" "$HOME_DIR/claude"
+  in_home "$HOME_DIR/claude" -c "$commands :" || fail "a hook of the worker failed"
+}
+
+hooked_case() {
+  token_case "$1"
+  GEN=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" "$TASK") || fail "arm failed"
+}
+
+test_a_session_that_a_second_process_continued_has_no_tokens() {
+  hooked_case not-continued
+  { answer_line m1 1 2 3 4; compaction_line; total_line 9 9 9 9; } | session_file s1
+  worker_process user-prompt-submit:s1 session-end:s1
+  expect_tokens '{"input":9,"output":9,"cache_read":9,"cache_write":9}' "one process, compacted, ended"
+
+  hooked_case killed-continued
+  { answer_line m1 1 2 3 4; answer_line m2 1 2 3 4; compaction_line; total_line 9 9 9 9; } | session_file s1
+  worker_process user-prompt-submit:s1
+  worker_process user-prompt-submit:s1 session-end:s1
+  expect_tokens null "killed, continued, compacted, ended"
+
+  hooked_case ended-killed
+  { total_line 9 9 9 9; answer_line m1 1 2 3 4; compaction_line; total_line 9 9 9 9; } | session_file s1
+  worker_process user-prompt-submit:s1 session-end:s1
+  worker_process user-prompt-submit:s1
+  worker_process user-prompt-submit:s1 session-end:s1
+  expect_tokens null "ended, continued, killed, continued, compacted, ended"
+
+  hooked_case only-compact
+  { answer_line m1 1 2 3 4; compaction_line; total_line 9 9 9 9; } | session_file s1
+  worker_process user-prompt-submit:s1
+  worker_process session-end:s1
+  expect_tokens null "killed, then one process with only a compaction, ended"
+  pass "a session that a second process continued has no tokens"
+}
+
+test_the_sessions_of_one_process_keep_their_tokens() {
+  hooked_case one-process
+  complete_session s1
+  worker_process user-prompt-submit:s1 user-prompt-submit:s1 session-end:s1 session-end:never-prompted
+  assert_equals 1 "$(wc -l < "$HOME_DIR/state/$TASK.sessions" | tr -d ' ')" "the lines of the list"
+  expect_tokens '{"input":1,"output":2,"cache_read":3,"cache_write":4}' "one process and a session without a prompt"
+  pass "the sessions of one process keep their tokens"
+}
+
+test_task_finished_takes_the_account_from_the_sessions() {
+  local other
+  listed_case account-ordinary
+  account_labels 'personal ordinary' 'work /srv/claude-work'
+  task_record kind=ship harness=claude account=/srv/claude-work
+  clean_up
+  assert_equals '"personal"' "$(finished .account)" "a session of the default folder"
+
+  token_case account-folder
+  account_labels 'personal ordinary' "work $HOME_DIR/claude-work"
+  other="$HOME_DIR/claude-work/projects/-work/s2.jsonl"
+  mkdir -p "${other%/*}"
+  total_line 1 2 3 4 > "$other"
+  printf 'p1\t%s\n' "$other" >> "$HOME_DIR/state/$TASK.sessions"
+  clean_up
+  assert_equals '"work"' "$(finished .account)" "a session of a labelled folder"
+
+  token_case account-empty-list
+  account_labels 'personal ordinary'
+  task_record kind=ship harness=claude account=ordinary
+  : > "$HOME_DIR/state/$TASK.sessions"
+  clean_up
+  assert_equals '"personal"' "$(finished .account)" "a list without a session"
+
+  listed_case account-two
+  account_labels 'personal ordinary' "work $HOME_DIR/claude-work"
+  printf 'p1\t%s/claude-work/projects/-work/s2.jsonl\n' "$HOME_DIR" >> "$HOME_DIR/state/$TASK.sessions"
+  clean_up
+  assert_equals null "$(finished .account)" "sessions of two accounts"
+
+  listed_case account-unlabelled
+  account_labels 'personal ordinary'
+  task_record kind=ship harness=claude account=ordinary
+  printf 'p1\t/srv/other/projects/-work/s2.jsonl\n' >> "$HOME_DIR/state/$TASK.sessions"
+  clean_up
+  assert_equals null "$(finished .account)" "an account without a label"
+  pass "task.finished takes the account from the sessions"
+}
+
 test_flag_on_records_the_task_lifecycle() {
   local rows
   make_case on-lifecycle on
@@ -547,3 +821,9 @@ test_zero_bytes_in_the_record_do_not_hide_the_last_start
 test_an_event_after_a_torn_line_starts_on_its_own_line
 test_a_lead_gets_no_task_finished
 test_a_failed_finished_event_does_not_stop_the_cleanup
+test_task_finished_sums_the_tokens_of_the_sessions
+test_task_finished_has_null_tokens_for_each_condition
+test_task_finished_counts_only_normal_files_inside_the_limit
+test_a_session_that_a_second_process_continued_has_no_tokens
+test_the_sessions_of_one_process_keep_their_tokens
+test_task_finished_takes_the_account_from_the_sessions

@@ -3,6 +3,11 @@
 # owned by bin/fm-busy-lib.sh (record format, gen binding, and classification
 # live there; this script owns mutation mechanics only).
 #
+# While config/fleet-ledger exists, an applied claude-hook prompt or session-end
+# event also adds the pair of process and session file from the hook input to
+# state/<id>.sessions (docs/fleet-ledger.md "Sessions and tokens"). A failure
+# there never changes the result of the event.
+#
 # Subcommands:
 #
 #   arm <state-dir> <id> [--state busy|idle|unknown] [--source S] [--event E]
@@ -194,6 +199,29 @@ lock_acquire() {
 }
 lock_release() { rmdir "$LOCK" 2>/dev/null || true; }
 
+record_session() {
+  local list="$STATE/$ID.sessions" payload file rest identity process line
+  [ ! -t 0 ] || return 0
+  . "${SCRIPT_DIR%/*}/bin/fm-timeout-lib.sh"
+  payload=$(fm_run_timed 5 head -c 1048576) || return 0
+  file=$(printf '%s' "$payload" | jq -r '.transcript_path | strings') || return 0
+  case "$file" in *$'\n'*|*$'\t'*) return 0 ;; /*/projects/*.jsonl) ;; *) return 0 ;; esac
+  rest=${file##*/projects/}
+  case "$rest" in */*/*) return 0 ;; ?*/?*.jsonl) ;; *) return 0 ;; esac
+  [ "$EVENT" != session-end ] || [ -f "$file" ] || return 0
+  . "${SCRIPT_DIR%/*}/bin/fm-session-lock-lib.sh"
+  . "${SCRIPT_DIR%/*}/bin/fm-wake-lib.sh"
+  process=unknown
+  if identity=$(fm_pid_identity "$(fm_harness_ancestry_pids | head -n 1)"); then
+    process=$(printf '%s' "$identity" | cksum)
+    process=${process%% *}
+  fi
+  line="$process"$'\t'"$file"
+  [ ! -L "$list" ] && { [ ! -e "$list" ] || [ -f "$list" ]; } || return 0
+  umask 077
+  grep -qxF -- "$line" "$list" 2>/dev/null || printf '%s\n' "$line" >> "$list"
+}
+
 write_record() {  # <gen> <seq>
   local tmp
   tmp="$REC.tmp.$$"
@@ -366,8 +394,13 @@ umask "$old_umask"
 # Best effort: the record already settled, so a failed touch never refuses it.
 [ "$TURN_ENDED" = 0 ] || touch "$STATE/$ID.turn-ended" 2>/dev/null || true
 lock_release
+_busy_cfg=${FM_CONFIG_OVERRIDE:-${FM_HOME:-${FM_ROOT_OVERRIDE:-${SCRIPT_DIR%/*}}}/config}
+case "$SOURCE:$EVENT" in
+  claude-hook:user-prompt-submit|claude-hook:session-end)
+    [ ! -e "$_busy_cfg/fleet-ledger" ] || (record_session) >/dev/null 2>&1 || true
+    ;;
+esac
 if [ "$NEW_STATE" != busy ] || [ "$TURN_ENDED" != 0 ]; then
-  _busy_cfg=${FM_CONFIG_OVERRIDE:-${FM_HOME:-${FM_ROOT_OVERRIDE:-${SCRIPT_DIR%/*}}}/config}
   # shellcheck source=bin/fm-watch-doorbell.sh
   . "$SCRIPT_DIR/fm-watch-doorbell.sh"
   fm_watcher_ring_doorbell "$STATE" "$_busy_cfg" >/dev/null 2>&1 || true
