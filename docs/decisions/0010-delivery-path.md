@@ -22,7 +22,7 @@ This record owns only the reasons.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **Read the proofs of the home for the task and the head, selected** | A newer `fail` always counts. No new record is necessary. | The reviewer must be a task of the same home. |
+| **Select the reviewers by their contracts, and read their proofs, selected** | A newer `fail` counts, and a damaged newer result refuses. No new record is necessary. | The reviewer must be a task of the same home. |
 | The lead names the reviewer task | Less code | The lead can name an old `pass` when a newer `fail` exists. |
 | A line in the task record | Fast to read | A second record can disagree with the proof. |
 
@@ -48,7 +48,7 @@ The script uses `bin/fm-proof.sh check` of D10 for the evidence. It has no evide
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **Semgrep, run by the reviewer, selected** | It finds insecure code and secrets. The brief additions already name it. | Its rules come from the network. Bash support is experimental. |
+| **Semgrep, run by the reviewer, selected** | It finds insecure code and secrets. The brief additions already name it. | Its rules come from the network. Bash support is experimental. By default it ignores test folders, see question 7 of the design. |
 | Gitleaks | Small, with one purpose | Secrets only |
 | CodeQL | Deep analysis | Its license limits automated use on private code. |
 | A scan in the commit hook | The earliest result | Each commit waits, and `--no-verify` skips it. |
@@ -59,7 +59,7 @@ A computer without the tool gives `not-run` and not `pass`, because a scan that 
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **An exact answer that names the PR, selected** | It uses the reader of PR 46. A negative sentence cannot count. | The user must select or write the exact text. |
+| **An exact answer that names the PR and the head, selected** | It uses the reader of PR 46. A negative sentence cannot count, and a later commit needs a new waiver. | The user must select or write the exact text. |
 | An answer that contains a word | Easy to write | "Do not merge without reviewer proof" also counts. |
 | No waiver | The strongest rule | A lost tool stops an urgent correction. |
 
