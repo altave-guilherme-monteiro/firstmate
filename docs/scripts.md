@@ -158,9 +158,11 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-worker-type.jq`      | Check the form of a `type.json` (`--slurpfile type`, `--arg folder`) or of `config/worker-types.json` (`--slurpfile home`) ([architecture/worker-types.md](architecture/worker-types.md)) |
 | `fm-form.jq`             | Form rules that `fm-contract.jq` and `fm-worker-type.jq` include |
 | `fm-worker-type.sh`      | Build and check the session folder of a worker type, or print a type as text; no script calls `build` yet; its header owns the call form ([architecture/worker-types.md](architecture/worker-types.md)) |
+| `fm-inventory.sh`        | Print a read-only inventory of the skills, hooks, and rules, their duplicates, and the skills that nothing names; its `--help` owns the call form |
 | `fm-message.sh`          | Send one message of a task contract, from a worker to the lead or from the lead to a worker; its header owns the call form and the result lines |
 | `fm-card-shape.sh`       | Refuse a new tracker card that lacks the mandatory template; `fm-youtrack.sh` calls it |
 | `fm-contract-check.sh`   | Decide if a valid message covers the end of a worker turn, and count the refusals; its header owns the call form and the result lines |
+| `fm-worker-stop.sh`      | The one end command of a worker with a contract: run the contract check and the skill gate, then record busy or idle; its header owns the call form |
 | `fm-proof.sh`            | Record the runs of a review, and check the proof that names them ([architecture/proof-check.md](architecture/proof-check.md)); its header owns the call form and the exit statuses |
 | `fm-classify-lib.sh`     | Shared wake classification, durable keyed-decision folds and scans, unread status selection, home-owned status-append ranges, and bounded latest-event snapshots |
 | `fm-send.sh`             | Steer a task via a durable inbox record plus doorbell, or send a supported key or typed harness invocation through the recorded backend |

@@ -92,6 +92,7 @@ test_a_start_with_a_type_gets_its_session() {
   [ "$(grep -o -- '--settings' "$CASE/launch.log" | wc -l)" = 1 ] || fail "the launch command has two settings"
   [ "$(jq '.hooks | has("UserPromptSubmit") and has("Stop")' "$SESSION/settings.json")" = true ] \
     || fail "the hooks of the start are not in the session settings"
+  assert_grep "$ID.turn-ended" "$SESSION/settings.json" "the turn-end command is not in the session settings"
   assert_absent "$WT/.claude/settings.local.json" "the copy holds hooks that the session does not load"
   [ "$(head -n 1 "$CASE/asked/dirs")" = "$PROJECT" ] || fail "the first examination did not use the project folder"
   [ "$(tail -n 1 "$CASE/asked/dirs")" = "$WT" ] || fail "the build did not use the copy"
@@ -116,6 +117,10 @@ test_a_start_that_cannot_use_a_type_makes_no_terminal() {
   new_case gate-line
   printf '\nSkill gate: first=ponytail\n' >> "$HOME_DIR/data/$ID/brief.md"
   refused "Skill gate:" --worker-type back-end
+  new_case damaged-user
+  mkdir -p "$HOME_DIR/user-home/.claude"
+  printf '{' > "$HOME_DIR/user-home/.claude/settings.json"
+  refused "a source of the user is damaged or not readable" --worker-type back-end
   new_case a-lead
   refused "only for a worker" --secondmate --worker-type back-end
   pass "a start that cannot use a type is refused before a terminal exists"
@@ -126,6 +131,7 @@ test_the_contract_gives_the_type() {
   contract_of_type back-end@v1
   assert_started
   assert_type back-end@v1
+  assert_grep "fm-worker-stop.sh" "$SESSION/settings.json" "the end check of the contract is not in the session settings"
   new_case contract-and-option
   contract_of_type back-end@v1
   assert_started --worker-type back-end
@@ -140,8 +146,7 @@ test_the_contract_gives_the_type() {
   assert_no_type
   new_case contract-text-type
   contract_of_type researcher@v1
-  assert_started
-  assert_no_type
+  refused "the type researcher, which has no type folder"
   new_case contract-without-home-file
   rm "$HOME_DIR/config/worker-types.json"
   contract_of_type back-end@v1
@@ -154,6 +159,8 @@ test_the_contract_gives_the_type() {
   contract_of_type back-end@v1
   assert_started --worker-type none
   assert_no_type
+  [ "$(grep -c 'because of --worker-type none' "$HOME_DIR/state/$ID.status")" = 1 ] \
+    || fail "the step back is not reported one time"
   pass "the contract gives the type, and a different option is refused"
 }
 

@@ -31,7 +31,7 @@ set -u
 . "$ROOT/bin/fm-tasks-axi-lib.sh"
 # shellcheck source=tests/rex-fake-fixture.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rex-fake-fixture.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/fixtures/fm-fake-claude-lists.sh"
+. "$ROOT/tests/fixtures/fm-fake-claude-lists.sh"
 
 CONTROL="$ROOT/bin/fm-control.sh"
 SPAWN="$ROOT/bin/fm-spawn.sh"
@@ -3647,6 +3647,8 @@ test_relaunch_refuses_a_type_before_the_old_agent_stops() {
   printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"only-in-this-account"}]}]}}' \
     > "$dir/work/settings.json"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "has no decision for 1 entry"
+  printf '{' > "$dir/work/settings.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "a source of the user is damaged or not readable"
   rm "$dir/work/settings.json"
   jq -n '{type: "back-end@v1"}' > "$dir/home/data/$id/contract.json"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "the contract of this task has the type back-end" \
@@ -3669,6 +3671,8 @@ test_relaunch_keeps_and_removes_the_type() {
   expect_code 0 "$rc" "a relaunch that removes the type must succeed"$'\n'"$out"
   [ -z "$(meta_field "$dir" "$id" worker_type)" ] || fail "none did not remove the type"
   assert_absent "$dir/home/state/$id.worker-type" "none left the session folder"
+  [ "$(grep -c 'because of --worker-type none' "$dir/home/state/$id.status")" = 1 ] \
+    || fail "the step back is not reported one time"
   pass "fm-control relaunch: the recorded type stays, and none removes it"
 }
 
