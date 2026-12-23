@@ -103,9 +103,12 @@ open_pane() {
 launch_agent() {
   local home=$1 id=$2 marker=$3
   shift 3
-  open_pane env ${marker:+FM_AGENT_LAUNCH="$marker"} FM_TASK_ID="$id" FM_TASK_INBOX="$home/state/$id.inbox" \
+  # shellcheck disable=SC2016
+  open_pane bash -c '"$@"; exec sleep 900' terminal \
+    env ${marker:+FM_AGENT_LAUNCH="$marker"} FM_TASK_ID="$id" FM_TASK_INBOX="$home/state/$id.inbox" \
     "$W/bin/claude" "$W/agent.sh" "$W/$id.signals" "$@"
-  AGENT=$PANE_PID
+  wait_until has_child "$PANE_PID" . || fail "the fake agent did not start"
+  AGENT=$(child_of "$PANE_PID" .)
   AGENT_PIDS+=("$AGENT")
   wait_until comm_is "$AGENT" claude || fail "the fake agent did not start"
   sleep 0.1
