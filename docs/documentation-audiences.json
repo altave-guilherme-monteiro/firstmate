@@ -438,6 +438,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/worker-types.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/decisions/0001-decisions-and-work-panels.md",
       "audience": "maintainer-architecture"
     },
@@ -451,6 +455,10 @@
     },
     {
       "path": "docs/decisions/0004-tenant-separation.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0005-worker-types.md",
       "audience": "maintainer-architecture"
     },
     {
