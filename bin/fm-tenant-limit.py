@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import errno
 import fcntl
 import ipaddress
 import json
@@ -177,10 +176,6 @@ def open_without_links(path: Path, leaf_flags: int = WALK_FLAGS) -> int:
         parent, walked = descriptor, walked / name
         try:
             descriptor = os.open(name, leaf_flags if position == len(path.parts) else WALK_FLAGS, dir_fd=parent)
-        except OSError as error:
-            if error.errno != errno.ELOOP:
-                raise
-            raise refused_link(path, walked) from error
         finally:
             os.close(parent)
         if stat.S_ISLNK(os.fstat(descriptor).st_mode):
@@ -192,6 +187,17 @@ def open_without_links(path: Path, leaf_flags: int = WALK_FLAGS) -> int:
 def refuse_links(path: Path) -> None:
     with suppress(FileNotFoundError):
         os.close(open_without_links(path))
+
+
+def identity(found: os.stat_result) -> str:
+    return f"{found.st_dev}:{found.st_ino}"
+
+
+def refuse_swapped(mounted: Sequence[str]) -> None:
+    for entry in mounted:
+        device, inode, target = entry.split(":", 2)
+        if identity(os.lstat(target)) != f"{device}:{inode}":
+            raise TenantError(f"{target} changed during the start, so the start is stopped. Start the task again.")
 
 
 def parse_path(value: str, where: str) -> Path:
@@ -452,10 +458,14 @@ def limit_arguments(
     arguments += ["--dir", str(home_directory()), "--dir", str(task.launch_dir)]
     for mount, descriptor in zip(mounts, descriptors, strict=True):
         arguments += [mount.access.value, str(descriptor), str(mount.target)]
+    checks = [
+        f"--mounted={identity(os.fstat(descriptor))}:{mount.target}"
+        for mount, descriptor in zip(mounts, descriptors, strict=True)
+    ]
     arguments += ["--ro-bind", str(private / "policy.json"), str(POLICY_FILE)]
     arguments += ["--ro-bind", str(private / "net"), str(INNER_SOCKET.parent)]
     arguments += ["--chdir", str(task.worktree)]
-    return [*arguments, "--", INNER_PYTHON, "-I", str(SCRIPT), "inner", "--", command], descriptors
+    return [*arguments, "--", INNER_PYTHON, "-I", str(SCRIPT), "inner", *checks, "--", command], descriptors
 
 
 def public_address(address: str) -> bool:
@@ -844,6 +854,7 @@ def command_run(options: argparse.Namespace) -> int:
 
 
 def command_inner(options: argparse.Namespace) -> int:
+    refuse_swapped(options.mounted)
     return run_inner(options.command)
 
 
@@ -861,6 +872,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("command")
     run_parser.set_defaults(run=command_run)
     inner_parser = commands.add_parser("inner", help="Internal: the first process in the limit.")
+    inner_parser.add_argument("--mounted", action="append", default=[], help="Device, file number, and path of a mount.")
     inner_parser.add_argument("command")
     inner_parser.set_defaults(run=command_inner)
     return parser

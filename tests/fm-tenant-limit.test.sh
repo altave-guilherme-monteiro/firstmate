@@ -524,6 +524,32 @@ WRAP
   pass "a swap after the check keeps the checked file and folder"
 }
 
+test_a_mount_of_a_different_file_stops_the_start() {
+  local out real
+  prepare_limited wrong-mount
+  real=$(command -v bwrap)
+  cat > "$FAKEBIN/bwrap" <<WRAP
+#!/usr/bin/env bash
+arguments=()
+while [ "\$#" -gt 0 ]; do
+  if [ "\$1" = --ro-bind-fd ] && [ "\${3:-}" = "$CASE/personal/credential" ]; then
+    arguments+=(--ro-bind "$CASE/work/credential" "\$3")
+    shift 3
+    continue
+  fi
+  arguments+=("\$1")
+  shift
+done
+exec "$real" "\${arguments[@]}"
+WRAP
+  chmod +x "$FAKEBIN/bwrap"
+  out=$(run_limited "echo command-ran; cat $CASE/personal/credential")
+  assert_contains "$out" "$CASE/personal/credential changed during the start" "a different mounted file must stop the start: $out"
+  assert_not_contains "$out" "$WORK_MARKER" "the different file must not be shown"
+  assert_not_contains "$out" command-ran "no command may run after a wrong mount"
+  pass "a mount of a file that was not opened stops the start before the command"
+}
+
 test_the_git_paths_are_read_one_time() {
   local out real WT
   prepare_limited git-paths
@@ -548,11 +574,13 @@ test_starts_during_swaps_never_show_the_other_tenant() {
   prepare_limited swaps
   guard="$CASE/personal/account/guard"
   printf 'G\n' > "$guard"
+  ln -s "$CASE/work/credential" "$CASE/personal/account/link"
   cat > "$WT/flip.sh" <<FLIP
+cd "$CASE/personal/account"
 while [ ! -e "$WT/stop" ]; do
-  echo G > "$CASE/personal/account/next" && mv -T "$CASE/personal/account/next" "$guard"
+  mv -T guard file && mv -T link guard
   sleep 0.02
-  ln -s "$CASE/work/credential" "$CASE/personal/account/next" && mv -T "$CASE/personal/account/next" "$guard"
+  mv -T guard link && mv -T file guard
   sleep 0.02
 done
 FLIP
@@ -616,6 +644,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_linked_code_is_refused
   test_a_link_that_a_session_made_is_refused
   test_a_swap_after_the_check_keeps_the_checked_file
+  test_a_mount_of_a_different_file_stops_the_start
   test_the_git_paths_are_read_one_time
   test_starts_during_swaps_never_show_the_other_tenant
   test_a_link_in_a_visible_folder_stays_as_before

@@ -73,7 +73,8 @@ These are the home path, the code folder, the account folder, the paths on the l
 Git reports the path of its data folder with each link resolved, and the launcher uses that path.
 The start is refused when one of these paths has a link in a part of it.
 The launcher opens each path one part at a time, without following a link, and mounts that open file or folder.
-When a path changes after the check, the session sees the checked file or folder, or the start stops with a `bwrap` error.
+The first process in the limit compares each of these mounts with the device and file number of the opened file or folder, before the command runs.
+When one is different, or when `bwrap` cannot mount it, the start stops.
 A link inside a folder that the session sees, for example in a tool folder, is not such a path.
 
 A new credential that is on no list is therefore not visible to a session of either tenant.
@@ -154,7 +155,9 @@ It writes only the files of its own task.
 | Lead on another machine | - | A Scrum Master on a remote route |
 
 The `bwrap` option `--ro-bind-fd` is in upstream 0.10.0, with a backport in 0.6.3 (https://github.com/containers/bubblewrap/releases).
-Some distributions add it to an older version, so the start check tests the option and not the version number.
+The start check tests that the option exists, and not the version number, because some distributions add it to an older version.
+The option alone is not sufficient: such a version can read the path of the opened file again and mount a different file, with no error.
+The comparison in the limit stops that start.
 
 Real sessions prove `tmux` and `hc`.
 The proof of a new start of an existing task is from `tmux` only.
