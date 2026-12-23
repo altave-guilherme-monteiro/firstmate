@@ -29,7 +29,6 @@
 # A removal that fails prints each path that remains.
 
 _FM_LEAD_RESIDUE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-. "$_FM_LEAD_RESIDUE_ROOT/bin/fm-session-lock-lib.sh"
 
 FM_LEAD_RESIDUE_FILES=(.fm-secondmate-home .fm-secondmate-parent)
 FM_LEAD_RESIDUE_DIRS=(data state config projects)
@@ -89,6 +88,7 @@ fm_lead_residue_private_blocker() {
   [ "${dir##*/}" = state ] || return 0
   records=$(find "$dir" -maxdepth 1 -name '*.meta') || { echo "cannot be read"; return 0; }
   [ -z "$records" ] || { echo "holds a task record, so work can be live"; return 0; }
+  . "$_FM_LEAD_RESIDUE_ROOT/bin/fm-session-lock-lib.sh" || { echo "holds a session lock that cannot be read"; return 0; }
   fm_session_lock_inspect "$dir"
   case "$FM_LOCK_INSPECT_STATE" in
     free|stale) ;;
