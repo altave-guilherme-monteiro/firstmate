@@ -28,6 +28,11 @@
 #
 #   1. lock          - acquire the per-home session lock FIRST, before any
 #                       mutating step runs.
+#   1a. session memory - part of the lock stage, only with verified ownership:
+#                      with permanent_memory in the root home, the lock holder
+#                      moves into fm-permanent.slice before any other work, so
+#                      less of its memory stays counted in the old group.
+#                      bin/fm-resource-limits-lib.sh owns the move.
 #   1b. home role    - the resolved firstmate-repository role line
 #                      (bin/fm-role.sh report), purely local, no network.
 #   2. bootstrap      - home-local stale Herdr projection cleanup runs only
@@ -367,6 +372,21 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
   rm -f "$SESSION_START_STAGE_FILE" 2>/dev/null || true
   exit 0
 fi
+
+SESSION_MEMORY_SECONDS=5
+
+protect_session_process() {
+  local line rc=0
+  line=$(fm_run_timed "$SESSION_MEMORY_SECONDS" \
+    bash "$SCRIPT_DIR/fm-resource-limits-lib.sh" fm_resource_limits_protect "$FM_HOME" "$CONFIG" \
+    "$(head -n 1 "$STATE/.lock")" 2>/dev/null) || rc=$?
+  if fm_timed_out "$rc"; then
+    line="session memory: not moved, systemd did not answer in $SESSION_MEMORY_SECONDS s"
+  elif [ "$rc" -ne 0 ] && [ -z "$line" ]; then
+    line="session memory: not moved, the step stopped with status $rc"
+  fi
+  [ -z "$line" ] || printf '%s\n' "$line"
+}
 
 PRIMARY_HARNESS=$("$SCRIPT_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
 
@@ -732,6 +752,7 @@ if [ "$LOCK_RC" -ne 0 ]; then
     printf '%s\n' "$BAR"
   }
 fi
+[ "$READ_ONLY" -ne 0 ] || protect_session_process
 REBUILDING_SESSION_PID=$(fm_harness_ancestry_pid 2>/dev/null || true)
 print_agents_refresh_if_required "$REBUILDING_SESSION_PID"
 

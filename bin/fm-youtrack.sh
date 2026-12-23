@@ -27,7 +27,8 @@ Usage:
       <api-path> starts with / (e.g. /api/issues/FM-123?fields=summary).
   fm-youtrack.sh post <api-path> <json>
       POST <json> to https://<url><api-path>; print the raw JSON response
-      body. <json> must be a valid JSON document.
+      body. <json> must be a valid JSON document. A post that creates a card
+      (/api/issues) must pass bin/fm-card-shape.sh; a refused card is not sent.
   fm-youtrack.sh delete <api-path>
       DELETE https://<url><api-path>; print the raw response body, if any.
       Used to remove evidence-verification debris (a comment or attachment
@@ -190,6 +191,10 @@ cmd_get() {
   yt_request GET "$1"
 }
 
+creates_card() {
+  [[ ${1%%[?#]*} =~ ^/*api/+issues/*$ ]]
+}
+
 cmd_post() {
   [ "$#" -eq 2 ] && [ -n "$1" ] || { usage >&2; exit 2; }
   require_configured
@@ -198,6 +203,13 @@ cmd_post() {
     echo "fm-youtrack: post body is not valid JSON" >&2
     exit 2
   }
+  [[ ${1%%[?#]*} =~ ^[A-Za-z0-9/_-]+$ ]] || {
+    echo "fm-youtrack: a post path has only letters, digits, /, _, and -" >&2
+    exit 2
+  }
+  if creates_card "$1"; then
+    "$SCRIPT_DIR/fm-card-shape.sh" <<<"$2" || exit 2
+  fi
   yt_request POST "$1" "$2"
 }
 

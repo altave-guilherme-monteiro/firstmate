@@ -846,6 +846,56 @@ EOF
   pass "release frees held work with the captain's words recorded and the body preserved"
 }
 
+test_released_predicate_reads_only_a_release_record() {
+  local home rc
+  home=$(make_home released-predicate)
+  tasks_in "$home" add sample-gate "Ship the gated widget" --kind ship --repo sample >/dev/null \
+    || fail "could not create the gated work item"
+  run_captain "$home" released sample-gate && fail "a task never held read as released"
+  run_captain "$home" released sample-missing && fail "an absent task read as released"
+
+  run_captain "$home" hold sample-gate --reason "needs the go for the deploy step" >/dev/null \
+    || fail "could not hold the work item"
+  run_captain "$home" released sample-gate && fail "a held task read as released"
+
+  printf 'Merge it and waive the lint check.\nAlso waive Lint / shellcheck.\n' > "$home/go.txt"
+  run_captain "$home" answer sample-gate --decision-file "$home/go.txt" --release >/dev/null \
+    || fail "answer --release failed"
+  run_captain "$home" released sample-gate || fail "a released task did not read as released"
+  run_captain "$home" released sample-gate --contains "lint" || fail "the released words were not found"
+  run_captain "$home" released sample-gate --contains "Lint / shellcheck" \
+    || fail "a check name with spaces on a second line was not found"
+  rc=0
+  run_captain "$home" released sample-gate --contains "deploy" || rc=$?
+  [ "$rc" -eq 1 ] || fail "text from the hold reason satisfied --contains (rc=$rc)"
+  rc=0
+  run_captain "$home" released sample-gate --contains "shell" || rc=$?
+  [ "$rc" -eq 1 ] || fail "a part of a longer word satisfied --contains (rc=$rc)"
+  rc=0
+  run_captain "$home" released sample-gate --bogus 2>/dev/null || rc=$?
+  [ "$rc" -eq 2 ] || fail "an unknown flag was not a usage error (rc=$rc)"
+
+  run_captain "$home" hold sample-gate --reason "a second call" >/dev/null \
+    || fail "could not re-hold the work item"
+  run_captain "$home" released sample-gate && fail "a re-held task still read as released"
+
+  run_captain "$home" hold sample-waiver --title "Waive a check" --reason "the captain decides" --repo sample >/dev/null \
+    || fail "could not hold the waiver call"
+  printf 'Waive the lint check.\n' > "$home/waive.txt"
+  run_captain "$home" answer sample-waiver --decision-file "$home/waive.txt" --release >/dev/null \
+    || fail "could not release the waiver call"
+  run_captain "$home" released sample-waiver --contains "lint" \
+    || fail "a released decision row did not read as released"
+
+  run_captain "$home" hold sample-closed --title "A closed call" --reason "the captain decides" --repo sample >/dev/null \
+    || fail "could not hold the closed call"
+  printf 'Decided.\n' > "$home/decided.txt"
+  run_captain "$home" answer sample-closed --decision-file "$home/decided.txt" >/dev/null \
+    || fail "could not answer the closed call"
+  run_captain "$home" released sample-closed && fail "a closed answer read as released"
+  pass "released reads only an unheld task whose newest record is a release, and --contains reads only the captain's whole words"
+}
+
 # A captain hold is released only in an attended session: the away posture
 # record and the away daemon flag each refuse --release, through `answer` and
 # the keyed-answer intake alike, before anything is written. No record and a
@@ -2805,6 +2855,7 @@ test_completion_gate_attests_and_transfers
 test_answer_records_and_closes
 test_option_answers_keep_their_displayed_words
 test_release_frees_held_work
+test_released_predicate_reads_only_a_release_record
 test_release_is_attended_only
 test_release_rechecks_away_after_waiting_on_task_lock
 test_hold_stamp_precedes_hold_visibility

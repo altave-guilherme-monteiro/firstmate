@@ -370,8 +370,15 @@ fm_backend_hc_create_task() {  # <session> <window-label> <cwd> <project-dir> [l
     --cwd "$cwd" \
     --label "firstmate.task=$label" --label "firstmate.home=$home" \
     --label "herdr.space=$space" --label "herdr.tab=$scoped" \
-    ${program[@]+"${program[@]}"} 2>&1) \
-    || { echo "error: hc run failed for $label: $out" >&2; return 1; }
+    ${program[@]+"${program[@]}"} 2>&1) || {
+    rc=$?
+    if fm_timed_out "$rc"; then
+      echo "error: hc gave no answer in time to hc run for $label; the terminal can still appear" >&2
+    else
+      echo "error: hc run failed for $label: $out" >&2
+    fi
+    return 1
+  }
   address=$(printf '%s' "$out" | jq -r '.address // empty' 2>/dev/null)
   fm_backend_hc_address_valid "$address" || { echo "error: hc run did not return a terminal address for $label (got: $out)" >&2; return 1; }
   printf '%s\n' "$address"
@@ -417,6 +424,14 @@ fm_backend_hc_send_key() {  # <target> <key> [expected-label]
 fm_backend_hc_send_text_line() {  # <target> <text> [expected-label]
   fm_backend_hc_target_ready "$1" "${3:-}" || return 1
   fm_backend_hc_cli "$FM_BACKEND_HC_SESSION" send --json "$FM_BACKEND_HC_ADDRESS" -- "$2" >/dev/null 2>&1
+}
+
+fm_backend_hc_send_launch_line() {  # <target> <text> [expected-label]
+  local rc=0
+  fm_backend_hc_send_text_line "$@" || rc=$?
+  ! fm_timed_out "$rc" \
+    || echo "error: hc gave no answer in time to the launch text for $1; the agent can still start" >&2
+  return "$rc"
 }
 
 fm_backend_hc_current_path() {  # <target> [expected-label]
