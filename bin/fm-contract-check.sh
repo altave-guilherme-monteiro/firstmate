@@ -108,11 +108,8 @@ open_blocker() {
 }
 
 report_internal_error() {
-  local newest
-  newest=$(grep -F "[key=$BLOCKER_KEY]" "$STATUS" 2>/dev/null | tail -n 1)
-  case "$newest" in
-    *"$INTERNAL_ERROR"*) return 0 ;;
-  esac
+  ! blocker_is_open 2>/dev/null || return 0
+  [[ $(tail -n 1 "$STATUS" 2>/dev/null) != *"$INTERNAL_ERROR"* ]] || return 0
   append_status "blocked [key=$BLOCKER_KEY]: $INTERNAL_ERROR"
 }
 
@@ -167,12 +164,10 @@ permit_uncovered() {
   local reason=$1
   [ -z "$READ_ONLY" ] || refuse "$reason"
   read_count
-  if [ "$COUNT" -lt "$COUNT_REPORTED" ]; then
-    if write_count "$COUNT"; then
-      open_blocker "$reason" && write_count "$COUNT_REPORTED"
-    else
-      blocker_is_open || open_blocker "$reason"
-    fi
+  if status_is_safe; then
+    blocker_is_open || open_blocker "$reason"
+  elif [ "$COUNT" -lt "$COUNT_REPORTED" ]; then
+    open_blocker "$reason" && write_count "$COUNT_REPORTED"
   fi
   printf 'contract-check: %s\n' "$(printable "$reason")" >&2
   permit uncovered

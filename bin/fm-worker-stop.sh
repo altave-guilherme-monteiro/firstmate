@@ -19,7 +19,9 @@
 # state/<task-id>.turn-ended, and exits 0, also after an error of a check.
 # A check that does not finish in FM_WORKER_STOP_SECONDS seconds, from 1 to 25,
 # is stopped, so the record is written before the limit of the hook. The end is
-# then permitted, and the status file gets "blocked [key=contract-check]".
+# then permitted, and the status file gets "blocked [key=contract-check]". The
+# same occurs without the setting when the gate reaches its limit of refusals.
+# No further line is added while that key is open.
 #
 # docs/architecture/worker-contract.md owns the rules.
 # shellcheck disable=SC1091
@@ -35,6 +37,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 CHECK_SECONDS=${FM_WORKER_STOP_SECONDS:-25}
 [[ "$CHECK_SECONDS" =~ ^([1-9]|1[0-9]|2[0-5])$ ]] || CHECK_SECONDS=25
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
+. "$SCRIPT_DIR/fm-classify-lib.sh"
 
 usage() {
   sed -n '2,/^set -u$/{/^set -u$/d;/^# shellcheck /d;s/^# \{0,1\}//;p;}' "$SELF"
@@ -61,6 +64,13 @@ record() {
     >/dev/null 2>&1 || true
 }
 
+open_blocker() {
+  local status="$STATE/$ID.status"
+  [ ! -L "$status" ] || return 0
+  ! _fm_open_set_has "$(status_open_decisions "$status")" contract-check || return 0
+  printf 'blocked [key=contract-check] [at=%s]: %s\n' "$(date +%s)" "$1" >>"$status"
+}
+
 refuse() {
   record busy stop-refused
   printf '%s\n' "$1" >&2
@@ -81,12 +91,12 @@ run_hook() {
   verdict=$(printf '%s' "$input" | fm_run_timed "$CHECK_SECONDS" "${check[@]}" 2>&1) || code=$?
   [ "$code" -ne 1 ] || refuse "$verdict"
   if printf '%s\n' "$verdict" | grep -qx 'permit: off' && [ "${#gate[@]}" -gt 0 ]; then
-    gap=$(printf '%s' "$input" | fm_run_timed "$CHECK_SECONDS" "${gate[@]}" 2>&1 >/dev/null) || gate_code=$?
+    gap=$(printf '%s' "$input" | fm_run_timed "$CHECK_SECONDS" env FM_SKILL_GATE_GIVE_UP_STATUS=3 "${gate[@]}" 2>&1 >/dev/null) || gate_code=$?
     [ "$gate_code" -ne 2 ] || refuse "$gap"
   fi
-  [ "$code" -ne 124 ] && [ "$gate_code" -ne 124 ] || [ -L "$STATE/$ID.status" ] \
-    || printf 'blocked [key=contract-check] [at=%s]: the end check did not finish in %s seconds\n' \
-      "$(date +%s)" "$CHECK_SECONDS" >>"$STATE/$ID.status"
+  [ "$gate_code" -ne 3 ] || open_blocker 'the end was permitted with no review: the skill gate reached its limit'
+  [ "$code" -ne 124 ] && [ "$gate_code" -ne 124 ] \
+    || open_blocker "the end check did not finish in $CHECK_SECONDS seconds"
   touch "$STATE/$ID.turn-ended"
   record idle stop
   exit 0

@@ -952,6 +952,83 @@ test_claude_contract_end_records_idle_before_the_hook_limit() {
   pass "a check that does not finish ends before the hook limit, with idle and turn-ended"
 }
 
+blocker_is_open_for_lead() {
+  # shellcheck disable=SC1091
+  ( . "$ROOT/bin/fm-classify-lib.sh" \
+    && _fm_open_set_has "$(status_open_decisions "$HOME_DIR/state/$1.status")" contract-check )
+}
+
+blocker_lines() {
+  grep -c '^blocked \[key=contract-check\]' "$HOME_DIR/state/$1.status" || true
+}
+
+review_opens() {
+  printf '{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Skill","tool_input":{"skill":"ponytail-review"}}' \
+    | PATH="$CASE_DIR:$PATH" sh -c "$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$WT_DIR/.claude/settings.local.json")"
+}
+
+send_blocked() {
+  printf '{"type":"blocked","summary":"stop %s","key":"api","needs":"n","tried":["t"]}' "$RANDOM" > "$CASE_DIR/blocked.json"
+  FM_HOME="$HOME_DIR" "$ROOT/bin/fm-message.sh" "$1" "$CASE_DIR/blocked.json" >/dev/null 2>&1 \
+    || fail "the blocked message was not sent"
+}
+
+run_end_sequence() {
+  local name=$1 id="busy-rule-$1" step n=0 records=0 covered=0 rc out open_before lines_before state
+  shift
+  start_gated_case "rule-$name" "$id"
+  state="$HOME_DIR/state"
+  mkdir -p "$CASE_DIR/slow" "$state/$id.inbox"
+  printf '#!/bin/sh\nexec sleep 30\n' > "$CASE_DIR/slow/git"
+  chmod +x "$CASE_DIR/slow/git"
+  : >> "$state/$id.status"
+  start_session_and_change
+  for step in "$@"; do
+    n=$((n + 1))
+    case "$step" in
+      setting-off) rm -f "$HOME_DIR/config/worker-contract"; continue ;;
+      setting-on) : > "$HOME_DIR/config/worker-contract"; continue ;;
+      record)
+        records=$((records + 1))
+        printf 'a correction\n' > "$state/$id.inbox/00$records.msg"
+        covered=0; continue ;;
+      none) rm -rf "$HOME_DIR/data/$id/result.json" "$HOME_DIR/data/$id/messages"; covered=0 ;;
+      unreviewed|stopped) commit_change "f$n.py"; send_result "$id" "$records"; covered=0 ;;
+      reviewed) commit_change "f$n.py"; send_result "$id" "$records"; review_opens; covered=1 ;;
+      blocked) send_blocked "$id"; covered=1 ;;
+      again) ;;
+    esac
+    open_before=0; ! blocker_is_open_for_lead "$id" || open_before=1
+    lines_before=$(blocker_lines "$id")
+    rc=0
+    if [ "$step" = stopped ]; then
+      covered=0
+      out=$(PATH="$CASE_DIR/slow:$PATH" FM_WORKER_STOP_SECONDS=2 end_turn) || rc=$?
+    else
+      out=$(end_turn) || rc=$?
+    fi
+    [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ] || fail "$name step $n $step: status $rc: $out"
+    [ $(($(blocker_lines "$id") - lines_before)) -le $((1 - open_before)) ] \
+      || fail "$name step $n $step: a further blocker line while the key is open"
+    [ "$rc" -eq 0 ] || continue
+    if [ "$covered" -eq 1 ]; then
+      ! blocker_is_open_for_lead "$id" || fail "$name step $n $step: the blocker is open after a covered end"
+    else
+      blocker_is_open_for_lead "$id" || fail "$name step $n $step: the lead has no open blocker after an end that nothing covers"
+    fi
+  done
+}
+
+test_claude_contract_end_keeps_the_blocker_rule() {
+  run_end_sequence further-result unreviewed again again again again unreviewed again reviewed again
+  run_end_sequence no-message none again again again again again blocked again unreviewed again again again
+  run_end_sequence new-record unreviewed again again again again record again again again again unreviewed reviewed
+  run_end_sequence stopped-check stopped stopped again reviewed stopped again
+  run_end_sequence without-setting setting-off unreviewed again again again again unreviewed again reviewed \
+    stopped unreviewed again again again again setting-on again reviewed
+  pass "the lead has an open blocker after each end that nothing covers, and none after a covered end"
+}
+
 test_skill_gate_needs_a_ship_task_and_claude() {
   local rec id=busy-sg-2 out
   rec=$(make_spawn_case skill-gate-none claude "$id")
@@ -1646,6 +1723,7 @@ test_claude_contract_end_permits_without_setting_or_after_a_usage_error
 test_claude_contract_end_refuses_an_unreviewed_change_after_a_new_record
 test_claude_contract_end_keeps_the_gate_without_the_setting_and_with_a_locale_warning
 test_claude_contract_end_records_idle_before_the_hook_limit
+test_claude_contract_end_keeps_the_blocker_rule
 test_skill_gate_needs_a_ship_task_and_claude
 test_gemini_hooks_semantic_lifecycle
 test_gemini_hooks_stale_incarnation_harmless
