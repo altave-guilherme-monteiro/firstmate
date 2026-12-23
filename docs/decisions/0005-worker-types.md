@@ -34,13 +34,19 @@ This record owns only the reasons.
 
 Without the project source, the worker does not get the `CLAUDE.md` of the project.
 A test showed that the project source can add a hook, but cannot remove a hook or lift the write limit.
-The home names the private rules, skills, hooks, and connectors that a worker needs.
+The home names the private rules, skills, and hooks that a worker needs.
+
+| Option for a user hook or deny rule that the home does not name | Result |
+|---|---|
+| **Refuse the start, and name it, selected** | A safety hook cannot disappear without a decision. A new user hook costs one line in the home. |
+| Start, and report it | The worker already runs without the hook when the lead reads the report. |
+| Copy all user hooks | The home cannot remove a hook that a worker does not need, and the list is then not selected. |
 
 ## Decision 4 - The runtime refuses a write first, and the system refuses it later
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The write limit of Claude Code, selected as the first layer** | No new code for the refusal. It works in each permission mode and for a helper. | A shell command goes around it. |
+| **The write limit of Claude Code, selected as the first layer** | No new code for the refusal. It works in each permission mode. | A shell command goes around it. |
 | Our own hook before each tool | It could examine shell commands. | It repeats the runtime, and it cannot read what a program does. |
 | The sandbox of Claude Code | It limits shell commands. | It needs `bwrap` and one more package. It does not limit the file tools, and it works for one runtime. |
 | **The program of the tenant limit in a mode for writes, selected as the second layer** | It limits each process and each runtime. The program exists. | It needs `bwrap` on the host. |
@@ -53,11 +59,25 @@ The second layer closes the shell route later.
 Claude Code ignores a damaged settings file and an absent plugin folder without an error.
 A start without this check can thus give a session without limits that looks correct.
 The command `claude -p /cost` gives the lists without a model call, and D5 already uses it.
+It runs with all hooks off and saves no conversation. `jq` checks the real settings file separately.
 
 ## Decision 6 - One private file turns the design on
 
 `config/worker-types.json` connects the external parts, and its absence is the step back.
 A separate switch would add a state in which the design is on and the external parts are not connected.
+
+## Decision 7 - The first version has no helper and no connector
+
+A test showed that the helper `Explore` can write with the shell, and that a deny rule for one helper leaves the others available.
+A list of permitted helpers thus needs more work, and the two first types do not need a helper or a connector.
+`figma-designer`, `researcher`, and `organizer` stay as text until then.
+
+## Decision 8 - Two types move first, and the old files stay
+
+| Option | Result |
+|---|---|
+| **Add folders for `back-end` and `reviewer`, and keep the old files until T7, selected** | Present leads and their charters continue to work. A test keeps the two copies equal. |
+| Move all types at once | A lead that copies the text loses the skill names, and the charters of present homes name files that do not exist. |
 
 ## Consequences
 
@@ -65,4 +85,5 @@ A separate switch would add a state in which the design is on and the external p
 - A home must write its necessary private hooks and rules into one file before it uses a type.
 - Only Claude Code has the limits at first. Each other runtime gets the text of the type and a warning.
 - A type together with a tenant is refused until both tool lists become one list.
+- A type is also refused with the backend `t3code` and with a raw launch command, because the options do not reach the session.
 - The gate of D5 and the check of D12 stay, and the type supplies the value of the gate.

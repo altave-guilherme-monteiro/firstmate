@@ -13,6 +13,7 @@ It owns the form of a type folder, the start of a worker with a type, and the re
 - The start script builds one private folder for the session, with only the selected skills, the rules, and the settings.
 - The runtime then loads that folder, and it does not load the settings of the user.
 - Before the terminal exists, the start script reads the list of skills and tools back from the runtime, without a model call.
+- The start is refused when a hook or a deny rule of the user would disappear without a decision.
 - The file tools refuse a write outside the permitted folders. A shell command can still write there, until the system limit is on.
 - A task without a type starts as it does today, and one file turns the design off.
 
@@ -41,6 +42,7 @@ flowchart LR
 | Excluded tools | `config/crew-exclude-tools` | Keep | It removes a tool from each worker of a home. A type gives the list of permitted tools, and the exclusion wins. |
 | Brief additions of a home | `config/brief-include.md` | Keep | They are standing instructions for each task. They are not the rules of one type. |
 | Plugins, skills, hooks, and rules of the user | Settings of the user | Replace, only for a task with a type | The session does not load them. The home names the necessary ones. |
+| `secret-scan` and `product-design-gate` | Settings of the user | Join | They are private hooks. The home gives them to the session, and the start [refuses](#hooks-and-deny-rules-of-the-user) when one is absent. `skill-gate` does not replace `product-design-gate`, because it does not see a write through a connector. |
 | Tenant limit | [`tenant-separation.md`](tenant-separation.md) | Join | It already gives a tenant session a file view. The system limit for writes uses the same program. |
 
 ## Type folder
@@ -69,8 +71,6 @@ The folder is `docs/fork/worker-types/<type>/`.
 | `delivery` | Yes | One or more of `pr`, `branch`, `document`, and `page` | A researcher can start as a change. |
 | `skills` | Yes | A list. See the next table. | The session has no skill list. |
 | `tools` | Yes | Names of built-in tools of Claude Code | Each tool stays, also a new one. |
-| `helper` | No | `Explore`, the read-only helper | The type cannot have a helper that only reads. |
-| `connectors` | No | Names of connectors that the home supplies | A type for Figma has no connection to Figma. |
 | `hooks` | Yes | `skill-gate` and `commit-check`. A later task adds its own name. | The start does not know which check the type needs. |
 | `limits.write` | Yes | `task`, and optionally `copy` | A reviewer can change the work. |
 | `limits.forbidden` | Yes | A list of texts | The contract field `limits.forbidden` has no source. No machine enforces these texts. |
@@ -85,7 +85,7 @@ The folder is `docs/fork/worker-types/<type>/`.
 - An unknown field is refused, so a typing error does not disappear.
 - Three skills at most have a value different from `end`. They become the field `skills` of the contract.
 - `task` is the data folder of the task. Each type needs it for its result.
-- `Agent` is not permitted in `tools`. The field `helper` adds it.
+- `Agent` is not permitted in `tools`, so a type has no helper in the first version. See [Types that stay as text](#types-that-stay-as-text).
 - `quality`, `budget`, and `limits.hidden` of the contract are not in the type.
   `instructions.md` owns the proof, the budget waits for measurements, and the tenant owns the hidden data.
 
@@ -106,7 +106,6 @@ Valid `type.json`, for the folder `back-end`:
     { "name": "ponytail-review", "from": "home", "open": "end", "required": false }
   ],
   "tools": ["Bash", "Edit", "Read", "Skill", "WebFetch", "WebSearch", "Write"],
-  "helper": "Explore",
   "hooks": ["skill-gate", "commit-check"],
   "limits": {
     "write": ["copy", "task"],
@@ -172,6 +171,23 @@ It is refused for six reasons:
 5. `limits.write` has no `task`, so the reviewer cannot write its result.
 6. `plugin` is not a field.
 
+### Types that stay as text
+
+The first version has no helper and no connector.
+A type that needs one of them stays a text that the lead copies, as today:
+
+| Type | Needs |
+|---|---|
+| `figma-designer` | The Figma connector |
+| `researcher` | A helper, when its external skill `deep-research` gives work to helpers |
+| `organizer` | The connectors of its sources, for example mail and calendar |
+
+A later version needs these parts first:
+
+- **Helper:** a deny rule for each helper that is not selected, and a comparison of the `agents` list before the terminal exists.
+  `Explore` has no file tool that writes, but it has the shell, and it wrote a file in the copy (X19). It is thus not a read-only helper.
+- **Connector:** a name in the type, its address in the home, and a comparison of the connector list.
+
 ## Private configuration of a home
 
 `config/worker-types.json` is local and not in Git.
@@ -181,9 +197,8 @@ A lead home does not inherit it.
 | Public, in the type folder | Private, in the home |
 |---|---|
 | The name of an external skill, and when it must open | The folder of that skill |
-| The name of a connector | The file with its address |
 | The global rules of the fork | The additional rules of the user |
-| The names of the hooks | The hooks of the user, for example `secret-scan`, and the deny rules of the user |
+| The names of the hooks | The hooks and the deny rules of the user, and the list of those that a worker does not need |
 
 Valid `config/worker-types.json`:
 
@@ -196,7 +211,6 @@ Valid `config/worker-types.json`:
     "engineering-standard": "/home/me/skills/engineering-standard"
   },
   "rules": ["/home/me/rules/worker-rules.md"],
-  "connectors": { "figma": "/home/me/connectors/figma.json" },
   "claude": {
     "hooks": {
       "PreToolUse": [
@@ -204,7 +218,8 @@ Valid `config/worker-types.json`:
       ]
     },
     "permissions": { "deny": ["Bash(git push --force *)"] }
-  }
+  },
+  "dropped": ["/home/me/hooks/status-sound.sh", "notes@example-plugins"]
 }
 ```
 
@@ -219,8 +234,26 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 ```
 
 - `claude` permits only `hooks` and `permissions.deny`. These can add a refusal, and they cannot remove one.
+- `dropped` names each hook command, deny rule, or enabled plugin of the user that a worker does not get.
 - The file contains no secret. The login stays in the account folder, and the present account settings select it.
-- A user with a login in the user settings, for example `apiKeyHelper`, cannot use a type at first. See [Limits of this design](#limits-of-this-design).
+- A user with a login in the user settings, for example in `apiKeyHelper` or `env`, cannot use a type at first. See [Limits of this design](#limits-of-this-design).
+
+### Hooks and deny rules of the user
+
+A safety hook must not disappear without a report.
+Before the terminal exists, the start reads the user settings of the selected account.
+It compares these entries with the home file:
+
+| Entry in the user settings | The home file must contain |
+|---|---|
+| A hook | The same event, matcher, and command in `claude.hooks`, or the command in `dropped` |
+| A deny rule | The same rule in `claude.permissions.deny`, or in `dropped` |
+| An enabled plugin | Its name in `dropped`, because a plugin can contain a hook |
+
+- The start is **refused** for each other entry, and the error gives the name of each one.
+- A new hook of the user thus refuses the next start until the home decides.
+- A user settings file that is damaged or not readable also refuses the start. An absent file has no entries.
+- The start reads only these entries. It never writes the user settings.
 
 ## Start of a worker with a type
 
@@ -228,17 +261,23 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 The task record keeps `worker_type=<type>@v<number>`, and a new start of the task uses it.
 When the task has a contract, the type comes from its field `type`, and a different option is refused.
 
+The start refuses `--worker-type` in these cases, because the limits would not reach the session:
+
+- The terminal backend is `t3code`. Its server starts the agent, and it does not use the start options.
+- The launch command is a raw command, because its content is unknown.
+
+These two facts come from the code of `bin/fm-spawn.sh` and were not run.
+
 `bin/fm-worker-type.sh build` writes `state/<id>.worker-type/`:
 
 | Part | Content | Option for Claude Code |
 |---|---|---|
 | `plugin/` | A copy of each selected skill folder | `--plugin-dir` |
-| `rules.md` | `shared.md`, `instructions.md`, the rules of the home, and the list of missing skills | `--append-system-prompt-file` |
-| `connectors.json` | Only the connectors of the type | `--strict-mcp-config --mcp-config` |
+| `rules.md` | `shared.md`, `instructions.md`, the rules of the home, the missing skills, and the project skills that are off | `--append-system-prompt-file` |
 | `settings.json` | Session keys, hooks, and limits | `--settings` |
 | `skills.txt` | The skills that the runtime reported | Read by `skill-gate` |
 
-The start adds two options: `--setting-sources project` and `--tools=<list>`.
+The start adds three options: `--setting-sources project`, `--tools=<list>`, and `--strict-mcp-config`, which loads no connector.
 
 `settings.json` contains:
 
@@ -249,7 +288,7 @@ The start adds two options: `--setting-sources project` and `--tools=<list>`.
 | `disableAllHooks` | `false` | A settings file of the project can turn all hooks off. |
 | `disableBundledSkills` | `true` | Sixteen skills of Claude Code stay in the list. |
 | `skillOverrides` | `off` for each skill that is not selected | The skills of the project stay in the list. |
-| `syncClaudeAiSkills`, `syncClaudeAiPlugins`, `autoMemoryEnabled` | `false` | Skills, plugins, and notes of the account can enter the session. |
+| `autoMemoryEnabled` | `false` | Notes of the account can enter the session. |
 | `hooks` | The [hooks](#hooks) | No check runs. |
 | `permissions` | The [write limits](#refusal-of-a-write) | No write is refused. |
 
@@ -259,11 +298,27 @@ The start adds two options: `--setting-sources project` and `--tools=<list>`.
 Without `project`, the worker does not get the rules of the project.
 The project cannot lift a limit of the start, because the `--settings` value has priority and refusals add up.
 
+- The skills of the project are off, also when the rules of the project require one.
+- `rules.md` therefore names each one with its path, and the worker can read its file.
+
 ### Check before the terminal exists
 
-The start runs `claude -p /cost` with the same options in the copy.
+The check has two parts, because the first part reads a copy of the settings.
+
+**Part 1, the lists.** The start runs `claude -p /cost` in the copy, with the options of the start and these differences:
+
+- `--settings` names a copy of `settings.json` with `disableAllHooks: true`.
+  Without this, the hooks of the start and of the project run before the worker exists.
+  A slow hook can then use the complete time limit.
+- `--no-session-persistence` prevents a saved conversation in the account folder.
+- The command gets the account and the task environment of the launch.
+
 This command makes no model call, and it took 0.3 seconds in the test.
 Its first message gives the version, the skills, the tools, and the connectors.
+
+**Part 2, the settings.** `jq` reads the real `settings.json` again.
+It compares each key, each deny rule, and each hook with the expected value, and it refuses an unknown key.
+This is necessary because an incorrect key name gives correct lists and no warning.
 
 | Result | Action |
 |---|---|
@@ -272,8 +327,10 @@ Its first message gives the version, the skills, the tools, and the connectors.
 | A selected skill is absent | Refuse, and name the skill |
 | An additional tool or connector | Refuse, and name it |
 | The version is older than 2.1.314 | Refuse, because the write limit does not exist there |
+| The settings do not agree in part 2 | Refuse, and name the key |
 | No answer in 30 seconds | Refuse, and say that the runtime did not answer |
 
+- For a new start of a task, the build and the check are complete before the old agent stops. After a refusal, the old agent continues.
 - This check is necessary. Claude Code ignored a damaged settings file and an absent plugin folder without an error.
 - The list does not contain a skill with `user-invocable: false`.
   The start thus reads that key from the selected skills, and it does not expect them in the list.
@@ -303,7 +360,7 @@ One function writes all hooks into `settings.json`.
 | `activity` | Start script | Always |
 | `resource-guard` | Start script | When the machine has `config/machine-guard` |
 | `skill-gate` (D5) | Type | When `hooks` names it. The value comes from the `open` fields. |
-| `commit-check` (D12) | `config/commit-check` | As D12 does it, for each change. When the type names it and the project has no section, the start reports that. |
+| `commit-check` (D12) | `config/commit-check` | As D12 does it, for each change. When the type names it, the start reports a project without a section. Before the merge of PR 31, the start reports that the check does not exist. |
 | Hooks of the user | Home | Always |
 | `contract-check` (K5) | Start script | After K5. It replaces the end command in the same settings file. |
 
@@ -328,24 +385,27 @@ Two layers refuse a write.
 
 `permissions.blockWritesOutsideWorkingDirectories` refuses `Write`, `Edit`, and `NotebookEdit` outside the working folders.
 It is active in each permission mode, also when the start skips the permission questions.
-It also applies to a helper.
-The working folders are the copy and the present folders of the task.
+The working folders are the copy and the four present folders of a task.
+These folders are the launch messages of the home, the steering inbox of the task, its data folder, and `.agents/skills` of the code root.
 A deny rule then closes a part of them:
 
 | Path | Rule | Reason |
 |---|---|---|
 | `.agents/skills` of the code root | `Edit` denied | It is a working folder only for reading. |
-| `brief.md` and `contract.json` of the task | `Edit` denied | The lead owns them. |
+| `state/operational-inbox` | `Edit` denied | All tasks of the home share it, and it also has messages to the lead. The worker only reads its launch message. |
+| `brief.md`, `launch-brief.md`, and `contract.json` of the task | `Edit` denied | The lead and the start script own them. |
 | The copy, when `limits.write` has no `copy` | `Edit` denied | A reviewer does not change the work. |
 
-- The steering inbox gets no deny rule.
+- The steering inbox of the task gets no deny rule.
   A deny rule also refuses `mv`, and the worker needs `mv` to confirm a message.
+  The worker can thus change or add a message in its own inbox, and this route stays open.
 - The worker writes its status line with a shell command, so the tool limit does not stop it.
 
 ### No lock
 
 - The refusal names the path and the permitted folders, so the worker can select a correct path.
 - `rules.md` says what to do when the work needs a different folder: send `blocked`, with the path and the reason.
+- The file tools cannot write to the temporary folder of the task. `rules.md` names the session folder for temporary files, which stays available.
 - The status file and the inbox stay available in both layers, so the worker can always report.
 - A refused write does not stop the turn and does not start a count.
 
@@ -354,8 +414,11 @@ A deny rule then closes a part of them:
 | Route | Tool limit | System limit |
 |---|---|---|
 | A shell command writes outside the working folders | **Open** | Closed |
-| A program or a script writes to a path with a deny rule | **Open**. Only simple commands, such as `>`, `tee`, `cp`, and `mv`, are refused there. | Closed for `.agents/skills`, the instructions, and the contract |
-| A connector writes with its own process | **Open** | Closed |
+| A program or a script writes to a path with a deny rule | **Open**. Only simple commands, such as `>`, `tee`, `cp`, and `mv`, are refused there. | Closed for `.agents/skills`, the launch messages, the instructions, and the contract |
+| A file tool or a shell command changes a message in the steering inbox of the task | **Open** | **Open**, because the worker must confirm its messages |
+| A file tool changes a launch message of a different task | Closed | Closed |
+| A program changes a launch message of a different task | **Open** | Closed |
+| A connector writes with its own process | Closed, because the first version loads no connector | Closed |
 | A symbolic link in the copy | Closed for the file tools | Closed |
 | The worker writes a settings file of the project with a file tool | Closed | Closed |
 | The worker writes a settings file of the project with a shell command | Open, but it can only add a hook. It cannot remove a hook of the start or lift the write limit. | The same |
@@ -376,8 +439,9 @@ A session with a tenant thus has this layer, after the list also obeys `limits.w
 For a session without a tenant, the same program gets a mode that changes only the writes:
 
 - The complete file system is visible and read-only.
-- The permitted folders, the Git data of the copy, the status file, and the inbox stay writable.
+- The permitted folders, the Git data of the copy, the status file, and the steering inbox of the task stay writable.
 - The temporary folder of the task and the account folder also stay writable.
+- The launch messages of the home are read-only.
 - The network, the environment, and the process list stay as they are.
 
 The mode is on when `config/worker-types.json` later gets a field for it. The build task owns that field.
@@ -400,7 +464,7 @@ Each statement in this table comes from the documentation, read on 2026-12-23, a
 | Devin | Not found | `--sandbox` limits the writes with `bwrap`. | [Sandbox](https://docs.devin.ai/cli/sandbox) |
 | Kimi | An agent file excludes tools. | A hook can refuse a call. | [Agents](https://github.com/MoonshotAI/kimi-cli/blob/main/docs/en/customization/agents.md), [hooks](https://github.com/MoonshotAI/kimi-cli/blob/main/docs/en/customization/hooks.md) |
 | Command Code | A setting selects the skills. | A permission rule and a hook can refuse a call. | [Skills](https://commandcode.ai/docs/skills), [permissions](https://commandcode.ai/docs/permissions) |
-| Cortex | `--disallowed-tools` removes a tool. | A sandbox for commands exists. | [Options](https://docs.snowflake.com/en/user-guide/cortex-code/cli-reference), [security](https://docs.snowflake.com/en/user-guide/cortex-code/security) |
+| Cortex | `--disallowed-tools` removes a tool. | Not clear. One page says that a sandbox for commands exists, and also that local code is not in a sandbox. | [Options](https://docs.snowflake.com/en/user-guide/cortex-code/cli-reference), [security](https://docs.snowflake.com/en/user-guide/cortex-code/security) |
 | Hermes | `--toolsets` selects groups of tools. | Not found | [Options](https://hermesagent.com/docs/reference/cli-commands) |
 | Cursor, Antigravity, muse, Rovo, Kiro, Polytoken, Abacus AI | Not examined sufficiently for a statement | Not examined sufficiently | - |
 
@@ -419,16 +483,16 @@ What happens for each runtime that is not Claude Code:
 |---|---|
 | Global rules in the user file `CLAUDE.md` | `shared.md`, and the files in `rules` of the home |
 | External skills and plugins | `skills` of the home. The start copies only the skill folder, so the other skills and the hooks of a plugin do not load. |
-| Hooks, for example `secret-scan` | `claude.hooks` of the home |
-| Deny rules | `claude.permissions.deny` of the home |
-| Connectors | `connectors` of the home |
+| Hooks, for example `secret-scan` and `product-design-gate` | `claude.hooks` of the home. An absent one refuses the start. |
+| Deny rules | `claude.permissions.deny` of the home. An absent one refuses the start. |
+| Connectors, for example for library documentation | None in the first version. The brief additions already say to record that and to continue. |
 | Model and effort | `type.json`. An option of the start has priority, and the record keeps the difference. |
 | Acceptance of the warning for skipped permission questions | `settings.json` of the session |
 | Login | No change. The account folder keeps it. |
 
 - The rules are in the system prompt, so they stay after the session makes its context smaller.
 - A resumed conversation keeps the system prompt of its first start. A changed type thus reaches a resumed worker only later.
-- The first home must compare its user settings with this table before it turns the design on.
+- The start [compares](#hooks-and-deny-rules-of-the-user) the hooks, the deny rules, and the plugins. The other rows need a decision of the home.
 
 ## Tenant limit and the type
 
@@ -447,34 +511,37 @@ Together, the session would thus have each tool of both lists, and the type coul
 |---|---|
 | The home has no `config/worker-types.json` | `--worker-type` is refused, and each other start is as it is today. This is the default. |
 | The start has no `--worker-type`, and the contract gives none | The start is as it is today, with the user settings and the hooks in the copy. |
-| A lead copies the type text into the brief | It works as it does today. |
+| A lead copies the type text into the brief | It works as it does today, because the old files stay unchanged until T7. |
+| A lead with an old charter | It continues to read the old files until T7. |
 | A task that runs when the design is turned on | No change until it ends. |
 | A new start of a task with an older version of its type | It uses the present version and records it. It is not refused. |
 | A lead or the Orchestrator | No change. A type is only for a worker. |
 
-**Step back for one task:** start it again with `--worker-type none`. The record loses the type.
+**Step back for one task:** `bin/fm-control.sh <task> relaunch --worker-type none`. The record loses the type.
+This option does not exist now, and T4 adds it.
 **Step back for a home:** delete `config/worker-types.json`.
 Each later start is as it was before, and a task with a recorded type starts without it and reports that.
 A running session keeps its limits until its next start.
-**Full return:** revert the PR of the start script. The type folders stay readable as normal text.
+**Full return:** revert the PR of the start script. Before T7, the old files are still there. The type folders stay readable as normal text.
 
 ## Build tasks
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
-| T1 | - | `bin/fm-worker-type.jq`, `tests/fm-worker-type.test.sh` | The form of `type.json` and of `config/worker-types.json` | The valid examples of this document pass, and the invalid ones are refused with each reason |
-| T2 | T1 | `docs/fork/worker-types/`, `docs/fork/charters/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Move each type into its folder, and correct the links | Each folder passes the form check, and each skill with `from: repo` exists |
-| T3 | T2 | `bin/fm-worker-type.sh`, `tests/fm-worker-type.test.sh` | Build the session folder, and compare the list of the runtime. No script calls it yet. | A missing skill, an additional skill, and a damaged settings file each give the correct result |
-| T4 | T3 | **`bin/fm-spawn.sh`**, `bin/fm-teardown.sh`, `docs/configuration.md`, `tests/fm-spawn-worker-type.test.sh` | Add `--worker-type`, the options, the record, and the cleanup. Refuse a type with a tenant. | A start without a type gives the same launch command as before |
-| T5 | T4, PR 36, PR 31 | **`bin/fm-spawn.sh`**, `bin/fm-skill-gate.sh`, `bin/fm-worker-type.sh`, `tests/fm-skill-gate.test.sh` | Take over `skill-gate`, and report a missing `commit-check` section | A worker with a type is refused before the skill opens, without a line in the brief |
-| T6 | T4 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Use the tools of both lists, and show the session folder | A type with an additional tool does not open that tool in the limit |
-| T7 | T5 | `tests/fm-worker-type-live-e2e.test.sh`, `docs/verification/runtime-backends.md`, `docs/fork/charters/`, `docs/fork/README.md` | Prove D4 with a real worker, and turn on the first home | A real session shows only the permitted skills and refuses a forbidden write |
+| T1 | - | `bin/fm-worker-type.jq`, `tests/fm-worker-type.test.sh`, `bin/fm-test-run.sh`, `docs/scripts.md` | The form of `type.json` and of `config/worker-types.json` | The valid examples of this document pass, and the invalid ones are refused with each reason |
+| T2 | T1, PR 36 | `docs/fork/worker-types/back-end/`, `docs/fork/worker-types/reviewer/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Add the folders of two types. Change no old file. | Each folder passes the form check, and it agrees with its old file |
+| T3 | T2 | `bin/fm-worker-type.sh`, `tests/fm-worker-type.test.sh`, `docs/scripts.md` | Build the session folder, compare the user settings, do the check before the terminal, and print a type as text. No script calls it yet. | A missing skill, an additional skill, an absent user hook, and a damaged settings file each give the correct result |
+| T4 | T3 | **`bin/fm-spawn.sh`**, `bin/fm-control.sh`, `bin/fm-teardown.sh`, `docs/configuration.md`, `tests/fm-spawn-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `bin/fm-test-run.sh` | Add `--worker-type` to the start and to `relaunch`, with the record and the cleanup. Refuse a type with a tenant, with `backend=t3code`, and with a raw launch command. | A start without a type gives the same launch command as before |
+| T5 | T4, PR 36 | **`bin/fm-spawn.sh`**, `bin/fm-brief.sh`, `bin/fm-skill-gate.sh`, `bin/fm-worker-type.sh`, `tests/fm-skill-gate.test.sh` | Take over `skill-gate` | A worker with a type is refused before the skill opens, without a line in the brief |
+| T6 | T4 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Use only the tools that are in both lists, and show the session folder | A type with an additional tool does not open that tool in the limit |
+| T7 | T5 | `tests/fm-worker-type-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/fork/charters/`, `docs/fork/worker-types/`, `docs/documentation-audiences.json`, `docs/fork/README.md` | Prove D4 with a real worker, turn on the first home, and remove the two old files | A real session shows only the permitted skills and refuses a forbidden write |
 | T8 | T6 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh`, `docs/configuration.md` | Add the system limit for writes | A shell command cannot write outside the list, and the worker can commit and report |
 
 ```mermaid
 flowchart LR
   T1 --> T2 --> T3 --> T4
-  G[PR 36 and PR 31] --> T5
+  G[PR 36] --> T2
+  G --> T5
   T4 --> T5
   T4 --> T6
   T5 --> T7
@@ -483,10 +550,25 @@ flowchart LR
 
 - T4, T5, T6, and T8 change `bin/fm-spawn.sh`, so they run in sequence. K5 and K7 of [`worker-contract.md`](worker-contract.md#build-tasks---planned) also change it.
 - T7 completes D4. T8 is an additional protection, and it needs the package `bubblewrap` on the host.
-- T1 to T3 change no start, so they can start immediately after the merge of this design.
+- T1 can start immediately after the merge of this design. T2 waits for PR 36, because that PR changes `back-end.md`.
+- T1 to T3 change no start and no present file of a type.
+- PR 31 is not necessary for a task. Only the report about its missing section needs it.
+- T7 puts its test copy outside the temporary folder of Claude Code, because no `CLAUDE.md` loads there.
 - When K5 merges, its end command replaces the end entry in the settings file. When K7 merges, it supplies the type.
 - D7 uses `required: true`, and D8 uses the check before the terminal.
 - D10 adds a hook name, and D11 reads `worker_type=` from the record.
+
+### Two copies of a type until T7
+
+From T2 to T7, `back-end` and `reviewer` exist two times: as the old file and as the folder.
+
+- A test in T2 compares both. The sections "Rules", "Limits", "Proof", and "Result" must have the same text.
+  The model, the effort, the skill names, and the gate value must agree with `type.json`.
+- A change of only one copy thus fails that test.
+- In T7, the worker of that task removes the two old files, only after these two steps:
+  1. The charter templates tell a lead to use `--worker-type`, or `bin/fm-worker-type.sh text <type>` when the home has the design off.
+  2. The Orchestrator puts the same text into the charter of each present lead home.
+- The other types and `shared.md` keep their files. Each other type gets its folder in its own later change, with the same two steps.
 
 ## Experiments
 
@@ -515,17 +597,21 @@ Most sessions used `claude -p`. The rows with "interactive" used a terminal sess
 | X15 | A damaged `--settings` file, an incorrect value, and an absent `--plugin-dir` | No error in each case, and a session without the limits |
 | X16 | `claude -p /cost --output-format stream-json --verbose` with the options of X5 | Lists of skills, tools, and connectors, and the version, in 253 ms. No turn and no cost. The server address was not reachable. |
 | X17 | A skill with `user-invocable: false` | It is not in the start list, but the model gets it and can open it. `skillOverrides` with `off` refuses it. |
-| X18 | `--strict-mcp-config --mcp-config FX/m.json`, and a `.mcp.json` in the project | Only the connector of the start |
-| X19 | A deny rule `Agent(general-purpose)`, and `--tools Read,Agent,Write` | That helper was refused. `Explore` started and had no write tool. Without the deny rule, the write of a helper outside the copy was refused. |
+| X18 | `--strict-mcp-config` with one connector of the start, and a `.mcp.json` in the project | The connector of the project did not load |
+| X19 | A deny rule `Agent(general-purpose)`, and a tool list with `Agent`, `Write`, and `Bash` | Only that helper was refused. `Explore` had no `Write`, but it wrote a file in the copy with the shell. The helper `claude` wrote in the copy with `Write`. A write of a helper with a file tool outside the copy was refused. |
 | X20 | `--tools=Bash,Read,Edit --tools=Read,Write` | The session had all four tools |
 | X21 | A deny rule on an inbox folder | `mv` of a message in that folder was refused |
 | X22 | `--append-system-prompt` and `--append-system-prompt-file` together | Both texts arrived |
 | X23 | A read-only file system from `unshare`, with the copy, the task folder, and the account folder writable | `python3`, the shell, and the file tool were refused outside. A commit in the copy passed. |
 | X24 | X23 with a read-only account folder | The session worked, but it could not save its conversation |
+| X25 | X16 with hooks for the start and the end of a session, without and with `disableAllHooks: true` and `--no-session-persistence` | Without: three hooks ran, one of them from the project, and one conversation was saved. With: no hook, no conversation, and the same lists. |
+| X26 | A deny rule on `operational-inbox` and `launch-brief.md` | Both writes were refused. The worker could read the launch messages and write `result.json`. |
 
 - `--tools Bash,Read start` reads the instructions as a tool name. The start must use the form `--tools=<list>`.
 - X23 used `unshare`, because `bwrap` is not installed on the test host. The mode with `bwrap` is **not tested**.
-- The three settings against synchronized skills, plugins, and notes come from the [settings reference](https://code.claude.com/docs/en/settings-reference) and are **not tested**.
+- Synchronized [skills](https://code.claude.com/docs/en/skills) and [plugins](https://code.claude.com/docs/en/plugins/loading#synced-plugins) do not load without the source `user`, says the documentation. This is **not tested**.
+- The start sets no key against them, because `syncClaudeAiSkills: false` can move files of the shared account folder.
+- `autoMemoryEnabled` comes from the [settings reference](https://code.claude.com/docs/en/settings-reference) and is **not tested** alone.
 - [`bin/fm-live-lab.sh`](../../bin/fm-live-lab.sh) already starts sessions without the user settings and with a normal login. This design did not repeat that test.
 - The documentation of [write limits](https://code.claude.com/docs/en/permissions#working-directories) and of [settings](https://code.claude.com/docs/en/settings) agrees with X6 to X12.
 
@@ -554,9 +640,10 @@ Most sessions used `claude -p`. The rows with "interactive" used a terminal sess
 ## Limits of this design
 
 - The proof of a skill list is from the start of the session. A later change by the worker is possible (X13).
-- The home must name each private skill, hook, and rule. A forgotten entry is absent without a report, when no type names it.
+- A private rule file or skill that the home does not name is absent without a report, when no type names it. A hook, a deny rule, or a plugin gives a refusal.
+- Hooks of a different source, for example managed settings, are not in the comparison. Claude Code loads managed settings in each session.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
-- A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper` and `autoMode`.
+- A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper`, `env`, and `autoMode`.
 - `limits.forbidden` is text for the worker. No machine enforces it.
 - Skills in subfolders of the project can load later, when the worker opens a file there. This was not tested.
 - Each new version of Claude Code can change an option. T7 adds a live test, and the check before the terminal finds a changed list.
