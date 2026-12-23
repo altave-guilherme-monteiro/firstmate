@@ -2412,6 +2412,247 @@ EOF
   pass "secondmate teardown raw-removes plain-clone homes, including a leaked read-only strip dir"
 }
 
+lead_git() {
+  git -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' "$@"
+}
+
+make_standalone_lead() {  # <name>
+  local name=$1 copy
+  LEAD_PARENT="$TMP_ROOT/unlanded-$name/parent"
+  LEAD_SUB="$TMP_ROOT/unlanded-$name/lead"
+  mkdir -p "$LEAD_PARENT/state" "$LEAD_PARENT/data" "$LEAD_SUB/state" "$LEAD_SUB/projects"
+  mark_firstmate_home "$LEAD_SUB"
+  printf 'domain\n' > "$LEAD_SUB/.fm-secondmate-home"
+  fm_write_secondmate_meta "$LEAD_PARENT/state/domain.meta" "$LEAD_SUB"
+  printf '%s\n' "- domain - design domain (home: $LEAD_SUB; scope: design domain; projects: alpha; added 2026-06-22)" \
+    > "$LEAD_PARENT/data/secondmates.md"
+  for copy in alpha beta; do
+    fm_git_init_commit "$LEAD_SUB/projects/$copy"
+    fm_git_add_origin "$LEAD_SUB/projects/$copy" "$TMP_ROOT/unlanded-$name/$copy.git"
+    git -C "$LEAD_SUB/projects/$copy" fetch -q origin || fail "$name: could not fetch $copy"
+  done
+  LEAD_FAKE=$(make_fake_tmux "$TMP_ROOT/unlanded-$name/fake")
+}
+
+retire_standalone_lead() {
+  PATH="$LEAD_FAKE:$PATH" FM_HOME="$LEAD_PARENT" FM_FAKE_TMUX_LOG="$LEAD_PARENT/tmux.log" \
+    FM_FAKE_TMUX_CAPTURE="$LEAD_PARENT/pane.txt" "$ROOT/bin/fm-teardown.sh" domain "$@" 2>&1
+}
+
+lead_state() {
+  find "$LEAD_SUB" "$LEAD_PARENT/state/domain.meta" "$LEAD_PARENT/data/secondmates.md" -type f \
+    -exec cksum {} + 2>/dev/null | LC_ALL=C sort
+}
+
+assert_retirement_refused() {  # <label> <expected line>...
+  local label=$1 out rc=0 before expected
+  shift
+  before=$(lead_state)
+  out=$(retire_standalone_lead) || rc=$?
+  [ "$rc" -ne 0 ] || fail "$label: the retirement deleted unlanded work: $out"
+  for expected in "$@"; do
+    assert_contains "$out" "$expected" "$label: the refusal did not name the place"
+  done
+  [ -d "$LEAD_SUB/projects/alpha" ] || fail "$label: the home was removed"
+  assert_equals "$before" "$(lead_state)" "$label: the refusal changed the home, the route, or the record"
+  assert_no_grep 'kill' "$LEAD_PARENT/tmux.log" "$label: the refused retirement closed the endpoint"
+}
+
+test_retirement_refuses_unlanded_work_in_a_standalone_home() {
+  local alpha beta label
+  for label in unpushed other-branch no-remote uncommitted untracked stash; do
+    make_standalone_lead "$label"
+    alpha="$LEAD_SUB/projects/alpha"
+    : > "$LEAD_PARENT/tmux.log"
+    case "$label" in
+      unpushed) lead_git -C "$alpha" commit -q --allow-empty -m local ;;
+      other-branch)
+        git -C "$alpha" switch -q -c side && lead_git -C "$alpha" commit -q --allow-empty -m local && git -C "$alpha" switch -q main
+        ;;
+      no-remote) git -C "$alpha" remote remove origin ;;
+      uncommitted) echo more >> "$alpha/README.md" ;;
+      untracked) echo new > "$alpha/new.txt" ;;
+      stash) echo more >> "$alpha/README.md" && lead_git -C "$alpha" stash -q ;;
+    esac
+    case "$label" in
+      unpushed|other-branch|no-remote) assert_retirement_refused "$label" "projects/alpha: commits on no remote: 1" ;;
+      uncommitted|untracked) assert_retirement_refused "$label" "projects/alpha: uncommitted or untracked files: 1" ;;
+      stash) assert_retirement_refused "$label" "projects/alpha: stash entries: 1" ;;
+    esac
+  done
+  pass "a retirement refuses unpushed, uncommitted, and stashed work in a standalone home"
+}
+
+test_retirement_names_each_place_with_unlanded_work() {
+  make_standalone_lead places
+  : > "$LEAD_PARENT/tmux.log"
+  lead_git -C "$LEAD_SUB/projects/alpha" commit -q --allow-empty -m local
+  echo new > "$LEAD_SUB/projects/beta/new.txt"
+  assert_retirement_refused places "projects/alpha: commits on no remote: 1" "projects/beta: uncommitted or untracked files: 1"
+  pass "a retirement names each project copy with unlanded work"
+}
+
+test_retirement_refuses_a_copy_that_cannot_be_examined() {
+  local label
+  for label in plain-folder broken-repository unreadable-folder; do
+    [ "$label" != unreadable-folder ] || [ "$(id -u)" -ne 0 ] || continue
+    make_standalone_lead "$label"
+    : > "$LEAD_PARENT/tmux.log"
+    case "$label" in
+      plain-folder) mkdir "$LEAD_SUB/projects/notes" && echo work > "$LEAD_SUB/projects/notes/a.txt" ;;
+      broken-repository) echo broken > "$LEAD_SUB/projects/alpha/.git/HEAD" ;;
+      unreadable-folder)
+        mkdir "$LEAD_SUB/projects/alpha/closed" && echo work > "$LEAD_SUB/projects/alpha/closed/a.txt"
+        chmod 000 "$LEAD_SUB/projects/alpha/closed"
+        ;;
+    esac
+    assert_retirement_refused "$label" "cannot be examined"
+    [ "$label" != unreadable-folder ] || chmod 700 "$LEAD_SUB/projects/alpha/closed"
+  done
+  pass "a retirement refuses a project copy that it cannot examine"
+}
+
+test_retirement_of_landed_or_forced_standalone_homes_is_unchanged() {
+  local out rc
+  make_standalone_lead landed
+  echo '.env' >> "$LEAD_SUB/projects/alpha/.git/info/exclude"
+  echo secret > "$LEAD_SUB/projects/alpha/.env"
+  git -C "$LEAD_SUB/projects/beta" switch -q -c side
+  out=$(retire_standalone_lead) || fail "landed: the retirement must proceed: $out"
+  [ ! -d "$LEAD_SUB" ] || fail "landed: the home was not removed"
+
+  make_standalone_lead forced
+  lead_git -C "$LEAD_SUB/projects/alpha" commit -q --allow-empty -m local
+  echo new > "$LEAD_SUB/projects/beta/new.txt"
+  rc=0
+  out=$(retire_standalone_lead --force) || rc=$?
+  expect_code 0 "$rc" "forced: --force must behave as before: $out"
+  [ ! -d "$LEAD_SUB" ] || fail "forced: the home was not removed"
+  pass "a retirement of a landed home, or with --force, is as before"
+}
+
+make_submodule_lead() {
+  local library="$TMP_ROOT/unlanded-$1/library"
+  make_standalone_lead "$1"
+  fm_git_init_commit "$library"
+  fm_git_add_origin "$library" "$library.git"
+  git -C "$LEAD_SUB/projects/alpha" -c protocol.file.allow=always submodule add -q "file://$library.git" library \
+    || fail "$1: could not add the submodule"
+  lead_git -C "$LEAD_SUB/projects/alpha" commit -qm 'add library'
+  git -C "$LEAD_SUB/projects/alpha" push -q origin main || fail "$1: could not push alpha"
+}
+
+test_retirement_examines_the_submodules_of_a_project_copy() {
+  local label library expected out
+  for label in sub-untracked sub-new-commit sub-unpushed sub-other-branch sub-stash; do
+    make_submodule_lead "$label"
+    library="$LEAD_SUB/projects/alpha/library"
+    : > "$LEAD_PARENT/tmux.log"
+    expected="commits on no remote: 1"
+    case "$label" in
+      sub-untracked) echo new > "$library/new.txt"; expected="uncommitted or untracked files: 1" ;;
+      sub-new-commit) lead_git -C "$library" commit -q --allow-empty -m local ;;
+      sub-unpushed)
+        lead_git -C "$library" commit -q --allow-empty -m local
+        lead_git -C "$LEAD_SUB/projects/alpha" commit -qam 'move library'
+        git -C "$LEAD_SUB/projects/alpha" push -q origin main || fail "$label: could not push alpha"
+        ;;
+      sub-other-branch)
+        git -C "$library" switch -q -c side && lead_git -C "$library" commit -q --allow-empty -m local && git -C "$library" switch -q main
+        ;;
+      sub-stash)
+        echo more >> "$library/README.md" && lead_git -C "$library" stash -q
+        expected="stash entries: 1"
+        ;;
+    esac
+    assert_retirement_refused "$label" "projects/alpha/library: $expected"
+  done
+
+  make_submodule_lead sub-clean
+  out=$(retire_standalone_lead) || fail "sub-clean: the retirement must proceed: $out"
+  [ ! -d "$LEAD_SUB" ] || fail "sub-clean: the home was not removed"
+  pass "a retirement examines the submodules of a project copy"
+}
+
+make_linked_lead() {
+  local name=$1 copy
+  make_standalone_lead "$name"
+  LEAD_POOL="$TMP_ROOT/unlanded-$name/pool"
+  shift
+  for copy in "$@"; do
+    git -C "$LEAD_SUB/projects/alpha" worktree add -q -b "$copy" "$LEAD_POOL/$copy" \
+      || fail "$name: could not add the linked copy $copy"
+  done
+  : > "$LEAD_PARENT/tmux.log"
+}
+
+test_retirement_examines_the_linked_copies_of_a_project_copy() {
+  local out label
+
+  make_linked_lead linked-untracked one
+  echo new > "$LEAD_POOL/one/new.txt"
+  assert_retirement_refused linked-untracked "linked-untracked/pool/one: uncommitted or untracked files: 1"
+
+  make_linked_lead linked-two one two
+  echo new > "$LEAD_POOL/one/new.txt"
+  echo more >> "$LEAD_POOL/two/README.md"
+  assert_retirement_refused linked-two "linked-two/pool/one: uncommitted or untracked files: 1" \
+    "linked-two/pool/two: uncommitted or untracked files: 1"
+
+  make_linked_lead linked-broken one
+  echo broken > "$LEAD_POOL/one/.git"
+  assert_retirement_refused linked-broken "linked-broken/pool/one: cannot be examined"
+
+  if [ "$(id -u)" -ne 0 ]; then
+    make_linked_lead linked-closed one
+    chmod 000 "$LEAD_POOL"
+    assert_retirement_refused linked-closed "linked-closed/pool/one: cannot be examined"
+    chmod 700 "$LEAD_POOL"
+  fi
+
+  for label in linked-clean linked-gone; do
+    make_linked_lead "$label" one two
+    [ "$label" != linked-gone ] || rm -rf "${LEAD_POOL:?}/one"
+    out=$(retire_standalone_lead) || fail "$label: the retirement must proceed: $out"
+    [ ! -d "$LEAD_SUB" ] || fail "$label: the home was not removed"
+  done
+  pass "a retirement examines the linked copies of a project copy"
+}
+
+add_linked_copy_with_work() {
+  git -C "$LEAD_SUB/projects/alpha" worktree add -q -b odd "$LEAD_POOL/$1" || fail "could not add the linked copy"
+  echo new > "$LEAD_POOL/$1/new.txt"
+}
+
+test_retirement_skips_no_linked_copy_without_a_word() {
+  local records label
+
+  make_linked_lead line-end-inside
+  add_linked_copy_with_work $'mid\ndle'
+  assert_retirement_refused line-end-inside "dle: uncommitted or untracked files: 1"
+
+  make_linked_lead line-end-last
+  add_linked_copy_with_work $'last\n'
+  assert_retirement_refused line-end-last "cannot be examined"
+
+  for label in record-empty record-closed records-closed; do
+    [ "$label" = record-empty ] || [ "$(id -u)" -ne 0 ] || continue
+    make_linked_lead "$label" one
+    records="$LEAD_SUB/projects/alpha/.git/worktrees"
+    case "$label" in
+      record-empty) : > "$records/one/gitdir" ;;
+      record-closed) chmod 000 "$records/one/gitdir" ;;
+      records-closed) chmod 000 "$records" ;;
+    esac
+    assert_retirement_refused "$label" "projects/alpha: linked copies cannot be examined"
+    case "$label" in
+      record-closed) chmod 644 "$records/one/gitdir" ;;
+      records-closed) chmod 755 "$records" ;;
+    esac
+  done
+  pass "a retirement skips no linked copy without a word"
+}
+
 test_secondmate_force_teardown_discards_child_work() {
   local home subhome childproj childwt fakebin log
   home="$TMP_ROOT/force-teardown-home"
@@ -3582,6 +3823,13 @@ test_secondmate_force_teardown_sweeps_nested_homes
 test_secondmate_force_teardown_preserves_nested_restore_status
 test_secondmate_teardown_refuses_failed_leased_home_return
 test_secondmate_teardown_removes_plain_clone_home_without_treehouse_return
+test_retirement_refuses_unlanded_work_in_a_standalone_home
+test_retirement_names_each_place_with_unlanded_work
+test_retirement_refuses_a_copy_that_cannot_be_examined
+test_retirement_of_landed_or_forced_standalone_homes_is_unchanged
+test_retirement_examines_the_submodules_of_a_project_copy
+test_retirement_examines_the_linked_copies_of_a_project_copy
+test_retirement_skips_no_linked_copy_without_a_word
 test_secondmate_force_teardown_discards_child_work
 test_secondmate_force_teardown_refuses_duplicated_child_slot
 test_secondmate_force_teardown_preserves_child_on_unproven_lock
