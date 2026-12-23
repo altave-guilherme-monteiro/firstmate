@@ -207,7 +207,12 @@
 # secondmate retirement, every parent pending-reply record for that id (resolved
 # leftovers included) and its delivery confirmation is removed so retired mates
 # cannot leave durable reply expectations behind. Non-forced retirement refuses
-# while any of those records is still unresolved. Teardown then discards child
+# while any of those records is still unresolved. Without --force, retirement of
+# a standalone home also refuses, before the first change, while a project copy
+# in its projects/ has uncommitted or untracked files, a stash, or a commit on no
+# remote-tracking branch, or cannot be examined, and it names each one. Ignored
+# files and symbolic links are not examined, and a treehouse pool home does not
+# get this check. Teardown then discards child
 # work, kills child runtime endpoints, and removes the retired home. Removing a
 # leased home releases its durable treehouse lease so the pool slot is freed,
 # never left leased forever. If the treehouse return fails, teardown leaves the
@@ -3048,6 +3053,40 @@ t3code_secondmate_home_shutdown_barrier() {  # <home> <task-id>
   reap_task_worktree_processes "secondmate home" "$1"
 }
 
+project_copy_unlanded_work() {  # <copy>
+  local copy=$1 top changes stashes commits
+  if ! top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) || [ ! "$top" -ef "$copy" ] \
+    || ! changes=$(git --no-optional-locks -C "$copy" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) \
+    || [[ $'\n'$changes == *$'\n'warning:* ]] \
+    || ! stashes=$(git -C "$copy" stash list 2>/dev/null) \
+    || ! commits=$(git -C "$copy" rev-list --exclude=refs/stash --all --not --remotes -- 2>/dev/null); then
+    printf '%s: cannot be examined\n' "$copy"
+    return
+  fi
+  [ -z "$changes" ] || printf '%s: uncommitted or untracked files: %s\n' "$copy" "$(grep -c '' <<< "$changes")"
+  [ -z "$stashes" ] || printf '%s: stash entries: %s\n' "$copy" "$(grep -c '' <<< "$stashes")"
+  [ -z "$commits" ] || printf '%s: commits on no remote: %s\n' "$copy" "$(grep -c '' <<< "$commits")"
+}
+
+refuse_unlanded_standalone_home() {  # <home> <task-id>
+  local home=$1 copies copy work=''
+  [ -d "$home/projects" ] || return 0
+  ! firstmate_home_has_treehouse_slot "$home" || return 0
+  if copies=$(find -H "$home/projects" -mindepth 1 -maxdepth 1 -type d 2>/dev/null); then
+    while IFS= read -r copy; do
+      [ -z "$copy" ] || work+=$(project_copy_unlanded_work "$copy")$'\n'
+    done <<< "$copies"
+  else
+    work="$home/projects: cannot be examined"
+  fi
+  work=$(sed '/^$/d' <<< "$work")
+  [ -n "$work" ] || return 0
+  printf 'REFUSED: secondmate %s has unlanded project work, so nothing was changed:\n' "$2" >&2
+  printf '%s\n' "$work" | sed 's/^/  /' >&2
+  echo "Push or remove that work. --force discards it; use it only when the captain says to discard it." >&2
+  return 1
+}
+
 remove_firstmate_home() {  # <home> <label> <task-id> <backend>
   local home=$1 label=$2 expected_id=${3:-} backend=${4:-} abs_home_path process_event_backup pool_root
   [ -n "$home" ] || return 0
@@ -3791,6 +3830,7 @@ if [ "$KIND" = secondmate ]; then
   handoff_wake_retire_validate || exit 1
   pending_replies_recovery_validate initial || exit 1
   validate_firstmate_home_for_removal "$HOME_PATH" "secondmate home" "$ID" >/dev/null || exit 1
+  [ "$FORCE" = "--force" ] || refuse_unlanded_standalone_home "$HOME_PATH" "$ID" || exit 1
   if [ "$FORCE" = "--force" ]; then
     validate_firstmate_home_children_removal "$HOME_PATH" || exit 1
     preflight_descendant_task_locks "$HOME_PATH" || exit 1
