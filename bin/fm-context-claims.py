@@ -69,7 +69,8 @@ SIGNED_NAMES = secret_name(f"{SECRET_WORDS}|pwd")
 SECRET_OWNER = r"(?:\s+(?:of|for|to|do|da|de|dos|das|para)\s+[^=:]{1,40}?)?"
 PLAIN_VALUE = (
     r"""(?!["'`]?(?:none|null|nil|nada|nenhuma?|gpio ?\d{1,3}|\d[\d.,]* (?:per|por|a) """
-    r"(?:second|minute|hour|day|week|month|year|segundo|minuto|hora|dia|semana|mes|ano))(?![\w-]))"
+    r"""(?:second|minute|hour|day|week|month|year|segundo|minuto|hora|dia|semana|mes|ano))"""
+    r"""["'`]*(?=[\s,;)}\]|]|\.(?:\s|$)|$))"""
 )
 VALUE_WITH_DIGIT = PLAIN_VALUE + r"""["'`]?(?=[^\s"'`]*\d)(?![^\s]*/)[^\s"'`,.]{4,}"""
 VALUE_AFTER_SIGN = (

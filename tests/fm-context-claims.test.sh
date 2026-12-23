@@ -1052,7 +1052,8 @@ test_add_refuses_each_form_of_a_named_secret() {
     "| password | $value |" "| **Password** of the demo | \`$value\` |" \
     "The file has {\"password\": \"$value\"} in it." "The file has {\"Authorization\": \"Bearer $value\"} in it." \
     "The call sends Authorization: Bearer $value today." "The demo keeps **password**: $value in the file." \
-    "The demo sets pwd: $value in the file." "The demo sets DB_PWD=$value in the file."; do
+    "The demo sets pwd: $value in the file." "The demo sets DB_PWD=$value in the file." \
+    "The demo sets password: none!$value in the file."; do
     refuses_secret "form: ${claim%%"$value"*}" "$value" origin=user "claim=$claim"
   done
   for claim in 'The demo sets secret: none in the file.' 'A lamp of the board uses pin: GPIO17 today.' \
