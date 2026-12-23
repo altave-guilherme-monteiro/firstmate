@@ -59,7 +59,7 @@ The Orchestrator sends the result to the Scrum Master.
 4. Read `docs/fork/worker-types/shared.md` and the file of the type in the same folder.
 5. Copy the full text of both files into the `## Firstmate spec` part of the worker instructions.
 6. Write the goal, the success criteria, the references, and the exclusions above the copied text.
-7. Use the model and the effort of the type.
+7. Use the model and the effort of the type, and pass its gate value, if it has one, to `bin/fm-brief.sh --skill-gate`.
 8. When `config/crew-dispatch.json` gives another value for that work, use the configured value until the user changes it.
 9. A project of this home keeps its registered delivery settings.
 

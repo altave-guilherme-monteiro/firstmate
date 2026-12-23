@@ -1,6 +1,6 @@
 # Worker contract and `contract-check`
 
-Status: the form check, the worker messages, the lead messages, and the decision of `contract-check` are active, and all other parts are planned.
+Status: the form check, the worker messages, the lead messages, the decision of `contract-check`, and the calls of `proof-check` are active, and all other parts are planned.
 `bin/fm-contract.jq` checks the forms, and `bin/fm-message.sh` and `bin/fm-contract-check.sh` call it.
 No worker instructions name the message script yet, and no end of a turn and no supervisor calls the check yet.
 This document owns the exact form of the contract and of the messages, and the rules of `contract-check`.
@@ -89,7 +89,7 @@ The start script puts the contract into the launch instructions, so the worker s
 | `skills` | No | A list with three names at most | Type |
 | `tools`, `hooks` | No | A list of texts | Type |
 | `helper` | No | A text | Type |
-| `limits` | No | `write`, `hidden`, and `forbidden`, each a list of texts | Type |
+| `limits` | No | `write`, `hidden`, and `forbidden`, each a list of texts. Optional: `hosts`, a list of host names or addresses. | Type |
 | `quality` | No | `commit`, `pr`, and `proof`, each a text | Type |
 | `budget` | No | `minutes` and `tokens`, each a positive integer | Type |
 | `record` | No | Names with a text, a number, or a boolean | Start check |
@@ -97,7 +97,8 @@ The start script puts the contract into the launch instructions, so the worker s
 
 - A field without a source today is not necessary. The task that supplies its source makes it necessary.
 - An unknown field is refused, so a typing error does not disappear. The exception is a name in `record`.
-- When `limits`, `quality`, `budget`, or `examines` exists, each of its members is necessary.
+- When `limits`, `quality`, `budget`, or `examines` exists, each of its members is necessary. `limits.hosts` is the exception.
+- A host has no pattern, user, or port. [`named-host`](named-host-and-card-shape.md) permits only these hosts.
 - `examines` names the task, the commit, and the kind of work that the reviewer examines.
   `task` is a task identifier that is different from `worker`.
   `head` is a full commit, or `null` for work without a commit.
@@ -186,12 +187,13 @@ They can change the order of the text in the terminal.
 | Wait | Worker | `data/<id>/messages/<key>.json` | `paused [key=<key>]`, with `[wait=job]` for a job of the session |
 | Result, all criteria pass | Worker | `data/<id>/result.json` | `done` |
 | Result, one or more criteria fail | Worker | `data/<id>/result.json` | `failed` |
-| Proof | Reviewer | `data/<id>/result.json` | `done`, also for the verdict `fail` or `not-run` |
+| Proof | Reviewer | `data/<id>/result.json` | `done`, also for the verdict `fail` or `not-run`. With `examines`, the text starts with `proof <verdict>:`. |
 | Answer | Lead | Inbox record | `resolved [key=<key>]`, through `--resolve-key` of `bin/fm-send.sh` |
 | Change | Lead | `data/<id>/contract.json` and an inbox record | - |
 | Fix list, stop | Lead | Inbox record | - |
 
-- The text of the status line is `summary`. The definition of done in the instructions continues to own the text of a ready report.
+- The text of the status line is `summary`. For a proof of a contract with `examines`, `proof <verdict>: ` is in front of it.
+  The definition of done in the instructions continues to own the text of a ready report.
 - The script writes the file first with a rename, and then it writes the status line.
   After a stop between the two writes, the worker runs the same command again.
 - The status line uses the present append command of the instructions, with its fleet record and its notification.
@@ -210,6 +212,8 @@ They can change the order of the text in the terminal.
 - The script refuses a `summary` in which the present readers read a key, a different time, or a different wait type.
 - It refuses a link at the `messages` folder or at the status file, and a folder at the path of a message file.
   It also refuses a status file that it cannot read.
+- After the form check of a proof of a contract with `examines`, and before it writes, the script calls [`proof-check`](proof-check.md#proof-check).
+  A refusal of that check, and a check that did not run, write nothing.
 - Before the script writes a `done` line, it calls `fm_dod_accept_ship_done`.
 - A new result replaces the old one, because a new result answers a fix list or a change.
   The mode `local-only` has [a different rule](#corrections-in-the-local-only-mode).
@@ -447,7 +451,7 @@ A verdict that does not agree with the criteria is refused.
 When the contract has `examines`, `of` and `head` are equal to `examines.task` and `examines.head`.
 The `proof` of each criterion with `pass` or `fail` is then [the name of a run](#names-and-keys).
 Without `examines`, `proof` can be any text.
-The later check [`proof-check`](proof-check.md#proof-check) (D10) examines the runs and decides if the evidence is sufficient.
+With `examines`, the check [`proof-check`](proof-check.md#proof-check) (D10) also examines the runs and decides if the evidence is sufficient.
 
 Valid `proof`:
 
@@ -644,7 +648,7 @@ flowchart TD
 
 | End | Permit | Refuse |
 |---|---|---|
-| Result or proof | The message is valid. Its `done` or `failed` line is the newest worker line. No inbox record has a higher number than `seen`. For a change, `head` is the commit of the copy, and the copy has no uncommitted file. | A condition is false. An example is an old result after a fix list. |
+| Result or proof | The message is valid. Its `done` or `failed` line is the newest worker line. No inbox record has a higher number than `seen`. For a change, `head` is the commit of the copy, and the copy has no uncommitted file. For a proof of a contract with `examines`, `proof-check` accepts it. | A condition is false. An example is an old result after a fix list. |
 | Question | The message is valid. No inbox record has a higher number than `seen`. The newest line of its key is its own line or a `captain-held` line, and no `done` or `failed` line follows. | A condition is false. Examples are an answer, a normal text, a stop message, or a later result. |
 | Blocker | The same rule as for a question | The same rule as for a question |
 | Wait for a job of the session | The message is valid, and its line is the present declared wait. No inbox record has a higher number than `seen`, and `until` is in the future. The runtime reports a running job, or it cannot report jobs. | `until` is in the past, or the runtime reports that no job runs. |
@@ -679,6 +683,8 @@ flowchart TD
 - When `jq` is absent, the contract is not readable, or the status file is a link or is not readable, the worker cannot correct the cause.
   The check permits the end immediately and opens the same blocker.
   It writes no line through a link, and then only the present monitor of the status file tells the lead.
+- The same applies when `proof-check` did not run, for example because a tool is absent or the check reached its time limit.
+  It is then not a refusal and not an acceptance.
 - A damaged or unreadable count is 0, and the check writes it again.
   A count file that is not a regular file is damaged, and so is a count for a different inbox number.
   When the check cannot write the count, it permits the end and opens the same blocker.
@@ -713,7 +719,7 @@ flowchart TD
 |---|---|---|
 | `skill-gate` (D5) | Before the first edit, and at the end | Its end part runs only for a result. A worker with a question must not need a review first. |
 | `commit-check` (D12) | Before a commit | It does not run at the end. `head` and the clean copy prove that the last work is in a commit. |
-| `proof-check` (D10) | At the end of a reviewer | It runs after `contract-check`, for a proof. |
+| `proof-check` (D10) | At the end of a reviewer | It is a part of `contract-check`, for a proof of a contract with `examines`. It is active. |
 
 - The checks at the end use one count of refusals and one text, so their limits do not add up.
 - The end command records idle and wakes the lead on each path that permits the end, also after an internal error.

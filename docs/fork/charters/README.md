@@ -3,7 +3,7 @@
 These files are the charter templates of the fork leads.
 [`../../architecture/agent-hierarchy.md`](../../architecture/agent-hierarchy.md) owns the roles.
 [`../worker-types/`](../worker-types/) holds the worker types that a lead copies into worker instructions.
-Nothing enforces a charter or a worker type yet.
+Nothing enforces a charter or a worker type yet, except the [skill gate](../../architecture/agent-hierarchy.md#skill-gate---partial) of a task that carries its value.
 
 | Template | `ROLE` | Model and effort |
 |---|---|---|

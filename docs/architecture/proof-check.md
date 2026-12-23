@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: the form rules of build task P1 are active, and all other parts are planned.
+Status: the form rules of build task P1, the commands of build task P2, and the calls of build task P3 are active, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -354,9 +354,8 @@ A reviewer installs no tool without approval.
 | Event record (D11) | It can read `verdict`, `of`, and `head` from the proof. This design adds nothing more for D11. |
 | Default delivery path (D14) | It needs a proof with the verdict `pass` for the head of the PR. D14 owns that rule. |
 
-Two present documents describe a different connection.
-[`worker-contract.md`](worker-contract.md#one-end-command-for-all-checks) gives `proof-check` its own row after `contract-check`, and [`worker-types.md`](worker-types.md#build-tasks) expects a hook name from D10.
-Task P3 corrects both.
+[`worker-contract.md`](worker-contract.md#one-end-command-for-all-checks) and [`worker-types.md`](worker-types.md#build-tasks) describe the same connection.
+The message script and the end check give the call of `proof-check` a time limit, and a check that reaches it did not run.
 
 ## Private data in evidence
 
@@ -499,7 +498,7 @@ Not tested:
 - A real reviewer session with this design.
 - A run in the system limit or in the tenant limit.
 - A browser run, because the test computer has no Playwright command.
-- macOS, where the command for the sums has a different name. P2 must select the present one.
+- macOS, where the command for the sums has a different name. The script of task P2 selects the present one.
 
 ## Success criteria of this design
 

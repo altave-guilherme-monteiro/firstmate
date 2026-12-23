@@ -1,0 +1,19 @@
+{
+  "schema": "fm-worker-type.v1",
+  "name": "back-end",
+  "version": 1,
+  "model": "sonnet",
+  "effort": "low",
+  "delivery": ["pr", "branch"],
+  "skills": [
+    { "name": "ponytail", "from": "home", "open": "first", "required": false },
+    { "name": "engineering-standard", "from": "home", "open": "any", "required": false },
+    { "name": "ponytail-review", "from": "home", "open": "end", "required": false }
+  ],
+  "tools": ["Bash", "Edit", "Read", "Skill", "WebFetch", "WebSearch", "Write"],
+  "hooks": ["skill-gate", "commit-check"],
+  "limits": {
+    "write": ["copy", "task"],
+    "forbidden": ["Change a user interface", "Change a shared database or a running environment"]
+  }
+}

@@ -95,7 +95,7 @@ fm_secondmate_restart_capable() {  # <meta-file>
     return 1
   fi
   if [ "$FM_SECONDMATE_RESTART_PLACEMENT" = local ] && fm_backend_agent_foreign "$backend" "$meta"; then
-    FM_SECONDMATE_RESTART_REASON="its live agent is without this record's launch mark"
+    FM_SECONDMATE_RESTART_REASON="its live agent is without this record's launch mark. $FM_BACKEND_FOREIGN_AGENT_NEXT_STEP"
     return 1
   fi
   if ! family=$(fm_control_harness_family "$harness") \

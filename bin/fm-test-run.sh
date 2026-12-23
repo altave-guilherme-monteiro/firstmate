@@ -323,7 +323,7 @@ family_for_basename() {
     fm-brief.test.sh|fm-dod-lib.test.sh|fm-merge-local.test.sh|fm-vendor-auth-probe.test.sh|\
     fm-calm-pi-extension.test.sh|fm-cd-pretool-check.test.sh|\
     fm-classify-decision-key.test.sh|\
-    fm-composer-ghost.test.sh|fm-composer-lib.test.sh|fm-contract.test.sh|fm-message.test.sh|fm-contract-check.test.sh|fm-worker-type.test.sh|\
+    fm-composer-ghost.test.sh|fm-composer-lib.test.sh|fm-contract.test.sh|fm-message.test.sh|fm-contract-check.test.sh|fm-worker-type.test.sh|fm-proof.test.sh|\
     fm-crew-state.test.sh|fm-captain-hold-lifecycle.test.sh|fm-captain-hold-decisions.test.sh|\
     fm-captain-hold-teardown.test.sh|\
     fm-documentation-audiences.test.sh|fm-ensure-agents-md.test.sh|fm-graphify-setup.test.sh|fm-forge-detect.test.sh|fm-grok-harness.test.sh|\
@@ -485,7 +485,7 @@ family_for_basename() {
       ;;
     fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
     fm-busy-state.test.sh|fm-capacity.test.sh|fm-capacity-auto.test.sh|fm-lane-vitals.test.sh|\
-    fm-machine-guard.test.sh|fm-early-stop.test.sh|\
+    fm-machine-guard.test.sh|fm-skill-gate.test.sh|fm-early-stop.test.sh|\
     fm-classify-corr-token.test.sh|\
     fm-claude-account-quota.test.sh|fm-codex-account-quota.test.sh|\
     fm-claude-stop-autoarm.test.sh|fm-cursor-harness.test.sh|\
@@ -1455,6 +1455,11 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-claude-account-quota.test.sh"
       printf '%s\n' "__script__:fm-codex-account-quota.test.sh"
       ;;
+    bin/fm-skill-gate.sh)
+      printf '%s\n' "__script__:fm-skill-gate.test.sh"
+      printf '%s\n' "__script__:fm-busy-adapter-wiring.test.sh"
+      printf '%s\n' "__script__:fm-brief.test.sh"
+      ;;
     bin/fm-dispatch-resolve.sh)
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       ;;
@@ -1486,6 +1491,9 @@ families_for_changed_path() {
       printf '%s\n' __script__:fm-read-repetition.test.sh
       printf '%s\n' __script__:fm-read-repetition-live.test.sh
       printf '%s\n' __script__:fm-pi-primary-types.test.sh
+      ;;
+    tests/fixtures/fm-context-pairs.tsv)
+      printf '%s\n' __script__:fm-context-claims.test.sh
       ;;
     tests/fixtures/fm-claude-request-capture.py)
       printf '%s\n' __script__:fm-claude-tool-exclude-live.test.sh
@@ -1595,6 +1603,10 @@ families_for_changed_path() {
       printf '%s\n' session-bootstrap
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       ;;
+    bin/fm-lead-residue-lib.sh)
+      printf '%s\n' "__script__:fm-secondmate-safety.test.sh"
+      printf '%s\n' "__script__:fm-spawn-pool-base-freshen.test.sh"
+      ;;
     bin/fm-composer-lib.sh)
       # The shared shape catalogue is vendor-rendered signal; a change to it
       # re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
@@ -1654,6 +1666,15 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-message.test.sh"
       printf '%s\n' "__script__:fm-contract-check.test.sh"
       printf '%s\n' "__script__:fm-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-proof.test.sh"
+      ;;
+    tests/fixtures/fm-evidence-tools.sh)
+      printf '%s\n' "__script__:fm-proof.test.sh"
+      printf '%s\n' "__script__:fm-message.test.sh"
+      printf '%s\n' "__script__:fm-contract-check.test.sh"
+      ;;
+    tests/fixtures/fm-prepared-defect.sh)
+      printf '%s\n' "__script__:fm-proof.test.sh"
       ;;
     .agents/skills/quota-array-dispatch/SKILL.md)
       printf '%s\n' pure-contract-unit
