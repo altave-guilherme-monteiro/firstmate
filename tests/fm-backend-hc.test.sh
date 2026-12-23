@@ -46,7 +46,7 @@ case "$cmd" in
     cat "$D/$last.json"
     ;;
   rm) [ -e "$D/rm-sticks" ] || rm -f "$D/$last.json"; printf '{}\n' ;;
-  read) printf 'screen of %s\n' "$last" ;;
+  read) [ ! -f "$D/read.exit" ] || exit 1; printf 'screen of %s\n' "$last" ;;
   send)
     [ ! -f "$D/send.delay" ] || sleep "$(cat "$D/send.delay")"
     if [ -f "$D/send.exit" ]; then
@@ -565,10 +565,11 @@ test_a_suspended_agent_is_neither_stopped_nor_replaced() {
   out=$(hc_shell 'STATE="'"$HOMEDIR/state"'"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-liveness-lib.sh"
     fm_secondmate_liveness_probe "$STATE/'"$id"'.meta" '"$id"' poll; printf %s "$FM_SM_LIVE_STATUS"')
   assert_equals alive "$out" "the lead recovery must count a suspended agent as alive"
+  : > "$D/read.exit"
   out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
     FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" "$FM_TEST_ROOT/bin/fm-crew-state.sh" "$id" 2>&1) || true
   stop_terminal_shell
-  assert_not_contains "$out" "agent gone" "crew state must not say that a suspended agent is gone"
+  assert_contains "$out" "suspended" "crew state must not say that a suspended agent is gone"
   assert_no_input
   pass "hc: a suspended agent is neither stopped nor replaced"
 }
