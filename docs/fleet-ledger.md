@@ -1,6 +1,6 @@
 # Fleet activity ledger
 
-The fleet activity ledger is an opt-in, append-only file that outside tools can read to follow what a firstmate home is doing: which tasks were dispatched, what their workers reported, when a PR became ready for review, when their work merged, and when they were cleaned up.
+The fleet activity ledger is an opt-in, append-only file that outside tools can read to follow what a firstmate home is doing: which tasks were dispatched, what their workers reported, when a PR became ready for review, when their work merged, how each task ended, and when it was cleaned up.
 It is the stable, documented hook for firstmate status; this page is its contract.
 
 ## Turning it on and off
@@ -20,7 +20,7 @@ Every record carries these members:
 | ------- | --------------------------------------------------------- |
 | `v`     | Record format version, currently `1`                      |
 | `ts`    | Unix time in seconds when the record was written          |
-| `event` | One of the five event names below                         |
+| `event` | One of the six event names below                          |
 | `task`  | The firstmate task id the record is about                 |
 
 Readers must ignore members and events they do not recognize, so later versions can add them without breaking existing readers.
@@ -33,6 +33,7 @@ Readers must ignore members and events they do not recognize, so later versions 
 | `task.status`      | `state`, `key`, `text`                         | A complete, nonblank line in the task's status log is captured. |
 | `task.pr_ready`    | `pr`                                           | Firstmate records the task's PR as ready for review. |
 | `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
+| `task.finished`    | [the task summary](#taskfinished-members)      | A ship or scout task is cleaned up, immediately before `task.cleaned_up`. |
 | `task.cleaned_up`  | none                                           | The task's worker and local copy were removed. |
 
 `task.dispatched` members: `kind` is `ship`, `scout`, or `secondmate`; `project` is the project directory name, or `null` for a remote second mate; `harness` names the agent tool; `model` is the requested model, or `null` for the tool's default.
@@ -44,6 +45,33 @@ It is written each time firstmate records a PR for the task, so registering a re
 `key` is the line's `[key=...]` decision key, or `null`.
 `text` is the status line after its first colon, verbatim, capped at 2000 characters; if the line has no colon, it is the whole line.
 
+### `task.finished` members
+
+Every member is present, and `null` means that the value is not known.
+
+| Member    | Value | `null` also means |
+| --------- | ----- | ----------------- |
+| `type`    | The worker type, `<type>@v<number>`, from the task record or else the worker contract | No type was given |
+| `tenant`  | Letters, digits, and hyphens, from the task record or else the worker contract | No tenant was given |
+| `item`    | The work item of the worker contract, one line of 200 characters at most without an email address | The task has no item |
+| `effort`  | The effort of the last start | The tool used its own default |
+| `machine` | The host name up to the first dot | The host name has an incorrect form |
+| `account` | The [label](configuration.md#account-labels-configaccount-labels) of the account in the task record | The task has no pinned account, or the account has no single label |
+| `tokens`  | Always `null` in this version | - |
+| `result`  | `pass`, `fail`, or `not-run`, from the final message `data/<task>/result.json` | No correct final message exists |
+| `of`      | The examined task, when the final message is a proof | The task is not a review |
+| `lesson`  | `"none"`, or an object with `text` and `evidence` | The worker said nothing, or the lesson has an incorrect form |
+
+`result` is the claim of the worker or the verdict of the reviewer, not the acceptance of the work.
+A worker's result is `pass` only when each success criterion is `pass`.
+The contract and the final message are not used when they name a different task, and a final message for an older contract version is not used.
+They are read only when each is a regular file and not a link, all reads share a limit of 10 seconds, at most 1 MiB of each is read, and a source that is not read gives `null`.
+A final message that is not newer than the task's last `task.dispatched` record is from an earlier run of a reused task name.
+The event then has `result` `not-run`, and it takes no other value from that message.
+Without a `task.dispatched` record, the message is used.
+A damaged source never stops the cleanup or `task.cleaned_up`.
+A cleanup that runs again can write the event again, and the first one after the task's last `task.dispatched` counts.
+
 Example:
 
 ```json
@@ -52,6 +80,7 @@ Example:
 {"v":1,"ts":1790133400,"event":"task.status","task":"fix-login","state":"done","key":null,"text":" PR https://github.com/acme/webapp/pull/7 checks green"}
 {"v":1,"ts":1790133410,"event":"task.pr_ready","task":"fix-login","pr":"https://github.com/acme/webapp/pull/7"}
 {"v":1,"ts":1790133900,"event":"task.merged","task":"fix-login","via":"pr","pr":"https://github.com/acme/webapp/pull/7"}
+{"v":1,"ts":1790133959,"event":"task.finished","task":"fix-login","type":null,"tenant":null,"item":null,"effort":null,"machine":"laptop","account":null,"tokens":null,"result":null,"of":null,"lesson":null}
 {"v":1,"ts":1790133960,"event":"task.cleaned_up","task":"fix-login"}
 ```
 
@@ -70,9 +99,11 @@ Example:
 - When a home turns the ledger on, status lines already in a live task's log are recorded on that task's next capture (which may be a worker status command, PR registration, merge, cleanup, or monitor poll); tasks dispatched or cleaned up while the flag was absent have no record of that.
 - There is no sequence number and no gap detection.
 - Writes are plain appends with no forced flush to disk, so a machine crash can lose the newest records.
+- A write that stops early, for example on a full disk, can leave a part of a line.
+  The next record starts on its own line, so a reader can skip the line that is not JSON.
 - The file is never rotated and grows until truncated.
   To truncate it, stop reading, then empty it with `: > state/fleet-ledger.jsonl`; later records append to the empty file.
-- The ledger copies status text verbatim from the home's `state/` directory and adds no scrubbing, so give its readers exactly the trust you give `state/`.
+- The ledger copies status text verbatim from the home's `state/` directory and adds no scrubbing, and it copies a lesson that a worker wrote, so give its readers exactly the trust you give `state/`.
 
 ## Not included
 

@@ -95,8 +95,11 @@ run_hook() {
     [ "$gate_code" -ne 2 ] || refuse "$gap"
   fi
   [ "$gate_code" -ne 3 ] || open_blocker 'the end was permitted with no review: the skill gate reached its limit'
-  [ "$code" -ne 124 ] && [ "$gate_code" -ne 124 ] \
-    || open_blocker "the end check did not finish in $CHECK_SECONDS seconds"
+  case "$code:$gate_code" in
+    0:0|0:3) ;;
+    124:*|*:124) open_blocker "the end check did not finish in $CHECK_SECONDS seconds" ;;
+    *) open_blocker "the end check failed with status $code, and the skill gate with status $gate_code" ;;
+  esac
   touch "$STATE/$ID.turn-ended"
   record idle stop
   exit 0
