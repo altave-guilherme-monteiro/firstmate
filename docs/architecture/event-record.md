@@ -23,7 +23,7 @@ It owns the form and the source of each new field, the lesson, the token count, 
 flowchart LR
   W[Worker] -->|final message with lesson| M[fm-message.sh]
   M --> R[(result.json)]
-  H[Present hook of the session] -->|process and path of the session file| S[(sessions list)]
+  H[Present hooks of the session] -->|process and path of the session file| S[(sessions list)]
   T[fm-teardown.sh] -->|present call| L[fm-fleet-ledger.sh]
   C[(contract.json)] --> L
   K[(task record)] --> L
@@ -254,12 +254,16 @@ These facts come from the structure and the numbers of session files. No text of
 
 `bin/fm-busy-event.sh` already runs at each prompt of a Claude worker, as the hook `UserPromptSubmit`.
 [Claude Code gives](https://code.claude.com/docs/en/hooks) each hook the path of its session file in `transcript_path`.
-The script gets one addition: it writes each new pair of process and path to `state/<id>.sessions`, one pair on each line.
+The settings that `bin/fm-spawn.sh` writes also call the script when a session ends, as the hook `SessionEnd`.
+The script gets one addition: at both events, it writes each new pair of process and path to `state/<id>.sessions`, one pair on each line.
 The process is a checksum of `fm_pid_identity` in `bin/fm-wake-lib.sh`, which contains the start time of the process.
 
-- It does this only for the event `user-prompt-submit` of the source `claude-hook`, and only while `config/fleet-ledger` exists.
+- It does this only for the events `user-prompt-submit` and `session-end` of the source `claude-hook`, and only while `config/fleet-ledger` exists.
 - It does this after its present check that the event belongs to the present start of the task.
 - It accepts only an absolute path that ends in `/projects/<folder>/<session>.jsonl`.
+- At `session-end`, it writes the pair only when the session file exists.
+  A session that ends without a prompt has no file, and its path would make the count of the task `null`.
+- The event `session-end` gives the process that sent no prompt, for example one that only compacted the session.
 - The process is the first one that `fm_harness_ancestry_pids` in `bin/fm-session-lock-lib.sh` gives.
   When it is not found, the line has `unknown` in its place.
 - In a test, two prompts of one process gave the same value, and the prompt after `--resume` gave a new one.
@@ -274,15 +278,24 @@ The count is `null` when one of these conditions is true:
 
 1. The task has no `task.dispatched` event after its last `task.cleaned_up` event. The record was then off at the start.
 2. The runtime of that event, or of the task record, is not `claude`.
-3. The list of sessions is absent or empty.
+3. The list of sessions is absent or empty, or the sum of all its totals is zero.
 4. A session file is absent. Claude Code deletes a file after 30 days by default.
 5. A session has no total, or it has an answer or a compaction after its last total.
+   An empty total without an answer and without a compaction counts as zero. Claude Code writes it for a session that nobody used after `/clear`.
 6. One of the four numbers of a total is below the sum of the answers of that session, with each answer counted one time.
    This finds a changed or damaged format. It does not find each killed session that continued.
 7. The list has more than one process, or `unknown`, for one session file.
 8. A source is not a normal file, or the read reached its time limit.
 
 Condition 7 finds the killed session that continued, because the new process has a new value.
+This is also true when the new process has no prompt and only compacts the session:
+
+| After a killed process with a prompt | Processes in the list | Result |
+|---|---|---|
+| One process compacts and ends | 2, the second from `session-end` | `null` by condition 7 |
+| One process compacts and is also killed | 1, because a killed process sends no `session-end` | `null` by condition 5, because no total exists |
+| The same, and a third process ends without a prompt | 2, the second from the third process | `null` by condition 7 |
+
 It is the simple rule, and it also loses correct counts:
 
 - A session that ended normally and then continued with `--resume` has a correct total, but its count is `null`.
@@ -300,9 +313,9 @@ These errors stay open:
 - A session that a person starts in the copy of the task also counts.
 - A task that went from Claude to a different runtime and back has only the Claude part.
 - A task that had the record turned off and on again can miss a session.
-- A session that ends before its first prompt is not on the list.
-- A process that continues a session without a prompt is not on the list. Condition 5 finds its answers and compactions, but not its small side requests.
-  When a later process also has no prompt and ends normally, its total hides that compaction.
+- A process without a prompt is on the list only when its `session-end` call is complete.
+  When a process ended normally in the tests, the total was in the file before that call. When the call is refused or stopped, the count can be too low.
+- A process that continues a session with a correct total, sends no prompt, and is killed can lose its small side requests. No event records it.
 
 ## Lesson
 
@@ -336,13 +349,14 @@ Invalid: a lesson without evidence.
 ```
 
 - `text` is one line of 200 characters at most, with the rules of `summary`. It has no control character and no direction character.
-- `evidence` is one URL that starts with `https://`, or one path in the data folder of the task.
+- `evidence` is one URL that starts with `https://` and a host, or one path in the data folder of the task.
   A path does not start with `/` and has no `..`, so it cannot contain the name of a user.
   The message script refuses a path that does not exist.
 - `evidence` has the same line rules as `text`, 500 characters at most, and no space.
   A program can thus print it without a false line.
 - `text` and `evidence` cannot contain the form of an email address, for example `name@example.com`.
   A version such as `package@1.2.3` is permitted, because its last part has no letters.
+  A version such as `package@1.2.3-beta.rc` is refused, and the worker writes it in a different form.
 - `none` is a decision of the worker. `null` in the event means that no worker made that decision.
 
 The form check refuses each of these lessons:
@@ -361,6 +375,7 @@ The form check refuses each of these lessons:
 | `evidence` is no absolute path | `{ "text": "a", "evidence": "/tmp/a.log" }` |
 | `evidence` has no `..` | `{ "text": "a", "evidence": "../a.log" }` |
 | `evidence` is `https://` or a path | `{ "text": "a", "evidence": "http://example.com/1" }` |
+| A URL has a host | `{ "text": "a", "evidence": "https://" }` |
 
 A `text` of 201 characters and an `evidence` of 501 characters are also refused.
 
@@ -396,7 +411,7 @@ This table has each KPI of [Observability and KPIs](agent-hierarchy.md#observabi
 | KPI | How the event record serves it | After this design |
 |---|---|---|
 | Early stops | Count `task.status` with the key `early-stop` and the state `blocked`. `fm_es_status` in `bin/fm-early-stop.sh` writes that line. | Has a source, also now |
-| Refused starts | Count the events `task.start_refused`. The D8 design plans this event with `answer` and `exit` in its task S8. | Gets a source with S8 of D8. **D11 gives none.** See [open question 1](#open-questions). |
+| Refused starts | Count the events `task.start_refused`. The D8 design plans this event with `answer` and `exit` in its task S8. It needs `config/start-check` and `config/fleet-ledger`. A home without the first file has no number, and not zero. | Gets a source with S8 of D8. **D11 gives none.** See [open question 1](#open-questions). |
 | Time from order to result | From `task.dispatched` to the first `done` or `failed` status of the task. The time before the start is not in it. | Has a source, also now |
 | Part of the work tasks that use the work account | Of the `task.finished` events with the tenant `work`, the part with the account `work`. Show the events with `account: null` as a separate number. | Gets a source |
 | Tokens for each accepted item | Sum `tokens` of all tasks with the same `item`. The item is accepted when the last review of each change is `pass`. Show the number of tasks with `tokens: null`. | Gets a source |
@@ -464,7 +479,7 @@ All tasks are planned.
 |---|---|---|---|---|
 | R1 | - | `bin/fm-fleet-ledger.sh`, `tests/fm-fleet-ledger.test.sh`, `docs/fleet-ledger.md`, `docs/configuration.md`, `.agents/skills/operational-home-layout/SKILL.md` | Write `task.finished` with all fields. `tokens` is `null`. Add `config/account-labels`. | A task with a contract gives each other field. A task without one gives `null`, and a damaged contract, message, or label file does not stop `task.cleaned_up`. With a named pipe as `result.json`, and with a link, the cleanup ends inside the limit, and `result` and `lesson` are `null`. |
 | R2 | P3 of D10 | `bin/fm-contract.jq`, `bin/fm-message.sh`, `tests/fm-contract.test.sh`, `tests/fm-message.test.sh`, `tests/fm-contract-check.test.sh`, `docs/architecture/worker-contract.md`, `docs/architecture/proof-check.md`, `docs/fork/worker-types/shared.md`, `docs/fork/charters/scrum-master.md` | Make `lesson` necessary in `result` and `proof`. Tell the worker and the personal Scrum Master. | A final message without `lesson` writes no file and no status line. `none` and a lesson with evidence are accepted. Each [refused example](#form) is refused, and also a text of 201 and an evidence of 501 characters. |
-| R3 | R1 | `bin/fm-busy-event.sh`, `bin/fm-fleet-ledger.sh`, `bin/fm-teardown.sh`, `tests/fm-busy-state.test.sh`, `tests/fm-fleet-ledger.test.sh`, `docs/fleet-ledger.md`, `.agents/skills/operational-home-layout/SKILL.md` | Record the sessions with their processes, and count the tokens | One test for each condition that gives `null`. Two cases are necessary: killed, continued, compacted, ended; and ended, continued, killed, continued, compacted, ended. Two sessions give their sum, and a repeated answer line does not change it. |
+| R3 | R1 | `bin/fm-busy-event.sh`, `bin/fm-fleet-ledger.sh`, `bin/fm-teardown.sh`, `tests/fm-busy-state.test.sh`, `tests/fm-fleet-ledger.test.sh`, `docs/fleet-ledger.md`, `.agents/skills/operational-home-layout/SKILL.md` | Record the sessions with their processes, and count the tokens | One test for each condition that gives `null`. Three cases are necessary: killed, continued, compacted, ended; ended, continued, killed, continued, compacted, ended; and killed, then one process with only `/compact`, ended. A session without a prompt, and an unused session after `/clear`, do not change the count. Two sessions give their sum, and a repeated answer line does not change it. |
 | R4 | R3 | `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Give the path and the process of the session file from the limit to the script outside. The relay accepts only a path in the account folder of the tenant. | A limited worker gives its sessions, and a path outside the account folder is refused |
 | R5 | R2, R3 | `tests/fm-event-record-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/architecture/agent-hierarchy.md`, `docs/fork/README.md` | Prove D11 with one real Claude worker | One completed task has all fields |
 
@@ -525,6 +540,8 @@ A small local server gave fixed answers to a real Claude Code 2.1.357 session.
 | X10 | The process value in the prompt hook of a real session | The same value for each prompt of one process, and a new value after `--resume` |
 | X11 | A named pipe and a link as `result.json` | The file check does not read them. Without the check, the time limit stops the read. |
 | X12 | Each refused lesson of this document, and both lengths | All are refused. A lesson with `package@1.2.3` is accepted. |
+| X13 | A killed process with a prompt, then one process with only `/compact`. It ended, or it was killed, or it was killed and a third process ended. | `session-end` gave the path and a new process value for each normal end, and nothing after a kill. The total had 200 of 300 input tokens in the first case. Each case gives `null`. |
+| X14 | A session that ends without a prompt, and a session that ends after `/clear` | The first has no file. The second has an empty total, and it counts as zero. |
 
 The numbers for repeated lines, helpers, and side requests come from the session files of one computer.
 Only field names, field types, and numbers were read.

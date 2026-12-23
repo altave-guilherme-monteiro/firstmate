@@ -32,11 +32,12 @@ The time of the result is already in the status events, so the late event loses 
 | The usage page of the account | It is the number of the vendor. | It has no task. |
 
 A total can be too low after a kill, and a comparison with the answers does not always show it.
-The prompt hook thus records the process of each session file, and more than one process gives `null`.
+The hooks at each prompt and at the end of a session thus record the process of each session file.
+More than one process gives `null`.
 
 | Option for a session that continued | Advantages | Disadvantages |
 |---|---|---|
-| **`null` for each file that more than one process used, selected** | One simple rule, and no false count from a killed process that had a prompt | It loses the correct count of a session that ended normally and then continued. |
+| **`null` for each file that more than one process used, selected** | One simple rule. It finds a killed process with a prompt when a later process sends a prompt or ends normally. | It loses the correct count of a session that ended normally and then continued. A process without a prompt that is killed stays unknown. |
 | Examine at the first prompt of a new process if the last answer has a later total | It keeps those counts. | The prompt hook must read the session file, and a second state is necessary. |
 | Compare the start time of the total with the first answer | It needs no list of processes. | It does not find a kill after an earlier normal end. |
 
@@ -47,7 +48,7 @@ R5 is the live test that finds such a change.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The present hook at each prompt writes the process and the path of its session file, selected** | The path is documented and exact. It stays correct after a new start and after a change of the account. | One addition to a script that runs at each prompt |
+| **The present hooks at each prompt and at the end of a session write the process and the path of its session file, selected** | The path is documented and exact. It stays correct after a new start and after a change of the account. | One addition to a script that runs at each prompt and at each end |
 | Find the sessions by the folder and the time | No addition to a hook | A folder is used again by later tasks. No record has the exact time of the first start. |
 | `claude_session_id=` in the task record | It exists. | `bin/fm-spawn.sh` writes it for one terminal backend only, and it keeps only the last session. |
 | Give each session its identifier at the start | Exact | `bin/fm-spawn.sh` changes, and `/clear` makes a new identifier. |
