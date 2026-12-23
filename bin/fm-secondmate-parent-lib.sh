@@ -13,6 +13,21 @@
 # Writers publish this record before .fm-secondmate-home so that the identity
 # marker remains the seed-completion point.
 
+fm_secondmate_parent_absolute() {
+  CDPATH='' cd -P -- "$1/$2" 2>/dev/null && pwd -P || printf '%s/%s\n' "$1" "$2"
+}
+
+fm_secondmate_parent_relative() {
+  local from=$1 to=$2 up='' down
+  while [ "$to" != "$from" ] && [ "${to#"${from%/}/"}" = "$to" ]; do
+    from=${from%/*}
+    from=${from:-/}
+    up="$up../"
+  done
+  down=${to#"$from"}
+  printf '%s%s\n' "$up" "${down#/}"
+}
+
 fm_secondmate_parent_record_parse() {
   local file=$1 line schema='' route='' parent_home='' parent_host=''
   local schema_count=0 route_count=0 parent_home_count=0 parent_host_count=0
@@ -56,7 +71,11 @@ fm_secondmate_parent_record_parse() {
     local)
       [ "$parent_home_count" -eq 1 ] || return 1
       [ "$parent_host_count" -eq 0 ] || return 1
-      case "$parent_home" in /*) ;; *) return 1 ;; esac
+      case "$parent_home" in
+        '') return 1 ;;
+        /*) ;;
+        *) parent_home=$(fm_secondmate_parent_absolute "${file%/*}" "$parent_home") ;;
+      esac
       FM_SECONDMATE_PARENT_HOME=$parent_home
       ;;
     remote)
