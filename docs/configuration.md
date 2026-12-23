@@ -1345,9 +1345,14 @@ The condition must be true in three measurements in sequence, and after each act
   The stop starts no commit, test, or hook, so the copy, the branch, the index, the uncommitted files, and the task record stay the same.
   It freezes the processes of the worker, then it kills them, so no shell trap runs.
   Only `git` gets `SIGTERM`, so that it removes its own locks.
+  When a stop ends between the freeze and the kill, the next measurement completes it if the condition is still true.
+  Else the processes that the early stop froze run again.
 - The Orchestrator, the leads, and the programs of the user are never stopped.
   When the machine cannot identify a process for certain, it does not stop it, and it wakes the Orchestrator one time.
-  Such a task does not protect the other tasks.
+  When a worker has a running agent that cannot be identified, and it can be the newest worker, no worker is stopped.
+  Identified heavy tests still stop, and a task whose agent ended protects no worker.
+  Each call to a terminal tool has a limit of 5 s, and one step has a limit of 45 s.
+  The record names a tool that gives no answer.
 - Each stop wakes the Orchestrator of the root home with the worker, the reason, and the measured values.
   When no identified worker remains, the user must be told.
 - Nothing starts again automatically.
