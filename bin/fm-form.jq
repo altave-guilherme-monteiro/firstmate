@@ -24,3 +24,24 @@ def report:
   if . == [] then empty
   else map(. + "\n") | add | halt_error(1)
   end;
+
+def has_email:
+  [match("[^\\s@]@((?:[\\p{L}\\p{N}_-]+\\.)+[\\p{L}\\p{N}_-]+)"; "g").captures[0].string
+    | split(".") | last | test("\\p{L}")]
+  | any;
+
+def lesson_problems($at):
+  def lesson_text: one_line and length <= 200 and (has_email | not);
+  def lesson_evidence:
+    one_line and length <= 500 and (test("\\s") | not) and (has_email | not)
+    and (test("^https://[^/?#@]+([/?#]|\\z)")
+      or (test("^([/~]|[A-Za-z][A-Za-z0-9+.-]*:)|(^|/)\\.\\.(/|\\z)") | not));
+  if . == "none" then empty
+  elif type != "object" then "\($at): must be none or an object with text and evidence"
+  else
+    only($at; ["text", "evidence"]),
+    need($at; "text"; lesson_text;
+      "must be one line of 200 characters at most, without control or direction characters or an email address"),
+    need($at; "evidence"; lesson_evidence;
+      "must be an https URL or a path in the data folder, 500 characters at most, without space, .., or an email address")
+  end;

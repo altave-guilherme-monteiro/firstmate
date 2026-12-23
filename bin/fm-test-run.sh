@@ -1647,6 +1647,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-worker-type.test.sh"
       ;;
     bin/fm-form.jq)
+      printf '%s\n' "__script__:fm-lesson-form.test.sh"
       printf '%s\n' "__script__:fm-contract.test.sh"
       printf '%s\n' "__script__:fm-message.test.sh"
       printf '%s\n' "__script__:fm-contract-check.test.sh"
