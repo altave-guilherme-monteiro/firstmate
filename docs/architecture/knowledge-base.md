@@ -159,6 +159,7 @@ The unknown reason stays visible until a person adds it:
 - **List:** `review` prints `reason-unknown` with the key.
 - **Correction:** `replace` with the same claim and its reason. The evidence is the source of the reason.
   Give the old `valid_from`, so the date stays. `replace` can also correct a reason that uses other words than `because`.
+  The new claim starts with one source, and `confirm` adds the other sources again.
 
 ```console
 $ fm-context.sh add personal/build-tools kind=decision claim='The user chose the small tester.' how=told origin=user
@@ -262,7 +263,7 @@ The script calculates the level each time that it prints a claim. These rules ap
 | `told` from one repository file, by branch and by commit | reported | reported |
 | Each case, with `ended` | replaced | replaced |
 
-A contradiction thus has two solutions: a direct check or the word of the user closes it, or `replace` gives the correct claim.
+A contradiction thus has two solutions: a direct check or the word of the user closes it, or `replace` gives the correct claim with the same evidence.
 An import adds evidence, but it never closes a contradiction. A line that would close it is refused and is in the report.
 When only the opposite is known, the new claim says the opposite, for example "The packer keeps no old outputs."
 
@@ -392,6 +393,7 @@ It writes the new claim, and it writes `ended` into the old note, in one commit.
 The new claim passes all rules of `add`, and it can have a different kind.
 
 - `replace` needs `told` or `seen`. A `heard` doubt is a new question, so it cannot hide a confirmed or disputed claim.
+- `replace` of a disputed claim needs a closing line, as in rule 2 of [Level](#level): `seen` or `told user`, not older than the contradiction.
 - When the new text is the text of a different current claim, that claim becomes the successor.
   Its note gets the evidence line, and no new note is written. Two duplicates in the store thus become one.
 - `add` and `import` look first for a current claim with the same normal form, in all notes of the subject.
@@ -783,7 +785,7 @@ Each task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and
 | B6 | - | `bin/fm-context.sh`, `bin/fm-context-claims.py`, `tests/fm-context-claims.test.sh`, `tests/fm-context.test.sh`, `docs/fork/README.md` | `add`, `brief`, and `get` of a claim, the form, the refusals, the level, the repair after a stop, and `check`, `list`, and `set` for claims. An equal claim is refused. | Each row of the level table, and each refusal with an unchanged store. A stop after the file is repaired. A name with `_` before the secret is refused, and a changed file of another writer stays out of the commit. |
 | B7 | B6 | The two scripts, `tests/fm-context-claims.test.sh`, `tests/fixtures/fm-context-pairs.tsv` | Similar claims, `different`, and `find` | The invented pairs give no more errors than the table in [Measurements](#measurements) |
 | B9 | B7 | The two scripts, `tests/fm-context-import.test.sh`, `bin/fm-test-run.sh` | `import` with the mapping, and new evidence for a current claim | 330 invented lines: the sum is correct, and a second run makes no commit |
-| B8 | B9 | The two scripts, `tests/fm-context-claims.test.sh` | `confirm`, `contradict`, and `replace` | A replaced value is in no output of `brief` and `find`, also after a stop in the middle. An import line with an old date closes no contradiction. |
+| B8 | B9 | The two scripts, `tests/fm-context-claims.test.sh` | `confirm`, `contradict`, and `replace` | A replaced value is in no output of `brief` and `find`, also after a stop in the middle. An import line with an old date closes no contradiction. `replace` with `told` from a note is refused for a disputed claim that joins its duplicate, and for a disputed decision that gets its reason. |
 | B11 | B8 | The two scripts, `tests/fm-context-claims.test.sh` | `review` | One planted case for each line type, also a hidden claim and an unknown reason |
 | B10 | B9 | The two scripts, `tests/fm-context-import.test.sh`, `docs/architecture/agent-hierarchy.md` | `move`, for the old notes, and `set` refuses `facts/` and `decisions/` | Each form of an old note moves with equal counts, and a piece without a line changes nothing |
 | B12 | B8 | `docs/fork/charters/` | The Scrum Master uses the commands and writes claims in English. A lead sends a fact that others need, and keeps no second copy. | A new home from each template has the text |
