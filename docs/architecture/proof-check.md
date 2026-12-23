@@ -78,7 +78,7 @@ The end check examines the same rules again, because a session can write `result
 The reviewer starts each check through one script:
 
 ```sh
-FM_HOME=<home> bin/fm-proof.sh run <task> <run name> -- <command> [<argument>...]
+FM_HOME=<home> bin/fm-proof.sh run <your task id> <run name> -- <command> [<argument>...]
 ```
 
 The script does these steps:
