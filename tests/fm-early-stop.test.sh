@@ -537,6 +537,7 @@ test_processes_that_start_during_the_stop_stop_too() {
 
 test_a_stop_runs_no_shell_trap_of_the_worker() {
   make_world trap
+  # shellcheck disable=SC2016
   printf '%s\n' 'trap "echo written >\"$1\"; exit" TERM HUP INT' ': >"$1.ready"' 'while :; do sleep 0.2; done' >"$W/trap.sh"
   start_agent "$H" fix-a1 ship bash "$W/trap.sh" "$W/by-trap"
   wait_until test -e "$W/by-trap.ready" || fail "the script did not start"

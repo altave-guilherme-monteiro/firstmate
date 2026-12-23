@@ -356,9 +356,13 @@ fm_es_heavy_of_task() {
   pool=$(fm_es_tied_pids "$state/$id")
   [ "$agent" = 0 ] || pool+=" $(fm_es_descendants "$agent")"
   for pid in $pool; do
-    fm_es_killable "$pid" "$agent" && ! fm_es_is_agent "$pid" && fm_es_is_heavy "$pid" || continue
+    fm_es_killable "$pid" "$agent" || continue
+    ! fm_es_is_agent "$pid" || continue
+    fm_es_is_heavy "$pid" || continue
     for member in "$pid" $(fm_es_descendants "$pid"); do
-      [ -z "${FM_ES_CHOSEN[$member]:-}" ] && fm_es_killable "$member" "$agent" && ! fm_es_is_agent "$member" || continue
+      [ -z "${FM_ES_CHOSEN[$member]:-}" ] || continue
+      fm_es_killable "$member" "$agent" || continue
+      ! fm_es_is_agent "$member" || continue
       FM_ES_CHOSEN[$member]=1
       FM_ES_TARGETS+=("$member:${FM_ES_START[$member]}")
       case " ${FM_ES_HEAVY_RECORDS[*]:-} " in *" $1 "*) ;; *) FM_ES_HEAVY_RECORDS+=("$1") ;; esac
