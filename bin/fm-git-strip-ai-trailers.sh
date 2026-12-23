@@ -294,11 +294,10 @@ write_env_file() {
 # then the checks.
 install_commit_check() {
   local hooks_dir=$1 check_file="$1/fm-commit-check"
-  "${SELF%/*}/fm-commit-check.sh" write "$check_file" "$2" "$3" "$4" || return 1
+  "${SELF%/*}/fm-commit-check.sh" write "$check_file" "$2" "$3" "$4" "$5" || return 1
   chmod 400 "$check_file"
   mkdir "$hooks_dir/chain" || return 1
   mv "$hooks_dir/pre-commit" "$hooks_dir/chain/pre-commit" || return 1
-  chmod 500 "$hooks_dir/chain"
   write_executable "$hooks_dir/pre-commit" <<EOF
 #!/usr/bin/env bash
 set -u
@@ -326,7 +325,7 @@ install_hooks() {
     "${SELF%/*}/fm-commit-check.sh" applies "$cc_config" "$cc_project" && cc_rc=0 || cc_rc=$?
     [ "$cc_rc" -le 1 ] || return 1
   fi
-  chmod -R u+w "$hooks_dir" 2>/dev/null
+  chmod u+w "$hooks_dir" 2>/dev/null
   rm -rf "$hooks_dir"
   mkdir -p "$hooks_dir" || return 1
   chmod 700 "$hooks_dir" 2>/dev/null || true
@@ -371,7 +370,7 @@ $(runtime_chain_body "$hooks_dir")
 EOF
   done
   if [ "$cc_rc" = 0 ]; then
-    install_commit_check "$hooks_dir" "$cc_config" "$cc_project" "$cc_machine" || return 1
+    install_commit_check "$hooks_dir" "$cc_config" "$cc_project" "$cc_machine" "$(git -C "$wt" rev-parse --show-toplevel)" || return 1
   fi
   chmod 500 "$hooks_dir"
 }

@@ -7690,12 +7690,12 @@ if [ "$KIND" = ship ]; then
     *) exit 1 ;;
   esac
 fi
+strip_args=()
+[ "$KEEP_AI_TRAILERS" = 0 ] || strip_args=(--no-strip)
 if [ "$EXTERNAL_REVIEW" = 1 ]; then
   PUSH_GUARD_FILE="$STATE_REAL/$ID.push-guard"
   guard_args=("$PUSH_GUARD_FILE" "$WT" "$BRANCH" "$(fm_ship_branch_prefix "$BRANCH" "$ID")")
   [ -z "$EXTERNAL_BACKUP_REMOTE" ] || guard_args+=("$EXTERNAL_BACKUP_REMOTE" "$EXTERNAL_BACKUP_PREFIX")
-  strip_args=()
-  [ "$KEEP_AI_TRAILERS" = 0 ] || strip_args=(--no-strip)
   { "$FM_ROOT/bin/fm-git-push-guard.sh" write "${guard_args[@]}" \
     && "$FM_ROOT/bin/fm-git-strip-ai-trailers.sh" install "${strip_args[@]+"${strip_args[@]}"}" \
       --push-guard "$PUSH_GUARD_FILE" "${COMMIT_CHECK_ARGS[@]+"${COMMIT_CHECK_ARGS[@]}"}" "$GIT_HOOKS_DIR" "$WT"; } || {
@@ -7704,8 +7704,6 @@ if [ "$EXTERNAL_REVIEW" = 1 ]; then
   }
   GIT_HOOKS_INSTALLED=1
 elif [ "$KEEP_AI_TRAILERS" = 0 ] || [ "${#COMMIT_CHECK_ARGS[@]}" -gt 0 ]; then
-  strip_args=()
-  [ "$KEEP_AI_TRAILERS" = 0 ] || strip_args=(--no-strip)
   "$FM_ROOT/bin/fm-git-strip-ai-trailers.sh" install "${strip_args[@]+"${strip_args[@]}"}" \
     "${COMMIT_CHECK_ARGS[@]+"${COMMIT_CHECK_ARGS[@]}"}" "$GIT_HOOKS_DIR" "$WT" || {
     echo "error: could not install the AI-trailer strip hooks for $ID" >&2

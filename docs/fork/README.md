@@ -160,6 +160,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Leads on the hc backend | `bin/fm-backend.sh`, `docs/hc-backend.md`, `docs/configuration.md` |
 | Resource allowances for each home | `bin/fm-resource-limits-lib.sh`, `bin/backends/hc.sh`, `bin/fm-spawn.sh`, `bin/fm-capacity.sh` |
 | Typed holds and the Decisions panel read API | `bin/fm-captain-hold.sh`, `bin/fm-hold-spec-lib.sh`, the watcher, the fleet snapshot, and cleanup scripts |
+| `commit-check` hook for ship workers, opt-in with `config/commit-check` | `bin/fm-commit-check.sh`, `bin/fm-git-strip-ai-trailers.sh`, `bin/fm-spawn.sh`, `docs/configuration.md` |
 | Machine warning levels and `resource-guard`, opt-in with `config/machine-guard` | `bin/fm-capacity.sh`, `bin/fm-resource-limits-lib.sh`, `bin/fm-resource-guard.sh`, `bin/fm-spawn.sh`, `bin/fm-watch.sh`, `docs/configuration.md` |
 | Signed steering records, opt-in with `config/steer-signing` | `bin/fm-task-inbox-lib.sh`, `bin/fm-verify-steer.sh`, `bin/fm-brief.sh`, `docs/configuration.md` |
 

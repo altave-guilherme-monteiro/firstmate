@@ -559,16 +559,92 @@ test_commit_check_refuses_a_bad_commit_and_passes_after_the_fix() {
 }
 
 test_commit_check_stops_a_long_check_and_all_its_processes() {
-  local out marker=fmccmarker$$ left
-  commit_check_repo timeout demo 'project demo' 'timeout 2' "run FM_CC_MARK=$marker; export FM_CC_MARK; (sleep 301 &) ; sleep 302"
+  local out pids
+  pids="$TMP_ROOT/cc-timeout-pids"
+  : >"$pids"
+  commit_check_repo timeout demo 'project demo' 'timeout 2' "run (sleep 301 & echo \$! >>\"$pids\"); sleep 302 & echo \$! >>\"$pids\"; wait"
   printf 'x\n' >"$CC_REPO/a.txt"
   git -C "$CC_REPO" add a.txt
   out=$(cc_commit 'feat: slow') && fail "a check over its time limit was accepted"
   assert_contains "$out" 'timed out after 2 s' "the refusal does not give the time limit reason"
+  [ "$(wc -l <"$pids")" = 2 ] || fail "the check did not start its two processes"
   sleep 1
-  left=$(pgrep -fl 'sleep 30[12]' || true)
-  [ -z "$left" ] || { pkill -f 'sleep 30[12]' 2>/dev/null; fail "a process of the timed out check still runs: $left"; }
+  assert_none_alive "$pids" "a process of the timed out check still runs"
   pass "a check over its time limit is refused with that reason and none of its processes continue"
+}
+
+assert_none_alive() {  # <pid-file> <message>
+  local pid
+  while read -r pid; do
+    ! kill -0 "$pid" 2>/dev/null || { kill -KILL "$pid" 2>/dev/null; fail "$2: $pid"; }
+  done <"$1"
+}
+
+test_commit_check_stops_its_command_when_the_commit_is_interrupted() {
+  local pids started=0 i hook_pid
+  pids="$TMP_ROOT/cc-signal-pids"
+  : >"$pids"
+  commit_check_repo signal demo 'project demo' 'timeout 600' "run sleep 303 & echo \$! >>\"$pids\"; wait"
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  set -m
+  (cd "$CC_REPO" && exec "$CHECK" run "$CC_HOOKS/fm-commit-check") >/dev/null 2>&1 &
+  hook_pid=$!
+  set +m
+  for i in $(seq 1 50); do
+    [ -s "$pids" ] && { started=1; break; }
+    sleep 0.1
+  done
+  [ "$started" = 1 ] || { kill -KILL -- "-$hook_pid" 2>/dev/null; fail "the check command did not start"; }
+  kill -TERM -- "-$hook_pid"
+  for i in $(seq 1 50); do
+    kill -0 "$hook_pid" 2>/dev/null || break
+    sleep 0.1
+  done
+  sleep 1
+  assert_none_alive "$pids" "an interrupted commit left its check command running"
+  pass "a signal to the hook stops the running check command and its group"
+}
+
+test_commit_check_reports_a_command_that_stops_its_own_group_at_once() {
+  local out start
+  commit_check_repo selfkill demo 'project demo' 'timeout 60' 'run kill -KILL 0'
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  start=$SECONDS
+  out=$(cc_commit 'feat: selfkill') && fail "a command that killed itself was accepted"
+  [ $((SECONDS - start)) -lt 20 ] || fail "the hook waited for the time limit after the command had ended"
+  assert_contains "$out" 'exit status' "the refusal does not show the exit status"
+  assert_not_contains "$out" 'timed out' "a command that ended was reported as a time limit"
+  pass "a command that ends its own process group is refused at once with its exit status"
+}
+
+test_commit_check_leaves_other_repositories_alone() {
+  local other out
+  commit_check_repo scope demo 'project demo' 'timeout 30' 'run false'
+  other="$TMP_ROOT/cc-other-repo"
+  make_repo "$other"
+  printf 'y\n' >"$other/b.txt"
+  git -C "$other" add b.txt
+  out=$(with_hooks_env "$CC_HOOKS" git -C "$other" commit -q -m 'feat: elsewhere' 2>&1) || fail "a commit in another repository was refused: $out"
+  rm -rf "$TMP_ROOT/cc-scope-inner"
+  rm -f "$CC_REPO/a.txt"
+  printf 'project demo\ntimeout 30\nrun git init -q "%s" && git -C "%s" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m inner\n' \
+    "$TMP_ROOT/cc-scope-inner" "$TMP_ROOT/cc-scope-inner" >"$CC_CONFIG/commit-check"
+  chmod -R u+w "$CC_HOOKS" && rm -rf "$CC_HOOKS"
+  "$STRIP" install --commit-check "$CC_CONFIG" demo "$CC_MACHINE" "$CC_HOOKS" "$CC_REPO" || fail "reinstall failed"
+  printf 'x\n' >"$CC_REPO/a.txt"
+  git -C "$CC_REPO" add a.txt
+  out=$(cc_commit 'feat: inner commit') || fail "a check that commits in a test repository was refused: $out"
+  pass "the check runs only for the working copy of the task, and a check command can commit in a test repository"
+}
+
+test_commit_check_hooks_folder_can_be_cleaned_up_like_teardown() {
+  commit_check_repo cleanup demo 'project demo' 'timeout 30' 'run true'
+  chmod u+w "$CC_HOOKS" 2>/dev/null
+  rm -rf "$CC_HOOKS" || fail "the hooks folder with a check cannot be removed after chmod u+w on its top folder"
+  [ ! -e "$CC_HOOKS" ] || fail "the hooks folder is still there"
+  pass "a hooks folder with a check is removed the way task cleanup removes it"
 }
 
 test_commit_check_sees_only_the_staged_content_and_changes_nothing() {
@@ -659,6 +735,9 @@ timeout 30
 link ../outside
 run true' 'project demo
 timeout 30
+link deps/
+run true' 'project demo
+timeout 30
 verify true
 run true'; do
     printf '%s\n' "$bad" >"$CC_CONFIG/commit-check"
@@ -708,6 +787,10 @@ test_push_guard_install_runs_the_guard_before_chaining
 
 test_commit_check_refuses_a_bad_commit_and_passes_after_the_fix
 test_commit_check_stops_a_long_check_and_all_its_processes
+test_commit_check_stops_its_command_when_the_commit_is_interrupted
+test_commit_check_reports_a_command_that_stops_its_own_group_at_once
+test_commit_check_leaves_other_repositories_alone
+test_commit_check_hooks_folder_can_be_cleaned_up_like_teardown
 test_commit_check_sees_only_the_staged_content_and_changes_nothing
 test_commit_check_does_nothing_without_configuration_for_the_project
 test_commit_check_runs_after_the_project_pre_commit_hook

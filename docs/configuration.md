@@ -1323,7 +1323,7 @@ run npm test -- --bail
 | --- | --- | --- |
 | `project <name>` | Starts the section of the project that has this clone name. Each name appears once. | No check for that project |
 | `timeout <seconds>` | The time limit of each command, from 1 to 3600. | The section is invalid |
-| `link <path>` | A relative path of the working copy that the commands also see, such as `node_modules`. It can repeat. | Only the staged files |
+| `link <path>` | A relative path of the working copy, with no slash at the end, that the commands also see, such as `node_modules`. It can repeat. | Only the staged files |
 | `run <command>` | One command, run with `bash -c`, in the order of the file. It can repeat. | The section is invalid |
 
 An invalid line, or a section without `timeout` or without `run`, makes `bin/fm-spawn.sh` refuse the start of a ship, and names the file and the line.
@@ -1331,15 +1331,22 @@ A running worker does not read the file again: `bin/fm-spawn.sh` copies the chec
 
 The `pre-commit` hook of the launch runs the `pre-commit` hook of the repository first, as before, and then the checks.
 The checks see only what the commit contains: they run in a temporary copy of the staged files, never in the working files.
+The temporary copy is not a git repository, so a command that uses git there fails.
 A refused commit leaves the index, the working files, and the untracked files as they were.
+The one exception is a `link` path: it is a symbolic link to the real folder, and a command can write through it.
+The check runs only for a commit in the working copy of the task.
+A commit in another repository, such as a test repository that a check command makes, is not checked.
 The first command that fails refuses the commit, and the message names the command, its exit status, and the last 20 lines of its output.
 A command that runs longer than the limit is refused with that reason, and the process group of the command and its descendants are stopped.
+A signal TERM, INT, or HUP to the hook stops the running command in the same way.
 A command that detaches itself from its process group and its parent is not stopped.
+A process that a passing command leaves running is not stopped.
 
 Before the first command runs, each command is matched against the heavy patterns of `config/machine-guard` (`resource-guard`).
 On a protected machine a heavy command refuses the commit, and the message says to run it on another machine or in CI.
 
 `git commit --no-verify` skips each hook, this one too, and Firstmate accepts that limit.
+`git merge` and `git cherry-pick` also make commits without the `pre-commit` hook, so they skip the check.
 The PR check and the reviewer must find a commit that skipped the check.
 `bin/fm-commit-check.sh` owns the mechanics and `bin/fm-git-strip-ai-trailers.sh` installs the hook.
 
