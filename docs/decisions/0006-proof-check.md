@@ -28,6 +28,23 @@ This record owns only the reasons.
 | The check runs the commands again | The strongest proof | A test can take many minutes, and the end check has 30 seconds. It also runs commands outside the control of the reviewer. |
 | Only links to an external build server | A different computer makes the evidence. | The fork has no build server now. The check would need the network. |
 
+### A command that changes the work
+
+| Option | Result |
+|---|---|
+| **Examine the copy again after the command, refuse a `pass` at a different commit, and show a changed file, selected** | An accidental change is visible, and a correct build that changes a tracked file still counts. |
+| Refuse each change | Some correct builds change a tracked file, and their review would never pass. |
+| Examine only before the command | A build can remove a defect, and the record does not show it. |
+
+A command that restores the work before it ends stays invisible for the script.
+
+### A run without output
+
+| Option | Result |
+|---|---|
+| **Accept it, and show `no output`, selected** | It removes one rule. The exit status is always recorded, so a silent success and a silent failure are evidence. |
+| Refuse it, and tell the reviewer to print the result | It adds a rule and an instruction, and a reviewer can satisfy it with any text. |
+
 ## Decision 3 - The contract names the examined commit
 
 | Option | Advantages | Disadvantages |
@@ -35,6 +52,9 @@ This record owns only the reasons.
 | **Field `examines` in the contract, selected** | The form check compares it without another file. A new commit gives a new contract version, and old runs stop being evidence. | The lead fills one more field. |
 | Read the result of the examined task | No new field | A session with a tenant limit cannot read it. A later result of that task makes a completed review invalid. |
 | Trust the field `head` of the message | No work | A reviewer can examine the default branch by accident, and nobody sees it. |
+
+A program can change the contract until the system limit of D4 is on.
+The check therefore prints the examined commit, and the lead compares it with the order.
 
 The field is optional.
 Its absence is the present behavior, so no separate setting is necessary.
@@ -52,6 +72,7 @@ Its absence is the present behavior, so no separate setting is necessary.
 A logic error makes the test depend on the quality of the reader.
 An old compressed file gives two commits with the same text and a different behavior.
 The test thus proves without a model that a read cannot find the defect.
+The contract of the test says that the program runs without a build, because a build removes the defect.
 
 ## Consequences
 

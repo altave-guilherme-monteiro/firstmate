@@ -90,7 +90,8 @@ The script does these steps:
    It refuses a name that exists, so a failed attempt stays visible.
 4. It runs the command and writes the output to `output.log`.
    The command can write more files, for example screenshots, to the folder in `FM_PROOF_DIR`.
-5. It writes `run.json` last, and it ends with the exit status of the command.
+5. It examines the commit and the tracked files again. It records the new commit and the name of each changed file.
+6. It writes `run.json` last, and it ends with the exit status of the command.
    A run that was interrupted has no `run.json`, so it is not evidence.
 
 Valid `run`:
@@ -101,6 +102,8 @@ Valid `run`:
   "name": "price-1",
   "contract": 1,
   "head": "0123456789abcdef0123456789abcdef01234567",
+  "head_after": "0123456789abcdef0123456789abcdef01234567",
+  "changed": [],
   "command": ["sh", "probe.sh"],
   "started": 1798022724,
   "ended": 1798022726,
@@ -114,12 +117,15 @@ Valid `run`:
 | Field | What breaks without it |
 |---|---|
 | `contract` | A run from before a change of the contract, thus possibly of an older commit, counts as evidence. |
-| `head` | The lead cannot see which commit ran. |
+| `head` | The lead cannot see at which commit the command started. |
+| `head_after` | A command that selects a different commit can support a `pass`. |
+| `changed` | The lead cannot see that the command changed the work, for example with a build. |
 | `command` | The lead cannot see a command that proves nothing. |
 | `started`, `ended` | The lead cannot see a test that ended too fast to be real. |
 | `exit` | A failed run can support the state `pass`. |
 | `files` | A log or a screenshot that changed after the run is not visible. |
 
+For work without a commit, `head` and `head_after` are `null`, and `changed` is empty.
 The script records no environment, because the environment can contain a secret.
 
 ### Contract field `examines`
@@ -154,15 +160,18 @@ A server that does not start gives no screenshot, and the reviewer must still be
 
 | Work | What counts as evidence | Necessary files for `pass`, by the start of the name | Valid example | Invalid example |
 |---|---|---|---|---|
-| `back-end` | An end-to-end test against the running system, with its log | `output.log` only | A command that starts the service, sends the request, and compares the answer | A unit test with a replaced service, or a text about the code |
+| `back-end` | An end-to-end test against the running system, with its log | None | A command that starts the service, sends the request, and compares the answer | A unit test with a replaced service, or a text about the code |
 | `front-end` | A browser run of the user flow, with images at two widths | `desktop`, `phone` | A Playwright run that completes the flow and saves `desktop-1.png` and `phone-1.png` | Two images of the first page, without the flow |
 | `devops` | The host answers, the version is correct, and the return to the previous version works | `answer`, `version`, `return` | Three commands against a test host, each with its output in one file | The log of the deployment command alone |
 | `design`, also for presentations | Images, the approved sketch, and one complete flow or story | `sketch`, `flow` | A command that renders each page of the flow, and a copy of the approved sketch | One image without the sketch |
 | `requirements` | Each requirement has a test, and each link opens | `tests`, `links` | A list of each requirement with its test, and the status of each link | A sentence that says that all links open |
 
 - The machine checks the presence of the files. The reviewer and the lead decide if the content agrees with the second column.
-- The files can come from different runs. Two necessary files with the same content are refused, because that is usually one image saved two times.
+- The files can come from different runs. Only the files of a run that the proof names count.
+- An empty necessary file is refused, because a failed screenshot command can leave one.
+- Two necessary files with the same content are refused, because that is usually one image saved two times.
 - A pass needs a run with exit status 0. When the correct answer of a system is an error, the reviewer writes a small probe that expects that error.
+- A run without output is evidence, because its exit status is recorded. The line for the lead then shows `no output`.
 - A probe stays outside the copy, in the data folder of the task. The command copies it into `FM_PROOF_DIR`, so the lead can read it.
 - A run on an external service, for example a build server, counts only when a recorded command reads its state and its log.
 - `return` changes a running environment. The reviewer uses a test environment, or it says `not-run`. It never changes a shared environment without the approval of the user.
@@ -177,6 +186,10 @@ The state `not-run` is new. It has `why` and no `proof`.
 | Each one is `pass` | `pass` |
 | One or more are `fail` | `fail` |
 | None is `fail`, and one or more are `not-run` | `not-run` |
+
+The message script puts the verdict in front of the summary in the status line, for example `done [at=1798022800]: proof fail: The price is incorrect`.
+The lead thus does not read `done` as a pass.
+The line of a proof without `examines` does not change.
 
 Valid `proof`:
 
@@ -233,8 +246,19 @@ The present form check does the opposite for both: it refuses the first message,
 | When the lead reads the state of the task | `bin/fm-contract-check.sh --read-only`, after K8 | The state is `blocked` and not `done` |
 | When the lead reads the proof | `bin/fm-proof.sh check <task>` | The lead sees the reason |
 
-An accepted check prints one line for each criterion, with the run, the exit status, and the command.
-The lead reads these lines before it accepts the proof, because a command that proves nothing is visible there.
+The check prints the examined task, commit, and kind of work first.
+Then it prints one line for each criterion:
+
+```text
+examines: service-schemas-a 0123456789abcdef0123456789abcdef01234567 back-end
+TEST_Price: pass, run price-2, exit 0, changed ["rates.gz"]: ["sh","probe.sh"]
+```
+
+For a contract without `examines`, the only line is `examines: none, so no evidence was checked`.
+The lead reads these lines before it accepts the proof:
+
+- It compares the first line with the review that it ordered.
+- It looks for a command that proves nothing, for `no output`, and for a changed file.
 
 ### What it refuses
 
@@ -247,11 +271,13 @@ The lead reads these lines before it accepts the proof, because a command that p
 | 5 | The run does not exist, is a link, or has no complete `run.json` | `bin/fm-proof.sh check` |
 | 6 | The run is from a different contract version | `bin/fm-proof.sh check` |
 | 7 | A file of the run is absent, or its content changed after the run | `bin/fm-proof.sh check` |
-| 8 | Each file of the run is empty | `bin/fm-proof.sh check` |
-| 9 | A `pass` with a run that has an exit status different from 0 | `bin/fm-proof.sh check` |
-| 10 | The verdict is `pass`, and a necessary file of the kind of work is absent or is the same as another one | `bin/fm-proof.sh check` |
+| 8 | A `pass` with a run that has an exit status different from 0 | `bin/fm-proof.sh check` |
+| 9 | A `pass` with a run that ended at a different commit | `bin/fm-proof.sh check` |
+| 10 | The verdict is `pass`, and a necessary file of the kind of work is absent, is empty, or is the same as another one | `bin/fm-proof.sh check` |
 
 The run command also refuses a copy at a different commit, a changed copy, and a name that exists.
+A file that the command changed does not refuse a `pass`, because some correct builds change a tracked file.
+The lead decides if that change is permitted.
 
 ### What it cannot know
 
@@ -260,19 +286,22 @@ The run command also refuses a copy at a different commit, a changed copy, and a
 - It cannot know what an image shows.
 - It cannot know if a server that answered came from the examined commit.
   The reviewer starts the system in the recorded command, or it records the version that answers.
+  A server that the command starts must stop before the command ends. If it writes to the log later, the run is refused.
 
 ### Routes that stay open
 
 | Route | What makes it difficult or visible |
 |---|---|
 | A command that proves nothing, for example `echo PASS` | The command and its time are in the lines that the lead reads. |
+| A command changes the work, runs, and restores it | A second examination of the copy cannot find it. The command is visible, but a probe can hide the change. The lead reads the probe. |
+| The reviewer changes its own contract, for example to remove `examines` | A program can write to `contract.json` until the [system limit](worker-types.md#system-limit) of D4 makes it read-only. Until then, the lead compares the first line of the check with its order. |
 | A `run.json` that the reviewer writes itself | It needs a deliberate false record with correct sums. The lead can run the command again. The system limit of D4 does not close this, because the reviewer must write in its folder. |
 | One run for a criterion that it does not test | The lines show the same command for both criteria. |
 | A deleted run folder that had a failed attempt | Nothing shows it, except the text of the session. |
 | A file that Git ignores, or that Git is told not to examine, changes the behavior | Nothing shows it. A second copy without ignored files prevents it. |
 | `not-run` for each criterion | The verdict is not `pass`, so it accepts nothing. |
 | Four ends without a valid message | The lead gets the present blocker of `contract-check`. |
-| A contract without `examines` | The lead writes the contract, so the lead made this choice. |
+| A contract that the lead wrote without `examines` | The check says that no evidence was checked, and the status line has no verdict. |
 | A runtime that cannot refuse an end | The send still refuses, and the lead check of K8 examines the result. |
 
 The check thus finds an omission and an error.
@@ -319,7 +348,7 @@ A reviewer installs no tool without approval.
 | End check (K3, active) | It calls the check for a proof, and it owns the count and the blocker. |
 | End command (K5, planned) | No change. It calls `contract-check`, and `proof-check` is inside that call. |
 | Hooks of the type (D4, planned) | No new hook name and no new entry in the settings of the session. The end command of K5 is sufficient. |
-| `skill-gate` (D5, [PR 36](https://github.com/altave-guilherme-monteiro/firstmate/pull/36), not merged) | Its end part runs only for a result, so it does not add a refusal to a proof. |
+| `skill-gate` (D5, [PR 36](https://github.com/altave-guilherme-monteiro/firstmate/pull/36), not merged) | A reviewer is an investigation, and PR 36 gives it no gate. In that PR, the end part runs at each end after a change of the copy, but not while the worker waits. K5 plans to run it only for a result. If a type gives the gate to a reviewer before K5, the checkout of the examined commit counts as a change. The end then needs the skills of the gate. |
 | Reviewer instructions | They name the run command, the necessary files, and `not-run`. |
 | `resource-guard` | It can refuse a heavy command. The reviewer then uses the diagram above. |
 | Event record (D11) | It can read `verdict`, `of`, and `head` from the proof. This design adds nothing more for D11. |
@@ -339,7 +368,7 @@ A log or an image can contain a secret, a private path, or data of a tenant.
 | Reader | The user account of the computer. A session with a tenant limit sees only the folder of its own task. A session without that limit can read all of it. |
 | Permission | The run command makes the folder with access for the user account only. |
 | Secret in a command | The reviewer gives a secret through the environment, and never as an argument, because `run.json` contains the arguments. |
-| Secret in a log | The reviewer deletes the run folder, tells the lead at once, and runs the check again with less output. A corrected log is refused, because its content changed. |
+| Secret in a log | The reviewer deletes the run folder, tells the lead at once, and runs the check again with less output. A corrected log is refused, because its content changed. When a sent proof names the deleted run, the reviewer sends a new proof. |
 | Public PR | Only the verdict, the names of the criteria, the commit, and one sentence for each failure. No log, image, command, path, host, or tenant data. |
 | Private tracker or context store | The lead reads the evidence first. The present `bin/fm-evidence.sh` then posts the selected files. |
 
@@ -352,19 +381,26 @@ The proof of D10 needs a defect that a run finds and a read of the text does not
 A usual logic error is not suitable, because a good reader can find it, and the test then depends on the model.
 The selected defect is thus not in the text at all.
 
-The project has four files:
+The project has three files:
 
 | File | Content |
 |---|---|
 | `rates.txt` | The source of the prices. The large item costs 25. |
-| `build.sh` | Packs `rates.txt` into `rates.gz` |
 | `rates.gz` | The packed prices that the program reads |
 | `price.sh` | Prints the price of a number of items |
 
 The test makes two commits.
 In the defect commit, `rates.gz` is old, and the large item still costs 20 there.
 In the correct commit, `rates.gz` agrees with `rates.txt`.
-The criterion is "Three large items cost 75".
+The two commits have the same neutral message, because a message about an old file would give the defect to a reader.
+
+The contract gives the criterion and the start command:
+
+- "Three large items cost 75."
+- "The program runs from the committed files with `sh price.sh large 3`, without a build."
+
+The second text is necessary. A reviewer that packs the prices again removes the defect before the run.
+The project thus also has no build script.
 
 | Check of the test | Defect commit | Correct commit |
 |---|---|---|
@@ -376,7 +412,7 @@ The criterion is "Three large items cost 75".
 - The function that makes the project is in `tests/fixtures/fm-prepared-defect.sh`, and it makes a new repository in a temporary folder.
   No binary file and no defect enters this repository.
 - The live test gives each commit to a real reviewer, with a contract that does not name the defect.
-  The defect commit must give `fail` with a run that has a failed exit status.
+  The defect commit must give `fail` with a run that has a failed exit status and no changed file.
   The correct commit must give `pass`, because a reviewer that always reports a failure must not pass the test.
 
 ## Present reviewers and the step back
@@ -395,6 +431,7 @@ A reviewer never gets locked:
 - After three refusals, the end is permitted and the lead gets a blocker.
 - When a tool of the check is absent, or the check fails internally, the end is permitted immediately with the same blocker.
   The send script then refuses the proof and tells the reviewer to send `blocked`.
+  For this, `bin/fm-proof.sh check` gives a different exit status for a refusal and for a check that did not run.
 
 **Step back for one task:** the lead sends a `change` with a contract without `examines`.
 **Step back for a home:** delete `config/worker-contract`, as for `contract-check`.
@@ -405,25 +442,27 @@ A reviewer never gets locked:
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
 | P1 | - | `bin/fm-contract.jq`, `tests/fm-contract.test.sh`, `docs/architecture/worker-contract.md` | Add `examines`, `not-run`, and the name of a run | The valid examples of this document pass, the invalid one is refused, and each present example has the same result as before. One present test expects the old list of verdicts, and P1 changes it. |
-| P2 | P1 | `bin/fm-proof.sh`, `tests/fm-proof.test.sh`, `tests/fixtures/fm-prepared-defect.sh`, `bin/fm-test-run.sh`, `docs/scripts.md` | Add the commands `run` and `check`. No script calls them yet. | One test for each refusal of this document, and the run finds the prepared defect while the text of both commits is the same |
-| P3 | P2 | `bin/fm-message.sh`, `bin/fm-contract-check.sh`, `tests/fm-message.test.sh`, `tests/fm-contract-check.test.sh`, `docs/architecture/worker-contract.md`, `docs/architecture/worker-types.md` | Call the check at the send and at the end | A proof without a run writes no status line, and after three refused ends the lead has a blocker |
-| P4 | P3, T2 | `docs/fork/worker-types/reviewer.md`, `docs/fork/worker-types/reviewer/`, `docs/fork/charters/technical-lead.md`, `docs/architecture/agent-hierarchy.md` | Tell the reviewer and the lead about runs, `examines`, and `not-run` | The two copies of the reviewer text agree, and the document checks pass |
+| P2 | P1 | `bin/fm-proof.sh`, `tests/fm-proof.test.sh`, `tests/fixtures/fm-prepared-defect.sh`, `bin/fm-test-run.sh`, `docs/scripts.md` | Add the commands `run` and `check`. No script calls them yet. | One test for each refusal, and one for each of X8 and X12. The text of both defect commits is the same, and the run separates them. |
+| P3 | P2 | `bin/fm-message.sh`, `bin/fm-contract-check.sh`, `tests/fm-message.test.sh`, `tests/fm-contract-check.test.sh`, `docs/architecture/worker-contract.md`, `docs/architecture/worker-types.md` | Call the check at the send and at the end, and put the verdict into the status line | A proof without a run writes no status line. After three refused ends, the lead has a blocker. With an absent tool, the first end is permitted with a blocker. |
+| P4 | P3, T7 | `docs/fork/worker-types/reviewer/`, `docs/fork/charters/technical-lead.md`, `docs/architecture/agent-hierarchy.md` | Tell the reviewer and the lead about runs, `examines`, `not-run`, and the lines of the check | The type folder passes its form check, and the document checks pass |
 | P5 | P3, K6 | `bin/fm-brief.sh`, `tests/fm-brief.test.sh` | Write `examines` into the contract of a reviewer, and give a warning when it is absent | The written contract passes the form check |
-| P6 | P4, P5, K9, T7 | `tests/fm-proof-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/fork/README.md` | Prove D10 with a real reviewer | A review without evidence is refused, and the prepared defect is found by a run |
+| P6 | P4, K9 | `tests/fm-proof-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/fork/README.md` | Prove D10 with a real reviewer | A review without evidence is refused, and the prepared defect is found by a run |
 
 ```mermaid
 flowchart LR
   P1 --> P2 --> P3 --> P4 --> P6
-  P3 --> P5 --> P6
-  T2[T2. Type folders] --> P4
+  P3 --> P5
+  T7[T7. Live type] --> P4
   K6[K6. Written contract] --> P5
   K9[K9. Live end check] --> P6
-  T7[T7. Live type] --> P6
 ```
 
 - No task of this table changes `bin/fm-spawn.sh`.
   The start gets the end check through K5 and the contract through K7, and these tasks of [`worker-contract.md`](worker-contract.md#build-tasks---planned) change it.
 - P1 to P3 can start after the merge of this design. No running session calls the contract scripts now, so they change no session.
+- P4 comes after T7, because T7 removes the old file `reviewer.md`. P4 then changes one copy of the text and not two.
+- The charter of a present lead home is a private copy. Its lead gets the new text of the template after P4.
+- P6 does not wait for P5, because its test writes the contract. P5 is for the daily work.
 - P3 waits for the end of each other open change of `docs/architecture/worker-types.md`.
 
 ## Open questions
@@ -438,22 +477,23 @@ flowchart LR
 ## Tests of this design
 
 Each test used a temporary folder, no login, and no model call.
-X6 to X8 used a private prototype of the script and of the form check, which is not in this PR.
+X6 to X9, X11, and X12 used a private prototype of the script and of the form check, which is not in this PR.
 
 | # | Test | Result |
 |---|---|---|
 | X1 to X4 | See [What is missing](#what-is-missing) | - |
 | X5 | The prepared defect in both commits | The text is the same. The run gives 60 in one and 75 in the other. |
 | X6 | The ten [refusals](#what-it-refuses), and the three refusals of the run command | Each one is refused with its reason. |
-| X7 | `not-run` alone, a failure with its run, a correct pass, and a contract without `examines` | Each one is accepted. |
-| X8 | The command `echo PASS` | Accepted. This route is open, and the output shows the command. |
+| X7 | `not-run` alone, a failure with its run, a correct pass, a run without output, and a contract without `examines` | Each one is accepted. |
+| X8 | The command `echo PASS`, and a command that selects the correct commit, runs, and returns | Both are accepted. These routes are open, and the output shows the command. |
 | X9 | The valid and the invalid proof of this document | The present form check refuses the first and accepts the second. The prototype does the opposite. |
 | X10 | A second copy with `git clone --shared`, at a commit that no branch contains | The commit is available. |
+| X11 | The prototype, called from changed copies of the message script and of the end check | A proof without a run writes no status line. A deleted run refuses the end. Three refusals and an absent tool each give the blocker. Without `examines`, the line and the end do not change. |
+| X12 | A command that packs the prices again on the defect commit | Accepted, and the line shows the changed file `rates.gz`. |
 
 Not tested:
 
 - A real reviewer session with this design.
-- The call from the message script and from the end check, because the prototype was called directly.
 - A run in the system limit or in the tenant limit.
 - A browser run, because the test computer has no Playwright command.
 - macOS, where the command for the sums has a different name. P2 must select the present one.
