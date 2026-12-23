@@ -196,7 +196,18 @@ test_an_unfilled_placeholder_is_refused() {
     'requirement:' '<placeholder>'
   assert_refused "a story with a placeholder inside a part" \
     "$(card_json Search "${CARD/a support agent/a <persona> user}")" 'user story:'
+  assert_refused "a second requirement with placeholders" \
+    "$(card_json Search "${CARD/"$REQUIREMENT"/"$REQUIREMENT
+REQ_Demo_Empty: When <trigger>, the <system> shall <response>."}")" 'REQ_Demo_Empty:' '<placeholder>'
   pass "a story or a requirement with an unfilled placeholder is refused"
+}
+
+test_text_that_only_looks_like_a_placeholder_is_sent() {
+  local text
+  for text in 'show the order of <https://example.invalid/order>' '| show<br>the order |' 'show the order while a<b and c>d'; do
+    assert_sent "the requirement text '$text'" /api/issues "$(card_json Search "${CARD/show the order./"$text."}")"
+  done
+  pass "a link, a line break, and a comparison are not placeholders"
 }
 
 test_a_card_in_an_html_comment_is_refused() {
@@ -234,6 +245,7 @@ test_a_path_that_hides_the_create_path_is_refused() {
 test_a_complete_card_is_sent
 test_usual_layouts_are_sent
 test_an_unfilled_placeholder_is_refused
+test_text_that_only_looks_like_a_placeholder_is_sent
 test_a_card_in_an_html_comment_is_refused
 test_an_input_that_is_not_one_card_is_refused
 test_a_path_that_hides_the_create_path_is_refused

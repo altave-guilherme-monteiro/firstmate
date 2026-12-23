@@ -14,7 +14,8 @@
 #                        in one paragraph, with each part filled and without a
 #                        <placeholder>.
 #   requirement          one line with REQ_{Product}_{Summary} and an EARS
-#                        sentence with "shall", without a <placeholder>.
+#                        sentence with "shall", without a <placeholder>. Each
+#                        such line with a <placeholder> is refused by name.
 #   acceptance criteria  Gherkin scenarios. A scenario holds the lines from its
 #                        VAL_{Product}_{TestCase} identifier to the next one, a
 #                        heading, or a requirement that is not a step. Lines with
@@ -38,7 +39,7 @@ def filled:
     and (test("^(<[^>]*>|\\{[^}]*\\}|\\[[^\\]]*\\])$") | not)
     and (test("^(tbd|todo|tba|fixme|placeholder|summary|title|n/?a)$"; "i") | not);
 
-def has_placeholder: test("<[A-Za-z][^<>]*>");
+def has_placeholder: test("(?<!\\w)<(?!br>)[A-Za-z][^<>:/]*>");
 
 def has_story:
   [splits("\n[ \t]*\n") | gsub("\n"; " ")]
@@ -50,6 +51,10 @@ def requirement_of_line:
   select(test("\\bshall\\s"; "i"))
   | select([capture("\\bshall\\s+(?<response>.+)"; "i").response] | any(.[]; filled))
   | select(has_placeholder | not)
+  | match(requirement_id).string;
+
+def unfilled_requirement_of_line:
+  select(test("\\bshall\\s"; "i") and has_placeholder)
   | match(requirement_id).string;
 
 def step_start: "^\\s*(?:[-+*>|]\\s*|\\[[ xX]\\]\\s*|[0-9]+[.)]\\s+)*";
@@ -91,6 +96,10 @@ def scenario_problems($requirements):
     | "user story: needs \"As a <persona>, I need <capability>, so that <value>\" in the description, with each part filled"),
   (select($requirements == [])
     | "requirement: needs a line with REQ_{Product}_{Summary} and an EARS sentence with \"shall\", without a <placeholder>"),
+  ($lines[]
+    | select(test(step_start + "(Given|When|Then|And|But)\\b") | not)
+    | unfilled_requirement_of_line
+    | "\(.): needs its text in place of each <placeholder>"),
   (select($scenarios == [])
     | "acceptance criteria: needs a Gherkin scenario with VAL_{Product}_{TestCase}, its Given, When, and Then lines, and the REQ_ that it traces to"),
   ($scenarios[] | scenario_problems($requirements))
