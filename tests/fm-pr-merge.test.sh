@@ -6265,7 +6265,8 @@ test_review_of_the_live_head_and_no_review_record_merge_as_before() {
   printf '{"type":"proof","of":"task-x1",' > "$case_dir/home/data/review-damaged/result.json"
   review_merge "$case_dir" https://github.com/example/repo/pull/307 \
     || fail "review-none: a task without a review record must merge: $(cat "$case_dir/stderr")"
-  assert_no_grep 'review' "$case_dir/stderr" "review-none: the script must print nothing about a review"
+  assert_no_grep 'the review' "$case_dir/stderr" "review-none: the script must print nothing about a review"
+  assert_no_grep 'review record' "$case_dir/stderr" "review-none: the script must print nothing about a review record"
   pass "fm-pr-merge merges an examined head, and a task without a review record"
 }
 

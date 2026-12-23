@@ -797,8 +797,8 @@ note_expected_head() {
 }
 
 FM_PR_REVIEW_REFUSAL=
-REVIEW_PROOF_HEAD='select(.type == "proof" and .of == $task) | .head'
-REVIEW_ORDERED_HEAD='.examines | objects | select(.task == $task) | .head'
+REVIEW_PROOF_HEAD="select(.type == \"proof\" and .of == \$task) | .head"
+REVIEW_ORDERED_HEAD=".examines | objects | select(.task == \$task) | .head"
 REVIEW_COMMIT='if type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$") then . else "none" end'
 
 review_head() {
