@@ -83,5 +83,5 @@ There, a wrong start can open private files, use a wrong account, or stop the wh
 - A home without `config/start-check` does not change.
 - The check is complete only when the home also configures its tenants, its machine guard, and its lane budget.
 - D9 uses `--check` of the same script, and it writes no second set of rules.
-- The final name of the event belongs to D11.
+- The event `task.start_refused` belongs to D8, and the event of a finished task belongs to D11.
 - D4 stays the only owner of skills, built-in tools, and connectors.

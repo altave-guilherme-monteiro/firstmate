@@ -396,7 +396,7 @@ The start already has one function that runs at each exit. That function writes 
 - `answer` is one of the six names of the record. `exit` separates a refusal (1) from a delay (75).
 - The event exists only with `config/fleet-ledger`, as each other event. Present readers ignore an unknown event.
 - A lead that tries again writes a second event. D11 counts different pairs of `task` and `answer`, or all attempts.
-- D11 owns the final event record. If it selects a different name or place, S8 uses that.
+- This design owns the event `task.start_refused`, and S8 adds it. D11 owns the event of a finished task.
 
 ### The same check for D9
 
@@ -450,6 +450,7 @@ flowchart LR
 
 - S1, S4, S5, S7, S8, and S9 change `bin/fm-spawn.sh`, so they merge one at a time.
   PR 31, PR 36, the tasks T4, T5, T6, and T8 of D4, and the tasks K5 and K7 of D3 also change it.
+- S8 and the tasks R1 and R3 of D11 change `bin/fm-fleet-ledger.sh` and `docs/fleet-ledger.md`, so these three also merge one at a time.
 - S2, S3, and S6 change other scripts. They can start immediately and at the same time.
 - S1 and S2 are useful without the other tasks.
 
