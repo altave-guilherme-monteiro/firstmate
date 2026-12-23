@@ -563,7 +563,7 @@ A deny rule then closes a part of them:
 | The worker adds a skill to the project or to the session folder | **Open**. An interactive session loads it immediately. | Closed for the session folder, open for the project |
 | The worker starts a second `claude` process | **Open**. That process has its own options. | Closed for writes, open for skills |
 | Git data of the repository, which all copies share | **Open** | **Open**, because a commit needs it |
-| A shell command changes the settings, hooks, skills, plugins, agents, commands, or `CLAUDE.md` of the account folder | **Open** | Closed |
+| A shell command changes the settings, hooks, skills, plugins, agents, commands, rules, output styles, or `CLAUDE.md` of the account folder | **Open** | Closed |
 | A process asks a local service or a socket to write for it | **Open** | **Open**. See [Open routes of the system limit](#open-routes-of-the-system-limit). |
 | A write to a service in the network | **Open** | **Open** |
 
@@ -622,11 +622,11 @@ The default account writes `~/.claude.json` with a rename in the home folder of 
 The start refuses the default account, as the tenant limit does.
 
 These parts of the account folder are read-only:
-`settings.json`, `settings.local.json`, `CLAUDE.md`, `skills/`, `plugins/`, `agents/`, `commands/`, and `hooks/`.
+`settings.json`, `settings.local.json`, `CLAUDE.md`, `skills/`, `plugins/`, `agents/`, `commands/`, `hooks/`, `rules/`, and `output-styles/`.
 This rule is necessary and not optional.
-Without it, a worker changes the settings, hooks, and skills of each later session.
-A part that does not exist must not become writable.
-The build task selects the way, and a test proves it.
+Without it, a worker changes the settings, hooks, skills, and rules of each later session.
+An absent part must not become writable.
+The start makes an empty read-only place for it, and a test proves it.
 
 #### Caches and delivery
 
@@ -665,7 +665,7 @@ Each row comes from reading, and no row was tested.
 | A service in the network, with a login that the worker can read | Push, publish, or change a remote record with the rights of the user |
 | A message in the steering inbox of the task | Change or add a message in its own inbox |
 | The account file `.claude.json`, which Claude Code writes | Add a connector or a trust entry that a later session without a type loads |
-| The memory files below `projects/`, and the folders `rules/` and `output-styles/` of the account folder | Put text there that a later session loads |
+| The project memory, which is the memory files below `projects/` of the account folder | Put text there that a later session of that project loads |
 
 ## Other worker runtimes
 
