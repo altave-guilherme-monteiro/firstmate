@@ -530,6 +530,9 @@ write_settings() {
         })
       }') || fail "cannot build the session settings"
   printf '%s\n' "$SETTINGS" > "$NEW/settings.json" || fail "cannot write settings.json"
+  jq -n --slurpfile home "$HOME_FILE" --slurpfile guards <(printf '%s\n' "$GUARDS") --slurpfile kept <(printf '%s\n' "$KEPT") \
+    '{PreToolUse: [($home[0].claude.hooks // {}), {PreToolUse: $guards[0]}, $kept[0][] | .PreToolUse // [] | .[]]}' \
+    > "$NEW/kept-hooks.json" || fail "cannot write kept-hooks.json"
 }
 
 ask_runtime() {

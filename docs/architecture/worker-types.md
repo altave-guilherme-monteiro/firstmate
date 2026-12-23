@@ -411,6 +411,7 @@ These two facts come from the code of `bin/fm-spawn.sh` and were not run.
 | `rules.md` | `shared.md`, `instructions.md`, the rules of the home, the missing skills, and the project skills that are off | `--append-system-prompt-file` |
 | `settings.json` | Session keys, hooks, and limits | `--settings` |
 | `skills.txt` | The skills that the runtime reported | Read by `skill-gate` |
+| `kept-hooks.json` | The `PreToolUse` hooks of the user, the home, and the plugins, without the hooks of the start script | Read by the tenant limit |
 
 The start adds three options: `--setting-sources project`, `--tools=<list>`, and `--strict-mcp-config`, which loads no connector.
 
@@ -641,10 +642,14 @@ Together, the session would thus have each tool of both lists, and the type coul
 - The skills are copies and not links, because the target of a link is not visible in the limit.
 - A link in a skill folder whose target is outside that folder refuses the start, and the refusal names the link.
 - The session folder holds copies, so the limit also refuses a skill folder or a rule file of the home that is in a private path of a different tenant.
-- A hook before a tool that cannot run in the limit would be a guard that is off without a message. The limit therefore examines these hooks of the session and refuses the start.
-- The refusal is at the start of the session in its terminal, not before the terminal exists.
-- The examination reads the literal paths, `~/`, `$HOME/`, and the program names of each hook command. An HTTP hook refuses the start.
-- It does not read a path that another variable builds, and it does not read the files that the hook itself opens.
+- A hook before a tool that cannot run in the limit would be a guard that is off without a message. The limit therefore accepts only a closed form of the hooks in `kept-hooks.json`, and refuses the start for each other form.
+- The accepted form is one absolute program path with plain arguments: letters, digits, and `_ . , : @ % + = / -`, with spaces between the words.
+  The program and each absolute path in an argument must exist in the limit.
+- Each other form refuses the start: a quote, a pipe, a redirect, a variable, a substitution, `-c`, `env`, a program without an absolute path, and a hook that is not a command.
+  A hook of a plugin has such a form, because the start gives it the plugin folder with `export` or `env`.
+- The refusal names the event and the position of the hook, and never its text. It is at the start of the session in its terminal, not before the terminal exists.
+- The home removes such a hook with `dropped.preToolUse`, or puts the folder of the path on a `tool=` line.
+- The limit does not examine a relative path, a path inside a script, or the interpreter in the first line of a script.
 - The limit does these four things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
 
 ## Present tasks and the step back

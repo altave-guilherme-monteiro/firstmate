@@ -103,7 +103,10 @@ SHIM_COMMAND = "claude-tools"
 TOOLS_OPTION = "--tools"
 EVERY_TOOL = "default"
 TOOL_SEPARATOR = re.compile(r"[,\s]+")
-HOOK_HOME = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/)")
+KEPT_HOOKS_FILE = "kept-hooks.json"
+PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=/-]+")
+INLINE_OPTION = re.compile(r"-[A-Za-z]*c|--(?:command|eval)(?:=.*)?")
+ATTACHED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
 DEVICE_DIRS = ("/dev", "/proc")
 DENIED_HOSTS = ("bridge.claudeusercontent.com",)
 PERMITTED_PORT = 443
@@ -876,40 +879,58 @@ def validate_task(
             raise TenantError(f"tenant {tenant.name}: {path} contains the task records")
 
 
-def tool_hooks(settings: Path) -> list[tuple[str, list[str]]]:
+def kept_hooks(listed: Path) -> list[tuple[str, dict[str, object]]]:
     try:
-        groups = json.loads(settings.read_text(encoding="utf-8")).get("hooks", {}).get("PreToolUse", [])
-        found = []
-        for hook in (hook for group in groups for hook in group["hooks"]):
-            lexer = shlex.shlex(hook.get("command", ""), posix=True, punctuation_chars=True)
-            lexer.whitespace_split = True
-            found.append((hook["type"], [*lexer, *map(str, hook.get("args", []))]))
-        return found
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        raise TenantError(f"cannot read the hooks of the worker type in {settings}: {error}") from error
+        groups = json.loads(listed.read_text(encoding="utf-8"))["PreToolUse"]
+        return [
+            (f"PreToolUse[{group_at}][{hook_at}]", dict(hook))
+            for group_at, group in enumerate(groups)
+            for hook_at, hook in enumerate(group["hooks"])
+        ]
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise TenantError(f"cannot read the hooks of the worker type in {listed}: {error}") from error
 
 
-def hook_files(words: Sequence[str]) -> Iterator[Path]:
-    for word in words:
-        named = word if "/" in word else shutil.which(word) or word
-        path = Path(HOOK_HOME.sub(os.environ.get("HOME", ""), named))
-        if path.is_absolute() and path.is_file():
-            yield path
+def plain_words(hook: Mapping[str, object]) -> list[str]:
+    command, arguments = hook.get("command"), hook.get("args")
+    if hook.get("type") != "command" or not isinstance(command, str):
+        return []
+    words = [word for word in command.split(" ") if word] if arguments is None else [command, *arguments]
+    if not words or not all(isinstance(word, str) and PLAIN_WORD.fullmatch(word) for word in words):
+        return []
+    if not words[0].startswith("/") or Path(words[0]).name == "env" or any(map(INLINE_OPTION.fullmatch, words[1:])):
+        return []
+    return words
+
+
+def named_paths(words: Sequence[str]) -> Iterator[Path]:
+    yield Path(words[0])
+    for part in (part for word in words[1:] for part in re.split("[=,:]", word)):
+        value = ATTACHED_OPTION.sub("", part)
+        if value.startswith("/"):
+            yield Path(value)
 
 
 def refuse_hidden_hooks(tenant: Tenant, task: Task, git: Sequence[Mount]) -> None:
     mounts = (*tenant_mounts(tenant), *git, *task_mounts(task, task.launch_dir))
     shown = tuple(map(Path, (*SYSTEM_DIRS, *SYSTEM_FILES, *DEVICE_DIRS)))
     shown += tuple(mount.target for mount in mounts if mount.source == mount.target)
-    for kind, words in tool_hooks(session_folder(task) / "settings.json"):
-        if kind == "http":
-            raise TenantError(f"tenant {tenant.name}: an HTTP hook before a tool cannot run in the limit")
-        for path in hook_files(words) if kind == "command" else ():
-            if not (covered(path, shown) and covered(path.resolve(), shown)):
-                raise TenantError(
-                    f"tenant {tenant.name}: {path} is not visible in the limit, so a hook before a tool cannot run. "
-                    "Put its folder on a tool= line, or remove the hook by name in dropped.preToolUse."
-                )
+    listed = session_folder(task) / KEPT_HOOKS_FILE
+    for place, hook in kept_hooks(listed):
+        words = plain_words(hook)
+        subject = f"tenant {tenant.name}: the hook {place} before a tool, in {listed},"
+        if not words:
+            raise TenantError(
+                f"{subject} has a form that the limit does not accept. Use one absolute program path with plain "
+                "arguments, or remove the hook in dropped.preToolUse."
+            )
+        if not Path(words[0]).is_file() or not all(
+            path.exists() and covered(path, shown) and covered(path.resolve(), shown) for path in named_paths(words)
+        ):
+            raise TenantError(
+                f"{subject} names a path that the limit does not show. Put its folder on a tool= line, "
+                "or remove the hook in dropped.preToolUse."
+            )
 
 
 def command_select(options: argparse.Namespace) -> int:
@@ -934,7 +955,7 @@ def command_run(options: argparse.Namespace) -> int:
     typed = os.path.lexists(session_folder(task))
     copied = type_sources(Path(options.config).with_name("worker-types.json")) if typed else ()
     validate_task(tenants, tenant, task, git, copied)
-    if os.path.lexists(session_folder(task) / "settings.json"):
+    if typed:
         refuse_hidden_hooks(tenant, task, git)
     return run_limited(tenant, task, git, options.command, options.harness)
 

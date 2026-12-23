@@ -657,53 +657,77 @@ test_the_launcher_gives_one_tool_list() {
   pass "the launcher gives one tool list, with only the tools that are in both"
 }
 
-write_session_hook() {
-  jq -n --arg event "$1" --argjson hook "$2" '{hooks: {($event): [{matcher: "Write", hooks: [$hook]}]}}' \
-    > "$HOME_DIR/state/limited.worker-type/settings.json"
+write_kept_hook() {
+  jq -n --argjson hook "$1" '{PreToolUse: [{matcher: "Write", hooks: [$hook]}]}' \
+    > "$HOME_DIR/state/limited.worker-type/kept-hooks.json"
+}
+
+command_hook() {
+  jq -cn --arg command "$1" '{type: "command", command: $command}'
+}
+
+prepare_hooks() {
+  prepare_typed "$1"
+  write_type_sources "$CASE/store-personal" "$CASE/notes/personal.md"
+  mkdir -p "$CASE/hidden"
+  printf 'true\n' > "$CASE/hidden/guard.sh"
+  printf 'true\n' > "$FAKEBIN/guard.sh"
 }
 
 assert_hook_refused() {
   local needle=$1 out rc
-  write_session_hook PreToolUse "$2"
-  out=$(HOME="$CASE/user" run_limited true); rc=$?
+  write_kept_hook "$2"
+  out=$(run_limited true); rc=$?
   expect_code 1 "$rc" "the hook $2 must refuse the start: $out"
+  assert_contains "$out" "the hook PreToolUse[0][0] before a tool" "the refusal of $2 does not name the hook"
   assert_contains "$out" "$needle" "the refusal of $2 gives no reason"
+  assert_not_contains "$out" hidden/ "the refusal shows text of the command $2"
 }
 
-test_a_hook_before_a_tool_exists_in_the_limit() {
-  local out command
-  prepare_typed hidden-hook
-  write_type_sources "$CASE/store-personal" "$CASE/notes/personal.md"
-  mkdir -p "$CASE/user" "$CASE/hidden"
-  printf 'true\n' > "$CASE/hidden/guard.sh"
-  printf 'true\n' > "$CASE/user/guard.sh"
-  printf 'true\n' > "$FAKEBIN/guard.sh"
-  assert_hook_refused "$CASE/hidden/guard.sh is not visible in the limit" \
-    "$(jq -n --arg c "bash $CASE/hidden/guard.sh" '{type: "command", command: $c}')"
-  assert_hook_refused "$CASE/hidden/guard.sh is not visible in the limit" \
-    "$(jq -n --arg d "$CASE/hidden" '{type: "command", command: "export A=\($d); \"\($d)\"/guard.sh"}')"
-  assert_hook_refused "$CASE/hidden/guard.sh is not visible in the limit" \
-    "$(jq -n --arg s "$CASE/hidden/guard.sh" '{type: "command", command: "env", args: ["A=1", $s]}')"
-  assert_hook_refused "$CASE/user/guard.sh is not visible in the limit" \
-    '{"type":"command","command":"\"$HOME\"/guard.sh"}'
-  printf 'true\n' > "$CASE/hidden/hidden-guard"
-  chmod +x "$CASE/hidden/hidden-guard"
-  PATH="$CASE/hidden:$PATH" assert_hook_refused "$CASE/hidden/hidden-guard is not visible in the limit" \
-    '{"type":"command","command":"export A=1; hidden-guard --strict"}'
-  assert_hook_refused "$HOME_DIR/state/guard.sh is not visible in the limit" \
-    "$(printf 'true\n' > "$HOME_DIR/state/guard.sh"; jq -n --arg c "$HOME_DIR/state/guard.sh" '{type: "command", command: $c}')"
-  assert_hook_refused "an HTTP hook before a tool cannot run in the limit" \
-    '{"type":"http","url":"http://localhost:9/s"}'
-  for command in "bash $FAKEBIN/guard.sh 2>/dev/null" "export A=1; $ROOT/bin/fm-worker-stop.sh" "true"; do
-    write_session_hook PreToolUse "$(jq -n --arg c "$command" '{type: "command", command: $c}')"
-    out=$(run_limited true) || fail "a visible hook must be permitted: $command: $out"
+test_an_accepted_hook_form_starts_in_the_limit() {
+  local out hook
+  prepare_hooks accepted-hooks
+  for hook in "$(command_hook "$FAKEBIN/guard.sh")" \
+    "$(command_hook "$FAKEBIN/guard.sh --strict  mode level=2 -I$FAKEBIN --config=$FAKEBIN/guard.sh")" \
+    "$(command_hook "$ROOT/bin/fm-worker-stop.sh /dev/null")" \
+    "$(jq -cn --arg c "$FAKEBIN/guard.sh" '{type: "command", command: $c, args: ["--file", $c]}')"; do
+    write_kept_hook "$hook"
+    out=$(run_limited true) || fail "an accepted hook must be permitted: $hook: $out"
   done
-  write_session_hook PostToolUse "$(jq -n --arg c "$CASE/hidden/guard.sh" '{type: "command", command: $c}')"
-  out=$(run_limited true) || fail "a hook after a tool is not examined: $out"
-  printf '{' > "$HOME_DIR/state/limited.worker-type/settings.json"
-  out=$(run_limited true) && fail "damaged session settings must refuse the start"
-  assert_contains "$out" "cannot read the hooks" "the refusal of damaged settings gives no reason"
-  pass "a start in the limit is refused when a hook before a tool cannot run there"
+  printf '{"PreToolUse":[]}\n' > "$HOME_DIR/state/limited.worker-type/kept-hooks.json"
+  out=$(run_limited true) || fail "a type without a kept hook must be permitted: $out"
+  pass "a hook with one program path and plain arguments starts in the limit"
+}
+
+test_each_other_hook_form_refuses_the_start() {
+  local out guard form command
+  prepare_hooks refused-hooks
+  guard="$FAKEBIN/guard.sh"
+  form="has a form that the limit does not accept"
+  for command in "\"$guard\"" "$guard 'a b'" "$guard | /usr/bin/cat" "$guard \$HOME" "$guard \$(id)" "$guard \`id\`" \
+    "$guard 2>/dev/null" "$guard && $guard" "$guard; $guard" "$guard
+$CASE/hidden/guard.sh" "/bin/sh -c $guard" "/bin/bash -ec $guard" "guard.sh" "./guard.sh" "/usr/bin/env guard.sh" \
+    "~/guard.sh" "A=1 $guard" "bash -c '$CASE/hidden/guard.sh --strict'" "bash -c 'true && $CASE/hidden/guard.sh'" \
+    "sh -c \"exec $CASE/hidden/guard.sh\"" "echo \"\$($CASE/hidden/guard.sh)\""; do
+    assert_hook_refused "$form" "$(command_hook "$command")"
+  done
+  assert_hook_refused "$form" "$(jq -cn --arg c "$guard" '{type: "command", command: $c, args: ["a b"]}')"
+  assert_hook_refused "$form" '{"type":"http","url":"http://localhost:9/s"}'
+  assert_hook_refused "$form" '{"type":"prompt","prompt":"refuse"}'
+  form="names a path that the limit does not show"
+  printf 'true\n' > "$HOME_DIR/state/guard.sh"
+  for command in "$CASE/hidden/guard.sh" "$guard $CASE/hidden/guard.sh" "$guard --config=$CASE/hidden/guard.sh" \
+    "$guard -f$CASE/hidden/guard.sh" "$FAKEBIN/../../hidden/guard.sh" "$FAKEBIN/absent.sh" "$FAKEBIN" \
+    "$HOME_DIR/state/guard.sh"; do
+    assert_hook_refused "$form" "$(command_hook "$command")"
+  done
+  rm "$HOME_DIR/state/limited.worker-type/kept-hooks.json"
+  out=$(run_limited true) && fail "a session folder without its hooks must refuse the start"
+  assert_contains "$out" "cannot read the hooks" "the refusal of absent hooks gives no reason"
+  printf '{' > "$HOME_DIR/state/limited.worker-type/kept-hooks.json"
+  out=$(run_limited true) && fail "damaged hooks must refuse the start"
+  assert_contains "$out" "cannot read the hooks" "the refusal of damaged hooks gives no reason"
+  pass "each other hook form refuses a start in the limit, with its event and position"
 }
 
 session_mounts() {
@@ -729,6 +753,7 @@ prepare_typed() {
   new_case "$1"
   write_tenants
   mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$HOME_DIR/data/limited" "$HOME_DIR/state/limited.worker-type"
+  printf '{"PreToolUse":[]}\n' > "$HOME_DIR/state/limited.worker-type/kept-hooks.json"
 }
 
 write_type_sources() {
@@ -759,7 +784,7 @@ test_the_sources_of_a_type_stay_outside_other_tenants() {
   printf '{' > "$HOME_DIR/config/worker-types.json"
   out=$(run_limited true) && fail "a damaged home file must refuse the start"
   assert_contains "$out" "cannot read" "the refusal of a damaged home file gives no reason"
-  rmdir "$HOME_DIR/state/limited.worker-type"
+  rm -r "$HOME_DIR/state/limited.worker-type"
   out=$(run_limited true) || fail "a task without a type must not read the home file of the types: $out"
   pass "a skill folder or rule file of a different tenant cannot reach the session of a type"
 }
@@ -770,6 +795,7 @@ test_the_limit_shows_the_session_folder() {
   write_type_sources "$CASE/store-personal" "$CASE/notes/personal.md"
   mkdir -p "$HOME_DIR/state/limited.worker-type"
   printf 'session-marker\n' > "$HOME_DIR/state/limited.worker-type/rules.md"
+  printf '{"PreToolUse":[]}\n' > "$HOME_DIR/state/limited.worker-type/kept-hooks.json"
   out=$(run_limited "cat $HOME_DIR/state/limited.worker-type/rules.md; echo x >> $HOME_DIR/state/limited.worker-type/rules.md || echo folder-kept")
   assert_contains "$out" session-marker "the session folder is not visible in the limit: $out"
   assert_contains "$out" folder-kept "the session can change its session folder: $out"
@@ -793,7 +819,8 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_launcher_gives_one_tool_list
   test_the_session_folder_of_a_type_is_read_only
   test_the_sources_of_a_type_stay_outside_other_tenants
-  test_a_hook_before_a_tool_exists_in_the_limit
+  test_an_accepted_hook_form_starts_in_the_limit
+  test_each_other_hook_form_refuses_the_start
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
