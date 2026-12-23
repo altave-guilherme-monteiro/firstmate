@@ -30,7 +30,7 @@ Give each fact a source, and keep each fact in one place.
 - A lead cannot read the store, so put the claims that it needs in the plan.
 - Run `add` for a new claim.
 - Run `confirm`, `contradict`, or `replace` when you learn more about a claim.
-- Run `set` for items, projects, recurring tasks, subjects, and `kpi/`.
+- Run `set` for items, projects, recurring tasks, and subjects.
 - For the proposed claims of a lead, run `import` on its list file, and send back the refused lines.
 - For the lesson of a finished task, give a URL as the origin, or `task:<id>/<path>` for a file.
 - Each week, run `review {TENANT}`, and put its lines in your weekly review.
