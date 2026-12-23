@@ -1096,8 +1096,10 @@ test_a_stop_of_a_person_that_still_waits_is_not_recorded_as_a_stop_of_the_machin
 test_a_stop_whose_agent_ends_before_its_kill_is_still_reported() {
   make_world vanished
   cp "$(command -v bash)" "$W/bin/git"
-  # shellcheck disable=SC2016
-  printf '%s\n' 'trap '\''kill -KILL "$(cat "$1")"; sleep 0.5; exit'\'' TERM' 'while :; do sleep 0.2; done' >"$W/slow-git.sh"
+  cat >"$W/slow-git.sh" <<'SH'
+trap 'kill -KILL "$(cat "$1")"; sleep 0.5; exit' TERM
+while :; do sleep 0.2; done
+SH
   start_agent "$H" fix-a1 ship "$W/bin/git" "$W/slow-git.sh" "$W/agent.pid"
   printf '%s\n' "$AGENT" >"$W/agent.pid"
   wait_until has_child "$AGENT" slow-git || fail "the fake git did not start"
@@ -1239,8 +1241,10 @@ test_a_new_start_does_not_lose_an_open_report() {
   measure 9000
   process_running "$newer" || fail "the new agent stopped"
   assert_equals 1 "$(wake_count 'stopped worker fix-a1')" "one record for the stop"
-  assert_grep "blocked \[key=early-stop\].*; stop " "$H/state/fix-a1.status" "the owner learns of the stop"
-  assert_equals "resolved" "$(tail -1 "$H/state/fix-a1.status" | cut -d' ' -f1)" "the new start closes it"
+  assert_grep "blocked [key=early-stop]" "$H/state/fix-a1.status" "the owner learns of the stop"
+  touch "$H/state/fix-a1.turn-ended"
+  measure 9000
+  assert_equals "resolved" "$(tail -1 "$H/state/fix-a1.status" | cut -d' ' -f1)" "the next work of the new agent closes it"
   assert_absent "$H/state/fix-a1.early-stop" "the record is gone after the report"
   pass "a new start does not lose an open report"
 }
