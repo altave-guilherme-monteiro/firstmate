@@ -434,6 +434,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/start-check.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/tenant-separation.md",
       "audience": "maintainer-architecture"
     },
@@ -467,6 +471,10 @@
     },
     {
       "path": "docs/decisions/0006-proof-check.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0008-start-check.md",
       "audience": "maintainer-architecture"
     },
     {
