@@ -629,7 +629,11 @@ Together, the session would thus have each tool of both lists, and the type coul
 - The skills are copies and not links, because the target of a link is not visible in the limit.
 - A link in a skill folder whose target is outside that folder refuses the start, and the refusal names the link.
 - The session folder holds copies, so the limit also refuses a skill folder or a rule file of the home that is in a private path of a different tenant.
-- The limit does these three things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
+- A hook before a tool that cannot run in the limit would be a guard that is off without a message. The limit therefore examines these hooks of the session and refuses the start.
+- The refusal is at the start of the session in its terminal, not before the terminal exists.
+- The examination reads the literal paths, `~/`, `$HOME/`, and the program names of each hook command. An HTTP hook refuses the start.
+- It does not read a path that another variable builds, and it does not read the files that the hook itself opens.
+- The limit does these four things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
 
 ## Present tasks and the step back
 

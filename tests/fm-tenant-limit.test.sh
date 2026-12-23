@@ -686,6 +686,12 @@ test_a_hook_before_a_tool_exists_in_the_limit() {
     "$(jq -n --arg s "$CASE/hidden/guard.sh" '{type: "command", command: "env", args: ["A=1", $s]}')"
   assert_hook_refused "$CASE/user/guard.sh is not visible in the limit" \
     '{"type":"command","command":"\"$HOME\"/guard.sh"}'
+  printf 'true\n' > "$CASE/hidden/hidden-guard"
+  chmod +x "$CASE/hidden/hidden-guard"
+  PATH="$CASE/hidden:$PATH" assert_hook_refused "$CASE/hidden/hidden-guard is not visible in the limit" \
+    '{"type":"command","command":"export A=1; hidden-guard --strict"}'
+  assert_hook_refused "$HOME_DIR/state/guard.sh is not visible in the limit" \
+    "$(printf 'true\n' > "$HOME_DIR/state/guard.sh"; jq -n --arg c "$HOME_DIR/state/guard.sh" '{type: "command", command: $c}')"
   assert_hook_refused "an HTTP hook before a tool cannot run in the limit" \
     '{"type":"http","url":"http://localhost:9/s"}'
   for command in "bash $FAKEBIN/guard.sh 2>/dev/null" "export A=1; $ROOT/bin/fm-worker-stop.sh" "true"; do
