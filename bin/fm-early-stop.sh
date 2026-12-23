@@ -650,10 +650,14 @@ fm_es_record_stop() {
 }
 
 fm_es_report_stop() {
-  local state=$1 id=$2
-  fm_es_status "$state" "$id" blocked "the early stop stopped this worker: $FM_ES_VALUES; the copy is unchanged; run bin/fm-control.sh $id relaunch when memory is above the warning level"
-  fm_wake_append check "$FM_ES_STATUS_KEY:$id:$(date +%s)" \
-    "check: early-stop: stopped worker $id (records in $state); reason: memory is low; $FM_ES_VALUES"
+  local state=$1 id=$2 epoch key
+  epoch=$(fm_meta_get "$state/$id.early-stop" epoch)
+  key="$FM_ES_STATUS_KEY:$id:$epoch"
+  if ! grep -q "; stop $epoch\$" "$state/$id.status" 2>/dev/null; then
+    fm_wake_queued_keys check | grep -qxF -- "$key" || fm_wake_append check "$key" \
+      "check: early-stop: stopped worker $id (records in $state); reason: memory is low; $FM_ES_VALUES" || return 1
+    fm_es_status "$state" "$id" blocked "the early stop stopped this worker: $FM_ES_VALUES; the copy is unchanged; run bin/fm-control.sh $id relaunch when memory is above the warning level; stop $epoch"
+  fi
   printf 'stopped=1\n' >>"$state/$id.early-stop"
 }
 
