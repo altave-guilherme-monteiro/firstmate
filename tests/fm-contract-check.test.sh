@@ -563,11 +563,11 @@ test_refusal_text() {
   send_question "$home"
   long=$(printf 'n%.0s' {1..2000})
   file="$home/data/$ID/messages/branch.json"
-  jq --arg name $'a\u2028b\u001b'"$long" '. + {($name): 1}' "$file" > "$file.new"
+  jq --arg name $'a\xe2\x80\xa8b\033'"$long" '. + {($name): 1}' "$file" > "$file.new"
   mv "$file.new" "$file"
   assert_refuse "a long and unusual field name" "$home" '\u2028'
-  assert_not_contains "$OUTPUT" $'\u2028' "a raw line separator is in the refusal"
-  assert_not_contains "$OUTPUT" $'\u001b' "a raw control character is in the refusal"
+  assert_not_contains "$OUTPUT" $'\xe2\x80\xa8' "a raw line separator is in the refusal"
+  assert_not_contains "$OUTPUT" $'\033' "a raw control character is in the refusal"
   [ "${#OUTPUT}" -lt 1500 ] || fail "the refusal is too long: ${#OUTPUT}"
   pass "a refusal is short, printable, and sufficient to continue"
 }
@@ -601,6 +601,89 @@ test_left_out_keys_of_the_newest_worker_line() {
   pass "the optional argument leaves out the lines of its keys only"
 }
 
+reviewer_home() {
+  local home contract
+  home=$(new_home document reviewer@v1)
+  contract="$home/data/$ID/contract.json"
+  jq '.examines = {task: "worker-b", head: null, work: "back-end"}' "$contract" > "$contract.next" \
+    && mv "$contract.next" "$contract"
+  printf '%s' "$home"
+}
+
+proven_home() {
+  local home
+  home=$(reviewer_home)
+  FM_HOME="$home" bash "$ROOT/bin/fm-proof.sh" run "$ID" price-1 -- true >/dev/null 2>&1
+  send "$home" '{type: "proof", summary: "The price was examined", of: "worker-b", head: null,
+    verdict: "pass", success: {TEST_A: {state: "pass", proof: "price-1"}}}'
+  printf '%s' "$home"
+}
+
+test_the_line_with_the_verdict_covers() {
+  local home line
+  home=$(proven_home)
+  assert_contains "$(status_lines "$home")" ']: proof pass: The price was examined' "the line of the send"
+  assert_permit "an accepted proof" "$home" proof
+  assert_permit "an accepted proof, read only" "$home" proof --read-only
+  line=$(status_lines "$home")
+  printf '%s\n' "${line/proof pass: /}" > "$home/state/$ID.status"
+  assert_refuse "a line without the verdict" "$home" 'newest line'
+  pass "the end check expects the line with the verdict"
+}
+
+test_refused_evidence_refuses_three_ends() {
+  local home
+  home=$(proven_home)
+  rm -r "$home/data/$ID/proof"
+  assert_refuse "a deleted run" "$home" 'TEST_A: refused: run price-1: does not exist'
+  assert_refuse "a deleted run, second end" "$home" 'does not exist'
+  assert_refuse "a deleted run, third end" "$home" 'does not exist'
+  [ "$(blocker_count "$home")" -eq 0 ] || fail "a blocker before the limit"
+  assert_permit "a deleted run, fourth end" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
+  pass "refused evidence refuses three ends, and then the lead has a blocker"
+}
+
+assert_did_not_run() {
+  local home=$1 reason=$2
+  assert_permit "a check that did not run" "$home" uncovered
+  assert_contains "$OUTPUT" "$reason" "the reason"
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
+  assert_refuse "a check that did not run, read only" "$home" "$reason" --read-only
+}
+
+test_evidence_check_that_did_not_run() {
+  local home path=$PATH slow reason='the evidence check of your proof did not run'
+  home=$(proven_home)
+  PATH=$(fm_test_base_path_sans "$(dirname "$(command -v jq)"):/usr/bin:/bin" sha256sum shasum)
+  assert_did_not_run "$home" "$reason: not run: sha256sum or shasum: is not installed"
+  send_blocked "$home"
+  assert_permit "a blocked message after it" "$home" blocked
+  PATH=$path
+  home=$(proven_home)
+  slow=$(mktemp -d "$TMP_ROOT/slow.XXXXXX")
+  printf '#!/bin/sh\nexec sleep 30\n' > "$slow/sha256sum"
+  chmod +x "$slow/sha256sum"
+  PATH="$slow:$PATH"
+  export FM_PROOF_CHECK_SECONDS=1
+  assert_did_not_run "$home" "$reason"
+  unset FM_PROOF_CHECK_SECONDS
+  PATH=$path
+  assert_permit "the check runs again" "$home" proof
+  [ -z "$(open_blocker "$home")" ] || fail "the blocker is not closed"
+  pass "a check that did not run permits the first end with a blocker"
+}
+
+test_a_proof_without_examines_needs_no_tool() {
+  local home path=$PATH
+  home=$(new_home document reviewer@v1)
+  send_proof "$home"
+  PATH=$(fm_test_base_path_sans "$(dirname "$(command -v jq)"):/usr/bin:/bin" sha256sum shasum)
+  assert_permit "a present proof without a sum tool" "$home" proof
+  PATH=$path
+  pass "a proof without examines behaves as before"
+}
+
 fm_test_run \
   test_result_and_proof \
   test_only_the_line_of_the_message_covers \
@@ -623,4 +706,8 @@ fm_test_run \
   test_internal_error_permits_and_shows_itself \
   test_refusal_text \
   test_usage \
-  test_left_out_keys_of_the_newest_worker_line
+  test_left_out_keys_of_the_newest_worker_line \
+  test_the_line_with_the_verdict_covers \
+  test_refused_evidence_refuses_three_ends \
+  test_evidence_check_that_did_not_run \
+  test_a_proof_without_examines_needs_no_tool

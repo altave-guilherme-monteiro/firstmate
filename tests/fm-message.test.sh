@@ -376,14 +376,14 @@ test_refusal_lines_are_short_and_printable() {
   local home file output long
   home=$(new_home)
   long=$(printf 'n%.0s' {1..2000})
-  file=$(draft --arg name $'a\u2028b\u001b'"$long" '{type: "blocked", summary: "s", key: "k",
+  file=$(draft --arg name $'a\xe2\x80\xa8b\033'"$long" '{type: "blocked", summary: "s", key: "k",
     needs: "n", tried: ["t"]} + {($name): 1}')
   output=$(send "$home" "$file")
   [ $? -eq 1 ] || fail "an unknown field passed: $output"
   [ "$(printf '%s\n' "$output" | LC_ALL=C.UTF-8 awk '{ if (length($0) > n) n = length($0) } END { print n }')" -le 303 ] \
     || fail "a refusal line is too long"
-  assert_not_contains "$output" $'\u2028' "a raw line separator is in the refusal"
-  assert_not_contains "$output" $'\u001b' "a raw control character is in the refusal"
+  assert_not_contains "$output" $'\xe2\x80\xa8' "a raw line separator is in the refusal"
+  assert_not_contains "$output" $'\033' "a raw control character is in the refusal"
   assert_contains "$output" '\u2028' "the line separator is escaped"
   pass "a refusal line is short and has no unusual line character"
 }
@@ -839,6 +839,81 @@ test_local_only_refuses_a_fix_list_and_a_change() {
   pass "in local-only, a fix list and a change are refused after an accepted result"
 }
 
+reviewer_home() {
+  local home contract
+  home=$(new_home)
+  write_contract "$home" document reviewer@v1
+  contract="$home/data/$ID/contract.json"
+  jq '.success.TEST_B = "another check" | .examines = {task: "worker-b", head: null, work: "back-end"}' \
+    "$contract" > "$contract.next" && mv "$contract.next" "$contract"
+  printf '%s' "$home"
+}
+
+record_run() {
+  local home=$1 name=$2
+  shift 2
+  FM_HOME="$home" bash "$ROOT/bin/fm-proof.sh" run "$ID" "$name" -- "$@" >/dev/null 2>&1
+}
+
+evidence_draft() {
+  draft --arg state "$1" --arg run "$2" '
+    def entry: if $state == "not-run" then {state: $state, why: "w"}
+      else {state: $state, proof: $run} + (if $state == "fail" then {why: "w"} else {} end) end;
+    {type: "proof", summary: "The price was examined", of: "worker-b", head: null,
+     verdict: $state, success: {TEST_A: entry, TEST_B: entry}}'
+}
+
+test_proof_puts_the_verdict_into_the_status_line() {
+  local home state
+  for state in pass fail not-run; do
+    home=$(reviewer_home)
+    record_run "$home" price-1 true
+    assert_sent "$home" "$(evidence_draft "$state" price-1)" 'done' "proof $state: The price was examined"
+    assert_file_is_valid "$home" "$home/data/$ID/result.json"
+    jq -e '.summary == "The price was examined"' "$home/data/$ID/result.json" >/dev/null \
+      || fail "the summary of the file changed"
+  done
+  pass "an examined proof puts the verdict into the status line"
+}
+
+test_refused_evidence_writes_nothing() {
+  local home file output
+  home=$(reviewer_home)
+  file=$(evidence_draft pass gone-1)
+  assert_refused 'a proof without a run' "$home" "$file" 'TEST_A: refused: run gone-1: does not exist'
+  output=$(send "$home" "$file")
+  assert_contains "$output" 'TEST_B: refused: run gone-1: does not exist' "the worker sees each reason"
+  [ ! -e "$home/state/$ID.status" ] || fail "a refused proof wrote a status line"
+  [ ! -e "$home/data/$ID/result.json" ] || fail "a refused proof wrote a file"
+  pass "a refused proof writes no file and no status line"
+}
+
+test_evidence_check_that_did_not_run() {
+  local home file slow path=$PATH tools
+  home=$(reviewer_home)
+  record_run "$home" price-1 true
+  file=$(evidence_draft pass price-1)
+  tools="$FAKEBIN:$(dirname "$(command -v jq)"):/usr/bin:/bin"
+  PATH=$(fm_test_base_path_sans "$tools" sha256sum shasum)
+  assert_refused 'no sum tool' "$home" "$file" 'not run: sha256sum or shasum: is not installed'
+  assert_contains "$(send "$home" "$file")" 'send a blocked message' "the worker learns what to send"
+  assert_sent "$home" "$(blocked_draft)" 'blocked \[key=access\]' 'Access is refused'
+  home=$(new_home)
+  write_contract "$home" document reviewer@v1
+  assert_sent "$home" "$(proof_draft)" 'done' 'One criterion fails'
+  PATH=$path
+  slow=$(fm_fakebin "$TMP_ROOT/slow-sum")
+  printf '#!/bin/sh\nexec sleep 30\n' > "$slow/sha256sum"
+  chmod +x "$slow/sha256sum"
+  home=$(reviewer_home)
+  record_run "$home" price-1 true
+  PATH="$slow:$PATH"
+  FM_PROOF_CHECK_SECONDS=1 assert_refused 'a check over its limit' "$home" "$file" \
+    'evidence: the check did not run, with status 124'
+  PATH=$path
+  pass "a check that did not run refuses the send and names the blocked message"
+}
+
 fm_test_run \
   test_each_type_gives_one_file_and_one_line \
   test_status_line_uses_the_append_command \
@@ -870,4 +945,7 @@ fm_test_run \
   test_change_after_a_stop_between_the_writes \
   test_answer_that_is_recorded_and_not_closed \
   test_answer_that_is_not_recorded \
-  test_local_only_refuses_a_fix_list_and_a_change
+  test_local_only_refuses_a_fix_list_and_a_change \
+  test_proof_puts_the_verdict_into_the_status_line \
+  test_refused_evidence_writes_nothing \
+  test_evidence_check_that_did_not_run
