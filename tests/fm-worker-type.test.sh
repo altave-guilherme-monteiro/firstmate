@@ -959,6 +959,22 @@ assert_no_selection() {
   assert_contains "$OUTPUT" "$expected" "refusal of select ${*:-without an option}"
 }
 
+test_a_build_with_the_system_limit_says_what_a_person_sees() {
+  home_new limited
+  assert_built
+  assert_not_contains "$(cat "$SESSION/rules.md")" "renew" "a session without the limit has no login note"
+  assert_contains "$(setting .hooks.PreToolUse)" "$SESSION/gate" "the gate state without the limit"
+  home_set '.systemLimit = {write: []}'
+  assert_built
+  assert_contains "$(cat "$SESSION/rules.md")" "cannot renew its login" "the worker rules state the limit"
+  assert_contains "$(cat "$SESSION/rules.md")" "a relaunch renews" "the worker rules state what to do"
+  assert_grep "cannot renew its login, so relaunch the task after a login error" "$H/home/state/t1.status" \
+    "the lead gets the limit and the action"
+  assert_contains "$(setting .hooks.PreToolUse)" "/tmp/fm-t1/skill-gate" "the gate state is where the session can write"
+  assert_not_contains "$(setting .hooks.PreToolUse)" "$SESSION/gate" "the gate state is not in the session folder"
+  pass "a build with the system limit states the login limit and moves the gate state"
+}
+
 test_limit_gives_the_system_limit_of_a_type() {
   home_new limit
   OUTPUT=$(worker_type limit back-end) || fail "limit was refused: $OUTPUT"
@@ -1296,6 +1312,7 @@ fm_test_run \
   test_a_type_prints_as_text \
   test_rules_gives_the_rules_to_a_runtime_without_limits \
   test_rules_refuses_what_build_refuses \
+  test_a_build_with_the_system_limit_says_what_a_person_sees \
   test_limit_gives_the_system_limit_of_a_type \
   test_select_gives_the_type_of_a_task \
   test_check_examines_and_leaves_nothing \
