@@ -1,6 +1,6 @@
 # Uptime signal and daily KPI note
 
-Status: proposed on 2026-12-23. Each part of the build is planned, and no script does it now.
+Status: proposed on 2026-12-23. U1 is built, and the other parts are planned.
 This document is the design of task D13 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the signal, the rule for "down", the alarm, and the daily note.
 [`agent-hierarchy.md`](agent-hierarchy.md#observability-and-kpis---partial) owns the list of KPIs.
@@ -195,7 +195,7 @@ Each value also has the number of homes and of records that gave no value.
 
 ## Build tasks
 
-All tasks are planned. No task changes `bin/fm-spawn.sh`.
+U1 is built. The other tasks are planned. No task changes `bin/fm-spawn.sh`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|

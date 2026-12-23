@@ -63,6 +63,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-early-stop.sh`       | Memory early stop of one machine with an `early-stop` line in `config/machine-guard`: stops heavy tests, then the newest worker, and moves aside the git locks of a stopped worker before its relaunch |
 | `fm-named-host.sh`       | `named-host` hook: a Claude worker reaches only the hosts of `limits.hosts` in its task contract; `fm-named-host.mjs` reads the command |
 | `fm-resource-guard.sh`   | `resource-guard` hook: refuses the configured heavy commands on a protected machine |
+| `fm-uptime.sh`           | Opt-in uptime signal of the registered leads: prints the state of each one, marks a planned stop, and writes the lines and the alarm for the watcher ([contract](architecture/uptime-signal.md)) |
 | `fm-skill-gate.sh`       | `skill-gate` hook: a Claude ship worker opens the required skills before it edits and before it ends |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
 | `fm-lead-residue-lib.sh` | Name what a retired lead's home leaves in a pool slot, remove it only when nothing there can hold work, and save a lead's `data/` before a delete |

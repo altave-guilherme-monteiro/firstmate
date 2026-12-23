@@ -863,6 +863,44 @@ test_remote_poll_probe_unreachable_preserves_route() {
   pass "poll probe: unreachable or inconclusive remote reads preserve the route"
 }
 
+uptime_signal_of() {
+  local w=$1 setting
+  shift
+  (
+    export STATE="$w/home/state" FM_HOME="$w/home" FM_DATA_OVERRIDE="$w/home/data" \
+      FM_SSH_BIN="$w/fakebin/ssh" FM_FAKE_SSH_LOG="$w/ssh.log"
+    for setting in "$@"; do export "${setting?}"; done
+    . "$ROOT/bin/fm-secondmate-liveness-lib.sh"
+    fm_secondmate_liveness_probe "$w/home/state/rsm1.meta" rsm1 poll
+    FM_SM_LIVE_SUSPENDED=${FM_TEST_SUSPENDED:-}
+    fm_secondmate_liveness_signal
+  )
+}
+
+test_probe_gives_one_uptime_signal() {
+  local w reply
+  w=$(make_remote_probe_world probe-signal)
+  [ "$(uptime_signal_of "$w" FM_FAKE_REMOTE_REPLY=alive)" = up ] || fail "alive must give up"
+  [ "$(uptime_signal_of "$w" FM_FAKE_REMOTE_REPLY=alive FM_TEST_SUSPENDED=x)" = planned ] \
+    || fail "a suspended agent must give planned"
+  for reply in dead missing; do
+    [ "$(uptime_signal_of "$w" "FM_FAKE_REMOTE_REPLY=$reply")" = absent ] || fail "$reply must give absent"
+  done
+  for reply in ambiguous unreadable unverified bogus; do
+    [ "$(uptime_signal_of "$w" "FM_FAKE_REMOTE_REPLY=$reply")" = unclear ] || fail "$reply must give unclear"
+  done
+  [ "$(uptime_signal_of "$w" FM_FAKE_REMOTE_RC=1)" = unclear ] || fail "a failed probe must give unclear"
+  [ "$(uptime_signal_of "$w" FM_FAKE_REMOTE_RC=255)" = unreachable ] || fail "SSH exit 255 must give unreachable"
+  [ "$(
+    . "$ROOT/bin/fm-secondmate-liveness-lib.sh"
+    FM_SM_LIVE_STATUS=skipped FM_SM_LIVE_STATE=unverified-harness FM_SM_LIVE_UNREACHABLE=0
+    fm_secondmate_liveness_signal
+  )" = absent ] || fail "a stopped agent that cannot be started again must give absent"
+  sed -i.bak '/^window=/d' "$w/home/state/rsm1.meta"
+  [ -z "$(uptime_signal_of "$w" FM_FAKE_REMOTE_RC=0)" ] || fail "a record without an endpoint must give no signal"
+  pass "poll probe: each answer gives one uptime signal"
+}
+
 # make_remote_probe_world_rex <name>: the same remote probe world on a rex
 # route, whose fake ssh answers the doctor, the state verb, and the route verb
 # separately so a full-mode probe exercises readiness plus the route re-check.
@@ -1039,6 +1077,7 @@ test_relaunch_waits_for_other_mates_relaunch_lock
 test_sweep_refuses_relaunch_on_ledger_errors
 test_remote_poll_probe_maps_states
 test_remote_poll_probe_unreachable_preserves_route
+test_probe_gives_one_uptime_signal
 test_remote_full_probe_rex_route
 test_remote_full_probe_rex_backend_drift
 test_remote_full_probe_rex_readiness_verdicts

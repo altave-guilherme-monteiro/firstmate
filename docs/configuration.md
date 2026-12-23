@@ -1445,6 +1445,30 @@ It does not cover another harness, and `bin/fm-spawn.sh` gives a warning for suc
 It does not cover a session that `bin/fm-spawn.sh` did not start, such as the Orchestrator session.
 It is a guard against accidents, and not a security limit: a command inside a script file does not match.
 
+## Uptime signal (config/uptime)
+
+The optional local, gitignored `config/uptime` file turns on the uptime signal of the registered leads in one home.
+Only its presence counts, and a lead home does not inherit it.
+With the file absent nothing changes.
+
+- After each liveness probe, the watcher adds one line to `state/uptime/<date>.tsv`.
+  After a successful automatic start, it adds a second line, `up`.
+- `bin/fm-uptime.sh show` prints each agent with its state: `up`, `pending`, `down`, `planned`, or `unknown`.
+  `pending` is an agent that was not present for less than two minutes.
+- The Orchestrator is always `unknown` in this version, because nothing measures it.
+- `bin/fm-uptime.sh planned <name> <minutes>` marks a planned stop before the stop, for 7 days at most.
+  While the mark is active, the watcher does not start that lead again.
+  The mark ends at its time, when the lead runs again after the stop, or when no stop comes in 10 minutes.
+  `planned <name> off` ends it immediately.
+  The check at the start of a session does not read the mark.
+- When a lead on another computer cannot be reached for two minutes, the watcher gives one `check: uptime` wake.
+  The next wake for that lead comes only after it was `up` again.
+  The lead can still work there, so examine the other computer and the network, and do not start the lead on this computer.
+- A stopped lead on `cursor` or `agy` shows as `down`, but no wake comes, because the watcher cannot start it again.
+- No script removes old files of `state/uptime/` now. One lead adds about 50 KB each day, and the reader uses the newest eight files.
+
+[`architecture/uptime-signal.md`](architecture/uptime-signal.md) owns the rule for each state and the reasons.
+
 ## Commit check (config/commit-check)
 
 The optional local, gitignored `config/commit-check` file names, for each project, the format, lint, and fast test commands that run before each commit of a ship worker.

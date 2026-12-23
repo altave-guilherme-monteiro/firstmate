@@ -1251,7 +1251,7 @@ secondmate_liveness_tick() {
   local tick_marker="$STATE/.secondmate-liveness-tick"
   [ "$(age_of "$tick_marker")" -ge "$SECONDMATE_LIVENESS_SECS" ] || return 0
   touch "$tick_marker" || return 1
-  local now=$(( $(date +%s) )) meta id kind
+  local now=$(( $(date +%s) )) meta id kind probe_time uptime_alarm
   local bound_marker attempts notify_key reason queued err first_reason='' failed=0
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || continue
@@ -1262,7 +1262,9 @@ secondmate_liveness_tick() {
     id=${id%.meta}
     case "$id" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
     fm_secondmate_liveness_lock "$id" || continue
+    [ ! -e "$CONFIG/uptime" ] || probe_time=$(date +%s)
     fm_secondmate_liveness_probe "$meta" "$id" poll
+    [ ! -e "$CONFIG/uptime" ] || uptime_record "$id" "${probe_time:-$now}"
     bound_marker="$STATE/.secondmate-relaunch-bound-$id"
     reason='' notify_key='' err=''
     case "$FM_SM_LIVE_STATUS" in
@@ -1281,6 +1283,8 @@ secondmate_liveness_tick() {
         elif fm_secondmate_liveness_relaunch "$meta" "$id" "$SECONDMATE_LIVENESS_TIMEOUT"; then
           reason="check: secondmate $id auto-relaunched after $FM_SM_LIVE_CAUSE ($FM_SM_LIVE_WHERE)"
           notify_key="secondmate-relaunch-$id-$now"
+          [ ! -e "$CONFIG/uptime" ] || uptime_command record "$id" up "$(date +%s)" >/dev/null \
+            || triage_log "secondmate $id uptime: the signal was not written"
         elif [ "$FM_SM_LIVE_STATUS" = skipped ]; then
           err=$FM_SM_LIVE_REASON
         else
@@ -1324,8 +1328,30 @@ secondmate_liveness_tick() {
       failed=1
     fi
   done
+  if [ -e "$CONFIG/uptime" ]; then
+    if uptime_alarm=$(uptime_command alarm); then
+      [ -n "$first_reason" ] || first_reason=$uptime_alarm
+    else
+      failed=1
+    fi
+  fi
   [ -z "$first_reason" ] || wake "$first_reason"
   [ "$failed" -eq 0 ]
+}
+
+uptime_command() {
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-uptime.sh" "$@"
+}
+
+uptime_record() {
+  local id=$1 probe_time=$2 signal written
+  signal=$(fm_secondmate_liveness_signal)
+  [ -n "$signal" ] || return 0
+  if ! written=$(uptime_command record "$id" "$signal" "$probe_time"); then
+    triage_log "secondmate $id uptime: the signal was not written"
+    return 0
+  fi
+  [ "$written" != planned ] || [ "$FM_SM_LIVE_STATUS" != relaunchable ] || FM_SM_LIVE_STATUS=planned
 }
 
 # Consecutive wedge-escalation count for a window past FM_WEDGE_DEMAND_INSPECT_COUNT
