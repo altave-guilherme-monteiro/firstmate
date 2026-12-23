@@ -1704,7 +1704,7 @@ EOF
   pass "secondmate teardown clears a retired lead's private paths from the returned slot and names any it cannot clear"
 }
 
-make_residue_slot() {  # <name>
+make_residue_slot() {
   local slot="$TMP_ROOT/blocker-$1/slot" origin="$TMP_ROOT/blocker-$1/origin"
   make_firstmate_git_root "$slot"
   fm_git_init_commit "$origin"
@@ -1715,11 +1715,11 @@ make_residue_slot() {  # <name>
   printf '%s\n' "$slot"
 }
 
-clear_residue_slot() {  # <slot>
+clear_residue_slot() {
   bash -c '. "$1/bin/fm-lead-residue-lib.sh"; fm_lead_residue_clear "$2"' _ "$ROOT" "$1"
 }
 
-commit_in() {  # <repo> <message>
+commit_in() {
   git -C "$1" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q --allow-empty -m "$2"
 }
 

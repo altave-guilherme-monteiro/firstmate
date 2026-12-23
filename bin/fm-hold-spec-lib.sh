@@ -58,6 +58,8 @@
 #   fm_hold_spec_open_count <spec-json>
 #       The number of questions still open.
 #   fm_hold_spec_summary <spec-json>
+#   fm_hold_spec_summary_is_automatic <summary-text>
+#       True when a line of that summary records an automatic decision.
 #       One decision line per question, for the record that closes the task.
 #   fm_hold_spec_line <spec-json>
 #       The task body line that stores the spec.
@@ -280,6 +282,10 @@ fm_hold_spec_summary() {
     .questions[]
     | "\(.id): \(.decision // "none") (\(.mode // "none")\(if .veto_until then ", veto until \(.veto_until)" else "" end))"
   '
+}
+
+fm_hold_spec_summary_is_automatic() {
+  printf '%s\n' "$1" | grep -Eq '^[A-Za-z0-9._-]+: .* \(auto(, veto until [^)]+)?\)$'
 }
 
 fm_hold_spec_line() {

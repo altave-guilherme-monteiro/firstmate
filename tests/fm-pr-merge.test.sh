@@ -75,8 +75,6 @@ make_case() {
   printf '%s\n' "$case_dir"
 }
 
-# Records the user's approval the way production does: a task held for the
-# captain, then answered with --release. Args: case_dir hold_id words
 seed_released_hold() {
   local case_dir=$1 hold=$2 words=$3 home
   home="$case_dir/home"
@@ -3637,7 +3635,7 @@ test_forgejo_rejected_merge_is_never_trusted_by_exit_status
 test_forgejo_transient_confirm_read_failure_still_persists_authority
 test_forgejo_merge_method_and_extra_args
 
-make_unapproved_case() {  # <name> <head> [yolo-line]
+make_unapproved_case() {
   local case_dir
   case_dir=$(make_case "$1")
   mkdir -p "$case_dir/wt"

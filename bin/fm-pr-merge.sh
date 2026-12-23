@@ -15,7 +15,8 @@
 # Usage:
 #   fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch]
 #     [--expected-head <full-sha>]
-#     [--allow-red <check>] [--allow-missing <check>] [--allow-no-pipeline]
+#     [--allow-red <check> --instruction <hold-id>] [--allow-missing <check>]
+#     [--allow-no-pipeline]
 #     [-- <forge merge flags>]
 #   fm-pr-merge.sh -h | --help
 #
@@ -221,7 +222,18 @@
 # explicit captain instruction and never skips the live green check, the
 # away-record read, or a captain hold.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name>] [--allow-missing <check-name>] [--allow-no-pipeline] [-- <extra forge merge args>]
+# A task whose recorded yolo posture is not on (an absent yolo= counts as off)
+# merges only on a recorded user approval, in both postures: the release record
+# that `fm-captain-hold.sh answer <task-id> --decision-file <path> --release`
+# writes (`fm-captain-hold.sh released` owns the read). `answer --release` is
+# attended-only, so an approval for a merge under the away posture is recorded
+# before leaving. A task with yolo=on needs no such record.
+# --allow-red <check-name> additionally needs --instruction <hold-id>, the task
+# id of a hold released the same way whose recorded captain words contain that
+# exact check name; it applies whatever the yolo posture is. Both approvals are
+# read before any forge call and are never inferred.
+#
+# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name> --instruction <hold-id>] [--allow-missing <check-name>] [--allow-no-pipeline] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -304,6 +316,7 @@ ALLOW_NO_PIPELINE=false
 ALLOW_RED=()
 ALLOW_MISSING=()
 EXPECTED_HEAD=
+INSTRUCTION_HOLD=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --attended-override)
@@ -330,6 +343,16 @@ while [ "$#" -gt 0 ]; do
       ;;
     --allow-red=*)
       echo "error: --allow-red requires a separate check name argument" >&2
+      exit 2
+      ;;
+    --instruction)
+      [ -n "${2:-}" ] || { echo "error: --instruction requires a hold id" >&2; exit 2; }
+      [ -z "$INSTRUCTION_HOLD" ] || { echo "error: --instruction may be specified only once" >&2; exit 2; }
+      INSTRUCTION_HOLD=$2
+      shift 2
+      ;;
+    --instruction=*)
+      echo "error: --instruction requires a separate hold id argument" >&2
       exit 2
       ;;
     --allow-missing)
@@ -417,6 +440,21 @@ if [ "${#ALLOW_MISSING[@]}" -gt 0 ]; then
       exit 2
       ;;
   esac
+fi
+
+case "$INSTRUCTION_HOLD" in
+  *[!A-Za-z0-9._-]*)
+    echo "error: --instruction must name a hold by its task id (letters, digits, dot, underscore, hyphen)" >&2
+    exit 2
+    ;;
+esac
+if [ "${#ALLOW_RED[@]}" -gt 0 ] && [ -z "$INSTRUCTION_HOLD" ]; then
+  echo "error: --allow-red requires --instruction <hold-id>, naming a captain hold released with the user's words that name the check" >&2
+  exit 2
+fi
+if [ -n "$INSTRUCTION_HOLD" ] && [ "${#ALLOW_RED[@]}" -eq 0 ]; then
+  echo "error: --instruction applies only to --allow-red" >&2
+  exit 2
 fi
 
 caller_has_merge_method() {
@@ -1498,6 +1536,35 @@ require_released_captain_hold() {
   esac
 }
 
+require_release_record() {
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-captain-hold.sh" released "$@"
+}
+
+require_recorded_merge_approval() {
+  local yolo status=0
+  yolo=$(grep '^yolo=' "$META" 2>/dev/null | tail -1 | cut -d= -f2- || true)
+  [ "$yolo" != on ] || return 0
+  require_release_record "$ID" || status=$?
+  case "$status" in
+    0) return 0 ;;
+    1) echo "error: task $ID has yolo off, so merging needs the user's recorded approval; hold the task for the captain and record the user's word with fm-captain-hold.sh answer $ID --decision-file <path> --release, then merge again" >&2 ;;
+    *) echo "error: could not read whether the user approved the merge of task $ID; refusing to merge" >&2 ;;
+  esac
+  return 1
+}
+
+require_recorded_red_waiver() {
+  local status=0
+  [ "${#ALLOW_RED[@]}" -gt 0 ] || return 0
+  require_release_record "$INSTRUCTION_HOLD" --contains "${ALLOW_RED[0]}" || status=$?
+  case "$status" in
+    0) return 0 ;;
+    1) echo "error: --allow-red ${ALLOW_RED[0]} needs hold $INSTRUCTION_HOLD to be released with recorded user words that contain the exact check name '${ALLOW_RED[0]}'; it is not, so the red check is not waived" >&2 ;;
+    *) echo "error: could not read hold $INSTRUCTION_HOLD for the --allow-red ${ALLOW_RED[0]} waiver; refusing to merge" >&2 ;;
+  esac
+  return 1
+}
+
 FM_PR_MERGE_AUTHORITY=
 # The authority read. bin/fm-merge-authority-lib.sh owns what the away-posture
 # record's presence means; this function owns what a merge run may do about it,
@@ -1768,6 +1835,8 @@ require_current_away_authority || away_status=$?
 require_recorded_pr_identity || exit 1
 record_pr_metadata || exit 1
 require_released_captain_hold || exit 1
+require_recorded_merge_approval || exit 1
+require_recorded_red_waiver || exit 1
 
 # Accepted confused-agent-grade limitation, as in bin/fm-lease-lib.sh, not an
 # oversight: if this lock-owning shell dies while its gh or glab child lives,

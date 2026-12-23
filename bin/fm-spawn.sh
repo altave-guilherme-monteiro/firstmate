@@ -407,6 +407,10 @@
 #   itself a linked worktree of the project repository still launches. A pane
 #   that never reaches an isolated worktree refuses at the end of that wait,
 #   naming the last path seen and why it was rejected.
+#   A fresh ship or scout also refuses a worktree that holds a retired lead's
+#   private material, and names each path; a relaunch refuses only the two lead
+#   files, because the worker itself may have created such a directory
+#   (bin/fm-lead-residue-lib.sh owns the test).
 #   The root home acquires every task slot from Treehouse's default pool; a
 #   local secondmate home passes `--root` so its slot comes from a pool outside
 #   the Firstmate home and is a worktree of that home's own clone, never
@@ -1066,6 +1070,7 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-omp-profile-lib.sh
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
+. "$SCRIPT_DIR/fm-lead-residue-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
 # a direct report (see bin/fm-gate-refuse-lib.sh).
 fm_refuse_if_gate_agent
@@ -5046,9 +5051,15 @@ spawn_endpoint_hint() {
 }
 
 validate_spawn_worktree() { # <source> <inspect-target>
-  local source=$1 inspect_target=$2
+  local source=$1 inspect_target=$2 residue residue_scope=all
   if ! spawn_worktree_isolated "$WT"; then
     echo "error: $source did not yield an isolated worktree (resolved '$WT'; worktree root '${SPAWN_WT_TOP:-none}'; spawning project '$PROJ_ABS'); refusing to launch to avoid tangling the primary checkout. Inspect target $inspect_target" >&2
+    exit 1
+  fi
+  [ "$RELAUNCH" -eq 0 ] || residue_scope=marker
+  residue=$(fm_lead_residue_paths "$SPAWN_WT_TOP" "$residue_scope" | paste -sd, -)
+  if [ -n "$residue" ]; then
+    echo "error: $source yielded a worktree that holds a retired lead home's private material ($residue; worktree '$WT'); refusing to launch a worker into it, because it would run as that lead's primary. Clear those paths from the slot, then spawn again. Inspect target $inspect_target" >&2
     exit 1
   fi
 }

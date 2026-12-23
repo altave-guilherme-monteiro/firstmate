@@ -211,7 +211,10 @@
 # work, kills child runtime endpoints, and removes the retired home. Removing a
 # leased home releases its durable treehouse lease so the pool slot is freed,
 # never left leased forever. If the treehouse return fails, teardown leaves the
-# leased home and state in place instead of hiding a still-held lease.
+# leased home and state in place instead of hiding a still-held lease. After a
+# successful return it clears the lead's private material from the slot; a slot
+# it cannot clear keeps each path and the lead's child pool, names each path,
+# and is reported lost (bin/fm-lead-residue-lib.sh owns the paths and the test).
 # Usage: fm-teardown.sh <task-id> [--force] [--legacy-record]
 #   --force skips ordinary-task dirty and landed-work checks, skips scout report
 #   checks and closes the scout as discarded with no report recorded, and
@@ -410,7 +413,8 @@ for _teardown_source in \
   fm-dod-lib.sh \
   fm-wake-lib.sh \
   fm-path-lib.sh \
-  fm-lease-lib.sh
+  fm-lease-lib.sh \
+  fm-lead-residue-lib.sh
 do
   teardown_require_source "$SCRIPT_DIR/$_teardown_source"
 done
@@ -439,6 +443,7 @@ unset _teardown_source
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+. "$SCRIPT_DIR/fm-lead-residue-lib.sh"
 # The bounded remote-ref refresh is shared with the done-claim gate.
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
@@ -2168,6 +2173,16 @@ teardown_note_dirty_return() {
   printf '%s\n' "$residue" | sed 's/^/  /' >&2
 }
 
+teardown_clear_lead_residue() {
+  local slot=$1 refused
+  [ -d "$slot" ] || return 0
+  refused=$(fm_lead_residue_clear "$slot") && return 0
+  TEARDOWN_POOL_SLOT_LOST=1
+  echo "warning: returned pool slot $slot still holds a retired lead home's private paths; a person must check them, so the pool lost this slot. Remaining paths:" >&2
+  printf '%s\n' "$refused" | sed 's/^/  /' >&2
+  return 1
+}
+
 print_discard_hold_hint() {
   local spec spec_file
   spec_file="\${TMPDIR:-/tmp}/$ID-discard.json"
@@ -3085,7 +3100,9 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend>
       return 1
     }
     [ -z "$process_event_backup" ] || rm -rf -- "$process_event_backup"
-    remove_secondmate_treehouse_pool "$pool_root"
+    if teardown_clear_lead_residue "$abs_home_path"; then
+      remove_secondmate_treehouse_pool "$pool_root"
+    fi
     return 0
   fi
   if safe_rm_rf "$abs_home_path" "$label"; then

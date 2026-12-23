@@ -1592,6 +1592,10 @@ families_for_changed_path() {
       printf '%s\n' session-bootstrap
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       ;;
+    bin/fm-lead-residue-lib.sh)
+      printf '%s\n' "__script__:fm-secondmate-safety.test.sh"
+      printf '%s\n' "__script__:fm-spawn-pool-base-freshen.test.sh"
+      ;;
     bin/fm-composer-lib.sh)
       # The shared shape catalogue is vendor-rendered signal; a change to it
       # re-selects the live guard (fm-composer-matrix-live-e2e) alongside the
