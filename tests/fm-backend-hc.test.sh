@@ -545,7 +545,8 @@ test_a_launch_without_an_answer_says_the_agent_can_start() {
   setup_case slowlaunch
   write_hc_meta "$id" scout
   wt=$(cd "$D/wt" && pwd -P)
-  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash
+  write_terminal "$D" t2 live "fm-$id" "$(FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT bash -c \
+    '. "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"; fm_backend_source hc; fm_backend_hometag')" bash bash
   jq --arg w "$wt" '.cwd = $w | .foreground.cwd = $w' "$D/t2.json" > "$D/t2.tmp" && mv "$D/t2.tmp" "$D/t2.json"
   sed "s|^worktree=.*|worktree=$wt|" "$HOMEDIR/state/$id.meta" > "$D/meta" && mv "$D/meta" "$HOMEDIR/state/$id.meta"
   printf '#!/bin/sh\nexit 0\n' > "$FB/claude"
