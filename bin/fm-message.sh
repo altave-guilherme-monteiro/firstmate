@@ -360,9 +360,6 @@ recorded_number() {
   local record filter=". == \$message[0]"
   local -a records=("$(fm_task_inbox_dir "$STATE" "$ID")"/*.msg)
   case "$TYPE" in
-    change) filter=".type == \"change\" and .contract == \$message[0].contract" ;;
-  esac
-  case "$TYPE" in
     answer|change) records+=("$(fm_task_inbox_handled_dir "$STATE" "$ID")"/*.msg) ;;
   esac
   for record in "${records[@]}"; do
@@ -401,7 +398,7 @@ fail_recorded() {
 fail_unrecorded() {
   local written=''
   [ "$TYPE" != change ] \
-    || written=" The contract version $VERSION is written, and contract.v$((VERSION - 1)).json holds the old one."
+    || written=" The contract version $VERSION is written, and contract.v$((VERSION - 1)).json holds the old one. Run this change again before each other lead message."
   printf 'failed: no inbox record holds the message.%s Correct the cause, and run the same command again.\n' \
     "$written" >&2
 }
@@ -432,6 +429,9 @@ send_lead_message() {
   [ -n "$HOME_GIVEN" ] || refuse 'set FM_HOME to the home of the task' 'FM_HOME: a lead message needs it'
   [ -z "$CONTRACT_PROBLEMS" ] \
     || refuse 'correct the contract file, and run the same command again' "$CONTRACT_PROBLEMS"
+  [[ "$VERSION" =~ ^[0-9]+$ ]] \
+    || refuse 'correct the contract file, and run the same command again' \
+      "contract.version: must be a plain integer, not $VERSION"
   check_status_file
   [ "$TYPE" != change ] || prepare_change
   build_lead_message

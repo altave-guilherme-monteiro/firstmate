@@ -512,6 +512,7 @@ It adds `reason` and the names of the `changed` fields.
 `contract` is the new version.
 The script writes the new contract before it sends the message.
 The script computes `changed` from the two contracts.
+The draft of a change gives the complete new contract in `new_contract`.
 
 Valid `change`:
 

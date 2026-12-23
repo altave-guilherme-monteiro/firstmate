@@ -645,7 +645,10 @@ test_lead_message_that_is_not_valid_writes_nothing() {
   status=$?
   [ "$status" -eq 1 ] || fail "a lead message without FM_HOME: status $status: $output"
   assert_contains "$output" 'FM_HOME: a lead message needs it' "a lead message needs an explicit home"
-  rm "$home/data/$ID/contract.json"
+  : > "$home/other.status"
+  ln -sf "$home/other.status" "$home/state/$ID.status"
+  assert_refused "a stop with a link at the status file" "$home" "$(stop_draft)" 'status file: is a link'
+  rm "$home/state/$ID.status" "$home/data/$ID/contract.json"
   output=$(send "$home" "$(stop_draft)") && fail "sent without a contract: $output"
   assert_contains "$output" 'correct: correct the contract file' "the lead gets the advice for the contract"
   [ "$(record_count "$home")" -eq 0 ] || fail "a refusal wrote a record"
@@ -714,6 +717,8 @@ test_change_keeps_the_old_contract() {
   jq -e '.version == 4' "$home/data/$ID/contract.json" >/dev/null || fail "the version increased two times"
   [ "$(cat "$home/data/$ID/contract.v3.json")" = "$old" ] || fail "the old contract is lost"
   [ ! -e "$home/data/$ID/contract.v4.json" ] || fail "a second old contract exists"
+  assert_lead_sent "$home" "$(draft --slurpfile first "$file" '$first[0] + {reason: "a corrected reason"}')" 002
+  assert_record "$home" 002 '.contract == 4 and .reason == "a corrected reason" and (.changed | length) == 3'
   pass "a change keeps the old contract, and the same command changes nothing more"
 }
 
@@ -743,6 +748,19 @@ test_change_that_is_not_valid_writes_nothing() {
   pass "a change that is not valid writes nothing"
 }
 
+test_lead_message_needs_a_plain_version() {
+  local home version output
+  for version in 3.0 1e2; do
+    home=$(lead_home)
+    sed -i.bak "s/\"version\": 3,/\"version\": $version,/" "$home/data/$ID/contract.json"
+    rm "$home/data/$ID/contract.json.bak"
+    assert_refused "a change of version $version" "$home" "$(change_draft "$home")" 'contract.version: must be a plain integer'
+    output=$(send "$home" "$(change_draft "$home")")
+    assert_not_contains "$output" 'arithmetic' "version $version: a raw shell error is shown"
+  done
+  pass "a contract version that is not a plain integer is refused for a lead message"
+}
+
 test_change_after_a_stop_between_the_writes() {
   local home file old output status
   home=$(lead_home)
@@ -763,6 +781,7 @@ test_change_after_a_stop_between_the_writes() {
   assert_contains "$output" 'contract version 4 is written' "the lead learns what is recorded"
   assert_contains "$output" 'run the same command again' "the lead learns what to run"
   assert_contains "$(send "$home" "$file")" 'contract version 4 is written' "a second failure says the same"
+  assert_contains "$output" 'Run this change again before each other lead message' "the lead learns the sequence"
   rm "$home/state/$ID.inbox"
   assert_lead_sent "$home" "$file" 001
   jq -e '.version == 4' "$home/data/$ID/contract.json" >/dev/null || fail "the version increased two times"
@@ -847,6 +866,7 @@ fm_test_run \
   test_design_sequences \
   test_change_keeps_the_old_contract \
   test_change_that_is_not_valid_writes_nothing \
+  test_lead_message_needs_a_plain_version \
   test_change_after_a_stop_between_the_writes \
   test_answer_that_is_recorded_and_not_closed \
   test_answer_that_is_not_recorded \
