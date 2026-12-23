@@ -3,7 +3,9 @@
 # Parse the durable parent binding written into a seeded secondmate home.
 #
 # The fm-secondmate-parent.v1 record contains exactly one schema and route.
-# A local route contains exactly one absolute parent_home and no parent_host.
+# A local route contains exactly one parent_home and no parent_host.
+# That parent_home is relative to the secondmate home, or absolute when the code
+# of that home reads only absolute paths; the parser always returns it absolute.
 # A remote route contains no parent_home; current provisioning includes its SSH
 # alias as diagnostic-only parent_host, while legacy-compatible manifests may
 # omit that field.
