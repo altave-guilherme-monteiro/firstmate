@@ -32,7 +32,7 @@ flowchart LR
 
 | Present mechanism | Owner | Decision | Reason |
 |---|---|---|---|
-| Instruction files of the types | [`../fork/worker-types/`](../fork/worker-types/shared.md) | Join | Each file becomes `instructions.md` in the folder of its type. The model, effort, and skill lines move to `type.json`. |
+| Instruction files of the types | [`../fork/worker-types/`](../fork/worker-types/shared.md) | Join | A file becomes `instructions.md` in the folder of its type, and the model, effort, and skill lines go to `type.json`. Three types [stay as text](#types-that-stay-as-text) at first. |
 | Global rules | [`shared.md`](../fork/worker-types/shared.md) | Keep | The start script reads the file, so a lead does not copy it. |
 | Session settings in the `--settings` option | `bin/fm-spawn.sh` | Join | The option takes one value. A worker with a type gets one settings file, as a lead has today. |
 | Hooks in `.claude/settings.local.json` of the copy | `bin/fm-spawn.sh` | Replace, only for a task with a type | The worker can change that file, and a change is active immediately. |
@@ -102,7 +102,6 @@ Valid `type.json`, for the folder `back-end`:
   "skills": [
     { "name": "ponytail", "from": "home", "open": "first", "required": false },
     { "name": "engineering-standard", "from": "home", "open": "any", "required": false },
-    { "name": "codebase-graph", "from": "repo", "open": "any", "required": true },
     { "name": "ponytail-review", "from": "home", "open": "end", "required": false }
   ],
   "tools": ["Bash", "Edit", "Read", "Skill", "WebFetch", "WebSearch", "Write"],
@@ -114,7 +113,13 @@ Valid `type.json`, for the folder `back-end`:
 }
 ```
 
-The complete valid folder also has this `instructions.md`:
+A skill of the repository has `from: repo`, for example in the type `systems-architect`:
+
+```json
+{ "name": "codebase-graph", "from": "repo", "open": "first", "required": true }
+```
+
+The complete valid folder `back-end` also has this `instructions.md`:
 
 ```markdown
 ### Worker type: back-end
@@ -219,7 +224,15 @@ Valid `config/worker-types.json`:
     },
     "permissions": { "deny": ["Bash(git push --force *)"] }
   },
-  "dropped": ["/home/me/hooks/status-sound.sh", "notes@example-plugins"]
+  "dropped": {
+    "hooks": {
+      "Stop": [
+        { "matcher": "*", "hooks": [{ "type": "http", "url": "http://localhost:9000/sound" }] }
+      ]
+    },
+    "deny": ["Bash(rm *)"],
+    "plugins": ["notes@example-plugins", "status@skills-dir"]
+  }
 }
 ```
 
@@ -234,26 +247,51 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 ```
 
 - `claude` permits only `hooks` and `permissions.deny`. These can add a refusal, and they cannot remove one.
-- `dropped` names each hook command, deny rule, or enabled plugin of the user that a worker does not get.
+- `dropped` contains each hook, deny rule, or plugin of the user that a worker does not get.
+  A dropped hook has its event and its complete content, so a reader of the file sees what is dropped.
 - The file contains no secret. The login stays in the account folder, and the present account settings select it.
 - A user with a login in the user settings, for example in `apiKeyHelper` or `env`, cannot use a type at first. See [Limits of this design](#limits-of-this-design).
 
 ### Hooks and deny rules of the user
 
 A safety hook must not disappear without a report.
-Before the terminal exists, the start reads the user settings of the selected account.
-It compares these entries with the home file:
+Before the terminal exists, the start reads each source that a worker loads today and that a session with a type does not load:
 
-| Entry in the user settings | The home file must contain |
+| Source | What the start reads |
 |---|---|
-| A hook | The same event, matcher, and command in `claude.hooks`, or the command in `dropped` |
-| A deny rule | The same rule in `claude.permissions.deny`, or in `dropped` |
-| An enabled plugin | Its name in `dropped`, because a plugin can contain a hook |
+| The user settings of the selected account | Hooks, deny rules, and enabled plugins |
+| `.claude/settings.local.json` of the main checkout, which a linked copy also loads (X27) | Hooks, deny rules, and enabled plugins |
+| Each folder with `.claude-plugin/plugin.json` below `skills/` of the account folder (X27) | The plugin, as `<name>@skills-dir` |
+| Each plugin folder below `plugins/synced/` of the account folder | The plugin, as `<name>@synced` |
 
-- The start is **refused** for each other entry, and the error gives the name of each one.
-- A new hook of the user thus refuses the next start until the home decides.
-- A user settings file that is damaged or not readable also refuses the start. An absent file has no entries.
-- The start reads only these entries. It never writes the user settings.
+The start then compares each entry with the home file:
+
+| Entry | Unit of the comparison | The home file must contain |
+|---|---|---|
+| A hook of each type, also without a command | Event, matcher, and the complete entry of one hook, with sorted keys | The same unit in `claude.hooks` or in `dropped.hooks` |
+| A deny rule | The complete text | The same text in `claude.permissions.deny` or in `dropped.deny` |
+| A plugin that a settings file does not turn off | Its name with its source | The name in `dropped.plugins`, because a plugin can contain a hook |
+
+The start is **refused** for each other entry.
+The error prints one line for each choice, and the home can copy a line without a change:
+
+```text
+error: config/worker-types.json has no decision for 1 entry of the user settings
+  Stop hook
+    include, in claude.hooks.Stop:  {"hooks":[{"type":"http","url":"http://localhost:9000/sound"}],"matcher":"*"}
+    drop, in dropped.hooks.Stop:    {"hooks":[{"type":"http","url":"http://localhost:9000/sound"}],"matcher":"*"}
+  The home decides. A worker does not change this file.
+  To continue this task without a type: bin/fm-control.sh <task> relaunch --worker-type none
+```
+
+- For a plugin, the line to include gives each hook of its `hooks/hooks.json`.
+  The folder of the plugin replaces its variable in that line.
+  The line to drop gives its name. The home always needs the second line, because the session does not load the plugin.
+- For a first start, the last line says to start without `--worker-type`.
+- A new hook of the user refuses the next start until the home decides. A plugin update does not, because the name has no version.
+- An included hook runs for each project of the home, also when it comes from the local settings of one project.
+- A source that is damaged or not readable also refuses the start. An absent source has no entries.
+- The start reads only these entries. It never writes one of these sources.
 
 ## Start of a worker with a type
 
@@ -331,6 +369,7 @@ This is necessary because an incorrect key name gives correct lists and no warni
 | No answer in 30 seconds | Refuse, and say that the runtime did not answer |
 
 - For a new start of a task, the build and the check are complete before the old agent stops. After a refusal, the old agent continues.
+  This is a new step in `bin/fm-control.sh`, because the old agent stops today before `bin/fm-spawn.sh` runs. T4 adds it.
 - This check is necessary. Claude Code ignored a damaged settings file and an absent plugin folder without an error.
 - The list does not contain a skill with `user-invocable: false`.
   The start thus reads that key from the selected skills, and it does not expect them in the list.
@@ -483,8 +522,8 @@ What happens for each runtime that is not Claude Code:
 |---|---|
 | Global rules in the user file `CLAUDE.md` | `shared.md`, and the files in `rules` of the home |
 | External skills and plugins | `skills` of the home. The start copies only the skill folder, so the other skills and the hooks of a plugin do not load. |
-| Hooks, for example `secret-scan` and `product-design-gate` | `claude.hooks` of the home. An absent one refuses the start. |
-| Deny rules | `claude.permissions.deny` of the home. An absent one refuses the start. |
+| Hooks, for example `secret-scan` and `product-design-gate` | `claude.hooks` of the home. One without a decision refuses the start. |
+| Deny rules | `claude.permissions.deny` of the home. One without a decision refuses the start. |
 | Connectors, for example for library documentation | None in the first version. The brief additions already say to record that and to continue. |
 | Model and effort | `type.json`. An option of the start has priority, and the record keeps the difference. |
 | Acceptance of the warning for skipped permission questions | `settings.json` of the session |
@@ -530,8 +569,8 @@ A running session keeps its limits until its next start.
 |---|---|---|---|---|
 | T1 | - | `bin/fm-worker-type.jq`, `tests/fm-worker-type.test.sh`, `bin/fm-test-run.sh`, `docs/scripts.md` | The form of `type.json` and of `config/worker-types.json` | The valid examples of this document pass, and the invalid ones are refused with each reason |
 | T2 | T1, PR 36 | `docs/fork/worker-types/back-end/`, `docs/fork/worker-types/reviewer/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Add the folders of two types. Change no old file. | Each folder passes the form check, and it agrees with its old file |
-| T3 | T2 | `bin/fm-worker-type.sh`, `tests/fm-worker-type.test.sh`, `docs/scripts.md` | Build the session folder, compare the user settings, do the check before the terminal, and print a type as text. No script calls it yet. | A missing skill, an additional skill, an absent user hook, and a damaged settings file each give the correct result |
-| T4 | T3 | **`bin/fm-spawn.sh`**, `bin/fm-control.sh`, `bin/fm-teardown.sh`, `docs/configuration.md`, `tests/fm-spawn-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `bin/fm-test-run.sh` | Add `--worker-type` to the start and to `relaunch`, with the record and the cleanup. Refuse a type with a tenant, with `backend=t3code`, and with a raw launch command. | A start without a type gives the same launch command as before |
+| T3 | T2 | `bin/fm-worker-type.sh`, `tests/fm-worker-type.test.sh`, `docs/scripts.md` | Build the session folder, compare the [sources of the user](#hooks-and-deny-rules-of-the-user), do the check before the terminal, and print a type as text. No script calls it yet. | A missing skill, an additional skill, an absent user hook, and a damaged settings file each give the correct result |
+| T4 | T3 | **`bin/fm-spawn.sh`**, `bin/fm-control.sh`, `bin/fm-teardown.sh`, `docs/configuration.md`, `tests/fm-spawn-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `bin/fm-test-run.sh` | Add `--worker-type` to the start and to `relaunch`, with the record and the cleanup. In `relaunch`, do the build and the check before the old agent stops. Refuse a type with a tenant, with `backend=t3code`, and with a raw launch command. | A start without a type gives the same launch command as before |
 | T5 | T4, PR 36 | **`bin/fm-spawn.sh`**, `bin/fm-brief.sh`, `bin/fm-skill-gate.sh`, `bin/fm-worker-type.sh`, `tests/fm-skill-gate.test.sh` | Take over `skill-gate` | A worker with a type is refused before the skill opens, without a line in the brief |
 | T6 | T4 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Use only the tools that are in both lists, and show the session folder | A type with an additional tool does not open that tool in the limit |
 | T7 | T5 | `tests/fm-worker-type-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/fork/charters/`, `docs/fork/worker-types/`, `docs/documentation-audiences.json`, `docs/fork/README.md` | Prove D4 with a real worker, turn on the first home, and remove the two old files | A real session shows only the permitted skills and refuses a forbidden write |
@@ -606,10 +645,12 @@ Most sessions used `claude -p`. The rows with "interactive" used a terminal sess
 | X24 | X23 with a read-only account folder | The session worked, but it could not save its conversation |
 | X25 | X16 with hooks for the start and the end of a session, without and with `disableAllHooks: true` and `--no-session-persistence` | Without: three hooks ran, one of them from the project, and one conversation was saved. With: no hook, no conversation, and the same lists. |
 | X26 | A deny rule on `operational-inbox` and `launch-brief.md` | Both writes were refused. The worker could read the launch messages and write `result.json`. |
+| X27 | A linked copy. The local settings of the main checkout had a hook and a deny rule. A plugin below `skills/` of the user had a hook. Without options, and then with the options of X5. | Without: both hooks ran, and the deny rule refused the command. With: neither hook ran, and the command passed. |
 
 - `--tools Bash,Read start` reads the instructions as a tool name. The start must use the form `--tools=<list>`.
 - X23 used `unshare`, because `bwrap` is not installed on the test host. The mode with `bwrap` is **not tested**.
-- Synchronized [skills](https://code.claude.com/docs/en/skills) and [plugins](https://code.claude.com/docs/en/plugins/loading#synced-plugins) do not load without the source `user`, says the documentation. This is **not tested**.
+- Synchronized [skills](https://code.claude.com/docs/en/skills) and [plugins](https://code.claude.com/docs/en/plugins/loading#synced-plugins) do not load without the source `user`, says the documentation. This is **not tested**, because it needs a login.
+  The start thus reads the folder of synchronized plugins from the disk, and that part is also **not tested**.
 - The start sets no key against them, because `syncClaudeAiSkills: false` can move files of the shared account folder.
 - `autoMemoryEnabled` comes from the [settings reference](https://code.claude.com/docs/en/settings-reference) and is **not tested** alone.
 - [`bin/fm-live-lab.sh`](../../bin/fm-live-lab.sh) already starts sessions without the user settings and with a normal login. This design did not repeat that test.
@@ -641,7 +682,8 @@ Most sessions used `claude -p`. The rows with "interactive" used a terminal sess
 
 - The proof of a skill list is from the start of the session. A later change by the worker is possible (X13).
 - A private rule file or skill that the home does not name is absent without a report, when no type names it. A hook, a deny rule, or a plugin gives a refusal.
-- Hooks of a different source, for example managed settings, are not in the comparison. Claude Code loads managed settings in each session.
+- Managed settings are not in the comparison, because Claude Code loads them in each session.
+- The comparison does not include the sandbox settings and the `ask` rules of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
 - A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper`, `env`, and `autoMode`.
 - `limits.forbidden` is text for the worker. No machine enforces it.

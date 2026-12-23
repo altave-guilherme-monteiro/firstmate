@@ -42,6 +42,13 @@ The home names the private rules, skills, and hooks that a worker needs.
 | Start, and report it | The worker already runs without the hook when the lead reads the report. |
 | Copy all user hooks | The home cannot remove a hook that a worker does not need, and the list is then not selected. |
 
+The comparison uses the complete hook entry.
+A comparison of only the command would drop each hook that starts with the same program.
+It also does not work for a hook without a command.
+A hash would not show a reader of the file what is dropped.
+The same rule applies to the local settings of the main checkout and to plugins outside the settings.
+A test showed that their hooks are also lost.
+
 ## Decision 4 - The runtime refuses a write first, and the system refuses it later
 
 | Option | Advantages | Disadvantages |
