@@ -61,6 +61,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-capacity.sh`         | Report of open lanes against the optional `config/lane-capacity` target, or a measured `auto` budget, and host headroom for queued-work dispatch; `--publish` writes this home's `state/lane-capacity.json`, `--spawn-gate` is the opt-in spawn check, and `--machine-gate`, `--monitor`, and `--sample` measure the machine and judge its warning levels |
 | `fm-commit-check.sh`     | `commit-check` hook: validates `config/commit-check` and runs the format, lint, and fast test commands of a project on the staged files before a commit |
 | `fm-early-stop.sh`       | Memory early stop of one machine with an `early-stop` line in `config/machine-guard`: stops heavy tests, then the newest worker, and moves aside the git locks of a stopped worker before its relaunch |
+| `fm-named-host.sh`       | `named-host` hook: a Claude worker reaches only the hosts of `limits.hosts` in its task contract; `fm-named-host.mjs` reads the command |
 | `fm-resource-guard.sh`   | `resource-guard` hook: refuses the configured heavy commands on a protected machine |
 | `fm-skill-gate.sh`       | `skill-gate` hook: a Claude ship worker opens the required skills before it edits and before it ends |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
@@ -157,6 +158,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-worker-type.jq`      | Check the form of a `type.json` (`--slurpfile type`, `--arg folder`) or of `config/worker-types.json` (`--slurpfile home`) ([architecture/worker-types.md](architecture/worker-types.md)) |
 | `fm-form.jq`             | Form rules that `fm-contract.jq` and `fm-worker-type.jq` include |
 | `fm-message.sh`          | Send one message of a task contract, from a worker to the lead or from the lead to a worker; its header owns the call form and the result lines |
+| `fm-card-shape.sh`       | Refuse a new tracker card that lacks the mandatory template; `fm-youtrack.sh` calls it |
 | `fm-contract-check.sh`   | Decide if a valid message covers the end of a worker turn, and count the refusals; its header owns the call form and the result lines |
 | `fm-proof.sh`            | Record the runs of a review, and check the proof that names them ([architecture/proof-check.md](architecture/proof-check.md)); its header owns the call form and the exit statuses |
 | `fm-classify-lib.sh`     | Shared wake classification, durable keyed-decision folds and scans, unread status selection, home-owned status-append ranges, and bounded latest-event snapshots |

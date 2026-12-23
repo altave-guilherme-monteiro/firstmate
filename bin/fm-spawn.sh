@@ -4780,6 +4780,10 @@ delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task 
   esac
 }
 
+NAMED_HOSTS=
+if [ "$KIND" != secondmate ]; then
+  NAMED_HOSTS=$("$SCRIPT_DIR/fm-named-host.sh" spec "$DATA/$ID/contract.json" "$ID" "$HARNESS") || exit 1
+fi
 SKILL_GATE=
 # Brief/spawn delivery agreement, checked before any endpoint exists.
 # fm-brief.sh records a ship brief's mode as a fixed "Delivery contract: mode=<mode>"
@@ -7080,6 +7084,8 @@ BUSY_GEN=
       exclude_path '.claude/settings.local.json'
       [ -z "$SKILL_GATE" ] || "$FM_ROOT/bin/fm-skill-gate.sh" install "$WT/.claude/settings.local.json" \
         "$SKILL_GATE" "$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" || exit 1
+      [ -z "$NAMED_HOSTS" ] ||
+        "$FM_ROOT/bin/fm-named-host.sh" install "$WT/.claude/settings.local.json" "$NAMED_HOSTS" || exit 1
     fi
     ;;
   devin)

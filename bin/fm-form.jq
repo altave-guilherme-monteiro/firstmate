@@ -8,6 +8,8 @@ def key_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\z");
 def run_name: key_name;
 def status_note($contract):
   if .type == "proof" and ($contract | has("examines")) then "proof \(.verdict): \(.summary)" else .summary end;
+def host_name: matches("^([A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?|[0-9A-Fa-f]*:[0-9A-Fa-f:.]*)\\z");
+def host_list: type == "array" and all(.[]; host_name);
 def integer_from($least): type == "number" and . == floor and . >= $least;
 
 def need($at; $name; check; $reason):

@@ -442,6 +442,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/named-host-and-card-shape.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/proof-check.md",
       "audience": "maintainer-architecture"
     },
