@@ -34,7 +34,7 @@ warn() {
 
 spec() {
   local contract=$1 id=$2 runtime=$3 verdict
-  [ -e "$contract" ] || return 0
+  [ -e "$contract" ] || [ -L "$contract" ] || return 0
   command -v jq >/dev/null 2>&1 || refuse "jq is absent, so $contract cannot be read"
   verdict=$(jq -rs -L "$SELF_DIR" '
     include "fm-form";

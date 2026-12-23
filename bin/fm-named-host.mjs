@@ -5,7 +5,19 @@ import { Lexer, splitProgram, commandPosition } from "./fm-arm-command-policy.mj
 const MAX_DEPTH = 8;
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
 const KEYWORDS = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "time", "coproc"]);
-const WRAPPERS = new Set(["nice", "ionice", "setsid", "stdbuf", "flock", "watch", "sshpass", "unbuffer", "chronic", "strace", "xargs"]);
+const WRAPPERS = {
+  nice: { valued: "n", operands: 0 },
+  ionice: { valued: "cnpPu", operands: 0 },
+  setsid: { valued: "", operands: 0 },
+  stdbuf: { valued: "ioe", operands: 0 },
+  flock: { valued: "wE", operands: 1 },
+  watch: { valued: "nq", operands: 0 },
+  sshpass: { valued: "pfdP", operands: 0 },
+  unbuffer: { valued: "", operands: 0 },
+  chronic: { valued: "", operands: 0 },
+  strace: { valued: "abeEIoOpPsSuUX", operands: 0 },
+  xargs: { valued: "adEILnPs", operands: 0 },
+};
 const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 const MENTIONS_PROGRAM = /(^|[^A-Za-z0-9_.-])(ssh|scp|sftp|rsync)($|[^A-Za-z0-9_.-])/;
 const ROUTE_OPTIONS = new Set(["proxycommand", "localcommand", "knownhostscommand", "localforward", "remoteforward", "dynamicforward"]);
@@ -224,18 +236,33 @@ function invocations(position) {
   const { words, index, command } = position;
   if (!command) return [];
   const name = basename(command.value);
-  if (Object.hasOwn(PROGRAMS, name)) return [{ name, args: words.slice(index + 1), fed: false }];
+  if (Object.hasOwn(PROGRAMS, name)) return [{ name, args: words.slice(index + 1) }];
+  return [];
+}
+
+function wrappedCommand(name, tail) {
+  const { valued, operands } = WRAPPERS[name];
+  let index = 0;
+  while (isOption(tail[index])) {
+    const value = tail[index].value;
+    index += 1;
+    if (value === "--") break;
+    const at = value.startsWith("--") ? -1 : [...value].findIndex((letter, offset) => offset > 0 && valued.includes(letter));
+    if (at !== -1 && at === value.length - 1) index += 1;
+  }
+  return tail.slice(index + operands);
+}
+
+function wrappedCommands(position) {
+  const { words, index, command } = position;
+  if (!command) return [];
+  const name = basename(command.value);
   const tail = words.slice(index + 1);
   if (name === "find") {
-    return tail.flatMap((word, at) => {
-      const next = tail[at + 1];
-      return FIND_ACTIONS.has(word.value) && next ? invocations({ words: tail, index: at + 1, command: next }) : [];
-    });
+    return tail.flatMap((word, at) => (FIND_ACTIONS.has(word.value) ? [{ words: tail.slice(at + 1), fed: false }] : []));
   }
-  if (!WRAPPERS.has(name)) return [];
-  const at = tail.findIndex((word) => Object.hasOwn(PROGRAMS, basename(word.value)));
-  if (at === -1) return [];
-  return [{ name: basename(tail[at].value), args: tail.slice(at + 1), fed: name === "xargs" }];
+  if (!Object.hasOwn(WRAPPERS, name)) return [];
+  return [{ words: wrappedCommand(name, tail), fed: name === "xargs" }];
 }
 
 function nestedPrograms(position, tokens) {
@@ -245,8 +272,12 @@ function nestedPrograms(position, tokens) {
   const tail = words.slice(index + 1);
   const bodies = tokens
     .filter((token) => token.type === "redir" && typeof token.heredoc === "string")
-    .map((token) => token.heredoc);
+    .map((token) => token.heredoc)
+    .concat(tokens.flatMap((token, at) => (token.type === "redir" && token.value === "<<<" && tokens[at + 1] ? [tokens[at + 1].value] : [])));
   if (name === "eval") return [tail.map((word) => word.value).join(" ")];
+  if (name === "trap") return tail.slice(0, 1).map((word) => word.value);
+  if (name === "watch") return [wrappedCommand(name, tail).map((word) => word.value).join(" ")];
+  if (name === "flock" && wrappedCommand(name, tail)[0]?.value === "-c") return [wrappedCommand(name, tail)[1]?.value ?? ""];
   if (name === "ssh") return bodies;
   if (!SHELLS.has(name)) return [];
   const flag = tail.findIndex((word) => /^-[A-Za-z]*c[A-Za-z]*$/.test(word.value));
@@ -262,19 +293,25 @@ function withoutKeywords(tokens) {
 }
 
 function examineNode(tokens, context) {
-  for (const token of tokens) {
-    if (token.type === "group") examineProgram(token.content, context);
+  for (const [at, token] of tokens.entries()) {
+    const isArray = tokens[at - 1]?.type === "word" && /^[A-Za-z_][A-Za-z0-9_]*\+?=$/.test(tokens[at - 1].value);
+    if (token.type === "group" && !isArray) examineProgram(token.content, context);
     for (const substitution of token.subs || []) examineProgram(substitution.content, context);
     const transport = token.type === "word" && token.value.match(/^RSYNC_RSH=(.*)$/s);
     if (transport) examineTransport({ ...token, value: transport[1] }, context);
   }
-  const command = withoutKeywords(tokens);
+  examineCommand(withoutKeywords(tokens), context, false);
+}
+
+function examineCommand(command, context, isFed) {
+  if (context.depth >= MAX_DEPTH) throw unreadable();
   const position = commandPosition(command);
   for (const payload of position.wrapperPayloads) examineProgram(payload, context);
   if (position.unresolvedWrapperOption && position.words.some((word) => MENTIONS_PROGRAM.test(word.value))) {
     throw unreadable();
   }
-  for (const { name, args, fed } of invocations(position)) PROGRAMS[name](args, context, fed);
+  for (const { name, args } of invocations(position)) PROGRAMS[name](args, context, isFed);
+  for (const { words, fed } of wrappedCommands(position)) examineCommand(words, { ...context, depth: context.depth + 1 }, isFed || fed);
   for (const nested of nestedPrograms(position, command)) examineProgram(nested, context);
 }
 
