@@ -754,7 +754,7 @@ send_result() {
   jq -n --arg worker "$id" --arg head "$head" --arg summary "$summary" --argjson at "$at" --argjson seen "${2:-0}" \
     '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1, summary: $summary, at: $at, seen: $seen,
       delivery: "https://github.com/o/r/pull/1", head: $head,
-      success: {TEST_A: {state: "pass", proof: "log"}}, skills_used: [], open: []}' \
+      success: {TEST_A: {state: "pass", proof: "log"}}, skills_used: [], open: [], lesson: "none"}' \
     > "$HOME_DIR/data/$id/result.json"
   printf 'done [at=%s]: %s\n' "$at" "$summary" >> "$HOME_DIR/state/$id.status"
 }
