@@ -438,6 +438,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/knowledge-base.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/proof-check.md",
       "audience": "maintainer-architecture"
     },
@@ -487,6 +491,10 @@
     },
     {
       "path": "docs/decisions/0008-start-check.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/decisions/0009-knowledge-base.md",
       "audience": "maintainer-architecture"
     },
     {

@@ -20,7 +20,7 @@ It owns the default delivery path, the reviewer-proof rule at the merge, and the
 
 | Part | Source | State |
 |---|---|---|
-| `commit-check` | [PR 31](https://github.com/guilherme-r-monteiro/firstmate/pull/31), task D12 | Not merged |
+| `commit-check` | [PR 31](https://github.com/guilherme-r-monteiro/firstmate/pull/31), task D12 | On main |
 | `skill-gate` | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), task D5 | Not merged |
 | Recorded approval `Merge <full address>` | [PR 46](https://github.com/guilherme-r-monteiro/firstmate/pull/46) | Not merged. A small correction is in progress, so its head is not final. |
 | `bin/fm-proof.sh check` | [PR 54](https://github.com/guilherme-r-monteiro/firstmate/pull/54), task D10 P2 | Not merged |
@@ -130,7 +130,7 @@ What breaks if a step is left out:
 ### Criterion `project-checks`
 
 The reviewer runs the format, lint, and fast test commands of the project at the exact head.
-When `config/commit-check` has a section for the project, the reviewer uses the script of PR 31, so the home has one list of commands:
+When `config/commit-check` has a section for the project, the reviewer uses `bin/fm-commit-check.sh`, so the home has one list of commands:
 
 ```sh
 bin/fm-commit-check.sh write <check file> <config folder> <project> <machine config folder> <copy>
@@ -171,9 +171,10 @@ Example lines of the registry:
 
 For such a task, the script does these steps after it reads the live head and before the merge command:
 
-1. It selects each reviewer by its `data/*/contract.json`, which the lead wrote: `examines` names this task and the live head.
-   It reads the `result.json` beside each selected contract.
-   A result that is not one readable JSON object, or that has an `at` that is not a number, refuses the merge.
+1. It selects a `data/*/result.json` when the contract beside it **or** the readable result names this task and the live head.
+   The contract names them in `examines`, and a proof names them in `of` and `head`.
+   A selected result refuses the merge when it is not one readable JSON object, or when its `at` is not a number.
+   It also refuses when its `worker` is not the name of its folder.
    A damaged result of a different task does not stop the merge.
 2. From the results with the type `proof`, this task in `of`, and the live head in `head`, it takes the newest one by `at`.
    When two have the same time, both must pass.
@@ -190,8 +191,11 @@ A selected reviewer without a result does not stop the merge, so the lead waits 
 
 - Each new commit gives a new head, and the old proof does not count. This also applies to a merge of main into the branch.
 - The lead sends the reviewer a `change` with the new head. The old runs stop being evidence, as D10 says.
-- The script refuses `--update-branch`, `--auto`, and the delayed GitLab merge for such a task.
+- The script refuses `--update-branch`, `--auto`, and the delayed GitLab merge for such a task, also with a waiver.
   Each of them can merge a commit that no reviewer examined.
+- A merge queue has the same risk, and the present script accepts a PR that entered a queue without `--auto`.
+  Task G2 thus reads the queue rule of the base with the present `github_read_queue_method` before the merge command, and refuses.
+  The prototype does not have this refusal.
 - Thus the worker merges main first, when the forge needs it, and then the lead orders the review.
 - The lead asks for the approval only after the pass, and gives the present `--expected-head` option to the merge script.
 
@@ -223,19 +227,21 @@ The waiver is not permitted in away mode. It does not waive a red check, and it 
 
 ### Test of the rule
 
-A private prototype on the code of D10 P3 and PR 46 passed 52 cases, with a forge command that only records its calls.
+A private prototype on the code of D10 P3 and PR 46 passed 68 cases, with a forge command that only records its calls.
 
 | Group | Cases | Result |
 |---|---|---|
-| Valid pass, also beside an open review or a damaged result of a different task | 8 | One merge call each |
+| Valid pass, also beside an open review or a damaged result of a different task | 9 | One merge call each |
 | Absent, old, failed, incomplete, changed, or mixed proof, or a different task | 13 | No merge call |
 | Older pass and a newer damaged result: cut, empty, not readable, two objects, or a text in `at` | 6 | No merge call |
 | Registered `direct-PR` without the token, and mode `no-mistakes`, also with an invalid token | 3 | One merge call each, as now |
 | Valid token without a proof, and invalid token with or without a proof or a waiver | 6 | No merge call |
 | Unknown token | 1 | One merge call, and a warning |
-| Older pass and a newer result with a damaged contract | 1 | One merge call, see the limits |
+| Contract that is damaged, absent, not readable, or without `examines` | 6 | No merge call |
+| Open review alone, result with a different `worker`, broken link, no criteria, damaged older result, or one `not-run` at the same time | 7 | No merge call |
+| Older pass, and a newer reviewer with a damaged contract and a damaged result | 1 | One merge call, see the limits |
 | Red check, absent or incorrect approval, `--update-branch`, `--auto` | 5 | No merge call |
-| Waiver: exact, incorrect, negative, in away mode, with a red check, for a different head, and with or without the approval | 9 | A merge call only with the exact answer |
+| Waiver: exact, incorrect, negative, in away mode, with a red check, for a different head, with `--auto` or `--update-branch`, and with or without the approval | 11 | A merge call only with the exact answer |
 
 A test of the clone in question 7, without Semgrep, left the examined copy without a change: `changed` in the run was empty.
 The commit in the clone is necessary, because a tracked `.semgrepignore` that is only emptied is an unstaged change, and a baseline then stops the scan.
@@ -248,7 +254,7 @@ GitLab and Forgejo were not in this test.
 - A merge through the web page of the forge does not use the script. Only a rule of the forge can stop it.
 - A session with the same user account can write a false proof. The rule prevents errors, not an attack from the same account.
 - The reviewer must be a task of the home that merges, because the script reads only that home.
-- A damaged `contract.json` selects no reviewer, so an older pass can then count. The lead writes that file, and the reviewer does not.
+- When the contract and the result of a reviewer are both damaged, nothing names the reviewer. An older pass can then count.
 - A home without `config/worker-contract` gets no contract from the brief. Its lead writes the contract of the reviewer by hand, or the user waives the proof.
 - The script sees that a scan criterion has a good run. The lead reads the command of the run in the line of the check.
 
@@ -293,7 +299,7 @@ These limits come from the [reference](https://docs.semgrep.dev/cli-reference.md
 | Not examined | Consequence |
 |---|---|
 | `test/`, `tests/`, `testsuite/`, `*_test.go`, `vendor/`, `build/`, `dist/`, and more, when the project has no `.semgrepignore` | **With the command above, a secret in a test folder gives no finding, and the criterion can pass.** |
-| Each path in a `.semgrepignore` of the project | A worker can change this file in the same PR |
+| Each path in a `.semgrepignore` of the project, [also in a subfolder](https://docs.semgrep.dev/semgrepignore-v2-reference.md) | A worker can change this file in the same PR |
 | Files above 1000000 bytes, binary files, and unknown file types | A secret in such a file gives no finding |
 | A file for which one rule needs more than 5 seconds | That rule can miss a finding in the file |
 | Commits between the base and the head | A secret that one commit adds and a later commit removes stays in the history, and the scan does not find it |
@@ -412,10 +418,10 @@ Each task is one PR. The file in bold also changes in PR 46, so G2 comes after i
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
 | G1 | - | `bin/fm-project-mode.sh`, `tests/fm-project-mode.test.sh`, `docs/configuration.md` | Add the token `proof=required`, the query `--proof`, and a warning for an unknown token. An unregistered project still answers `none`. | Each line of the token table gives its answer, and `prof=required` gives a warning |
-| G2 | G1, PR 46, D10 P2 | **`bin/fm-pr-merge.sh`**, `tests/fm-pr-merge.test.sh`, `docs/architecture.md`, `docs/configuration.md` | Add the proof rule, the refusals, and the waiver, for GitHub, GitLab, and Forgejo | A PR with a pass for its head merges, also beside a damaged result of a different task (I07). A PR with an old proof does not merge. An older pass does not merge when the newer result is cut after the head (H03) or before it (H04), is not readable (H05), is empty (I05), or has a text in `at` (H15). |
-| G3 | D10 P4, PR 31 | `docs/fork/worker-types/reviewer/`, `docs/fork/charters/technical-lead.md` | Add the two criteria and their commands. Measure the scan. | Three prepared secrets each make the criterion fail: in a source file, in `tests/`, and on a line with `nosem`. The scan without a network, with an incorrect rule name, and with an absent baseline each gives a status that is not 0. |
+| G2 | G1, PR 46, D10 P2 | **`bin/fm-pr-merge.sh`**, `tests/fm-pr-merge.test.sh`, `docs/architecture.md`, `docs/configuration.md` | Add the proof rule, the refusals, and the waiver, for GitHub, GitLab, and Forgejo | A PR with a pass for its head merges, also beside a damaged result of a different task (I07). A PR with an old proof does not merge. An older pass does not merge when the newer result is cut after the head (H03) or before it (H04), is not readable (H05), is empty (I05), or has a text in `at` (H15). A newer `fail` counts when its contract is damaged, absent, not readable, or without `examines` (K01, K02, K03, K05). `--auto` refuses also with a waiver (K12). A base with a merge queue refuses before the merge command. |
+| G3 | D10 P4 | `docs/fork/worker-types/reviewer/`, `docs/fork/charters/technical-lead.md` | Add the two criteria and their commands. Measure the scan. | Four prepared secrets each make the criterion fail: in a source file, in `tests/`, on a line with `nosem`, and in a folder below a `.semgrepignore` that names it. The scan without a network, with an incorrect rule name, and with an absent baseline each gives a status that is not 0. |
 | G4 | - | `docs/fork/brief-include.md`, `bin/fm-dod-lib.sh`, `docs/fork/README.md`, `tests/fm-dod-lib.test.sh`, `tests/fm-brief.test.sh` | Move the rebase gate to the text of the pipeline. Correct the comment of `fm_dod_should_gate_ship_done`, which calls the empty mode "the unregistered-project default". | A `direct-PR` brief does not have the text, and a `no-mistakes` brief has it one time |
-| G5 | G2, G3, D10 P5, PR 31, PR 36, and Semgrep on each reviewer computer | `bin/fm-project-mode.sh`, `AGENTS.md`, the five skills of the table above, `docs/configuration.md`, `docs/scripts.md`, `docs/fork/README.md`, `docs/architecture/agent-hierarchy.md`, and the three tests of the table above | Change the default and the text | An unregistered project gives `direct-PR off` and `required`, and a project with a mode does not change |
+| G5 | G2, G3, D10 P5, PR 36, and Semgrep on each reviewer computer | `bin/fm-project-mode.sh`, `AGENTS.md`, the five skills of the table above, `docs/configuration.md`, `docs/scripts.md`, `docs/fork/README.md`, `docs/architecture/agent-hierarchy.md`, and the three tests of the table above | Change the default and the text | An unregistered project gives `direct-PR off` and `required`, and a project with a mode does not change |
 | G6 | G5 | `docs/verification/runtime-backends.md`, `docs/architecture/agent-hierarchy-build-plan.md` | Prove D14 with a real unregistered project, and with one pipeline run that was active before the update | The unregistered project merges with a pass, and the run ends as before |
 
 ```mermaid
@@ -425,13 +431,12 @@ flowchart LR
   P2[D10 P2] --> G2
   P4[D10 P4] --> G3 --> G5
   P5[D10 P5] --> G5
-  P31[PR 31] --> G3
   P36[PR 36] --> G5
   G4
 ```
 
 - No task of D14 changes `bin/fm-spawn.sh`, because the merge script reads the registry.
-- PR 31, PR 36, and tasks K5 and K7 of [`worker-contract.md`](worker-contract.md) do change it, and they merge one at a time.
+- PR 36 and tasks K5 and K7 of [`worker-contract.md`](worker-contract.md) do change it, and they merge one at a time.
 - After G5, one comment in `bin/fm-spawn.sh` is false: it says that an unregistered project resolves to `no-mistakes`.
   The next task that changes this file for a different reason corrects it.
 - The default changes last. Before G5, a home without contracts could not make a proof, and each merge would need the waiver.
@@ -450,9 +455,9 @@ One result was different: `tests/fm-secondmate-safety.test.sh` expects the old a
 | 2 | Must the approval name the head? | a. No, and the lead gives `--expected-head`. b. The answer is `Merge <address> at <head>`. | a for the approval, because a new head needs a new proof. The waiver removes the proof, so it does name the head. The remaining risk: an old approval stays valid for a new head with a new pass. |
 | 3 | When does the start of a home stop to require the program `no-mistakes`? | a. After D15, and only when no registered project uses it. b. With G5. c. Never. | a. b can stop a registered project. |
 | 4 | Must the merge refuse during an active pipeline run? | a. No change. b. A separate small task that reads the run state before the merge. | b. The first real case can occur again until D15. It is not a part of D14. |
-| 5 | What does a repository with a merge queue do? | a. The user waives the proof for each PR. b. The proof rule accepts the queue. | a. The queue makes a commit that nobody examined. No present project was examined for a queue. |
+| 5 | What does a repository with a merge queue do? | a. The script merges no such PR, also with a waiver, and the user merges it on the page of the forge. b. The proof rule accepts the queue. | a. A waived PR thus cannot use the queue through the script. The queue makes a commit that nobody examined. No present project was examined for a queue. |
 | 6 | Who installs Semgrep on the reviewer computers? | a. The user approves one installation for each computer before G5. b. The scan runs on one selected computer. | b first, because it needs one installation. |
-| 7 | How does the scan examine `tests/`? | a. The run makes a private temporary clone at the same head, commits an empty `.semgrepignore` there, and scans it. b. Each project gets an empty `.semgrepignore`. c. The run writes that file into the examined copy. d. A second tool, Gitleaks, searches the commits for secrets. | a, and G3 proves it with the prepared secret. The project and the examined copy do not change, and a file of the worker has no effect. b changes each project, and a worker can change the file. c makes the copy different from the examined commit, so it spoils the evidence of D10. d needs a second installation, but it also searches the history. |
+| 7 | How does the scan examine `tests/`? | a. The run makes a private temporary clone at the same head, removes each `.semgrepignore` there, commits an empty one in the root, and scans it. b. Each project gets an empty `.semgrepignore`. c. The run writes that file into the examined copy. d. A second tool, Gitleaks, searches the commits for secrets. | a, and G3 proves it with the prepared secret. The project and the examined copy do not change, and a file of the worker has no effect. b changes each project, and a worker can change the file. c makes the copy different from the examined commit, so it spoils the evidence of D10. d needs a second installation, but it also searches the history. |
 
 ## Success criteria of this design
 

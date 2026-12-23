@@ -22,7 +22,7 @@ This record owns only the reasons.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **Select the reviewers by their contracts, and read their proofs, selected** | A newer `fail` counts, and a damaged newer result refuses. No new record is necessary. | The reviewer must be a task of the same home. |
+| **Select each reviewer by its contract or its result, and read the newest proof, selected** | A newer `fail` counts, and a damaged newer result refuses. No new record is necessary. | The reviewer must be a task of the same home. |
 | The lead names the reviewer task | Less code | The lead can name an old `pass` when a newer `fail` exists. |
 | A line in the task record | Fast to read | A second record can disagree with the proof. |
 
