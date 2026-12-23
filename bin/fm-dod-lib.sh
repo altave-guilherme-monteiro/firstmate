@@ -290,7 +290,9 @@ Result. \`success\` has one entry for each criterion of the contract. A \`fail\`
    {"type":"result","summary":"$summary","delivery":"$target","head":$head,"success":{"intent":{"state":"pass","proof":"https://example.com/runs/1"}},"skills_used":[],"open":[]}
 $handoff
 Proof, in the place of a result, only when the contract type is \`reviewer\`:
-   {"type":"proof","summary":"One criterion fails","of":"other-task","head":null,"verdict":"fail","success":{"intent":{"state":"fail","proof":"https://example.com/runs/2","why":"The run returns 404"}}}
+   {"type":"proof","summary":"One criterion fails","of":"<the examined task>","head":"<the examined commit>","verdict":"fail","success":{"intent":{"state":"fail","proof":"<run name, or your evidence>","why":"The run returns 404"}}}
+In a proof, \`of\` and \`head\` are the task and the commit that you examine. Write \`null\` without quotation marks when there is no commit.
+With \`examines\` in your contract, copy the two values from it, and give the name of one run as \`proof\`.
 
 The lead sends these records to your inbox. Do not send them.
    {"schema":"fm-message.v1","type":"answer","worker":"$id","contract":1,"key":"package-branch","choice":"main"}

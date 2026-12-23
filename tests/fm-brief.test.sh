@@ -2022,7 +2022,9 @@ test_no_worker_contract_without_the_setting() {
 brief_draft() {
   local brief=$1 type=$2 head=$3 out
   out=$(mktemp "$TMP_ROOT/draft.XXXXXX")
-  grep -m1 "^ *{\"type\":\"$type\"" "$brief" | sed "s/<full commit of your copy>/$head/" > "$out"
+  grep -m1 "^ *{\"type\":\"$type\"" "$brief" \
+    | sed -e "s/<full commit of your copy>/$head/" -e 's/<the examined task>/service-a/' \
+      -e 's/"<the examined commit>"/null/' -e 's/<run name, or your evidence>/unit/' > "$out"
   [ -s "$out" ] || fail "the brief has no $type example"
   printf '%s' "$out"
 }
@@ -2059,6 +2061,23 @@ test_worker_contract_examples_are_accepted() {
   mv "$home/reviewer.json" "$home/data/$id/contract.json"
   send_draft "$home" "$id" proof
   pass "fm-brief.sh: each message example of the instructions is accepted"
+}
+
+test_worker_contract_proof_example_fits_an_examined_task() {
+  local home brief message sha=1111111111111111111111111111111111111111
+  home=$(contract_brief_home)
+  contract_scaffold "$home" ex-review scout
+  brief="$home/data/ex-review/brief.md"
+  message="$home/proof.json"
+  jq --arg head "$sha" '.type = "reviewer@v1" | .examines = {task: "service-a", head: $head, work: "back-end"}' \
+    "$home/data/ex-review/contract.json" > "$home/reviewer.json"
+  grep -m1 '^ *{"type":"proof"' "$brief" \
+    | sed -e 's/<the examined task>/service-a/' -e "s/<the examined commit>/$sha/" -e 's/<run name, or your evidence>/unit/' \
+    | jq '. + {schema: "fm-message.v1", worker: "ex-review", contract: 1}' > "$message"
+  jq -n --slurpfile contract "$home/reviewer.json" --slurpfile message "$message" -f "$ROOT/bin/fm-contract.jq" \
+    || fail "the proof example does not fit a contract with examines: $(cat "$message")"
+  assert_grep "With \`examines\` in your contract" "$brief" "the brief does not say what examines gives"
+  pass "fm-brief.sh: the proof example fits a contract with examines"
 }
 
 test_worker_contract_local_only_reviews_before_the_result() {
@@ -2164,13 +2183,13 @@ test_worker_contract_of_a_reviewer_names_the_examined_task() {
   out=$(reviewer_scaffold "$home" r-commit --worker-type reviewer --examines "service-a:$sha:back-end")
   assert_not_contains "$out" "examines" "a complete reviewer brief gave a warning"
   assert_reviewer_contract "$home/data/r-commit/contract.json" \
-    "[\"reviewer@v2\",{\"task\":\"service-a\",\"head\":\"$sha\",\"work\":\"back-end\"}]"
+    "[\"reviewer@v3\",{\"task\":\"service-a\",\"head\":\"$sha\",\"work\":\"back-end\"}]"
   reviewer_scaffold "$home" r-none --worker-type=reviewer --examines=page-b:none:requirements >/dev/null
   assert_reviewer_contract "$home/data/r-none/contract.json" \
-    '["reviewer@v2",{"task":"page-b","head":null,"work":"requirements"}]'
+    '["reviewer@v3",{"task":"page-b","head":null,"work":"requirements"}]'
   out=$(reviewer_scaffold "$home" r-bare --worker-type reviewer)
   assert_contains "$out" "has no 'examines'" "a reviewer without examines gave no warning"
-  assert_reviewer_contract "$home/data/r-bare/contract.json" '["reviewer@v2",null]'
+  assert_reviewer_contract "$home/data/r-bare/contract.json" '["reviewer@v3",null]'
   pass "fm-brief.sh: the contract of a reviewer names the examined task, and warns without it"
 }
 
@@ -2242,6 +2261,7 @@ CASES
 test_worker_contract_is_valid_for_each_kind
 test_no_worker_contract_without_the_setting
 test_worker_contract_examples_are_accepted
+test_worker_contract_proof_example_fits_an_examined_task
 test_worker_contract_local_only_reviews_before_the_result
 test_worker_contract_pr_result_example_is_accepted
 test_worker_contract_examples_are_json_with_odd_names
