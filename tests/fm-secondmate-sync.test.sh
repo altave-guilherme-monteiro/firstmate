@@ -316,6 +316,34 @@ test_sweep_nudge_requires_instruction_change() {
   pass "T7 sweep nudges on a real instruction change only, but still fast-forwards"
 }
 
+test_sweep_skips_a_lead_that_the_path_step_reported() {
+  local w c1 base out
+  w=$(new_world sweep-reported)
+  c1=$(head_of "$w/main")
+  add_sm_worktree "$w" sm-reported "$c1"
+  add_sm_worktree "$w" sm-reported-not "$c1"
+  bump_primary "$w" instr
+  base=$(primary_head_commit "$w/main")
+  printf 'sm-reported\n' > "$w/home/state/.home-path-reported"
+
+  FM_ROOT="$w/main" FM_HOME="$w/home"
+  FF_NUDGE_WINDOWS=""
+  FF_SEEN_HOMES=""
+  sweep_live_secondmate_metas "$w/home/state" "$base" yes > "$w/out"
+  out=$(cat "$w/out")
+
+  assert_equals "$c1" "$(head_of "$w/sm-reported")" "the reported lead moved"
+  assert_equals "$base" "$(head_of "$w/sm-reported-not")" "the other lead did not move"
+  assert_contains "$out" "secondmate sm-reported: skipped: " "the skipped lead is not named"
+  assert_equals " fm-sm-reported-not" "$FF_NUDGE_WINDOWS" "the nudged leads"
+
+  : > "$w/home/state/.home-path-reported"
+  FF_SEEN_HOMES=""
+  sweep_live_secondmate_metas "$w/home/state" "$base" yes >/dev/null
+  assert_equals "$base" "$(head_of "$w/sm-reported")" "the lead did not move after the report was gone"
+  pass "the sweep skips a lead that the path step reported"
+}
+
 # --- T8: bootstrap sweeps live homes, nudges only the real instruction change -
 make_fake_toolchain() {
   local dir=$1 fakebin
@@ -1437,6 +1465,7 @@ test_ff_diverged
 test_ff_inflight_feature_branch
 test_no_fetch_in_local_path
 test_sweep_nudge_requires_instruction_change
+test_sweep_skips_a_lead_that_the_path_step_reported
 test_bootstrap_sweep_nudges_only_instruction_change
 test_bootstrap_nudge_send_uses_state_override
 test_bootstrap_nudge_retry_rejects_malformed_marker_id

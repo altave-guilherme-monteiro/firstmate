@@ -170,6 +170,7 @@ The step of the Orchestrator home thus corrects the lead homes first:
 
 The step writes the name of each reported lead to `state/.home-path-reported`, one name on each line.
 Bootstrap and the watcher read this file and do not start a local lead that is in it.
+The update of the lead homes also skips each lead in this file, because its copy can still use the Git data of the old home.
 They also start no local lead when the path is different and the step did not run yet.
 Each run that finds a different path writes the file again, and a run without a reported lead makes it empty.
 

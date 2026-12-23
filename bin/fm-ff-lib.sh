@@ -552,6 +552,10 @@ process_secondmate() {
   fm_root_real=$(resolve_path "$FM_ROOT")
   home_real=$(resolve_path "$home")
   [ "$home_real" != "$fm_root_real" ] || return 0
+  if grep -Fxq -- "$id" "${FM_STATE_OVERRIDE:-$FM_HOME/state}/.home-path-reported" 2>/dev/null; then
+    echo "secondmate $id: skipped: bin/fm-home-paths.sh reported this lead after the home moved"
+    return 0
+  fi
   if ! validate_secondmate_home "$id" "$home"; then
     echo "secondmate $id: skipped: unsafe home: $VALIDATION_ERROR"
     return 0
