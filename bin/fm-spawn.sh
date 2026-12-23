@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
+# A ship or scout start examines data/<task-id>/contract.json when it exists: the
+# form, the worker, and delivery against the delivery mode. It shows a valid
+# contract in the launch instructions, and it refuses any other one before it
+# writes them.
 # Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--issue <id>|--no-issue "<reason>"] [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
@@ -4695,6 +4699,26 @@ fi
   echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
   exit 1
 }
+read_task_contract() {
+  local file=$1 task_id=$2 delivery=$3 contract problem
+  fm_contract_target_ok "$file" || return 1
+  contract=$(cat -- "$file") && fm_contract_checked "$contract" "$task_id" >/dev/null || {
+    echo "error: spawn refused: $file is not a valid contract" >&2
+    return 1
+  }
+  problem=$(jq -r --arg worker "$task_id" --arg delivery "$delivery" '
+    if .worker != $worker then "contract.worker: must be \($worker)"
+    elif .delivery != $delivery then "contract.delivery: must be \($delivery) for this delivery mode"
+    else empty
+    end' <<<"$contract") || return 1
+  [ -z "$problem" ] || {
+    echo "error: spawn refused: $file: $problem" >&2
+    return 1
+  }
+  printf '%s\n' "$contract"
+}
+
+NAMED_HOSTS=
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   HERDR_LIFECYCLE_BRIEF_GUARD=$(fm_config_source_present "$CONFIG/herdr-lifecycle-spawn-guard") || exit 1
   if [ "$HERDR_LIFECYCLE_BRIEF_GUARD" = 1 ]; then
@@ -4747,6 +4771,12 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     echo "error: $BRIEF records a Base branch line but the spawn has no --base-branch; pass the brief's base with --base-branch or re-scaffold the brief without one" >&2
     exit 1
   fi
+  CONTRACT=
+  CONTRACT_FILE="$DATA/$ID/contract.json"
+  if [ -e "$CONTRACT_FILE" ] || [ -L "$CONTRACT_FILE" ]; then
+    CONTRACT=$(read_task_contract "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || exit 1
+    NAMED_HOSTS=$("$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$CONTRACT") "$ID" "$HARNESS") || exit 1
+  fi
   # Use the existing launch-brief overlay for every worker kind, including
   # pre-scope briefs and relaunches. Charters never enter this worker path.
   SOURCE_BRIEF=$BRIEF
@@ -4758,6 +4788,10 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       cat "$SOURCE_BRIEF" &&
       if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
         fm_brief_intent_overlay "$CAPTAIN_INTENT"
+      fi &&
+      if [ -n "$CONTRACT" ]; then
+        printf '\n%s\n%s\n\n```json\n%s\n```\n' '# Contract of this task' \
+          "This is the file \`$CONTRACT_FILE\`. Read the file again after a change." "$CONTRACT"
       fi
   } >"$BRIEF_TMP" || {
     rm -f -- "$BRIEF_TMP"
@@ -4780,10 +4814,6 @@ delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task 
   esac
 }
 
-NAMED_HOSTS=
-if [ "$KIND" != secondmate ]; then
-  NAMED_HOSTS=$("$SCRIPT_DIR/fm-named-host.sh" spec "$DATA/$ID/contract.json" "$ID" "$HARNESS") || exit 1
-fi
 SKILL_GATE=
 # Brief/spawn delivery agreement, checked before any endpoint exists.
 # fm-brief.sh records a ship brief's mode as a fixed "Delivery contract: mode=<mode>"
