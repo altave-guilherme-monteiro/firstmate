@@ -26,7 +26,7 @@ The new `tests/fm-ask-freshness.test.sh` serial hint is provisionally 1000 ms, a
 The 2026-12-02 `tests/fm-abacusai-harness.test.sh` serial hint of 15000 ms is provisional pending a Linux CI measurement, lowered so the suite packs into the existing 19 serial shards; local runs took about 35000 ms on Linux arm64 and up to 46979 ms on macOS arm64.
 The 2026-11-30 `tests/fm-abacusai-signals-live-e2e.test.sh` hint of 345 ms is the slowest of three skipped opt-in runs (328-345 ms) on a macOS arm64 host.
 Replace both with Ubuntu timing-artifact maxima at the next CI refresh; this is not whole-shard CI timing evidence.
-The 2026-10-31 serial hints for the nine fork-only suites (`fm-architecture-sync`, `fm-board-report`, `fm-evidence`, `fm-graphify-setup`, `fm-otel-cli-lib`, `fm-retrospective`, `fm-spawn-issue`, `fm-team-routing`, `fm-youtrack`) are the Ubuntu durations of fork CI run [41163757060](https://github.com/altave-guilherme-monteiro/firstmate/actions/runs/41163757060) plus 20 percent, until a fork CI refresh replaces them.
+The 2026-10-31 serial hints for the nine fork-only suites (`fm-architecture-sync`, `fm-board-report`, `fm-evidence`, `fm-graphify-setup`, `fm-otel-cli-lib`, `fm-retrospective`, `fm-spawn-issue`, `fm-team-routing`, `fm-youtrack`) are the Ubuntu durations of fork CI run [41163757060](https://github.com/guilherme-r-monteiro/firstmate/actions/runs/41163757060) plus 20 percent, until a fork CI refresh replaces them.
 
 ## Parallel lanes
 
