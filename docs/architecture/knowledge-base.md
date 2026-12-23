@@ -1,6 +1,6 @@
 # Knowledge base
 
-Status: proposed on 2026-12-23. Tasks B6, B7, and B9 are built. Each other part of this design is planned.
+Status: proposed on 2026-12-23. Tasks B6, B7, B8, and B9 are built. Each other part of this design is planned.
 This document owns the form of a claim, its key, its level, the commands for claims, the import, and the move of the present notes.
 [`agent-hierarchy.md`](agent-hierarchy.md#context-store---partial) owns the place of the context store, its folders, and its other notes.
 [`tenant-separation.md`](tenant-separation.md#context-store) owns the separation of the two stores.
@@ -600,6 +600,8 @@ The first line always adds up to the lines of the file, also for an empty line a
 
 The complete import is one commit. An import never replaces a claim and never changes the text of a claim.
 A second run of the same file changes nothing and makes no commit: the accepted lines are then joined without a change.
+One exception: the first run refuses a line whose `different` names a claim of a later line, and the second run accepts it.
+A later check from a source that the claim already has adds no line, so the date of the last check does not change.
 The exit status is 0 when no line was refused, and 1 in all other cases.
 
 ```console
@@ -786,7 +788,7 @@ The third paper is the reason why `replace` is an act of the caller, and why no 
 
 ## Build tasks
 
-Tasks B6, B7, and B9 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
+Tasks B6, B7, B8, and B9 are built, and each other task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and the old commands, and it calls one new file, `bin/fm-context-claims.py`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|

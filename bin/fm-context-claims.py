@@ -34,6 +34,7 @@ SHORTER_SHARE_WEIGHT = 0.9
 LONG_WORD_LETTERS = 5
 MIN_STEM_LETTERS = 4
 MIN_REASON_WORDS = 3
+READ_ATTEMPTS = 3
 STOP_WORDS = frozenset(
     "a an the is are was were be been of in on at to for from by with and or as it its this that these those has "
     "have had do does did will can must may which who what "
@@ -236,8 +237,8 @@ def similarity(first: str, second: str) -> float:
     return max(both_share, SHORTER_SHARE_WEIGHT * common / shorter)
 
 
-def claim_id(subject: str, text: str) -> str:
-    return hashlib.sha256(f"{subject}\n{normal_form(text)}".encode()).hexdigest()[:8]
+def claim_id(subject: str, text: str, again: str = "") -> str:
+    return hashlib.sha256(f"{subject}\n{normal_form(text)}{again}".encode()).hexdigest()[:8]
 
 
 def has_two_sentences(text: str) -> bool:
@@ -434,7 +435,7 @@ def refuse_links(root: Path, relative: str) -> None:
             raise Refusal(f"symbolic link in the store path: {walked.relative_to(root)}")
 
 
-def read_tenant(root: Path, name: str) -> Tenant:
+def read_notes(root: Path, name: str) -> Tenant:
     claims: list[Claim] = []
     damaged: list[str] = []
     refuse_links(root, f"{name}/claims")
@@ -447,6 +448,20 @@ def read_tenant(root: Path, name: str) -> Tenant:
         except DamagedForm:
             damaged.append(key)
     return Tenant(root, name, tuple(claims), tuple(damaged), frozenset(claim.replaces for claim in claims))
+
+
+def has_every_successor(tenant: Tenant) -> bool:
+    identifiers = {claim.id for claim in tenant.claims}
+    return all(claim.ended.split()[-1] in identifiers for claim in tenant.claims if claim.ended)
+
+
+def read_tenant(root: Path, name: str) -> Tenant:
+    tenant = read_notes(root, name)
+    for _ in range(READ_ATTEMPTS - 1):
+        if has_every_successor(tenant):
+            break
+        tenant = read_notes(root, name)
+    return tenant
 
 
 def listed_subjects(tenant: Tenant) -> frozenset[str]:
@@ -521,16 +536,32 @@ def require_new_claim(tenant: Tenant, subject: str, text: str) -> None:
     present = same_claim(tenant, subject, text)
     if present:
         raise Refusal(f"the claim is already in the store\n  {tenant.name}/{describe(tenant, present)}")
+
+
+def claim_with_id(tenant: Tenant, identifier: str) -> Optional[Claim]:
+    return next((claim for claim in tenant.claims if claim.id == identifier), None)
+
+
+def ended_suffix(claim: Claim) -> str:
+    return f" ({claim.ended})" if claim.ended else ""
+
+
+def free_id(tenant: Tenant, subject: str, text: str, revived_from: str) -> str:
     identifier = claim_id(subject, text)
-    for claim in tenant.claims:
-        if claim.id != identifier:
-            continue
-        if normal_form(claim.text) != normal_form(text):
-            raise Refusal(f"the key {identifier} is in use by a different claim; change one word")
-        ended = f" ({claim.ended})" if claim.ended else ""
-        raise Refusal(
-            f"{tenant.name}/{identifier} was this claim, and it is replaced{ended}; use replace on the current claim"
-        )
+    holder = claim_with_id(tenant, identifier)
+    if holder and revived_from and normal_form(holder.text) == normal_form(text):
+        identifier = claim_id(subject, text, f"\n{revived_from}")
+        holder = claim_with_id(tenant, identifier)
+    if not holder:
+        return identifier
+    if normal_form(holder.text) != normal_form(text):
+        raise Refusal(f"the key {identifier} is in use by a different claim; change one word")
+    if revived_from:
+        raise Refusal(f"{tenant.name}/{identifier} was this claim from this date; give a different valid_from")
+    raise Refusal(
+        f"{tenant.name}/{identifier} was this claim, and it is replaced{ended_suffix(holder)}; "
+        "use replace on the current claim"
+    )
 
 
 def declared_different(text: str) -> dict[str, str]:
@@ -568,13 +599,17 @@ def checked_kind(text: str) -> Kind:
     return Kind(text)
 
 
-def new_claim(tenant: Tenant, subject: str, request: AddRequest, imported: bool = False) -> Claim:
+def new_claim(
+    tenant: Tenant, subject: str, request: AddRequest, imported: bool = False, replaces: str = ""
+) -> Claim:
     evidence = checked_evidence(request.how, request.origin, request.note, request.date)
     require_subject(tenant, subject)
     kind = checked_kind(request.kind)
     finished_task_lesson = kind is Kind.LESSON and evidence.origin.startswith("task:")
     require_claim_form(kind, request.claim, needs_reason=not (imported or finished_task_lesson))
     require_new_claim(tenant, subject, request.claim)
+    valid_from = past_date("valid_from", request.valid_from or evidence.date)
+    identifier = free_id(tenant, subject, request.claim, valid_from if replaces else "")
     declared = declared_different(request.different)
     require_not_similar(tenant, subject, request.claim, declared)
     review_by = request.review_by
@@ -583,12 +618,13 @@ def new_claim(tenant: Tenant, subject: str, request: AddRequest, imported: bool 
     elif evidence.how is How.HEARD:
         review_by = (TODAY + dt.timedelta(days=UNVERIFIED_DAYS)).isoformat()
     return Claim(
-        key=f"{tenant.name}/claims/{subject}/{claim_id(subject, request.claim)}",
+        key=f"{tenant.name}/claims/{subject}/{identifier}",
         kind=kind,
         subject=subject,
         text=request.claim,
-        valid_from=past_date("valid_from", request.valid_from or evidence.date),
+        valid_from=valid_from,
         evidence=(evidence,),
+        replaces=replaces,
         review_by=review_by,
         differences=tuple(f"~ {TODAY.isoformat()} {identifier} {reason}" for identifier, reason in declared.items()),
     )
@@ -720,6 +756,112 @@ def is_repeat(claim: Claim, evidence: Evidence) -> bool:
     )
 
 
+def with_evidence(claim: Claim, evidence: Evidence, review_by: str) -> Claim:
+    keeps_date = evidence.sign is Sign.AGAINST or evidence.how is How.HEARD
+    return replace(
+        claim,
+        evidence=(*claim.evidence, evidence),
+        review_by=review_by or (claim.review_by if keeps_date else ""),
+    )
+
+
+def locate_claim(tenant: Tenant, reference: str) -> Claim:
+    for key in tenant.damaged:
+        if reference in (key, f"{tenant.name}/{key.rsplit('/', 1)[1]}"):
+            raise Refusal(f"damaged note: {key}; run check")
+    for claim in tenant.claims:
+        if reference in (claim.key, f"{tenant.name}/{claim.id}"):
+            return claim
+    raise Refusal(f"no claim {reference}")
+
+
+def require_current(tenant: Tenant, claim: Claim) -> None:
+    if claim_level(tenant, claim) is Level.REPLACED:
+        raise Refusal(f"{tenant.name}/{claim.id} is replaced{ended_suffix(claim)}")
+
+
+def require_open_to_evidence(tenant: Tenant, claim: Claim, evidence: Evidence) -> None:
+    require_current(tenant, claim)
+    if claim.kind is Kind.QUESTION:
+        raise Refusal(f"{tenant.name}/{claim.id} is a question; replace it with its answer")
+    if is_repeat(claim, evidence):
+        raise Refusal(f"{source_of(evidence.origin)} is already a source of {tenant.name}/{claim.id}; it is one source")
+
+
+def add_evidence_line(sign: Sign, verb: str, arguments: Sequence[str]) -> None:
+    root, git_dir, data_dir, name, reference, *pairs = arguments
+    known = {"how", "origin", "date", "note"} | ({"review_by"} if sign is Sign.FOR else set())
+    values = parse_fields(pairs, frozenset(known))
+    how, origin, note = values.get("how", ""), values.get("origin", ""), values.get("note", "")
+    if sign is Sign.AGAINST and (how not in (How.SEEN.value, How.TOLD.value) or not note):
+        raise Refusal("a contradiction needs how=seen or how=told, and a note")
+    tenant = read_tenant(Path(root), name)
+    claim = locate_claim(tenant, reference)
+    evidence = replace(checked_evidence(how, origin, note, values.get("date", "")), sign=sign)
+    if values.get("review_by"):
+        date_of("review_by", values["review_by"])
+    require_open_to_evidence(tenant, claim, evidence)
+    changed = with_evidence(claim, evidence, values.get("review_by", ""))
+    write_claims(tenant.root, Path(git_dir), [changed], f"{verb} {claim.key}")
+    if origin_is_absent(data_dir, origin):
+        print(f"the origin is not in this home: {origin}", file=sys.stderr)
+    print(f"{name}/{claim.id} {claim_level(tenant, claim).value} -> {claim_level(tenant, changed).value}")
+
+
+def command_confirm(arguments: Sequence[str]) -> None:
+    add_evidence_line(Sign.FOR, "confirm", arguments)
+
+
+def command_contradict(arguments: Sequence[str]) -> None:
+    add_evidence_line(Sign.AGAINST, "contradict", arguments)
+
+
+def duplicate_successor(
+    tenant: Tenant, present: Claim, request: AddRequest, evidence: Evidence
+) -> tuple[Claim, list[Claim]]:
+    require_claim_form(present.kind, request.claim, needs_reason=False)
+    if request.kind and checked_kind(request.kind) is not present.kind:
+        raise Refusal(f"{tenant.name}/{present.id} has the same words and the kind {present.kind.value}")
+    if request.review_by:
+        date_of("review_by", request.review_by)
+    if present.kind is Kind.QUESTION or is_repeat(present, evidence):
+        return present, []
+    joined = with_evidence(present, evidence, request.review_by)
+    return joined, [joined]
+
+
+def command_replace(arguments: Sequence[str]) -> None:
+    root, git_dir, data_dir, name, reference, *pairs = arguments
+    request = AddRequest(**parse_fields(pairs, ADD_FIELDS))
+    tenant = read_tenant(Path(root), name)
+    old = locate_claim(tenant, reference)
+    require_current(tenant, old)
+    if request.how == How.HEARD.value:
+        raise Refusal("replace needs how=seen or how=told; write a doubt as a question")
+    evidence = checked_evidence(request.how, request.origin, request.note, request.date)
+    if claim_level(tenant, old) is Level.DISPUTED and is_disputed((*old.evidence, evidence)):
+        raise Refusal(
+            f"{name}/{old.id} is disputed; replace needs how=seen, or how=told origin=user, "
+            "not older than the contradiction"
+        )
+    if normal_form(request.claim) == normal_form(old.text):
+        raise Refusal("the new claim is the same as the old claim")
+    require_undamaged(tenant, old.subject)
+    others = replace(tenant, claims=tuple(claim for claim in tenant.claims if claim.key != old.key))
+    present = same_claim(others, old.subject, request.claim)
+    if present:
+        successor, added = duplicate_successor(others, present, request, evidence)
+        written = [replace(old, ended=f"{evidence.date} {successor.id}"), *added]
+    else:
+        as_new = replace(request, kind=request.kind or old.kind.value)
+        successor = new_claim(others, old.subject, as_new, replaces=old.id)
+        written = [successor, replace(old, ended=f"{successor.valid_from} {successor.id}")]
+    write_claims(tenant.root, Path(git_dir), written, f"replace {old.key}")
+    if origin_is_absent(data_dir, request.origin):
+        print(f"the origin is not in this home: {request.origin}", file=sys.stderr)
+    print(f"{name}/{old.id} replaced by {name}/{describe(others, successor)}")
+
+
 def joined_claim(tenant: Tenant, claim: Claim, request: AddRequest, evidence: Evidence) -> Optional[Claim]:
     if checked_kind(request.kind) is not claim.kind:
         raise Refusal(f"{tenant.name}/{claim.id} has the same words and the kind {claim.kind.value}")
@@ -727,8 +869,7 @@ def joined_claim(tenant: Tenant, claim: Claim, request: AddRequest, evidence: Ev
         return None
     if claim.kind is Kind.QUESTION:
         raise Refusal(f"{tenant.name}/{claim.id} is a question; replace it with its answer")
-    review_by = request.review_by or (claim.review_by if evidence.how is How.HEARD else "")
-    added = replace(claim, evidence=(*claim.evidence, evidence), review_by=review_by)
+    added = with_evidence(claim, evidence, request.review_by)
     was_disputed = claim_level(tenant, claim) is Level.DISPUTED
     if was_disputed and claim_level(tenant, added) is not Level.DISPUTED:
         raise Refusal(f"{tenant.name}/{claim.id} is disputed; only confirm or replace can close it")
@@ -749,9 +890,15 @@ def imported_claim(tenant: Tenant, subject: str, request: AddRequest) -> tuple[O
     return new_claim(tenant, subject, request, imported=True), True
 
 
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise Refusal("the line gives a field two times")
+    return dict(pairs)
+
+
 def parse_list_line(text: str) -> tuple[str, AddRequest]:
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=unique_fields)
     except (ValueError, RecursionError) as error:
         raise Refusal("the line is not JSON") from error
     known = ADD_FIELDS | {"subject"}
@@ -892,16 +1039,10 @@ def command_find(arguments: Sequence[str]) -> None:
 
 def command_locate(arguments: Sequence[str]) -> None:
     root, reference = arguments
-    name, _, rest = reference.partition("/")
+    name = reference.partition("/")[0]
     tenant = read_tenant(Path(root), name)
-    for key in tenant.damaged:
-        if reference == key or rest == key.rsplit("/", 1)[1]:
-            raise Refusal(f"damaged note: {key}; run check")
-    for claim in tenant.claims:
-        if reference in (claim.key, f"{name}/{claim.id}"):
-            print(f"{claim.key}\t{claim_level(tenant, claim).value}")
-            return
-    raise Refusal(f"no claim {reference}")
+    claim = locate_claim(tenant, reference)
+    print(f"{claim.key}\t{claim_level(tenant, claim).value}")
 
 
 def command_defects(arguments: Sequence[str]) -> None:
@@ -926,6 +1067,9 @@ def command_repair(arguments: Sequence[str]) -> None:
 
 COMMANDS = {
     "add": command_add,
+    "confirm": command_confirm,
+    "contradict": command_contradict,
+    "replace": command_replace,
     "brief": command_brief,
     "find": command_find,
     "import": command_import,

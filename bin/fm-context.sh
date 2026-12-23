@@ -40,6 +40,17 @@ Usage:
   fm-context.sh add <tenant>/<subject> kind=<kind> claim=<sentence> how=<how>
       origin=<origin> [date=] [note=] [valid_from=] [review_by=] [different=]
       Write one claim as one note, in one Git commit.
+  fm-context.sh confirm <tenant>/<id> how= origin= [date=] [note=] [review_by=]
+  fm-context.sh contradict <tenant>/<id> how=seen|told origin= note= [date=]
+      Add one line of evidence, and print the old level and the new level. A
+      source that is already in the claim is refused. confirm with told or
+      seen removes review_by.
+  fm-context.sh replace <tenant>/<id> claim= how=seen|told origin= [kind=]
+      [date=] [note=] [valid_from=] [review_by=] [different=]
+      Write a new claim and end the old one, in one commit. The new claim passes
+      the rules of add. A current claim with the same words becomes the
+      successor. A disputed claim needs how=seen, or how=told origin=user, not
+      older than the contradiction.
   fm-context.sh import <tenant> <list file> [<mapping file>]
       Write the claims of a list in one commit, and print a report.
       The list has one JSON object with text values on each line: subject, kind,
@@ -351,6 +362,17 @@ cmd_add() {
   claims add "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$subject" "$@"
 }
 
+cmd_change() {
+  local verb=$1 tenant git_dir
+  shift
+  [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
+  tenant=${1%%/*}
+  load_config
+  require_claim_tenant "$tenant"
+  lock_store
+  claims "$verb" "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
+}
+
 cmd_brief() {
   local tenant subject
   [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
@@ -466,6 +488,7 @@ cmd_check() {
 }
 
 case "${1:-}" in
+  confirm|contradict|replace) cmd_change "$@" ;;
   get|set|add|brief|find|import|list|check)
     verb=$1
     shift
