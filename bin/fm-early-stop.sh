@@ -8,7 +8,8 @@ FM_ES_SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 FM_ES_PROC=${FM_PROC_ROOT_OVERRIDE:-/proc}
 FM_ES_SWAP_IN_PAGES_PER_SECOND=100
 FM_ES_SAMPLES_TO_ACT=3
-FM_ES_GRACE_SECONDS=${FM_EARLY_STOP_GRACE_SECONDS:-5}
+FM_ES_GRACE_SECONDS=5
+FM_ES_ROUNDS=10
 FM_ES_STATUS_KEY=early-stop
 
 fm_es_usage() {
@@ -23,13 +24,14 @@ fm_es_usage() {
     'lost         Reset the count after a measurement that could not be written.' \
     'clear-locks  Before a new start of a task with an early stop record, move aside the git lock' \
     '             files of its copy. It refuses when a shared lock exists or a process uses the copy.' \
-    'relaunched   Remove the early stop record of a task and close its status event.' \
+    'relaunched   Note that a new agent started. The record stays until that agent works.' \
     '' \
     'The condition is available memory under stop-avail-gb, or under warn-avail-gb with a swap-in' \
     "rate of $FM_ES_SWAP_IN_PAGES_PER_SECOND pages each second or more. It must be true in $FM_ES_SAMPLES_TO_ACT measurements in sequence." \
     'One action stops the heavy tests of identified agents. When there are none, one action stops the' \
     'newest identified ship or scout worker. An agent is identified only by the launch marker and the' \
-    'task environment of its own start. Without certain identification, nothing is stopped.'
+    'task environment of its own start, in the terminal of the recorded endpoint of the task.' \
+    'Without certain identification, nothing of that task is stopped.'
 }
 
 fm_es_load() {
@@ -41,6 +43,8 @@ fm_es_load() {
   . "$FM_ES_SCRIPT_DIR/fm-agent-process-lib.sh"
   # shellcheck source=bin/fm-backend.sh
   . "$FM_ES_SCRIPT_DIR/fm-backend.sh"
+  # shellcheck source=bin/fm-busy-lib.sh
+  . "$FM_ES_SCRIPT_DIR/fm-busy-lib.sh"
 }
 
 fm_es_enabled() {
@@ -108,28 +112,27 @@ fm_es_measure() {
   [ "$count" -ge "$FM_ES_SAMPLES_TO_ACT" ]
 }
 
-fm_es_restart_count() {
-  fm_es_save 0 "$FM_ES_EPOCH" "$FM_ES_PSWPIN"
-}
-
 fm_es_stat() {
   local line='' fields
   { IFS= read -r -d '' line <"/proc/$1/stat" || [ -n "$line" ]; } 2>/dev/null || return 1
   read -r -d '' -a fields <<<"${line##*) }" || true
   FM_ES_STAT_STATE=${fields[0]}
   FM_ES_STAT_PPID=${fields[1]}
+  FM_ES_STAT_TTY=${fields[4]}
   FM_ES_STAT_START=${fields[19]}
 }
 
 fm_es_snapshot() {
   local dir pid
-  unset FM_ES_PPID FM_ES_START FM_ES_KIDS FM_ES_AGENT
-  declare -gA FM_ES_PPID=() FM_ES_START=() FM_ES_KIDS=() FM_ES_AGENT=()
+  unset FM_ES_PPID FM_ES_START FM_ES_KIDS FM_ES_AGENT FM_ES_TTY FM_ES_PSTATE
+  declare -gA FM_ES_PPID=() FM_ES_START=() FM_ES_KIDS=() FM_ES_AGENT=() FM_ES_TTY=() FM_ES_PSTATE=()
   for dir in /proc/[0-9]*; do
     pid=${dir#/proc/}
     fm_es_stat "$pid" || continue
     FM_ES_PPID[$pid]=$FM_ES_STAT_PPID
     FM_ES_START[$pid]=$FM_ES_STAT_START
+    FM_ES_TTY[$pid]=$FM_ES_STAT_TTY
+    FM_ES_PSTATE[$pid]=$FM_ES_STAT_STATE
     FM_ES_KIDS[$FM_ES_STAT_PPID]+=" $pid"
   done
 }
@@ -205,35 +208,107 @@ fm_es_index_marked() {
   done
 }
 
+fm_es_endpoint_pid() {
+  local meta=$1 backend target
+  backend=$(fm_backend_of_meta "$meta")
+  target=$(fm_backend_target_of_meta "$meta") || return 1
+  case "$backend" in
+    tmux) tmux list-panes -t "=${target%%:*}:=${target#*:}" -F '#{pane_pid}' 2>/dev/null | head -n 1 ;;
+    hc) fm_backend_source hc && fm_backend_hc_get "$target" | jq -r '.foreground.pid // empty' 2>/dev/null ;;
+    herdr)
+      fm_backend_source herdr &&
+        fm_backend_herdr_cli "${target%%:*}" pane process-info --pane "${target#*:}" 2>/dev/null |
+        jq -r '.result.process_info.shell_pid // empty' 2>/dev/null
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+fm_es_endpoint_tty() {
+  local pid
+  pid=$(fm_es_endpoint_pid "$1") || return 1
+  [[ $pid =~ ^[0-9]+$ ]] && fm_es_stat "$pid" && [ "$FM_ES_STAT_TTY" != 0 ] || return 1
+  printf '%s\n' "$FM_ES_STAT_TTY"
+}
+
+fm_es_tied() {
+  local pid=$1 tty=$2 copy=$3 cwd
+  if [ "${FM_ES_TTY[$pid]:-0}" != 0 ]; then
+    [ "${FM_ES_TTY[$pid]}" = "$tty" ]
+    return
+  fi
+  [ -n "$copy" ] || return 1
+  cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || return 1
+  case "$cwd/" in "$copy"/*) return 0 ;; esac
+  return 1
+}
+
+fm_es_hosts_terminal() {
+  local member
+  for member in $(fm_es_descendants "$1"); do
+    [ "${FM_ES_TTY[$member]:-0}" = 0 ] || [ "${FM_ES_TTY[$member]}" = "$2" ] || return 0
+  done
+  return 1
+}
+
+fm_es_tied_pids() {
+  local kind id tty copy key entry pid
+  IFS='|' read -r kind id tty copy key <<<"${FM_ES_FACTS[$1]}"
+  for entry in ${FM_ES_MARKED[$key]:-}; do
+    pid=${entry%%:*}
+    [ "$kind" = secondmate ] || [ "${entry#*:}" = "$id" ] || continue
+    fm_es_tied "$pid" "$tty" "$copy" && ! fm_es_hosts_terminal "$pid" "$tty" && printf '%s\n' "$pid"
+  done
+}
+
 fm_es_identify_record() {
-  local state=$1 canonical=$2 meta=$3 id kind gen entry pid candidates='' top='' count=0
+  local state=$1 canonical=$2 meta=$3 id kind gen key tty copy entry pid agents=' ' others='' top=0 count=0
   id=${meta##*/}
   id=${id%.meta}
   kind=$(fm_meta_get "$meta" kind)
   case "$kind" in ship | scout | secondmate) ;; *) return 0 ;; esac
   gen=$(fm_meta_get "$meta" spawn_gen)
   [ -n "$gen" ] || return 0
-  for entry in ${FM_ES_MARKED["$canonical/$id.inbox|$gen"]:-}; do
+  key="$canonical/$id.inbox|$gen"
+  [ -n "${FM_ES_MARKED[$key]:-}" ] || return 0
+  tty=$(fm_es_endpoint_tty "$meta") || tty=''
+  copy=$(fm_meta_get "$meta" worktree)
+  { [ -n "$copy" ] && copy=$(CDPATH='' cd -- "$copy" 2>/dev/null && pwd -P); } || copy=''
+  for entry in ${FM_ES_MARKED[$key]}; do
     pid=${entry%%:*}
     [ "$kind" = secondmate ] || [ "${entry#*:}" = "$id" ] || continue
-    fm_es_is_agent "$pid" && candidates+=" $pid"
+    fm_es_is_agent "$pid" || continue
+    if [ -n "$tty" ] && [ "${FM_ES_TTY[$pid]:-0}" = "$tty" ]; then
+      agents+="$pid "
+    else
+      others+=" $pid"
+    fi
   done
-  for pid in $candidates; do
-    fm_es_has_ancestor_in "$pid" "$candidates" || { top=$pid; count=$((count + 1)); }
+  for pid in $agents; do
+    fm_es_has_ancestor_in "$pid" "$agents" || { top=$pid; count=$((count + 1)); }
   done
-  [ "$count" -le 1 ] || { FM_ES_AMBIGUOUS=$id; return 0; }
-  [ "$count" -eq 1 ] || return 0
-  if [ "$kind" = secondmate ]; then
-    FM_ES_LEADS+=("$top|$state|$id|$gen")
+  if [ "$count" -gt 1 ]; then
+    FM_ES_NOTES+=("unclear-$id|more than one agent has the marks of task $id in its terminal, so nothing of that task is stopped")
     return 0
   fi
-  case "$FM_ES_LOCKED" in *" $top "*) return 0 ;; esac
-  FM_ES_WORKERS+=("$top|$state|$id|$gen")
+  for pid in $others; do
+    [ "$count" -eq 1 ] && fm_es_has_ancestor_in "$pid" "$top" && continue
+    FM_ES_NOTES+=("stray-$id|an agent with the marks of task $id is not in the recorded terminal of the task, so that agent is not stopped")
+    break
+  done
+  if [ "$kind" != secondmate ]; then
+    case "$FM_ES_LOCKED" in *" $top "*) return 0 ;; esac
+  fi
+  FM_ES_FACTS["$state/$id"]="$kind|$id|$tty|$copy|$key"
+  FM_ES_TASKS+=("$top|$state|$id|$gen")
+  [ "$count" -eq 0 ] || [ "$kind" = secondmate ] || FM_ES_WORKERS+=("$top|$state|$id|$gen")
 }
 
 fm_es_identify() {
   local state canonical meta
-  FM_ES_WORKERS=() FM_ES_LEADS=() FM_ES_AMBIGUOUS=''
+  FM_ES_WORKERS=() FM_ES_TASKS=() FM_ES_NOTES=()
+  unset FM_ES_FACTS
+  declare -gA FM_ES_FACTS=()
   fm_es_snapshot
   fm_es_lock_holders
   fm_es_index_marked
@@ -247,9 +322,9 @@ fm_es_identify() {
 }
 
 fm_es_is_heavy() {
-  local pattern command
+  local pattern command separators=$'[;&|(\n]'
   fm_es_argv "$1"
-  command="${FM_ES_ARGV[*]:-}"
+  command="${FM_ES_ARGV[*]//$separators/_}"
   [ -n "$command" ] || return 1
   for pattern in "${FM_MG_HEAVY[@]}"; do
     printf '%s\n' "$command" | grep -Eq -- "$pattern" && return 0
@@ -257,27 +332,47 @@ fm_es_is_heavy() {
   return 1
 }
 
-fm_es_heavy_of_agent() {
-  local agent=$1 record=$2 pid chosen=' ' skipped=' '
-  for pid in $(fm_es_descendants "$agent"); do
-    case "$FM_ES_LOCKED" in *" $pid "*) skipped+="$pid "; continue ;; esac
-    case "$skipped" in *" ${FM_ES_PPID[$pid]} "*) skipped+="$pid "; continue ;; esac
-    fm_es_is_agent "$pid" && continue
-    case "$chosen" in
-      *" ${FM_ES_PPID[$pid]} "*) ;;
-      *) fm_es_is_heavy "$pid" || continue ;;
-    esac
-    chosen+="$pid "
-    FM_ES_TARGETS+=("$pid:${FM_ES_START[$pid]}")
-    case " ${FM_ES_HEAVY_RECORDS[*]:-} " in *" $record "*) ;; *) FM_ES_HEAVY_RECORDS+=("$record") ;; esac
+fm_es_own_process() {
+  [ "$1" = $$ ] || fm_es_has_ancestor_in "$1" $$ || fm_es_has_ancestor_in $$ "$1"
+}
+
+fm_es_protected() {
+  local pid=$1 top=$2 steps=0
+  while [ "$pid" -gt 1 ] && [ "$pid" != "$top" ] && [ "$steps" -lt 256 ]; do
+    case "$FM_ES_LOCKED" in *" $pid "*) return 0 ;; esac
+    pid=${FM_ES_PPID[$pid]:-0}
+    steps=$((steps + 1))
+  done
+  return 1
+}
+
+fm_es_killable() {
+  [ "$1" != "$2" ] && [ "${FM_ES_PSTATE[$1]:-Z}" != Z ] && ! fm_es_own_process "$1" && ! fm_es_protected "$1" "$2"
+}
+
+fm_es_heavy_of_task() {
+  local agent state id pid member pool
+  IFS='|' read -r agent state id _ <<<"$1"
+  pool=$(fm_es_tied_pids "$state/$id")
+  [ "$agent" = 0 ] || pool+=" $(fm_es_descendants "$agent")"
+  for pid in $pool; do
+    fm_es_killable "$pid" "$agent" && ! fm_es_is_agent "$pid" && fm_es_is_heavy "$pid" || continue
+    for member in "$pid" $(fm_es_descendants "$pid"); do
+      [ -z "${FM_ES_CHOSEN[$member]:-}" ] && fm_es_killable "$member" "$agent" && ! fm_es_is_agent "$member" || continue
+      FM_ES_CHOSEN[$member]=1
+      FM_ES_TARGETS+=("$member:${FM_ES_START[$member]}")
+      case " ${FM_ES_HEAVY_RECORDS[*]:-} " in *" $1 "*) ;; *) FM_ES_HEAVY_RECORDS+=("$1") ;; esac
+    done
   done
 }
 
 fm_es_heavy_targets() {
   local record
   FM_ES_TARGETS=() FM_ES_HEAVY_RECORDS=()
-  for record in ${FM_ES_WORKERS[@]+"${FM_ES_WORKERS[@]}"} ${FM_ES_LEADS[@]+"${FM_ES_LEADS[@]}"}; do
-    fm_es_heavy_of_agent "${record%%|*}" "$record"
+  unset FM_ES_CHOSEN
+  declare -gA FM_ES_CHOSEN=()
+  for record in ${FM_ES_TASKS[@]+"${FM_ES_TASKS[@]}"}; do
+    fm_es_heavy_of_task "$record"
   done
   [ "${#FM_ES_TARGETS[@]}" -gt 0 ]
 }
@@ -295,12 +390,8 @@ fm_es_running() {
   return 1
 }
 
-fm_es_terminate() {
+fm_es_wait_then_kill() {
   local target tries=$((FM_ES_GRACE_SECONDS * 10))
-  [ "$#" -gt 0 ] || return 0
-  for target in "$@"; do
-    fm_es_signal "${target%%:*}" "${target#*:}" TERM || true
-  done
   while [ "$tries" -gt 0 ] && fm_es_running "$@"; do
     sleep 0.1
     tries=$((tries - 1))
@@ -308,6 +399,14 @@ fm_es_terminate() {
   for target in "$@"; do
     fm_es_signal "${target%%:*}" "${target#*:}" KILL || true
   done
+}
+
+fm_es_terminate() {
+  local target
+  for target in "$@"; do
+    fm_es_signal "${target%%:*}" "${target#*:}" TERM || true
+  done
+  fm_es_wait_then_kill "$@"
 }
 
 fm_es_status() {
@@ -352,15 +451,72 @@ fm_es_unlock_task() {
   fm_lock_release "$1/.control-$2.lock"
 }
 
-fm_es_end_worker() {
-  local pid=$1 start=${FM_ES_START[$1]} child
-  local -a children=()
-  for child in $(fm_es_descendants "$pid"); do
-    case "$FM_ES_LOCKED" in *" $child "*) continue ;; esac
-    children+=("$child:${FM_ES_START[$child]}")
+fm_es_task_processes() {
+  local agent=$1 pid
+  for pid in $(fm_es_descendants "$agent") $(fm_es_tied_pids "$2"); do
+    ! fm_es_killable "$pid" "$agent" || printf '%s\n' "$pid"
   done
-  fm_es_signal "$pid" "$start" KILL || return 1
-  fm_es_terminate ${children[@]+"${children[@]}"}
+}
+
+fm_es_freeze() {
+  local round pid added
+  unset FM_ES_FROZEN
+  declare -gA FM_ES_FROZEN=()
+  FM_ES_ORDER=()
+  for ((round = 0; round < FM_ES_ROUNDS; round++)); do
+    fm_es_snapshot
+    fm_es_index_marked
+    added=0
+    for pid in $(fm_es_task_processes "$1" "$2"); do
+      [ -z "${FM_ES_FROZEN[$pid]:-}" ] || continue
+      fm_es_signal "$pid" "${FM_ES_START[$pid]}" STOP || continue
+      FM_ES_FROZEN[$pid]=${FM_ES_START[$pid]}
+      FM_ES_ORDER+=("$pid")
+      added=1
+    done
+    [ "$added" = 1 ] || return 0
+  done
+}
+
+fm_es_kill_frozen() {
+  local index pid start name
+  local -a gits=()
+  for ((index = ${#FM_ES_ORDER[@]} - 1; index >= 0; index--)); do
+    pid=${FM_ES_ORDER[$index]}
+    start=${FM_ES_FROZEN[$pid]}
+    name=''
+    { IFS= read -r name <"/proc/$pid/comm"; } 2>/dev/null || true
+    if [ "$name" != git ]; then
+      fm_es_signal "$pid" "$start" KILL || true
+      continue
+    fi
+    fm_es_signal "$pid" "$start" TERM || true
+    gits+=("$pid:$start")
+  done
+  [ "${#gits[@]}" -gt 0 ] || return 0
+  for pid in "${gits[@]}"; do
+    fm_es_signal "${pid%%:*}" "${pid#*:}" CONT || true
+  done
+  fm_es_wait_then_kill "${gits[@]}"
+}
+
+fm_es_end_worker() {
+  local agent=$1 task=$2 start=${FM_ES_START[$1]} round pid left
+  fm_es_signal "$agent" "$start" STOP || return 1
+  fm_es_freeze "$agent" "$task"
+  fm_es_kill_frozen
+  fm_es_signal "$agent" "$start" KILL || return 1
+  for ((round = 0; round < FM_ES_ROUNDS; round++)); do
+    fm_es_snapshot
+    fm_es_index_marked
+    left=$(fm_es_task_processes "$agent" "$task")
+    [ -n "$left" ] || return 0
+    for pid in $left; do
+      fm_es_signal "$pid" "${FM_ES_START[$pid]}" KILL || true
+    done
+    sleep 0.1
+  done
+  fm_es_report_once "left-${task##*/}" "processes of worker ${task##*/} still appear after $FM_ES_ROUNDS rounds; $FM_ES_VALUES"
 }
 
 fm_es_record_stop() {
@@ -373,11 +529,11 @@ fm_es_stop_locked_worker() {
   local chosen=$1 pid state id gen
   IFS='|' read -r pid state id gen <<<"$chosen"
   fm_es_identify
-  [ -z "$FM_ES_AMBIGUOUS" ] && [ "${#FM_ES_WORKERS[@]}" -gt 0 ] || return 1
+  [ "${#FM_ES_WORKERS[@]}" -gt 0 ] || return 1
   fm_es_newest_worker
   [ "$FM_ES_NEWEST" = "$chosen" ] || return 1
   fm_es_record_stop "$state" "$id" "$gen" || return 1
-  fm_es_end_worker "$pid" || { rm -f "$state/$id.early-stop"; return 1; }
+  fm_es_end_worker "$pid" "$state/$id" || { rm -f "$state/$id.early-stop"; return 1; }
   fm_es_status "$state" "$id" blocked "the early stop stopped this worker: $FM_ES_VALUES; the copy is unchanged; run bin/fm-control.sh $id relaunch when memory is above the warning level"
   fm_wake_append check "$FM_ES_STATUS_KEY:$id:$(date +%s)" \
     "check: early-stop: stopped worker $id (records in $state); reason: memory is low; $FM_ES_VALUES"
@@ -388,39 +544,72 @@ fm_es_stop_newest_worker() {
   fm_es_newest_worker
   chosen=$FM_ES_NEWEST
   IFS='|' read -r pid state id gen <<<"$chosen"
-  fm_es_lock_task "$state" "$id" || return 1
+  if ! fm_es_lock_task "$state" "$id"; then
+    fm_es_report_once "control-$id" "the newest worker $id is in a control action, so no worker is stopped; $FM_ES_VALUES"
+    return 1
+  fi
   fm_es_stop_locked_worker "$chosen" || rc=$?
   fm_es_unlock_task "$state" "$id"
   return "$rc"
 }
 
 fm_es_act() {
+  local note
   if ! fm_local_firstmate_state_dirs "$STATE"; then
     fm_es_report_once homes "the list of homes cannot be read ($FM_LOCAL_FIRSTMATE_ERROR), so nothing is stopped; $FM_ES_VALUES"
     return
   fi
   fm_es_identify
+  for note in ${FM_ES_NOTES[@]+"${FM_ES_NOTES[@]}"}; do
+    fm_es_report_once "${note%%|*}" "${note#*|}; $FM_ES_VALUES"
+  done
   if fm_es_heavy_targets; then
     fm_es_stop_heavy
-  elif [ -n "$FM_ES_AMBIGUOUS" ]; then
-    fm_es_report_once ambiguous "the agent of task $FM_ES_AMBIGUOUS cannot be identified with certainty, so no worker is stopped; $FM_ES_VALUES"
   elif [ "${#FM_ES_WORKERS[@]}" -eq 0 ]; then
     fm_es_report_once no-worker "no identified worker remains and memory is still low; new starts are refused; tell the user; $FM_ES_VALUES"
   else
     fm_es_stop_newest_worker || return 0
   fi
-  fm_es_restart_count
+  fm_es_save 0 "$FM_ES_EPOCH" "$FM_ES_PSWPIN"
+}
+
+fm_es_agent_works() {
+  local state=$1 id=$2 record source
+  if record=$(fm_busy_record_read "$state" "$id"); then
+    read -r _ source _ <<<"$record"
+    case "$source" in fm-*) ;; *) return 0 ;; esac
+  fi
+  [ "$state/$id.turn-ended" -nt "$state/$id.early-stop" ]
+}
+
+fm_es_close() {
+  rm -f "$1/$2.early-stop"
+  fm_es_status "$1" "$2" resolved "the task started again from the same copy, and its new agent works"
+}
+
+fm_es_close_working() {
+  local state record id
+  fm_local_firstmate_state_dirs "$STATE" || return 0
+  for state in "${FM_LOCAL_FIRSTMATE_STATES[@]}"; do
+    for record in "$state"/*.early-stop; do
+      grep -q '^new_start=' "$record" 2>/dev/null || continue
+      id=${record##*/}
+      id=${id%.early-stop}
+      ! fm_es_agent_works "$state" "$id" || fm_es_close "$state" "$id"
+    done
+  done
 }
 
 fm_es_step() {
-  fm_es_enabled || return 0
   fm_es_load
   fm_lock_try_acquire "$STATE/.early-stop.lock" || return 0
-  if ! fm_es_supported; then
-    echo "early-stop: not supported on this machine without /proc; nothing is stopped" >&2
-    fm_es_report_once unsupported "not supported on this machine without /proc, so nothing is stopped"
-  elif fm_es_measure; then
-    fm_es_act
+  fm_es_close_working
+  if fm_es_enabled; then
+    if ! fm_es_supported; then
+      fm_es_report_once unsupported "not supported on this machine without /proc, so nothing is stopped"
+    elif fm_es_measure; then
+      fm_es_act
+    fi
   fi
   fm_lock_release "$STATE/.early-stop.lock"
 }
@@ -429,10 +618,6 @@ fm_es_lost() {
   fm_es_enabled || return 0
   fm_es_load
   fm_es_save 0 0 0
-}
-
-fm_es_own_process() {
-  [ "$1" = $$ ] || fm_es_has_ancestor_in "$1" $$ || fm_es_has_ancestor_in $$ "$1"
 }
 
 fm_es_copy_user() {
@@ -506,9 +691,12 @@ fm_es_clear_locks() {
 fm_es_relaunched() {
   # shellcheck source=bin/fm-wake-lib.sh
   . "$FM_ES_SCRIPT_DIR/fm-wake-lib.sh"
-  [ -e "$STATE/$1.early-stop" ] || return 0
-  rm -f "$STATE/$1.early-stop"
-  fm_es_status "$STATE" "$1" resolved "the task started again from the same copy"
+  local record="$STATE/$1.early-stop"
+  [ -e "$record" ] || return 0
+  grep -v '^new_start=' "$record" >"$record.new"
+  printf 'new_start=waits for the first turn of the new agent; a dialog in its terminal can wait for a person\n' >>"$record.new"
+  mv "$record.new" "$record"
+  fm_es_status "$STATE" "$1" blocked "a new agent started from the same copy and has not begun its work; a dialog in its terminal can wait for a person"
 }
 
 fm_es_main() {

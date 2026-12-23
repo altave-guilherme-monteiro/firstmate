@@ -1339,15 +1339,27 @@ The condition is true when the available memory is below the stop level, or when
 The amount of swap in use never starts a stop.
 The condition must be true in three measurements in sequence, and after each action three new measurements are necessary.
 
-- The first action stops all running heavy tests of the agents that the machine identifies.
+- The first action stops all running heavy tests of the tasks that the machine identifies.
+  It reads the program of each process, so a heavy name in a text argument does not count.
 - If the condition continues, the next action stops the newest worker, one at a time.
   The stop starts no commit, test, or hook, so the copy, the branch, the index, the uncommitted files, and the task record stay the same.
+  It freezes the processes of the worker, then it kills them, so no shell trap runs.
+  Only `git` gets `SIGTERM`, so that it removes its own locks.
 - The Orchestrator, the leads, and the programs of the user are never stopped.
-  When the machine cannot identify a process for certain, it stops nothing.
+  When the machine cannot identify a process for certain, it does not stop it, and it wakes the Orchestrator one time.
+  Such a task does not protect the other tasks.
 - Each stop wakes the Orchestrator of the root home with the worker, the reason, and the measured values.
   When no identified worker remains, the user must be told.
 - Nothing starts again automatically.
   Start the task again with `bin/fm-control.sh <task-id> relaunch --note "<progress>"`, which is refused below a warning level.
+  The record of the stop stays until the new agent starts a turn, because a dialog in its terminal can wait for a person.
+
+A process belongs to a task only with two facts.
+It has the launch marker and the task environment of the last start of the task.
+It is also on the terminal of the recorded endpoint, or it has no terminal and its directory is in the copy of the task.
+An agent must be on the recorded terminal, and the machine can read that terminal for the `tmux`, `herdr`, and `hc` backends only.
+A program of the user can inherit the marker from a terminal server that a worker started, and the second fact keeps it safe.
+Thus these heavy tests are not found: a detached test outside the copy, and a test in a terminal server that the worker started.
 
 The machine identifies a worker only when its agent started after the `early-stop` line was added, so restart or finish older workers.
 A raw launch command with `;`, `&`, `|`, or a line break is not identified.
