@@ -382,8 +382,8 @@ test_the_busy_event_goes_to_the_record() {
 
 prepare_open_session() {
   prepare_limited "$1"
-  printf '%s\n' '#!/usr/bin/env bash' 'case " $* " in *" --die-with-parent "*) ;; *) exit 0 ;; esac' \
-    'while [ "$1" != inner ]; do shift; done' 'while [ "$1" != -- ]; do shift; done' 'exec bash -c "$2"' > "$FAKEBIN/bwrap"
+  printf '%s\n' '#!/usr/bin/env bash' "case \" \$* \" in *\" --die-with-parent \"*) ;; *) exit 0 ;; esac" \
+    "while [ \"\$1\" != inner ]; do shift; done" "while [ \"\$1\" != -- ]; do shift; done" "exec bash -c \"\$2\"" > "$FAKEBIN/bwrap"
   chmod +x "$FAKEBIN/bwrap"
   : > "$HOME_DIR/config/fleet-ledger"
   ln -s "$(command -v bash)" "$CASE/claude"
@@ -400,9 +400,9 @@ hook_call() {
 
 run_open_session() {
   {
-    printf 'shim=$(echo "%s"/tenant.*/busy-shim)\n' "$CASE/launch-$LONG_NAME"
+    printf "shim=\$(echo \"%s\"/tenant.*/busy-shim)\n" "$CASE/launch-$LONG_NAME"
     cat
-    printf 'mv "%s/tenant-busy-events" "${shim%%/*}/state/"\n' "$HOME_DIR/state"
+    printf "mv \"%s/tenant-busy-events\" \"\${shim%%/*}/state/\"\n" "$HOME_DIR/state"
   } > "$CASE/session.sh"
   run_limited "'$CASE/claude' '$CASE/session.sh'"
 }
