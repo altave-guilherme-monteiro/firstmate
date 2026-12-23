@@ -8,9 +8,11 @@
 #
 # run starts the command in the present folder and records it in
 # data/<task-id>/proof/<run name>/: run.json, output.log, and the files that the
-# command writes to the folder in FM_PROOF_DIR. run.json is written last, so a
-# run that was interrupted is not evidence. When the contract examines a commit,
-# the present folder must be a clean Git copy at that commit.
+# command writes to the folder in FM_PROOF_DIR, each with a name in UTF-8.
+# run.json is written last, so a run that was interrupted is not evidence. When
+# the contract examines a commit, the present folder must be a clean Git copy at
+# that commit. The command gets the exported variables of the caller, and
+# FM_PROOF_DIR.
 # check examines the proof message, by default data/<task-id>/result.json,
 # against the contract and the runs that the message names.
 # "changed" in run.json lists each tracked file that differs from the examined
@@ -20,19 +22,21 @@
 # Exit status of run:
 #   the status of the command, after "recorded: <name>, exit N: <folder>"
 #   125  "refused:", "not run:", or "failed:" on the standard error. The first
-#        two make no run folder. "failed" leaves a folder without run.json,
-#        which is not evidence.
+#        two make no run folder. "failed" writes no run.json, so nothing that it
+#        leaves is evidence.
 # Exit status of check:
 #   0  accepted. The output has one line for the examined work, and then one for
 #      each criterion.
 #   1  refused. The output gives each reason.
-#   3  "not run:" the check did not run, so it accepts and refuses nothing.
+#   3  "not run:" the check did not run, so it accepts and refuses nothing. A
+#      tool or a write that fails gives this status.
 # A usage error exits 2.
 #
 # docs/architecture/proof-check.md owns the rules.
 # shellcheck disable=SC2016
 set -u
 
+CALLER_EXPORTS=$(export -p)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
@@ -50,14 +54,15 @@ def sum: type == "string" and test("^[0-9a-f]{64}\\z");
 def commit: . == null or (type == "string" and test("^[0-9a-f]{40}\\z"));
 def texts: type == "array" and all(.[]; type == "string");
 def inside: (test("\u0000") | not) and (split("/") | length > 0 and all(.[]; . != "" and . != "." and . != ".."));
-length == 1 and (.[0]
+try (fromjson
   | .schema == "fm-proof-run.v1" and .name == $name
   and all(.contract, .started, .ended, .exit; type == "number")
   and has("head") and (.head | commit)
   and has("head_after") and (.head_after | commit)
   and (.changed | texts)
   and (.command | texts and length > 0)
-  and (.files | type == "object" and has($log) and all(keys[]; inside) and all(.[]; sum)))'
+  and (.files | type == "object" and has($log) and all(keys[]; inside) and all(.[]; sum)))
+catch false'
 
 usage() {
   sed -n '2,/^set -u$/{/^# shellcheck /d;/^#/s/^# \{0,1\}//p;}' "${BASH_SOURCE[0]}"
@@ -94,6 +99,7 @@ cleanup() {
 
 require_tools() {
   command -v jq >/dev/null 2>&1 || stop 'not run' 'jq: is not installed'
+  jq -n . >/dev/null 2>&1 || stop 'not run' 'jq: cannot be run'
   if command -v sha256sum >/dev/null 2>&1; then
     SUM_COMMAND=(sha256sum)
   elif command -v shasum >/dev/null 2>&1; then
@@ -125,8 +131,13 @@ load_contract() {
 }
 
 require_run_name() {
-  jq -en -L "$SCRIPT_DIR" --arg name "$NAME" 'include "fm-form"; $name | run_name' >/dev/null 2>&1 \
-    || stop refused "run name: $NAME must have 64 characters at most from letters, digits, dot, hyphen, and underscore"
+  local status=0
+  jq -en -L "$SCRIPT_DIR" --arg name "$NAME" 'include "fm-form"; $name | run_name' >/dev/null 2>&1 || status=$?
+  case "$status" in
+    0) ;;
+    1) stop refused "run name: $NAME must have 64 characters at most from letters, digits, dot, hyphen, and underscore" ;;
+    *) stop 'not run' 'run name: cannot be examined' ;;
+  esac
 }
 
 require_clean_copy() {
@@ -165,11 +176,19 @@ list_sums() {
   [ ! -L "$DATA/$ID/proof" ] && [ ! -L "$RUN_DIR" ] \
     && chmod -R go= "$RUN_DIR" && [ -f "$RUN_DIR/$LOG_NAME" ] && [ ! -L "$RUN_DIR/$LOG_NAME" ] \
     && (cd "$RUN_DIR" && find . -type f ! -path "./$RECORD_NAME" -print0) > "$WORK/found" || return 1
-  : > "$WORK/sums"
+  : > "$WORK/sums" || return 1
   while IFS= read -r -d '' path; do
     sum=$(file_sum "$RUN_DIR/${path#./}") || return 1
-    printf '%s\0%s\0' "${path#./}" "$sum" >> "$WORK/sums"
+    printf '%s\0%s\0' "${path#./}" "$sum" >> "$WORK/sums" || return 1
   done < "$WORK/found"
+}
+
+require_utf8_names() {
+  local written read_back
+  jq -Rsj . "$WORK/sums" > "$WORK/read-back" \
+    && written=$(file_sum "$WORK/sums") && read_back=$(file_sum "$WORK/read-back") \
+    || stop failed 'run record: cannot be written'
+  [ "$written" = "$read_back" ] || stop failed 'a file of the run has a name that is not valid UTF-8'
 }
 
 write_record() {
@@ -194,20 +213,33 @@ write_record() {
 record_run() {
   local started ended status command_umask
   load_contract || stop refused 'contract: is absent or not valid'
-  EXAMINED_HEAD=$(jq -r '.examines.head // empty' "$WORK/contract.json")
+  EXAMINED_HEAD=$(jq -r '.examines.head // empty' "$WORK/contract.json") \
+    || stop 'not run' 'contract: cannot be read'
   [ -z "$EXAMINED_HEAD" ] || require_clean_copy
   command_umask=$(umask)
   umask 077
   make_run_folder
   started=$(date +%s)
-  (umask "$command_umask" && export FM_PROOF_DIR="$RUN_DIR" && exec -- "$@") > "$RUN_DIR/$LOG_NAME" 2>&1
+  (
+    umask "$command_umask" || exit
+    set -- "$RUN_DIR" "$@"
+    eval "$CALLER_EXPORTS" 2>/dev/null
+    export FM_PROOF_DIR="$1"
+    shift
+    exec -- "$@"
+  ) > "$RUN_DIR/$LOG_NAME" 2>&1
   status=$?
   ended=$(date +%s)
   examine_copy_after
-  list_sums && write_record "$started" "$ended" "$status" "$@" \
-    || stop failed 'run record: cannot be written'
+  list_sums || stop failed 'run record: cannot be written'
+  require_utf8_names
+  write_record "$started" "$ended" "$status" "$@" || stop failed 'run record: cannot be written'
   printf 'recorded: %s, exit %s: %s\n' "$NAME" "$status" "$(printable "$RUN_DIR")"
   finish "$status"
+}
+
+say() {
+  printf '%s\n' "$1" || stop 'not run' 'the output cannot be written'
 }
 
 refuse() {
@@ -231,21 +263,25 @@ check_form() {
 }
 
 load_record() {
-  local name=$1 record="$RUN_DIR/$RECORD_NAME" recorded version
+  local name=$1 record="$RUN_DIR/$RECORD_NAME" complete recorded version
   if [ -L "$DATA/$ID/proof" ] || [ -L "$RUN_DIR" ] || [ -L "$record" ]; then
     refuse "run $name: is a link"
   elif [ ! -d "$RUN_DIR" ]; then
     refuse "run $name: does not exist"
   elif [ ! -f "$record" ]; then
     refuse "run $name: has no $RECORD_NAME"
-  elif ! cat -- "$record" > "$WORK/record.json" 2>/dev/null \
-    || ! jq -es --arg name "$name" --arg log "$LOG_NAME" "$RECORD_FORM" "$WORK/record.json" >/dev/null 2>&1; then
-    refuse "run $name: has no complete $RECORD_NAME"
   else
-    recorded=$(jq '.contract' "$WORK/record.json")
-    version=$(jq '.version' "$WORK/contract.json")
-    [ "$recorded" = "$version" ] && return 0
-    refuse "run $name: is from contract version $recorded, and the contract has version $version"
+    cat -- "$record" > "$WORK/record.json" 2>/dev/null \
+      && complete=$(jq -Rs --arg name "$name" --arg log "$LOG_NAME" "$RECORD_FORM" "$WORK/record.json" 2>/dev/null) \
+      || stop 'not run' "run $name: $RECORD_NAME cannot be examined"
+    if [ "$complete" != true ]; then
+      refuse "run $name: has no complete $RECORD_NAME"
+    else
+      recorded=$(jq '.contract' "$WORK/record.json") && version=$(jq '.version' "$WORK/contract.json") \
+        || stop 'not run' "run $name: its contract version cannot be examined"
+      [ "$recorded" = "$version" ] && return 0
+      refuse "run $name: is from contract version $recorded, and the contract has version $version"
+    fi
   fi
   return 1
 }
@@ -264,30 +300,34 @@ is_plain_file() {
 }
 
 examine_files() {
-  local name=$1 path sum present
-  jq -j '.files | to_entries[] | "\(.key)\u0000\(.value)\u0000"' "$WORK/record.json" > "$WORK/listed" \
+  local name=$1 path sum present total examined=0
+  total=$(jq '.files | length' "$WORK/record.json") \
+    && jq -j '.files | to_entries[] | "\(.key)\u0000\(.value)\u0000"' "$WORK/record.json" > "$WORK/listed" \
+    && : > "$WORK/run-evidence" \
     || stop 'not run' "run $name: its files cannot be listed"
-  : > "$WORK/run-evidence"
   while IFS= read -r -d '' path && IFS= read -r -d '' sum; do
     is_plain_file "$path" || { refuse "run $name: the file $path is absent or is a link"; return 1; }
     present=$(file_sum "$RUN_DIR/$path") || stop 'not run' "run $name: the file $path cannot be read"
     [ "$present" = "$sum" ] || { refuse "run $name: the file $path changed after the run"; return 1; }
-    printf '%s\0%s\0%s\0' "$name" "$path" "$sum" >> "$WORK/run-evidence"
+    printf '%s\0%s\0%s\0' "$name" "$path" "$sum" >> "$WORK/run-evidence" \
+      || stop 'not run' "run $name: its files cannot be listed"
+    examined=$((examined + 1))
   done < "$WORK/listed"
+  [ "$examined" = "$total" ] || stop 'not run' "run $name: not each file was examined"
   case "$NAMED_RUNS" in
     *" $name "*) ;;
     *)
       NAMED_RUNS="$NAMED_RUNS$name "
-      cat "$WORK/run-evidence" >> "$WORK/evidence"
+      cat "$WORK/run-evidence" >> "$WORK/evidence" || stop 'not run' "run $name: its files cannot be listed"
       ;;
   esac
 }
 
 judge_pass() {
   local name=$1 status after
-  status=$(jq '.exit' "$WORK/record.json")
+  status=$(jq '.exit' "$WORK/record.json") && after=$(jq -r '.head_after' "$WORK/record.json") \
+    || stop 'not run' "run $name: its result cannot be examined"
   [ "$status" = 0 ] || { refuse "run $name: has exit status $status, and a pass needs 0"; return 1; }
-  after=$(jq -r '.head_after' "$WORK/record.json")
   [ "$after" = "$CHECKED_HEAD" ] || { refuse "run $name: ended at $after, not at $CHECKED_HEAD"; return 1; }
 }
 
@@ -298,15 +338,14 @@ print_run_line() {
     && command=$(jq -ac '.command' "$WORK/record.json") \
     || stop 'not run' "run $name: cannot be shown"
   [ -s "$RUN_DIR/$LOG_NAME" ] || output=', no output'
-  printf '%s: %s, run %s, exit %s%s, changed %s: %s\n' \
-    "$SUBJECT" "$state" "$name" "$status" "$output" "$changed" "$command"
+  say "$SUBJECT: $state, run $name, exit $status$output, changed $changed: $command"
 }
 
 check_criterion() {
   local state=$2 name=$3
   SUBJECT=$1
   if [ "$state" = not-run ]; then
-    printf '%s: not-run\n' "$SUBJECT"
+    say "$SUBJECT: not-run"
     return 0
   fi
   RUN_DIR="$DATA/$ID/proof/$name"
@@ -325,9 +364,10 @@ necessary_names() {
 }
 
 check_necessary_files() {
-  local names prefix name path sum sums=' ' found=' '
+  local work names prefix name path sum sums=' ' found=' '
   SUBJECT=verdict
-  names=$(necessary_names "$(jq -r '.examines.work' "$WORK/contract.json")")
+  work=$(jq -r '.examines.work' "$WORK/contract.json") && names=$(necessary_names "$work") \
+    || stop 'not run' 'contract: the kind of work cannot be read'
   while IFS= read -r -d '' name && IFS= read -r -d '' path && IFS= read -r -d '' sum; do
     for prefix in $names; do
       case "${path##*/}" in
@@ -342,7 +382,7 @@ check_necessary_files() {
       found="$found$prefix "
       break
     done
-  done < "$WORK/evidence"
+  done < "$WORK/evidence" || stop 'not run' 'the necessary files cannot be listed'
   for prefix in $names; do
     case "$found" in
       *" $prefix "*) ;;
@@ -352,7 +392,7 @@ check_necessary_files() {
 }
 
 check_proof() {
-  local message=$1 examines entries criterion state name
+  local message=$1 examines entries criterion state name verdict total judged=0
   load_contract || stop 'not run' 'contract: is absent or not valid'
   cat -- "$message" > "$WORK/message.json" 2>/dev/null || stop 'not run' 'message: cannot be read'
   check_form
@@ -360,22 +400,26 @@ check_proof() {
   examines=$(jq -r '.examines // empty | "\(.task) \(.head) \(.work)"' "$WORK/contract.json") \
     || stop 'not run' 'contract: cannot be read'
   if [ -z "$examines" ]; then
-    printf 'examines: none, so no evidence was checked\n'
+    say 'examines: none, so no evidence was checked'
     finish 0
   fi
-  printf 'examines: %s\n' "$examines"
-  CHECKED_HEAD=$(jq -r '.examines.head' "$WORK/contract.json")
-  entries=$(jq -r --slurpfile contract "$WORK/contract.json" '
+  say "examines: $examines"
+  CHECKED_HEAD=$(jq -r '.examines.head' "$WORK/contract.json") \
+    && total=$(jq '.success | length' "$WORK/contract.json") \
+    && entries=$(jq -r --slurpfile contract "$WORK/contract.json" '
     . as $message | $contract[0].success | keys_unsorted[]
     | "\(.) \($message.success[.].state) \($message.success[.].proof // "-")"' "$WORK/message.json") \
     || stop 'not run' 'message: its criteria cannot be read'
   REFUSED=''
   NAMED_RUNS=' '
-  : > "$WORK/evidence"
+  : > "$WORK/evidence" || stop 'not run' 'the necessary files cannot be listed'
   while read -r criterion state name; do
     check_criterion "$criterion" "$state" "$name"
+    judged=$((judged + 1))
   done <<< "$entries"
-  [ -n "$REFUSED" ] || [ "$(jq -r '.verdict' "$WORK/message.json")" != pass ] || check_necessary_files
+  [ "$judged" = "$total" ] || stop 'not run' 'message: not each criterion was judged'
+  verdict=$(jq -r '.verdict' "$WORK/message.json") || stop 'not run' 'message: its verdict cannot be read'
+  [ -n "$REFUSED" ] || [ "$verdict" != pass ] || check_necessary_files
   [ -z "$REFUSED" ] || finish "$EXIT_REFUSED"
   finish 0
 }
