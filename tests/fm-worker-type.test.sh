@@ -756,6 +756,42 @@ test_a_hook_or_rule_of_the_user_needs_a_decision() {
   pass "a hook or a deny rule of the user needs a decision of the home"
 }
 
+test_rules_gives_the_rules_to_a_runtime_without_limits() {
+  home_new textrules
+  OUTPUT=$(worker_type rules back-end t1) || fail "rules was refused: $OUTPUT"
+  assert_contains "$OUTPUT" "### Global rules" "the global rules"
+  assert_contains "$OUTPUT" "### Worker type: back-end" "the type instructions"
+  assert_contains "$OUTPUT" "Rule of this home." "the home rules"
+  assert_contains "$OUTPUT" "engineering-standard" "the missing skill"
+  assert_contains "$OUTPUT" "This worker runtime has no limit" "the statement about the limits"
+  assert_not_contains "$OUTPUT" "The file tools refuse a write" "a limit that does not exist"
+  assert_not_contains "$OUTPUT" "The skills of this project are off" "a skill list that does not exist"
+  assert_absent "$H/fake/calls" "rules started the runtime"
+  assert_absent "$SESSION" "rules made a session folder"
+  assert_contains "$(cat "$H/home/state/t1.status")" \
+    "type back-end@v1 starts without these external skills: engineering-standard" "the report"
+  pass "a runtime without limits gets the rules of the type"
+}
+
+test_rules_refuses_what_build_refuses() {
+  home_new textrefused
+  OUTPUT=$(worker_type rules reviewer t1) && fail "a type that must not write the copy got rules"
+  assert_contains "$OUTPUT" "the type reviewer must not write the copy" "the reviewer"
+  cp "$H/home/config/worker-types.json" "$H/base.json"
+  home_set --arg dir "$H/absent" '.skills.ponytail = $dir'
+  OUTPUT=$(worker_type rules back-end t1) && fail "a folder without SKILL.md passed"
+  assert_contains "$OUTPUT" "names a folder without SKILL.md" "the skill folder"
+  cp "$H/base.json" "$H/home/config/worker-types.json"
+  home_set --arg file "$H/absent.md" '.rules = [$file]'
+  OUTPUT=$(worker_type rules back-end t1) && fail "an absent rule file passed"
+  assert_contains "$OUTPUT" "a rule file is absent" "the rule file"
+  mv "$H/home/config/worker-types.json" "$H/away.json"
+  OUTPUT=$(worker_type rules back-end t1) && fail "rules passed without the home file"
+  assert_contains "$OUTPUT" "config/worker-types.json is absent" "the home file"
+  assert_absent "$H/home/state/t1.status" "a refusal wrote a status line"
+  pass "rules refuses what build refuses"
+}
+
 test_a_refusal_prints_no_secret_of_the_user() {
   home_new secrets
   local token="sk-$RANDOM$RANDOM" at
@@ -984,6 +1020,8 @@ fm_test_run \
   test_a_start_that_cannot_use_a_type_is_refused \
   test_commit_check_without_a_section_is_reported \
   test_a_type_prints_as_text \
+  test_rules_gives_the_rules_to_a_runtime_without_limits \
+  test_rules_refuses_what_build_refuses \
   test_document_has_each_example \
   test_valid_examples_pass \
   test_invalid_examples_are_refused_for_each_reason \

@@ -5,7 +5,12 @@
 #
 # Usage:
 #   fm-worker-type.sh build <type> <task-id> <copy> <start-hooks.json> [--relaunch]
+#   fm-worker-type.sh rules <type> <task-id> [--relaunch]
 #   fm-worker-type.sh text <type>
+#
+# rules prints the rules for a worker runtime that has no limits. It refuses what
+# build refuses about the home and the skills, and a type that must not write the
+# copy.
 #
 # build writes state/<task-id>.worker-type/ (plugin/, rules.md, settings.json,
 # skills.txt) and prints the start options for Claude Code, one on each line.
@@ -337,11 +342,16 @@ write_rules() {
     cat "$file" || return 1
   done < <(jq -r '.rules // [] | .[]' "$HOME_FILE")
   printf '\n### This session\n\n'
-  printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
-  printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
-  printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+  if [ "${1:-}" = session ]; then
+    printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
+    printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
+    printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+  else
+    printf -- '- This worker runtime has no limit of skills, tools, or writes for a type. Obey the rules as text.\n'
+  fi
   [ -z "$MISSING" ] \
     || printf -- '- These skills of the type are absent: %s. Work without them, and record each one in your result.\n' "$MISSING"
+  [ "${1:-}" = session ] || return 0
   printf -- '- The skills of this project are off. When a rule of the project needs one, read its file:\n'
   for skill in "$COPY"/.claude/skills/*/SKILL.md; do
     [ ! -f "$skill" ] || printf '  - %s: %s\n' "$(basename "$(dirname "$skill")")" "$skill"
@@ -419,11 +429,31 @@ report() {
     >> "$STATE/$ID.status" || fail "cannot write the status line"
 }
 
-build() {
-  local problems common skill excluded no_section='' rc path
+check_home() {
+  local problems
   [ -f "$HOME_FILE" ] || fail "config/worker-types.json is absent, so this home does not use worker types"
   problems=$(jq -n --slurpfile home "$HOME_FILE" -f "$SCRIPT_DIR/fm-worker-type.jq" 2>&1) \
     || fail "config/worker-types.json is not valid:"$'\n'"$problems"
+}
+
+rules() {
+  local text
+  check_home
+  jq -e 'any(.limits.write[]; . == "copy")' "$TYPE_FILE" > /dev/null \
+    || fail "the type $TYPE must not write the copy, and this worker runtime has no write limit"
+  NEW=$(mktemp -d) || fail "cannot make a temporary folder"
+  trap 'rm -rf "$NEW"' EXIT
+  mkdir -p "$NEW/plugin/skills" "$STATE" || fail "cannot make the task folders"
+  CODE_ROOT=$(cd "$FM_ROOT" && pwd -P) || exit 1
+  copy_skills
+  text=$(write_rules) || fail "cannot write the rules: a rule file is absent or not readable"
+  [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
+  printf '%s\n' "$text"
+}
+
+build() {
+  local common skill excluded no_section='' rc path
+  check_home
   jq -es 'length == 1 and (.[0] | keys == ["hooks"] and (.hooks | type == "object" and length > 0))' \
     "$START_HOOKS" > /dev/null 2>&1 || fail "the hooks of the start script are not valid: $START_HOOKS"
   for path in "$FM_ROOT" "$STATE" "$DATA" "$1"; do
@@ -455,7 +485,7 @@ build() {
   jq -n --arg name "$PLUGIN_NAME" '{name: $name, version: "1.0.0"}' > "$NEW/plugin/.claude-plugin/plugin.json" \
     || fail "cannot write the plugin manifest"
   copy_skills
-  write_rules > "$NEW/rules.md" || fail "cannot write rules.md: a rule file is absent or not readable"
+  write_rules session > "$NEW/rules.md" ||fail "cannot write rules.md: a rule file is absent or not readable"
   excluded=$(fm_exclude_tools_names "$CONFIG") || exit 1
   TOOLS=$(jq -r --arg excluded "$excluded" '.tools - ($excluded | split(",")) | join(",")' "$TYPE_FILE")
   OFF=''
@@ -502,6 +532,14 @@ case "${1:-}" in
     [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
     load_type "$2"
     build "$4"
+    ;;
+  rules)
+    [ "$#" = 3 ] || { [ "$#" = 4 ] && [ "$4" = --relaunch ]; } || usage
+    [ "$#" = 3 ] || RELAUNCH=1
+    ID=$3
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    load_type "$2"
+    rules
     ;;
   *) usage ;;
 esac
