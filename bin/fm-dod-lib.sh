@@ -232,8 +232,17 @@ fm_contract_message_command() {
   printf '%sFM_HOME=%q %q %q' "$overrides" "$home" "$code_root/bin/fm-message.sh" "$task_id"
 }
 
+fm_contract_json_text() {
+  local text
+  text=$(jq -n --arg text "$1" '$text') || return 1
+  text=${text#\"}
+  printf '%s' "${text%\"}"
+}
+
 fm_contract_review_draft() {
-  printf '   {"type":"question","summary":"Review the branch %s","key":"review","question":"Is the branch %s correct?","options":["accept","correct"],"recommendation":"accept","waits":"The result"}\n' "$1" "$1"
+  local branch
+  branch=$(fm_contract_json_text "$1") || return 1
+  printf '   {"type":"question","summary":"Review the branch %s","key":"review","question":"Is the branch %s correct?","options":["accept","correct"],"recommendation":"accept","waits":"The result"}\n' "$branch" "$branch"
 }
 
 fm_contract_section() {
@@ -255,6 +264,8 @@ fm_contract_section() {
       head=null
       ;;
   esac
+  summary=$(fm_contract_json_text "$summary") || return 1
+  target=$(fm_contract_json_text "$target") || return 1
   printf '%s\n' '# Worker contract and messages'
   cat <<EOF
 Your contract is \`$data/$id/contract.json\`. Read it first. It names each success criterion.

@@ -2103,6 +2103,24 @@ test_worker_contract_pr_result_example_is_accepted() {
   pass "fm-brief.sh: the pull request result example is accepted"
 }
 
+test_worker_contract_examples_are_json_with_odd_names() {
+  local home id out
+  home=$(mktemp -d "$TMP_ROOT/odd \"quo\\te.XXXXXX")
+  mkdir -p "$home/data" "$home/config"
+  : > "$home/config/worker-contract"
+  contract_scaffold "$home" odd-scout scout
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" odd-branch repo --mode local-only --branch-prefix 'x"y/' 2>&1) \
+    || fail "a branch with a quotation mark did not scaffold: $out"
+  for id in odd-scout odd-branch; do
+    grep '^ *{"' "$home/data/$id/brief.md" | jq -e . >/dev/null || fail "$id: an example is not JSON"
+  done
+  out=$(grep -m1 '^ *{"type":"result"' "$home/data/odd-scout/brief.md" | jq -r .delivery)
+  [ "$out" = "$home/data/odd-scout/report.md" ] || fail "the scout example changed the path: $out"
+  out=$(grep -m1 '^ *{"type":"result"' "$home/data/odd-branch/brief.md" | jq -r .delivery)
+  [ "$out" = 'x"y/odd-branch' ] || fail "the result example changed the branch: $out"
+  pass "fm-brief.sh: the examples stay JSON with a quotation mark and a backslash"
+}
+
 test_worker_contract_refusals_leave_nothing() {
   local home out rc
   home=$(contract_brief_home)
@@ -2131,4 +2149,5 @@ test_no_worker_contract_without_the_setting
 test_worker_contract_examples_are_accepted
 test_worker_contract_local_only_reviews_before_the_result
 test_worker_contract_pr_result_example_is_accepted
+test_worker_contract_examples_are_json_with_odd_names
 test_worker_contract_refusals_leave_nothing
