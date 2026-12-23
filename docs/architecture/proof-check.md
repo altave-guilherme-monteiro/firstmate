@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: proposed on 2026-12-23. All parts of this design are planned.
+Status: the form rules of build task P1 are active, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -39,7 +39,7 @@ flowchart LR
 | Message `proof` | `body_problems` in `bin/fm-contract.jq` | Keep | It has `of`, `head`, `verdict`, and one entry for each criterion. |
 | Rule that only a reviewer sends a proof | `sender_problems` in `bin/fm-contract.jq` | Keep | It already separates a proof from a result. |
 | Evidence of a criterion | `evaluation_problems` in `bin/fm-contract.jq` | Join | `proof` can be any text. With `examines`, it must be the name of a run. |
-| Verdict | `verdict_problems` in `bin/fm-contract.jq` | Join | It has only `pass` and `fail`. A reviewer that could not run a check must today claim one of them. |
+| Verdict | `verdict_problems` in `bin/fm-contract.jq` | Join | Before P1 it had only `pass` and `fail`, so a reviewer that could not run a check had to claim one of them. |
 | Send of the message | `send_worker_message` in `bin/fm-message.sh` | Join | It checks the commit of a result only (`check_head`). It writes `done` for each proof with a correct form. |
 | End check | `evaluation_covers` in `bin/fm-contract-check.sh` | Join | It compares a result with the copy, and it examines nothing more for a proof. |
 | Limit of three refusals | `settle_refused` in `bin/fm-contract-check.sh` | Keep | It already prevents a lock. `proof-check` uses the same count. |
@@ -49,9 +49,9 @@ flowchart LR
 
 ### What is missing
 
-These facts come from tests of the present scripts, in a temporary home and without a model call.
+These facts come from tests of the scripts before task P1, in a temporary home and without a model call.
 
-| # | Test | Result today |
+| # | Test | Result before P1 |
 |---|---|---|
 | X1 | A proof with the evidence "I read the code and it looks correct", an unknown task, and a commit that does not exist | Sent as `done`. The end check permits the end. |
 | X2 | A reviewer that proves its own task, with a path that does not exist | Sent as `done`. The end check permits the end. |
@@ -62,7 +62,7 @@ Three parts are thus missing:
 
 - A connection from the evidence to a run.
 - A connection from the evidence to the examined commit.
-- A way to say "not run".
+- A way to say "not run". Task P1 added it to the form check.
 
 A rule in the end check alone is not sufficient, for two reasons:
 
@@ -233,7 +233,7 @@ Invalid `proof`: the evidence is an opinion about the code and not a run.
 }
 ```
 
-The present form check does the opposite for both: it refuses the first message, because of `not-run`, and it accepts the second one.
+The form check before task P1 did the opposite for both: it refused the first message, because of `not-run`, and it accepted the second one.
 
 ## `proof-check`
 
@@ -465,14 +465,17 @@ flowchart LR
 - P6 does not wait for P5, because its test writes the contract. P5 is for the daily work.
 - P3 waits for the end of each other open change of `docs/architecture/worker-types.md`.
 
-## Open questions
+## Decisions on the open questions
 
-| # | Question | Options | Recommendation |
+The Orchestrator accepted the four recommendations of this design on 2026-12-23.
+They are decisions of the Orchestrator and not the word of the user. The user can change each one.
+
+| # | Question | Options | Decision of the Orchestrator |
 |---|---|---|---|
-| 1 | Does a flow reviewer also get `proof-check`? The type table gives it that hook, but it sends a result and not a proof. | a) No, and P4 removes it from the table. b) Let it send a proof. c) Apply the check also to its result. | a. Its work is an opinion about a flow. The final proof of a flow is the work of the type `reviewer`. |
-| 2 | How is the rule "a security scan always runs" enforced? | a) The lead adds a criterion for the scan to the contract. b) `proof-check` always needs a run with the name `security`. | a. The check then needs a run for it, as for each criterion. No scan tool is selected yet, so b would make each pass impossible on many computers. D14 selects the tool. |
-| 3 | How long does the evidence stay? | a) As long as the data folder of the task. b) Delete the images after a fixed time. | a. It needs no new code. Measure the size first. |
-| 4 | Must the lead run one command of each proof again? | a) No, the lead reads the command lines. b) Yes, for each proof. c) Yes, only when the change affects access, secrets, or stored data. | c. It is the only step that finds a deliberate false record, and it costs little when it is limited. |
+| 1 | Does a flow reviewer also get `proof-check`? The type table gives it that hook, but it sends a result and not a proof. | a) No, and P4 removes it from the table. b) Let it send a proof. c) Apply the check also to its result. | a. A flow reviewer gets no proof check. Its work is an opinion about a flow, and the final proof of a flow is the work of the type `reviewer`. |
+| 2 | How is the rule "a security scan always runs" enforced? | a) The lead adds a criterion for the scan to the contract. b) `proof-check` always needs a run with the name `security`. | a. The lead adds a criterion for the security scan to the contract, and D14 selects the tool. The check then needs a run for it, as for each criterion. |
+| 3 | How long does the evidence stay? | a) As long as the data folder of the task. b) Delete the images after a fixed time. | a. The evidence stays as long as the data folder of the task. It needs no new code. Measure the size first. |
+| 4 | Must the lead run one command of each proof again? | a) No, the lead reads the command lines. b) Yes, for each proof. c) Yes, only when the change affects access, secrets, or stored data. | c. The lead runs one command of a proof again only when the change affects access, secrets, or stored data. It is the only step that finds a deliberate false record. |
 
 ## Tests of this design
 
@@ -486,7 +489,7 @@ X6 to X9, X11, and X12 used a private prototype of the script and of the form ch
 | X6 | The ten [refusals](#what-it-refuses), and the three refusals of the run command | Each one is refused with its reason. |
 | X7 | `not-run` alone, a failure with its run, a correct pass, a run without output, and a contract without `examines` | Each one is accepted. |
 | X8 | The command `echo PASS`, and a command that selects the correct commit, runs, and returns | Both are accepted. These routes are open, and the output shows the command. |
-| X9 | The valid and the invalid proof of this document | The present form check refuses the first and accepts the second. The prototype does the opposite. |
+| X9 | The valid and the invalid proof of this document | The form check before P1 refused the first and accepted the second. The prototype did the opposite. |
 | X10 | A second copy with `git clone --shared`, at a commit that no branch contains | The commit is available. |
 | X11 | The prototype, called from changed copies of the message script and of the end check | A proof without a run writes no status line. A deleted run refuses the end. Three refusals and an absent tool each give the blocker. Without `examines`, the line and the end do not change. |
 | X12 | A command that packs the prices again on the defect commit | Accepted, and the line shows the changed file `rates.gz`. |
@@ -508,4 +511,4 @@ Not tested:
 | 4 | Connection with the present mechanisms | [Connection with the other mechanisms](#connection-with-the-other-mechanisms) |
 | 5 | Present reviewers, no lock, and the step back | [Present reviewers and the step back](#present-reviewers-and-the-step-back) |
 | 6 | Small tasks with files, one main check, and dependencies | [Build tasks](#build-tasks) |
-| 7 | Options and a recommendation for each open question | [Open questions](#open-questions) |
+| 7 | Options and a recommendation for each open question. The Orchestrator then decided each one. | [Decisions on the open questions](#decisions-on-the-open-questions) |

@@ -6,17 +6,27 @@ set -u
 
 PROGRAM="$ROOT/bin/fm-contract.jq"
 DOCUMENT="$ROOT/docs/architecture/worker-contract.md"
+DESIGN="$ROOT/docs/architecture/proof-check.md"
 EXAMPLE_NAMES='contract question blocked wait result proof answer change fix-list stop'
 TMP_ROOT=$(fm_test_tmproot fm-contract-tests)
 EXAMPLES="$TMP_ROOT/examples"
-mkdir -p "$EXAMPLES"
+DESIGNED="$TMP_ROOT/designed"
+mkdir -p "$EXAMPLES" "$DESIGNED"
 
-awk -v dir="$EXAMPLES" '
+extract_examples() {
+  awk -v dir="$2" '
   /^(Valid|Invalid) `[a-z-]+`/ { name = $2; gsub(/[`:]/, "", name); file = dir "/" tolower($1) "-" name ".json"; wanted = 1; next }
   wanted && /^```json$/ { wanted = 0; inside = 1; next }
   inside && /^```$/ { inside = 0; next }
   inside { print > file }
-' "$DOCUMENT"
+' "$1"
+}
+
+extract_examples "$DOCUMENT" "$EXAMPLES"
+extract_examples "$DESIGN" "$DESIGNED"
+
+examines=$(awk '/^"examines": \{$/,/^\}$/' "$DESIGN")
+[ -z "$examines" ] || printf '{%s}\n' "$examines" > "$DESIGNED/examines.json"
 
 check_contract() {
   local contract=$1
@@ -262,7 +272,7 @@ message.recommendation: is not one of the options'
   assert_each proof 1 'must be an object' success
   assert_change result '.success.TEST_LockBehind.state = "maybe"' \
     'message.success.TEST_LockBehind.state: must be pass or fail'
-  assert_change proof '.verdict = "maybe"' 'message.verdict: must be pass or fail'
+  assert_change proof '.verdict = "maybe"' 'message.verdict: must be pass, fail, or not-run'
   assert_change proof '.head = "x"' 'message.head: must be a full commit or null'
   assert_each answer 1 'must be a text' choice
   assert_each change 1 'must be a text' reason
@@ -444,6 +454,158 @@ test_reviewer_type_is_exact() {
   pass "a type that only starts like reviewer is not a reviewer"
 }
 
+reviewer_contract() {
+  variant "$EXAMPLES/valid-contract.json" contract-examines \
+    '.worker = "service-schemas-review" | .type = "reviewer@v1"
+      | .success = {"TEST_Price": "c", "TEST_Browser": "c"} | . + $examines[0]' \
+    --slurpfile examines "$DESIGNED/examines.json"
+}
+
+check_designed() {
+  check_message "$(reviewer_contract)" "$1"
+}
+
+assert_proof() {
+  local contract=$1 filter=$2 expected=$3 file
+  file=$(variant "$DESIGNED/valid-proof.json" proof-change "$filter")
+  if [ -z "$expected" ]; then
+    assert_valid "proof $filter" check_message "$contract" "$file"
+  else
+    assert_refused "proof $filter" "$expected" check_message "$contract" "$file"
+  fi
+}
+
+test_design_examples() {
+  local file="$DESIGNED/invalid-proof.json" price='message.success.TEST_Price.proof: must be the name of a run'
+  local browser='message.success.TEST_Browser.proof: must be the name of a run' name
+  for name in examines valid-proof invalid-proof; do
+    [ -s "$DESIGNED/$name.json" ] || fail "the design has no $name example"
+  done
+  assert_valid "the contract with examines" check_contract "$(reviewer_contract)"
+  assert_valid "the valid proof of the design" check_designed "$DESIGNED/valid-proof.json"
+  assert_refused "the invalid proof of the design" "$price"$'\n'"$browser" check_designed "$file"
+  assert_refused "the repaired price" "$browser" \
+    check_designed "$(variant "$file" repaired-price '.success.TEST_Price.proof = "price-1"')"
+  assert_refused "the repaired browser" "$price" \
+    check_designed "$(variant "$file" repaired-browser '.success.TEST_Browser.proof = "browser-1"')"
+  assert_valid "both repaired" check_designed "$(variant "$file" repaired-both \
+    '.success.TEST_Price.proof = "price-1" | .success.TEST_Browser.proof = "browser-1"')"
+  pass "the valid examples of the design pass, and the invalid proof is refused for its evidence only"
+}
+
+test_proof_agrees_with_examines() {
+  local contract of='message.of: must be the examined task of the contract'
+  local head='message.head: must be the examined commit of the contract' no_commit
+  contract=$(reviewer_contract)
+  assert_proof "$contract" '.of = "service-schemas-b"' "$of"
+  assert_proof "$contract" '.of = .worker' "$of"
+  assert_proof "$contract" '.head = "f" * 40' "$head"
+  assert_proof "$contract" '.head = null' "$head"
+  no_commit=$(variant "$contract" contract-no-commit '.examines.head = null')
+  assert_proof "$no_commit" '.head = null' ''
+  assert_proof "$no_commit" '.' "$head"
+  pass "a proof names the examined task and commit"
+}
+
+test_examines_form() {
+  local contract value
+  contract=$(reviewer_contract)
+  for value in back-end front-end devops design requirements; do
+    assert_valid "work $value" check_contract "$(variant "$contract" work ".examines.work = \"$value\"")"
+  done
+  assert_valid "work without a commit" check_contract "$(variant "$contract" no-head '.examines.head = null')"
+  while IFS='|' read -r value reason; do
+    assert_refused "examines $value" "$reason" check_contract "$(variant "$contract" form "$value")"
+  done <<'CASES'
+.examines = "x"|contract.examines: must be an object
+.examines = null|contract.examines: must be an object
+del(.examines.task)|contract.examines.task: is necessary
+del(.examines.head)|contract.examines.head: is necessary
+del(.examines.work)|contract.examines.work: is necessary
+.examines.task = "a/b"|contract.examines.task: is not a task identifier
+.examines.head = "0123456"|contract.examines.head: must be a full commit or null
+.examines.work = "test"|contract.examines.work: must be back-end, front-end, devops, design, or requirements
+.examines.path = "p"|contract.examines."path": is not a field
+.examines.task = .worker|contract.examines.task: must not be the task of the reviewer
+.type = "back-end@v1"|contract.examines: only a reviewer examines a task
+.type = "reviewer-x@v1"|contract.examines: only a reviewer examines a task
+CASES
+  assert_valid "a change of examines" check_message "$(contract_for change)" \
+    "$(variant "$EXAMPLES/valid-change.json" changed-examines '.changed = ["examines"]')"
+  pass "only a reviewer has examines, with an examined task that is not its own"
+}
+
+test_run_names() {
+  local contract value plain
+  contract=$(reviewer_contract)
+  plain=$(variant "$contract" contract-plain 'del(.examines)')
+  for value in a 9 price-1 A.b_c-d "$(printf 'r%.0s' {1..64})"; do
+    assert_proof "$contract" ".success.TEST_Price.proof = \"$value\"" ''
+  done
+  for value in '' . .. .a -a _a 'a b' a/b '../a' 'a\\b' 'a\n' 'a\tb' 'a\u202eb' 'á' "$(printf 'r%.0s' {1..65})"; do
+    assert_proof "$contract" ".success.TEST_Price.proof = \"$value\"" \
+      'message.success.TEST_Price.proof: must be the name of a run'
+  done
+  assert_proof "$contract" 'del(.success.TEST_Price.proof)' 'message.success.TEST_Price.proof: is necessary'
+  assert_proof "$contract" '.success.TEST_Price.state = "pass" | del(.success.TEST_Price.why, .success.TEST_Price.proof)
+    | .verdict = "not-run"' 'message.success.TEST_Price.proof: is necessary'
+  assert_proof "$plain" '.success.TEST_Price.proof = "https://example.com/runs/1"' ''
+  assert_proof "$plain" '.success.TEST_Price.proof = 1' 'message.success.TEST_Price.proof: must be a text'
+  pass "with examines, each pass and each fail names a run"
+}
+
+test_not_run() {
+  local contract plain
+  contract=$(reviewer_contract)
+  plain=$(variant "$contract" contract-plain 'del(.examines)')
+  for contract in "$contract" "$plain"; do
+    assert_proof "$contract" '.' ''
+    assert_proof "$contract" 'del(.success.TEST_Browser.why)' 'message.success.TEST_Browser.why: is necessary'
+    assert_proof "$contract" '.success.TEST_Browser.why = " "' 'message.success.TEST_Browser.why: must be a text'
+    assert_proof "$contract" '.success.TEST_Browser.proof = "browser-1"' \
+      'message.success.TEST_Browser."proof": is not a field'
+    assert_proof "$contract" '.success.TEST_Browser.state = "skip"' \
+      'message.success.TEST_Browser.state: must be pass, fail, or not-run
+message.success.TEST_Browser."why": is not a field
+message.success.TEST_Browser.proof: is necessary'
+  done
+  assert_change result '.success.TEST_PackageAccess.state = "not-run"' \
+    'message.success.TEST_PackageAccess."why": is not a field
+message.success.TEST_PackageAccess.state: must be pass or fail'
+  pass "not-run has a reason and no proof, and a result does not have it"
+}
+
+test_verdict_agrees() {
+  local contract states want verdict
+  contract=$(reviewer_contract)
+  while read -r want states; do
+    for verdict in pass fail not-run; do
+      if [ "$verdict" = "$want" ]; then
+        assert_proof "$contract" "$(verdict_filter "$states" "$verdict")" ''
+      else
+        assert_proof "$contract" "$(verdict_filter "$states" "$verdict")" \
+          'message.verdict: does not agree with the criteria'
+      fi
+    done
+  done <<'CASES'
+pass pass pass
+fail fail fail
+fail pass fail
+fail fail not-run
+fail not-run fail
+not-run pass not-run
+not-run not-run not-run
+CASES
+  pass "the verdict is fail for one failure, else not-run for one criterion that did not run"
+}
+
+verdict_filter() {
+  local price=${1% *} browser=${1#* }
+  printf 'def entry($state): {state: $state} + if $state == "not-run" then {why: "w"}
+    elif $state == "fail" then {proof: "r-1", why: "w"} else {proof: "r-1"} end;
+    .success = {TEST_Price: entry("%s"), TEST_Browser: entry("%s")} | .verdict = "%s"' "$price" "$browser" "$2"
+}
+
 fm_test_run \
   test_document_has_each_example \
   test_valid_examples_pass \
@@ -460,4 +622,10 @@ fm_test_run \
   test_unreadable_contract_permits_only_blocked \
   test_absent_or_broken_input_is_refused \
   test_review_points \
-  test_reviewer_type_is_exact
+  test_reviewer_type_is_exact \
+  test_design_examples \
+  test_proof_agrees_with_examines \
+  test_examines_form \
+  test_run_names \
+  test_not_run \
+  test_verdict_agrees
