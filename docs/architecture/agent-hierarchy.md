@@ -187,7 +187,7 @@ A home connects them to its types in private configuration.
 | `commit-check` | Runs the format, lint, and fast test commands of the project. A ship worker gets it from `config/commit-check`, and a type folder does not yet name it. `git commit --no-verify` skips it, so the PR check and the reviewer must find that. | Partial |
 | `product-design-gate` | Refuses a user interface write until the design skill is open | Active in the user configuration |
 | `slide-check` | Measures text size, overflow, contrast, and list length on each slide | Planned |
-| `named-host` | Permits only the host that the contract names | Planned |
+| `named-host` | Permits only the host that the contract names. [`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the routes that it does not see. | Partial |
 | `proof-check` | Refuses a review result without evidence | Planned |
 | `card-shape` | Refuses a tracker card without the mandatory template | Partial |
 
@@ -241,6 +241,18 @@ A skill that the model cannot open stays required, for example a skill with `dis
 The worker then reports `blocked`.
 The gate treats a skill with `user-invocable: false` as missing, because the start list does not contain it.
 
+### Card shape
+
+`bin/fm-youtrack.sh` runs `bin/fm-card-shape.sh` before it sends a new card, and the header of that script owns the checks.
+[`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the design.
+It is not a session hook, so it applies to each caller of the tracker client.
+
+It does not see these routes:
+
+- A request with the token through another program, a tracker tool of the session, or the web page.
+- A card that gets its text in a second request. A later change of a card is not examined.
+- The meaning of the text. It examines the parts and their form only.
+
 ### Ponytail
 
 Ponytail applies to front-end, back-end, and DevOps work.
@@ -275,6 +287,9 @@ flowchart TD
   R -->|returned, two times at most| P
   R -->|accepted| F([User accepts the deck])
 ```
+
+[`slide-check.md`](slide-check.md) owns the planned measures, the order of the images-only review, and the entry of the skill.
+[`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons.
 
 ### Quality of skills, hooks, and rules - Planned
 
@@ -531,6 +546,9 @@ It uses the system as a user does.
 - A security scan always runs.
 - The reviewer reads the code when the change affects access, secrets, or stored data.
 - The user approves each merge, unless a standing permission of the project says something different.
+
+[`delivery-path.md`](delivery-path.md) owns the planned default delivery path, the proof that a merge needs, and the security scan.
+[`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns its reasons.
 
 ## Observability and KPIs - Partial
 

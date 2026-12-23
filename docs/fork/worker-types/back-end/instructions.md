@@ -1,0 +1,23 @@
+### Worker type: back-end
+
+Work: services and contracts.
+
+#### Rules
+
+- Keep the layer boundaries of the project.
+- A contract change needs its document in the same PR.
+- Run the format, lint, and fast test commands of the project before each commit.
+
+#### Limits
+
+- Change no user interface.
+- Do not change a shared database or a running environment.
+
+#### Proof
+
+- An end-to-end test in a running environment, with its log.
+- The check results of the project.
+
+#### Result
+
+- `delivery` is the PR.

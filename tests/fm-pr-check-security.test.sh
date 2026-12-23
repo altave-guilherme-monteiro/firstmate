@@ -374,7 +374,8 @@ write_task_meta() {
     "worktree=$dir/wt" \
     "project=$dir/project" \
     "kind=ship" \
-    "mode=no-mistakes"
+    "mode=no-mistakes" \
+    "yolo=on"
 }
 
 # Gives the case's copy the remotes origin and backup, both served by
@@ -1707,7 +1708,8 @@ SH
       "worktree=$dir/wt" \
       "project=$dir/project" \
       'kind=ship' \
-      'mode=no-mistakes'
+      'mode=no-mistakes' \
+      'yolo=on'
     cat > "$dir/fakebin/tmux" <<'SH'
 #!/usr/bin/env bash
 exit 0

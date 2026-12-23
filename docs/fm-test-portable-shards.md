@@ -113,20 +113,32 @@ A push to `main` always runs the full suite.
 
 The selection stays full in these cases:
 
-- The diff touches `bin/fm-test-run.sh`, `bin/fm-test-isolation-proof.sh`, a file under `.github/workflows/`, or `tests/lib.sh`.
+- The diff touches `bin/fm-test-run.sh`, `bin/fm-test-isolation-proof.sh`, a file under `.github/workflows/`, or a test helper.
+  A test helper is a `.sh`, `.mjs`, or `.py` file under `tests/` that is not itself a test.
 - The diff touches a path that has no test mapping.
+- The diff deletes a file in `bin/`.
+- Git cannot read the diff.
 - The diff reaches more than `AFFECTED_FULL_THRESHOLD` scripts, which covers the shared libraries that many suites source.
-- The base ref does not exist.
+- The base ref does not exist, or it has no common history with the head.
 
-Each lane job in `.github/workflows/ci.yml` runs a `Select affected tests` step first.
+A moved file counts as a deleted file and a new file, so a move into `docs/` does not hide a changed script.
+
+The `Test scope` job in `.github/workflows/ci.yml` reads `--ci-scope` once, before the test lanes start.
+On a pull request with the exact answer `affected 0`, the test lanes, the macOS job, and the timing aggregate do not start.
+Each other answer, also an empty or unreadable one, starts them all.
+A scope job that failed or was cancelled makes the `Full suite` verdict fail.
+
+When the lanes start, each lane job in `.github/workflows/ci.yml` runs a `Select affected tests` step first.
 The step runs on pull requests only and skips every later step of the job when the lane has no affected script.
-A job with no work still reports success, so the required check names do not change.
-The macOS job runs only when the scope is full or the diff changes a `.sh` file.
+A lane job that starts and has no work still reports success under its usual check name.
+A lane job that does not start has the result `skipped`, and GitHub shows it under its unexpanded name.
+The macOS job does its work only when the scope is full or the diff changes a `.sh` file.
 
 These checks run on every pull request, whatever the diff touches: lint, the coverage guard, and the repo invariants.
 The coverage guard still proves that the lanes cover every `tests/*.test.sh` script, because `--check-coverage` ignores `--affected`.
 The rule changes which suites run and never what a suite checks.
 `tests/fm-test-run.test.sh` holds the selection rule in `test_affected_narrows_and_keeps_full_for_shared_paths`.
+`tests/fm-ci-workflow.test.sh` holds the scope job.
 
 ## Local entry points
 
@@ -141,7 +153,7 @@ A lane that reaches its tier bound needs investigation and a distribution or run
 
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
-| Fast | coverage guard, repo invariants, timing aggregate, Full suite verdict | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
+| Fast | test scope, coverage guard, repo invariants, timing aggregate, Full suite verdict | 5 minutes | Seconds-long local work, so the tripwire only catches a hung runner. |
 | Normal | lint partitions, portable parallel shards, portable serial shards, macOS stock Bash | 30 minutes, one value shared by every job in the tier | One shared hang tripwire keeps every ordinary test and lint lane on the same policy instead of allowing per-lane packing estimates or one-off caps to set the bound. |
 | Heavy | Herdr | family-run step 20 minutes under a 75-minute job-level last-resort backstop | Healthy runs finish in about 7-10 minutes, so the step tripwire fails a wedged suite while the `always()` cleanup and timing upload still run, and the job cap only catches a hang outside that step. |
 
