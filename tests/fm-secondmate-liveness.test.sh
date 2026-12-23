@@ -864,17 +864,11 @@ test_remote_poll_probe_unreachable_preserves_route() {
 }
 
 uptime_signal_of() {
-  local w=$1 setting
+  local w=$1
   shift
-  (
-    export STATE="$w/home/state" FM_HOME="$w/home" FM_DATA_OVERRIDE="$w/home/data" \
-      FM_SSH_BIN="$w/fakebin/ssh" FM_FAKE_SSH_LOG="$w/ssh.log"
-    for setting in "$@"; do export "${setting?}"; done
-    . "$ROOT/bin/fm-secondmate-liveness-lib.sh"
-    fm_secondmate_liveness_probe "$w/home/state/rsm1.meta" rsm1 poll
-    FM_SM_LIVE_SUSPENDED=${FM_TEST_SUSPENDED:-}
-    fm_secondmate_liveness_signal
-  )
+  env STATE="$w/home/state" FM_HOME="$w/home" FM_DATA_OVERRIDE="$w/home/data" \
+    FM_SSH_BIN="$w/fakebin/ssh" FM_FAKE_SSH_LOG="$w/ssh.log" "$@" \
+    bash "$ROOT/tests/fixtures/uptime/probe-signal.sh" "$ROOT" "$w/home/state/rsm1.meta"
 }
 
 test_probe_gives_one_uptime_signal() {
@@ -891,11 +885,8 @@ test_probe_gives_one_uptime_signal() {
   done
   [ "$(uptime_signal_of "$w" FM_FAKE_REMOTE_RC=1)" = unclear ] || fail "a failed probe must give unclear"
   [ "$(uptime_signal_of "$w" FM_FAKE_REMOTE_RC=255)" = unreachable ] || fail "SSH exit 255 must give unreachable"
-  [ "$(
-    . "$ROOT/bin/fm-secondmate-liveness-lib.sh"
-    FM_SM_LIVE_STATUS=skipped FM_SM_LIVE_STATE=unverified-harness FM_SM_LIVE_UNREACHABLE=0
-    fm_secondmate_liveness_signal
-  )" = absent ] || fail "a stopped agent that cannot be started again must give absent"
+  [ "$(uptime_signal_of "$w" FM_FAKE_REMOTE_REPLY=ambiguous FM_TEST_STATE=unverified-harness)" = absent ] \
+    || fail "a stopped agent that cannot be started again must give absent"
   sed -i.bak '/^window=/d' "$w/home/state/rsm1.meta"
   [ -z "$(uptime_signal_of "$w" FM_FAKE_REMOTE_RC=0)" ] || fail "a record without an endpoint must give no signal"
   pass "poll probe: each answer gives one uptime signal"

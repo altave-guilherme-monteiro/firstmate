@@ -1251,7 +1251,7 @@ secondmate_liveness_tick() {
   local tick_marker="$STATE/.secondmate-liveness-tick"
   [ "$(age_of "$tick_marker")" -ge "$SECONDMATE_LIVENESS_SECS" ] || return 0
   touch "$tick_marker" || return 1
-  local now=$(( $(date +%s) )) meta id kind probe_time uptime_alarm
+  local now=$(( $(date +%s) )) meta id kind probe_time uptime_value uptime_alarm
   local bound_marker attempts notify_key reason queued err first_reason='' failed=0
   for meta in "$STATE"/*.meta; do
     [ -e "$meta" ] || continue
@@ -1264,12 +1264,13 @@ secondmate_liveness_tick() {
     fm_secondmate_liveness_lock "$id" || continue
     [ ! -e "$CONFIG/uptime" ] || probe_time=$(date +%s)
     fm_secondmate_liveness_probe "$meta" "$id" poll
-    [ ! -e "$CONFIG/uptime" ] || uptime_record "$id" "${probe_time:-$now}"
+    uptime_value=''
+    [ ! -e "$CONFIG/uptime" ] || uptime_value=$(uptime_record "$id" "${probe_time:-$now}")
     bound_marker="$STATE/.secondmate-relaunch-bound-$id"
     reason='' notify_key='' err=''
     case "$FM_SM_LIVE_STATUS" in
       relaunchable)
-        if [ -e "$bound_marker" ] || [ -L "$bound_marker" ]; then
+        if [ "$uptime_value" = planned ] || [ -e "$bound_marker" ] || [ -L "$bound_marker" ]; then
           :
         elif ! attempts=$(fm_secondmate_liveness_recent_attempts "$id" "$SECONDMATE_LIVENESS_WINDOW_SECS"); then
           err="relaunch ledger is unreadable; endpoint left $FM_SM_LIVE_STATE"
@@ -1344,14 +1345,11 @@ uptime_command() {
 }
 
 uptime_record() {
-  local id=$1 probe_time=$2 signal written
+  local id=$1 probe_time=$2 signal
   signal=$(fm_secondmate_liveness_signal)
   [ -n "$signal" ] || return 0
-  if ! written=$(uptime_command record "$id" "$signal" "$probe_time"); then
-    triage_log "secondmate $id uptime: the signal was not written"
-    return 0
-  fi
-  [ "$written" != planned ] || [ "$FM_SM_LIVE_STATUS" != relaunchable ] || FM_SM_LIVE_STATUS=planned
+  uptime_command record "$id" "$signal" "$probe_time" \
+    || triage_log "secondmate $id uptime: the signal was not written"
 }
 
 # Consecutive wedge-escalation count for a window past FM_WEDGE_DEMAND_INSPECT_COUNT
