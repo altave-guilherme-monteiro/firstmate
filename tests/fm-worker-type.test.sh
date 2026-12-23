@@ -29,6 +29,11 @@ check_home() {
   jq -n --slurpfile home "$1" -f "$PROGRAM" 2>&1
 }
 
+check_both() {
+  jq -n --arg folder back-end --slurpfile type "$EXAMPLES/valid-type.json" \
+    --slurpfile home "$EXAMPLES/valid-home.json" -f "$PROGRAM" 2>&1
+}
+
 variant() {
   local source=$1 target="$TMP_ROOT/$2.json" filter=$3
   shift 3
@@ -174,7 +179,7 @@ test_type_field_forms() {
   assert_change type '.skills[0].open = "last"' 'type.skills[0].open: must be first, ui, end, or any'
   assert_change type '.skills[0].required = true' ''
   assert_change type '.skills[0].required = "true"' 'type.skills[0].required: must be true or false'
-  for value in '[]' '"Bash"' '["Bash,Write"]' '["Bash Write"]' '["mcp__a__b"]' '[1]'; do
+  for value in '[]' '"Bash"' '["Bash,Write"]' '["Bash Write"]' '["mcp__a__b"]' '["bash"]' '[1]'; do
     assert_change type ".tools = $value" 'type.tools: must give one or more names of built-in tools'
   done
   assert_change type '.hooks = []' ''
@@ -287,7 +292,7 @@ check_character() {
 }
 
 test_line_control_and_direction_characters_are_refused() {
-  local bad field kind path start
+  local bad field kind path start end
   local -a fields=(
     'type .model a' 'type .skills[0].name a' 'type .tools[0] A' 'type .limits.forbidden[0] a'
     'home .skills.ponytail /a' 'home .rules[0] /a' 'home .claude.permissions.deny[0] a'
@@ -301,10 +306,12 @@ test_line_control_and_direction_characters_are_refused() {
   )
   for field in "${fields[@]}"; do
     read -r kind path start <<< "$field"
-    check_character "$kind" "$path = \"$start\" + \$bad + \"b\"" '' || fail "$field: the value without a character is refused"
-    for bad in '\n' '\r' '\t' '\u0000' '\u001b' '\u007f' '\u0085' '\u2028' '\u2029' '\u061c' '\u200e' '\u200f' \
-      '\u202a' '\u202e' '\u2066' '\u2069'; do
-      ! check_character "$kind" "$path = \"$start\" + \$bad + \"b\"" "$bad" || fail "$field passes with $bad"
+    for end in 'b' ''; do
+      check_character "$kind" "$path = \"$start\" + \$bad + \"$end\"" '' || fail "$field: the value without a character is refused"
+      for bad in '\n' '\r' '\t' '\u0000' '\u001b' '\u007f' '\u0085' '\u2028' '\u2029' '\u061c' '\u200e' '\u200f' \
+        '\u202a' '\u202e' '\u2066' '\u2069'; do
+        ! check_character "$kind" "$path = \"$start\" + \$bad + \"$end\"" "$bad" || fail "$field passes with $bad before '$end'"
+      done
     done
   done
   for path in "${keys[@]}"; do
@@ -333,21 +340,26 @@ test_hook_content_has_no_hidden_character() {
 test_plugin_folder_rules() {
   local value
   local settings='home.claude.hooks.PreToolUse[0].hooks[0]: names a plugin folder, so it must be in pluginHooks'
-  local plugin='home.claude.pluginHooks["guard@example-plugins"].PreToolUse[0].hooks[0]: only CLAUDE_PLUGIN_ROOT can name the plugin folder'
+  local plugin='home.claude.pluginHooks["guard@example-plugins"].PreToolUse[0].hooks[0]: only CLAUDE_PLUGIN_ROOT is permitted as a plugin variable or a plugin folder'
   local command='.claude.hooks.PreToolUse[0].hooks[0].command'
   local plugin_command='.claude.pluginHooks["guard@example-plugins"].PreToolUse[0].hooks[0].command'
+  local -a cache_folders=(
+    '/a/plugins/cache/m/p/1.0.0/s' '"$HOME/.claude/plugins/cache"/m/p/1.0.0/scan.sh' '/a/plugins//cache/m/p/1/s'
+  )
   for value in '${CLAUDE_PLUGIN_ROOT}/s' '$CLAUDE_PLUGIN_ROOT/s' '${CLAUDE_PLUGIN_DATA}/s' \
-    '/a/plugins/cache/m/p/1.0.0/s'; do
+    "${cache_folders[@]}"; do
     assert_change home "$command = \$v" "$settings" --arg v "$value"
   done
   assert_change home '.claude.hooks.PreToolUse[0].hooks[0].args = ["${CLAUDE_PLUGIN_ROOT}"]' "$settings"
   for value in '${CLAUDE_PLUGIN_DATA}/s' '$CLAUDE_PLUGIN_ROOT_2/s' '${CLAUDE_PLUGIN_ROOT}/s ${CLAUDE_PLUGIN_OPTION_A}' \
-    '/a/plugins/cache/m/p/1.0.0/s'; do
+    '${CLAUDE_PLUGIN_ROOT}/s ${user_config.api_token}' "${cache_folders[@]}"; do
     assert_change home "$plugin_command = \$v" "$plugin" --arg v "$value"
   done
   for value in '"$CLAUDE_PLUGIN_ROOT"/s' 'node -e "process.env.CLAUDE_PLUGIN_ROOT"'; do
     assert_change home "$plugin_command = \$v" '' --arg v "$value"
   done
+  assert_change home '.claude.pluginHooks["guard@example-plugins"].PreToolUse[0].hooks[0].args = ["${user_config.api_token}"]' "$plugin"
+  assert_change home "$command = \$v" '' --arg v '/a/plugins/cached/s'
   assert_change home '.dropped.hooks.Stop[0].hooks[0] = {type: "command", command: "/a/plugins/cache/${CLAUDE_PLUGIN_DATA}"}' ''
   pass "only the plugin root variable can name a plugin folder, and only for a plugin"
 }
@@ -367,6 +379,7 @@ test_absent_or_broken_input_is_refused() {
   assert_refused "empty type" 'type: must be an object' check_type "$empty"
   assert_refused "empty home" 'home: must be an object' check_home "$empty"
   assert_refused "two homes" 'home: must be an object' check_home "$two"
+  assert_refused "a type and a home" 'input: give a type or a home, not the two' check_both
   ! check_type "$broken" > /dev/null || fail "broken JSON passed"
   ! jq -n -f "$PROGRAM" > /dev/null 2>&1 || fail "a call without a file passed"
   ! jq -n --slurpfile type "$EXAMPLES/valid-type.json" -f "$PROGRAM" > /dev/null 2>&1 \

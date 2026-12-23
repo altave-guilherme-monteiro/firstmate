@@ -6,6 +6,7 @@ def tool_name: matches("^[A-Z][A-Za-z]*\\z");
 def plugin_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*\\z");
 def event_name: matches("^[A-Za-z]+\\z");
 def absolute_path: one_line and startswith("/");
+def plugin_cache: "/plugins/+cache(?![A-Za-z0-9_-])";
 def list_of(check): type == "array" and all(.[]; check);
 def some(check): list_of(check) and length > 0;
 
@@ -92,13 +93,13 @@ def plugin_hook_problems:
   | if .key | plugin_name | not then "\($at): is not a name@source"
     else
       .value
-      | event_problems($at; "CLAUDE_PLUGIN_(?!ROOT(?![A-Za-z0-9_]))|/plugins/cache/"; "only CLAUDE_PLUGIN_ROOT can name the plugin folder")
+      | event_problems($at; "CLAUDE_PLUGIN_(?!ROOT(?![A-Za-z0-9_]))|\\$\\{user_config\\.|\(plugin_cache)"; "only CLAUDE_PLUGIN_ROOT is permitted as a plugin variable or a plugin folder")
     end;
 
 def claude_problems:
   only("home.claude"; ["hooks", "pluginHooks", "permissions"]),
   (select(has("hooks")) | .hooks
-    | event_problems("home.claude.hooks"; "CLAUDE_PLUGIN_|/plugins/cache/"; "names a plugin folder, so it must be in pluginHooks")),
+    | event_problems("home.claude.hooks"; "CLAUDE_PLUGIN_|\(plugin_cache)"; "names a plugin folder, so it must be in pluginHooks")),
   may("home.claude"; "pluginHooks", "permissions"; type == "object"; "must be an object"),
   (.pluginHooks | objects | plugin_hook_problems),
   (.permissions | objects
@@ -135,7 +136,8 @@ def home_problems:
   end;
 
 $ARGS.named as $input
-| [if $input.type != null then $input.type | single | type_problems($input.folder)
+| [if $input.type != null and $input.home != null then "input: give a type or a home, not the two"
+   elif $input.type != null then $input.type | single | type_problems($input.folder)
    else $input.home // [] | single | home_problems
    end]
 | report
