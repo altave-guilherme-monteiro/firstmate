@@ -40,7 +40,7 @@ fm_tenant_wrap() {
   wrapped="$wrapped --worktree $(shell_quote "$worktree") --code $(shell_quote "$code")"
   wrapped="$wrapped --scratch $(shell_quote "$scratch") --launch-dir $(shell_quote "$launch_dir")"
   for path in "$@"; do
-    [ ! -e "$path" ] || wrapped="$wrapped --visible $(shell_quote "$path")"
+    { [ ! -e "$path" ] && [ ! -L "$path" ]; } || wrapped="$wrapped --visible $(shell_quote "$path")"
   done
   printf '%s -- %s' "$wrapped" "$(shell_quote "$command")"
 }
