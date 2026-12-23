@@ -58,7 +58,7 @@ fm_lead_residue_paths() {
 }
 
 fm_lead_residue_clone_landed() {
-  local repo=$1 stashes copies copy head unlanded dirty
+  local repo=$1 stashes copies copy unlanded dirty
   [ ! -L "$repo" ] && [ -d "$repo/.git" ] && [ ! -L "$repo/.git" ] || return 1
   [ ! -e "$repo/.git/modules" ] || return 1
   stashes=$(git -C "$repo" stash list) || return 1
@@ -69,10 +69,6 @@ fm_lead_residue_clone_landed() {
     dirty=$(git -C "$copy" status --porcelain --untracked-files=all) || return 1
     [ -z "$dirty" ] || return 1
   done < <(printf '%s\n' "$copies" | sed -n 's/^worktree //p')
-  while IFS= read -r head; do
-    unlanded=$(git -C "$repo" log -1 --format=%h "$head" --not --remotes=origin) || return 1
-    [ -z "$unlanded" ] || return 1
-  done < <(printf '%s\n' "$copies" | sed -n 's/^HEAD //p')
   unlanded=$(git -C "$repo" log -1 --format=%h --all --not --remotes=origin) || return 1
   [ -z "$unlanded" ]
 }
