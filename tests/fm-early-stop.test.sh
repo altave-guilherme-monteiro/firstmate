@@ -544,14 +544,22 @@ test_a_stop_runs_no_shell_trap_of_the_worker() {
   pass "a stop runs no shell trap of a process of the worker"
 }
 
+pid_like() {
+  pgrep -f "$1" | head -1
+}
+
+runs_like() {
+  [ -n "$(pid_like "$1")" ]
+}
+
 test_the_children_of_a_nested_session_holder_continue() {
   local holder kept
   make_world nested
-  start_agent "$H" fix-a1 ship "$W/bin/claude" "$W/agent.sh" "$W/nested.signals" sleep 300
-  wait_until has_child "$AGENT" nested.signals || fail "the nested session did not start"
-  holder=$(child_of "$AGENT" nested.signals)
-  wait_until has_child "$holder" 'sleep 300' || fail "the child of the nested session did not start"
-  kept=$(child_of "$holder" 'sleep 300')
+  start_agent "$H" fix-a1 ship "$W/bin/claude" "$W/agent.sh" "$W/nested.signals" sleep 300.7
+  wait_until runs_like '^sleep 300.7' || fail "the child of the nested session did not start"
+  holder=$(pid_like "^$W/bin/claude $W/agent.sh $W/nested.signals")
+  kept=$(pid_like '^sleep 300.7')
+  [ -n "$holder" ] || fail "the nested session did not start"
   make_lead_home "$H" "$W/lead-home"
   printf '%s\n' "$holder" >"$W/lead-home/state/.lock"
   measure_times 3 1000
@@ -561,21 +569,19 @@ test_the_children_of_a_nested_session_holder_continue() {
 }
 
 test_text_in_an_argument_is_not_a_heavy_command() {
-  local lead shell quoted lines real
+  local quoted lines real
   make_world text
   printf '%s\n' 'while :; do sleep 0.2; done' >"$W/wait.sh"
   # shellcheck disable=SC2016
   start_agent "$H" lead1 secondmate bash -c 'bash "$1" "fix (shellcheck) warnings" &
     bash "$1" "$(printf "one\nshellcheck two")" &
     bash -c "exec -a shellcheck sleep 300.5" & wait' _ "$W/wait.sh"
-  lead=$AGENT
-  wait_until has_child "$lead" 'exec -a' || fail "the commands did not start"
-  shell=$(child_of "$lead" 'exec -a')
-  wait_until has_child "$shell" '^shellcheck 300.5' || fail "the commands did not start"
-  quoted=$(child_of "$shell" 'fix .shellcheck')
-  lines=$(child_of "$shell" 'shellcheck two')
-  real=$(child_of "$shell" '^shellcheck 300.5')
-  { [ -n "$quoted" ] && [ -n "$lines" ] && [ -n "$real" ]; } || fail "a command is missing"
+  wait_until runs_like '^shellcheck 300.5' || fail "the heavy command did not start"
+  wait_until runs_like "^bash $W/wait.sh fix" || fail "the quoted command did not start"
+  wait_until runs_like "^bash $W/wait.sh one" || fail "the two-line command did not start"
+  quoted=$(pid_like "^bash $W/wait.sh fix")
+  lines=$(pid_like "^bash $W/wait.sh one")
+  real=$(pid_like '^shellcheck 300.5')
   measure_times 3 1000
   ! process_running "$real" || fail "a heavy command did not stop"
   { process_running "$quoted" && process_running "$lines"; } || fail "text in an argument counted as a heavy command"
