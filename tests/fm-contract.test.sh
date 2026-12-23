@@ -400,6 +400,36 @@ test_absent_or_broken_input_is_refused() {
   pass "an empty, double, or broken file is refused"
 }
 
+test_review_points() {
+  local value
+  for value in 2028-02-29T00:00Z 2026-12-31T23:59:59Z; do
+    assert_change wait ".until = \"$value\"" ''
+  done
+  for value in 2026-02-30T00:00Z 2026-13-01T00:00Z 2026-00-10T00:00Z 2026-12-23T24:00Z 2026-12-23T05:60Z 2026-12-23T05:00:60Z; do
+    assert_change wait ".until = \"$value\"" 'message.until: must be a UTC time such as 2026-12-23T05:00Z'
+  done
+  assert_change result '.success.TEST_PackageAccess.why = 1' 'message.success.TEST_PackageAccess.why: must be a text'
+  assert_change result '.record = {"a": " "}' 'message.record: each value must be a text, a number, or a boolean'
+  assert_change contract '.record = {"a": ""}' 'contract.record: each value must be a text, a number, or a boolean'
+  for value in medium High ''; do
+    assert_change contract ".priority = \"$value\"" 'contract.priority: must be high, normal, or low'
+  done
+  assert_change contract '.memory.a = "not related"' ''
+  for value in unused related 'not used' ''; do
+    assert_change contract ".memory.a = \"$value\"" 'contract.memory: each value must be used or not related'
+  done
+  pass "a time is real, and each listed value is exact"
+}
+
+test_reviewer_type_is_exact() {
+  local other
+  other=$(variant "$EXAMPLES/valid-contract.json" reviewer-x '.type = "reviewer-x@v1"')
+  assert_valid "a result of reviewer-x" check_message "$other" "$EXAMPLES/valid-result.json"
+  assert_refused "a proof of reviewer-x" 'message.type: only a reviewer sends a proof' \
+    check_message "$other" "$(variant "$EXAMPLES/valid-proof.json" reviewer-x-proof '.worker = "service-schemas-a"')"
+  pass "a type that only starts like reviewer is not a reviewer"
+}
+
 fm_test_run \
   test_document_has_each_example \
   test_valid_examples_pass \
@@ -413,4 +443,6 @@ fm_test_run \
   test_message_form \
   test_message_against_contract \
   test_unreadable_contract_permits_only_blocked \
-  test_absent_or_broken_input_is_refused
+  test_absent_or_broken_input_is_refused \
+  test_review_points \
+  test_reviewer_type_is_exact

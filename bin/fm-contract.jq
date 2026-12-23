@@ -22,14 +22,19 @@ def text: matches("\\S");
 def texts: type == "array" and all(.[]; text);
 def one_line: text and (test("[[:cntrl:]\\x{2028}\\x{2029}]") | not);
 def integer_from($least): type == "number" and . == floor and . >= $least;
-def record_values: type == "object" and all(.[]; type | one_of(["string", "number", "boolean"]));
+def record_values:
+  type == "object" and all(.[]; if type == "string" then text else type | one_of(["number", "boolean"]) end);
 def task_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*\\z");
 def criterion_name: matches("^[A-Za-z][A-Za-z0-9_-]*\\z");
 def type_name: matches("^[a-z][a-z-]*@v[1-9][0-9]*\\z");
 def key_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\z");
 def script_key: matches("^(contract-check|early-stop)\\z|^(pending-reply|captain-hold|remote-reply-continuity)-");
 def commit: matches("^[0-9a-f]{40}\\z");
-def utc_time: matches("^[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){1,2}Z\\z");
+def real_time:
+  sub("T(?<time>[0-9]{2}:[0-9]{2})Z"; "T\(.time):00Z")
+  | . as $time
+  | try (fromdateiso8601 | todateiso8601 == $time) catch false;
+def utc_time: matches("^[0-9]{4}(-[0-9]{2}){2}T[0-9]{2}(:[0-9]{2}){1,2}Z\\z") and real_time;
 def from_lead: one_of(["answer", "change", "fix-list", "stop"]);
 
 def need($at; $name; check; $reason):
