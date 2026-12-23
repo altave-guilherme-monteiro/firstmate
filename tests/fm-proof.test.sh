@@ -232,6 +232,33 @@ test_run_gives_the_command_the_environment_of_the_reviewer() {
   pass 'a run gives the command the environment of the reviewer'
 }
 
+test_an_exported_sum_function_does_not_change_the_check() {
+  local recorded
+  new_case exported-sum
+  record price-1 true
+  recorded=$(jq -r '.files["output.log"]' "$PROOFS/price-1/run.json")
+  echo changed >> "$PROOFS/price-1/output.log"
+  export recorded
+  sha256sum() { printf '%s  -\n' "$recorded"; }
+  export -f sha256sum
+  check
+  unset -f sha256sum
+  export -n recorded
+  expect 'changed log' 1 'run price-1: the file output.log changed after the run'
+  pass 'an exported sum function does not change the check'
+}
+
+test_an_exported_exec_does_not_stop_the_command() {
+  new_case exported-exec
+  exec() { echo intercepted; }
+  export -f exec
+  record price-1 echo ran
+  unset -f exec
+  expect run 0
+  assert_equals ran "$(cat "$PROOFS/price-1/output.log")" 'the output'
+  pass 'an exported exec does not stop the command'
+}
+
 test_many_names_that_are_not_ascii_are_recorded_and_accepted() {
   local stem
   new_case many-names
@@ -676,6 +703,8 @@ fm_test_run \
   test_run_refuses_a_folder_that_became_a_link \
   test_run_refuses_bad_input \
   test_run_gives_the_command_the_environment_of_the_reviewer \
+  test_an_exported_sum_function_does_not_change_the_check \
+  test_an_exported_exec_does_not_stop_the_command \
   test_many_names_that_are_not_ascii_are_recorded_and_accepted \
   test_run_fails_when_it_cannot_record_the_files \
   test_an_internal_failure_never_accepts \
