@@ -19,7 +19,7 @@ from enum import Enum
 from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
-from typing import Iterator, Optional, Sequence
+from typing import Iterator, Optional, Sequence, Union
 
 MAX_CLAIM_CHARACTERS = 200
 MIN_CLAIM_WORDS = 3
@@ -92,6 +92,7 @@ DATE = r"\d{4}-\d\d-\d\d"
 EVIDENCE_LINE = re.compile(rf"([+-]) ({DATE}) (seen|told|heard) (\S+)(?: (.+))?")
 DIFFERENT_LINE = re.compile(rf"~ {DATE} [0-9a-f]{{8}} .+")
 PIECE_FIELD = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*):(?: (.*))?")
+PRIVATE_KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY")
 LESSON_FORM = re.compile(r"(when|if) .+, .+ because .+")
 SEEN_RESULT = re.compile(r"\S => \S")
 CLAIM_KEY = re.compile(r"(work|personal)/claims/[A-Za-z0-9_][A-Za-z0-9._-]*/[0-9a-f]{8}")
@@ -736,12 +737,12 @@ def within_limit(lines: Sequence[str], limit: int) -> list[str]:
     return list(lines)
 
 
-def cut_to_limit(lines: Sequence[str], limit: int) -> list[str]:
+def cut_to_limit(lines: Sequence[str], limit: int, advice: str = "use a higher limit") -> list[str]:
     if len(within_limit(lines, limit)) == len(lines):
         return list(lines)
-    longest_more_line = f"{len(lines)} more; use a higher limit"
+    longest_more_line = f"{len(lines)} more; {advice}"
     shown = within_limit(lines, limit - token_cost(longest_more_line))
-    return [*shown, f"{len(lines) - len(shown)} more; use a higher limit"]
+    return [*shown, f"{len(lines) - len(shown)} more; {advice}"]
 
 
 ADD_FIELDS = frozenset(field.name for field in fields(AddRequest))
@@ -834,6 +835,15 @@ def command_contradict(arguments: Sequence[str]) -> None:
     add_evidence_line(Sign.AGAINST, "contradict", arguments)
 
 
+def has_line(claim: Claim, evidence: Evidence) -> bool:
+    return any(replace(line, note=evidence.note) == evidence for line in claim.evidence)
+
+
+def require_end_after_start(tenant: Tenant, claim: Claim, ended: str) -> None:
+    if ended < claim.valid_from:
+        raise Refusal(f"{tenant.name}/{claim.id}: the end date {ended} is before the valid_from {claim.valid_from}")
+
+
 def duplicate_successor(
     tenant: Tenant, present: Claim, request: AddRequest, evidence: Evidence
 ) -> tuple[Claim, list[Claim]]:
@@ -842,7 +852,7 @@ def duplicate_successor(
         raise Refusal(f"{tenant.name}/{present.id} has the same words and the kind {present.kind.value}")
     if request.review_by:
         date_of("review_by", request.review_by)
-    if present.kind is Kind.QUESTION or is_repeat(present, evidence):
+    if present.kind is Kind.QUESTION or has_line(present, evidence):
         return present, []
     joined = with_evidence(present, evidence, request.review_by)
     return joined, [joined]
@@ -869,11 +879,13 @@ def command_replace(arguments: Sequence[str]) -> None:
     present = same_claim(others, old.subject, request.claim)
     if present:
         successor, added = duplicate_successor(others, present, request, evidence)
-        written = [replace(old, ended=f"{evidence.date} {successor.id}"), *added]
+        ended = evidence.date
     else:
         as_new = replace(request, kind=request.kind or old.kind.value)
         successor = new_claim(others, old.subject, as_new, replaces=old.id)
-        written = [successor, replace(old, ended=f"{successor.valid_from} {successor.id}")]
+        added, ended = [successor], successor.valid_from
+    require_end_after_start(tenant, old, ended)
+    written = [replace(old, ended=f"{ended} {successor.id}"), *added]
     write_claims(tenant.root, Path(git_dir), written, f"replace {old.key}")
     if origin_is_absent(data_dir, request.origin):
         print(f"the origin is not in this home: {request.origin}", file=sys.stderr)
@@ -883,7 +895,7 @@ def command_replace(arguments: Sequence[str]) -> None:
 def joined_claim(tenant: Tenant, claim: Claim, request: AddRequest, evidence: Evidence) -> Optional[Claim]:
     if checked_kind(request.kind) is not claim.kind:
         raise Refusal(f"{tenant.name}/{claim.id} has the same words and the kind {claim.kind.value}")
-    if any(replace(line, note=evidence.note) == evidence for line in claim.evidence) or is_repeat(claim, evidence):
+    if has_line(claim, evidence) or is_repeat(claim, evidence):
         return None
     if claim.kind is Kind.QUESTION:
         raise Refusal(f"{tenant.name}/{claim.id} is a question; replace it with its answer")
@@ -957,15 +969,35 @@ def read_pieces(path: Path, key: str) -> tuple[list[tuple[str, str]], list[str]]
     return pieces, empty
 
 
+def hidden_line(line: str, secret: str) -> str:
+    notice = f"possible secret ({secret}); the text is not shown"
+    field = PIECE_FIELD.fullmatch(line)
+    return f"{field[1]}: {notice}" if field and not secret_in(field[1]) else notice
+
+
+def masked(lines: Sequence[str]) -> Iterator[str]:
+    in_private_key = False
+    for line in lines:
+        secret = "private key" if in_private_key else secret_in(line)
+        if secret == "private key":
+            in_private_key = not PRIVATE_KEY_END.search(line)
+        yield hidden_line(line, secret) if secret else line
+
+
+def command_mask(arguments: Sequence[str]) -> None:
+    text = Path(arguments[0]).read_bytes().decode("utf-8", "surrogateescape")
+    sys.stdout.buffer.write("\n".join(masked(text.split("\n"))).encode("utf-8", "surrogateescape"))
+
+
 def command_pieces(arguments: Sequence[str]) -> None:
     root, key = arguments
     pieces, empty = read_pieces(Path(root) / f"{key}.md", key)
-    for number, (name, value) in enumerate(pieces, 1):
-        print(f"{number} {name}: {value}")
+    for number, line in enumerate(masked([f"{name}: {value}" for name, value in pieces]), 1):
+        print(f"{number} {line}")
     print(f"empty fields: {', '.join(empty) or 'none'}")
 
 
-def parse_move_line(text: str, key: str, piece_count: int) -> tuple[frozenset[int], Optional[tuple[str, AddRequest]]]:
+def parse_move_line(text: str, key: str, piece_count: int) -> tuple[frozenset[int], Union[str, tuple[str, AddRequest]]]:
     data = load_line(text)
     if not isinstance(data, dict):
         raise Refusal("the line is not a JSON object")
@@ -983,7 +1015,8 @@ def parse_move_line(text: str, key: str, piece_count: int) -> tuple[frozenset[in
         raise Refusal("a line with leave_out has no other field")
     if not isinstance(reason, str) or len(reason.split()) < MIN_REASON_WORDS:
         raise Refusal("leave_out needs a reason of three words or more")
-    return frozenset(numbers), None
+    require_clean("leave_out", reason)
+    return frozenset(numbers), reason
 
 
 def moved_claim(tenant: Tenant, key: str, subject: str, request: AddRequest) -> tuple[Optional[Claim], bool]:
@@ -1007,7 +1040,7 @@ def command_move(arguments: Sequence[str]) -> None:
     root, git_dir, data_dir, name, key, list_path = arguments
     require_committed_note(Path(root), key)
     pieces, _ = read_pieces(Path(root) / f"{key}.md", key)
-    lines: list[tuple[int, frozenset[int], Optional[tuple[str, AddRequest]]]] = []
+    lines: list[tuple[int, frozenset[int], Union[str, tuple[str, AddRequest]]]] = []
     for number, line in enumerate(list_lines(Path(list_path)), 1):
         if not line.strip():
             continue
@@ -1022,9 +1055,11 @@ def command_move(arguments: Sequence[str]) -> None:
     tenant = read_tenant(Path(root), name)
     changed: dict[str, Claim] = {}
     outcomes: Counter[str] = Counter()
-    for number, _, proposed in lines:
-        if proposed is None:
+    reasons: list[str] = []
+    for number, numbers, proposed in lines:
+        if isinstance(proposed, str):
             outcomes["left"] += 1
+            reasons.append(f"left out {','.join(map(str, sorted(numbers)))}: {proposed}")
             continue
         subject, request = proposed
         try:
@@ -1039,7 +1074,8 @@ def command_move(arguments: Sequence[str]) -> None:
             tenant = replace(tenant, claims=(*(c for c in tenant.claims if c.key != claim.key), claim))
     counts = f"{outcomes['new']} new claims, {outcomes['joined']} joined, {outcomes['left']} left out"
     message = f"move {key}: {len(pieces)} pieces, {counts}"
-    write_claims(tenant.root, Path(git_dir), list(changed.values()), message, removed=[f"{key}.md"])
+    body = "\n".join([message, "", *reasons]) if reasons else message
+    write_claims(tenant.root, Path(git_dir), list(changed.values()), body, removed=[f"{key}.md"])
     print(f"moved {key}: {len(pieces)} pieces = all named; {counts}")
 
 
@@ -1170,9 +1206,7 @@ def command_find(arguments: Sequence[str]) -> None:
     tenant = read_tenant(Path(root), name)
     matches, hidden = find_claims(tenant, question, "replaced" in values)
     lines = [f"{describe(tenant, claim)} [{claim.subject}]" for claim in matches]
-    shown = within_limit(lines, limit)
-    if len(shown) < len(lines):
-        shown = [*shown, f"{len(lines) - len(shown)} more; use other words or a higher limit"]
+    shown = cut_to_limit(lines, limit, "use other words or a higher limit")
     if hidden:
         shown = [*shown, f"hidden unverified claims past the review date: {hidden}; use replaced=yes"]
     for line in shown:
@@ -1256,6 +1290,7 @@ COMMANDS = {
     "find": command_find,
     "review": command_review,
     "import": command_import,
+    "mask": command_mask,
     "pieces": command_pieces,
     "move": command_move,
     "moved": command_moved,

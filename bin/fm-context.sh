@@ -34,7 +34,8 @@ Usage:
   fm-context.sh get <key> [<field>]
       Print the note, or only the value of one field. For a claim, print
       "level: <level>" above the note. A claim also has the short key
-      <tenant>/<id>.
+      <tenant>/<id>. For a note below facts/ or decisions/, get and move show a
+      line with a possible secret as a notice, without its text.
   fm-context.sh set <key> source=<source> [<field>=<value>...]
       Create the note, or replace the named fields. Other fields and the body
       stay. Each write makes one Git commit.
@@ -68,8 +69,9 @@ Usage:
       Without a list file, print the numbered pieces of an old note. With one,
       write its claims and remove the note, in one commit. Each line of the
       file has pieces, a list of piece numbers, and either the fields of an
-      import line or leave_out with a reason of three words or more. Nothing
-      changes while one piece has no line or one claim is refused. set does not
+      import line or leave_out with a reason of three words or more. The commit
+      message keeps each reason. Nothing changes while one piece has no line,
+      one claim is refused, or one reason has a possible secret. set does not
       write facts/ or decisions/.
   fm-context.sh find <tenant> <word>... [limit=<tokens>] [replaced=yes]
       Print the current claims of all subjects with the most words of the
@@ -211,12 +213,15 @@ cmd_get() {
     claims moved "$STORE" "$key" || exit 1
   fi
   [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
+  local text show=(cat --)
+  [[ ! $key =~ $OLD_KEY_PATTERN ]] || show=(claims mask)
   if [ "$#" -eq 1 ]; then
     [ -z "$level" ] || printf 'level: %s\n' "$level"
-    cat -- "$NOTE_FILE"
+    "${show[@]}" "$NOTE_FILE"
     return
   fi
   [[ $2 =~ $FIELD_PATTERN ]] || die "invalid field name: $2"
+  text=$("${show[@]}" "$NOTE_FILE") || exit 1
   awk -v name="$2" '
     NR == 1 { if ($0 != "---") exit; next }
     $0 == "---" { exit }
@@ -228,7 +233,7 @@ cmd_get() {
       exit
     }
     END { exit !found }
-  ' "$NOTE_FILE" || die "no field '$2' in $key"
+  ' <<<"$text" || die "no field '$2' in $key"
 }
 
 require_scope() {

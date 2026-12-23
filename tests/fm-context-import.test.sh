@@ -473,7 +473,43 @@ test_find_in_1000_claims_is_fast() {
   pass "find with 1000 claims ends in less than two seconds"
 }
 
+test_move_keeps_the_reason_of_each_left_out_line() {
+  local key=personal/facts/heating out
+  new_move_world move-reasons
+  old_note heating "$HEATING"
+  printf '%s\n%s\n' "$(left_line 1)" "$(left_line 2,3,4 'the data is out of date')" > "$LIST"
+  context move "$key" "$LIST" >/dev/null || fail "move"
+  out=$(git -C "$STORE" log -1 --format=%B)
+  assert_contains "$out" "left out 1: the title repeats the subject" "the first reason is not in the store"
+  assert_contains "$out" "left out 2,3,4: the data is out of date" "the second reason is not in the store"
+  old_note heating "$HEATING"
+  printf '%s\n%s\n' "$(left_line 1)" "$(left_line 2,3,4 "the pass""word is kq777zm77 now")" > "$LIST"
+  refuses "line 2: leave_out has a possible secret" "a secret in a reason" move "$key" "$LIST"
+  pass "move keeps the reason of each left out line, and refuses a secret in it"
+}
+
+test_move_and_get_do_not_show_a_secret_of_an_old_note() {
+  local key=personal/facts/router out text
+  new_move_world move-secret
+  old_note router "---\ntitle: Router\npass""word: kq777zm77\nsource: user\n---\nThe key follows.\n-----BEGIN PRIV""ATE KEY-----\nqqqq/wwww\n-----END PRIV""ATE KEY-----\nAfter the key.\n"
+  for text in "$(context move "$key")" "$(context get "$key")"; do
+    assert_not_contains "$text" "kq777zm77" "the secret is shown"
+    assert_not_contains "$text" "qqqq/wwww" "a line of the private key is shown"
+    assert_contains "$text" "password: possible secret (named secret); the text is not shown" "the field is not named"
+    assert_contains "$text" "Router" "a clean line is not shown"
+    assert_contains "$text" "After the key." "a line after the key is not shown"
+  done
+  out=$(context get "$key" password) || fail "get of the field"
+  assert_equals "possible secret (named secret); the text is not shown" "$out" "get of a secret field"
+  assert_equals "Router" "$(context get "$key" title)" "get of a clean field"
+  old_note clean '---\ntitle: Clean\n---\nThe text has no line break at the end.'
+  assert_equals "$(cat "$STORE/personal/facts/clean.md")" "$(context get personal/facts/clean)" "a clean note changed"
+  pass "move and get do not show a possible secret of an old note"
+}
+
 fm_test_run \
+  test_move_keeps_the_reason_of_each_left_out_line \
+  test_move_and_get_do_not_show_a_secret_of_an_old_note \
   test_import_gives_the_report_of_the_design \
   test_import_of_330_lines_adds_up \
   test_import_refuses_bad_lines_and_mappings \

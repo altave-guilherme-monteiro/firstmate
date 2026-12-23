@@ -309,11 +309,11 @@ test_find_gives_the_lines_of_the_design() {
     || fail "heard"
   first='193810ec confirmed: The packer version of the demo project is 5.0. [build-tools]'
   second='60e3fea3 open: Does the packer support two targets? [build-tools]'
-  out=$(context find personal packer version limit=60) || fail "find"
+  out=$(context find personal packer version limit=70) || fail "find"
   [ "$out" = "$first
 $second
 1 more; use other words or a higher limit" ] || fail "find"$'\n'"$out"
-  out=$(context find personal packer version limit=60 replaced=yes) || fail "find replaced"
+  out=$(context find personal packer version limit=70 replaced=yes) || fail "find replaced"
   [ "$out" = "$first
 c7d03b16 replaced: The packer version of the demo project is 4.2. [build-tools]
 2 more; use other words or a higher limit" ] || fail "find replaced"$'\n'"$out"
@@ -1001,7 +1001,52 @@ personal/items/bare: no front matter" ] || fail "check"$'\n'"$out"
   pass "list, check and set know the claims"
 }
 
+test_replace_into_a_duplicate_keeps_the_closing_evidence() {
+  local key today
+  today=$(days_from_today 0)
+  new_world join-evidence
+  key=$(key_of kind=fact "claim=$OLD_PACKER" how=told origin=https://example.com/packer)
+  context contradict "$key" how=told origin=https://example.com/news note='The news page gives version 5.0' \
+    >/dev/null || fail "contradict"
+  write_note "$CLAIMS_DIR/bbbbbbbb" fact "$NEW_PACKER" "" '+ 2026-01-01 told user'
+  commit_store
+  context replace "$key" "claim=$NEW_PACKER" how=told origin=user >/dev/null || fail "replace into the duplicate"
+  assert_contains "$(cat "$STORE/$CLAIMS_DIR/bbbbbbbb.md")" "+ $today told user" "the successor lost the evidence line"
+  pass "replace into a duplicate keeps the new evidence line"
+}
+
+test_replace_refuses_an_end_before_the_start() {
+  local key
+  new_world ended-order
+  key=$(key_of kind=fact "claim=$OLD_PACKER" how=told origin=user)
+  refuses "is before the valid_from" "an old valid_from" \
+    replace "$key" "claim=$NEW_PACKER" how=told origin=user valid_from=2026-01-01
+  write_note "$CLAIMS_DIR/bbbbbbbb" fact "$NEW_PACKER" "" '+ 2026-01-01 told user'
+  commit_store
+  refuses "is before the valid_from" "an old evidence date for a duplicate" \
+    replace "$key" "claim=$NEW_PACKER" how=told origin=user date=2026-01-01
+  pass "replace refuses an end date before the start date of the claim"
+}
+
+test_find_counts_its_last_line_in_the_limit() {
+  local out claim limit
+  new_world find-limit
+  for claim in 'The packer version of the demo project is 5.0.' 'The packer keeps seven old outputs.' \
+    'The packer needs a network for the first run.'; do
+    context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" >/dev/null || fail "add: $claim"
+  done
+  for limit in 40 50 60 70; do
+    out=$(context find personal packer "limit=$limit") || fail "find"
+    assert_contains "$out" "more; use other words or a higher limit" "limit $limit cuts the output"
+    [ "$(tokens_of "$out")" -le "$limit" ] || fail "find: $(tokens_of "$out") tokens are above $limit"
+  done
+  pass "find counts the line of the other claims in its limit"
+}
+
 fm_test_run \
+  test_replace_into_a_duplicate_keeps_the_closing_evidence \
+  test_replace_refuses_an_end_before_the_start \
+  test_find_counts_its_last_line_in_the_limit \
   test_add_brief_and_get_show_the_design_examples \
   test_each_row_of_the_level_table \
   test_add_refuses_an_equal_claim \
