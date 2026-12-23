@@ -60,6 +60,10 @@ Usage:
       name, a tab, and a subject of the store. A claim that is in the store gets
       the evidence of the line. A decision or lesson needs no reason here.
       Exit 1 when a line was refused.
+  fm-context.sh review <tenant>
+      Print one line for each case to examine: a disputed claim, an unknown
+      reason, a claim past review_by, a lesson with three sources, a pair that
+      was declared different, a possible duplicate, and a damaged note.
   fm-context.sh move <tenant>/<facts|decisions>/<name> [<list file>]
       Without a list file, print the numbered pieces of an old note. With one,
       write its claims and remove the note, in one commit. Each line of the
@@ -434,6 +438,13 @@ cmd_move() {
   claims move "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "${key%%/*}" "$key" "$2"
 }
 
+cmd_review() {
+  [ "$#" -eq 1 ] || usage_error
+  load_config
+  require_claim_tenant "$1"
+  claims review "$STORE" "$1"
+}
+
 cmd_list() {
   local folder
   [ "$#" -le 1 ] || usage_error
@@ -518,7 +529,7 @@ cmd_check() {
 
 case "${1:-}" in
   confirm|contradict|replace) cmd_change "$@" ;;
-  get|set|add|brief|find|import|move|list|check)
+  get|set|add|brief|find|review|import|move|list|check)
     verb=$1
     shift
     "cmd_$verb" "$@"
