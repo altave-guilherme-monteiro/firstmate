@@ -1357,6 +1357,8 @@ The condition must be true in three measurements in sequence, and after each act
 A process belongs to a task only with two facts.
 It has the launch marker and the task environment of the last start of the task.
 It is also on the terminal of the recorded endpoint, or it has no terminal and its directory is in the copy of the task.
+A process with no terminal must also have the terminal variables of that endpoint, such as `TMUX_PANE` or `HC_TERMINAL_ID`.
+A heavy test with other terminal variables continues, and the machine writes one record.
 An agent must be on the recorded terminal, and the machine can read that terminal for the `tmux`, `herdr`, and `hc` backends only.
 A program of the user can inherit the marker from a terminal server that a worker started, and the second fact keeps it safe.
 Thus these heavy tests are not found: a detached test outside the copy, and a test in a terminal server that the worker started.

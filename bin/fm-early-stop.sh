@@ -31,6 +31,7 @@ fm_es_usage() {
     'One action stops the heavy tests of identified agents. When there are none, one action stops the' \
     'newest identified ship or scout worker. An agent is identified only by the launch marker and the' \
     'task environment of its own start, in the terminal of the recorded endpoint of the task.' \
+    'A process without a terminal also needs the terminal variables of that endpoint.' \
     'Without certain identification, nothing of that task is stopped.'
 }
 
@@ -144,17 +145,24 @@ fm_es_argv() {
 }
 
 fm_es_marks() {
-  local entry
-  FM_ES_ENV_ID='' FM_ES_ENV_INBOX='' FM_ES_ENV_LAUNCH=''
+  local entry name
+  local -A terminal=()
+  FM_ES_ENV_ID='' FM_ES_ENV_INBOX='' FM_ES_ENV_LAUNCH='' FM_ES_ENV_TERMINAL=''
   {
     while IFS= read -r -d '' entry; do
       case "$entry" in
         FM_TASK_ID=*) FM_ES_ENV_ID=${entry#*=} ;;
         FM_TASK_INBOX=*) FM_ES_ENV_INBOX=${entry#*=} ;;
         FM_AGENT_LAUNCH=*) FM_ES_ENV_LAUNCH=${entry#*=} ;;
+        TMUX=* | TMUX_PANE=* | STY=* | WINDOW=* | ZELLIJ_SESSION_NAME=* | ZELLIJ_PANE_ID=* | HERDR_PANE_ID=* | HC_TERMINAL_ID=*)
+          terminal[${entry%%=*}]=${entry#*=}
+          ;;
       esac
     done <"/proc/$1/environ"
   } 2>/dev/null
+  for name in TMUX TMUX_PANE STY WINDOW ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID HERDR_PANE_ID HC_TERMINAL_ID; do
+    FM_ES_ENV_TERMINAL+="${terminal[$name]:-};"
+  done
 }
 
 fm_es_is_agent() {
@@ -199,12 +207,13 @@ fm_es_lock_holders() {
 
 fm_es_index_marked() {
   local pid
-  unset FM_ES_MARKED
-  declare -gA FM_ES_MARKED=()
+  unset FM_ES_MARKED FM_ES_TERMINAL
+  declare -gA FM_ES_MARKED=() FM_ES_TERMINAL=()
   for pid in "${!FM_ES_START[@]}"; do
     fm_es_marks "$pid"
     [ -n "$FM_ES_ENV_LAUNCH" ] && [ -n "$FM_ES_ENV_INBOX" ] || continue
     FM_ES_MARKED["$FM_ES_ENV_INBOX|$FM_ES_ENV_LAUNCH"]+=" $pid:$FM_ES_ENV_ID"
+    FM_ES_TERMINAL[$pid]=$FM_ES_ENV_TERMINAL
   done
 }
 
@@ -224,23 +233,30 @@ fm_es_endpoint_pid() {
   esac
 }
 
-fm_es_endpoint_tty() {
+fm_es_endpoint() {
   local pid
   pid=$(fm_es_endpoint_pid "$1") || return 1
   [[ $pid =~ ^[0-9]+$ ]] && fm_es_stat "$pid" && [ "$FM_ES_STAT_TTY" != 0 ] || return 1
-  printf '%s\n' "$FM_ES_STAT_TTY"
+  fm_es_marks "$pid"
+  FM_ES_ENDPOINT_TTY=$FM_ES_STAT_TTY
+  FM_ES_ENDPOINT_TERMINAL=$FM_ES_ENV_TERMINAL
+}
+
+fm_es_in_copy() {
+  local cwd
+  [ -n "$2" ] || return 1
+  cwd=$(readlink "/proc/$1/cwd" 2>/dev/null) || return 1
+  case "$cwd/" in "$2"/*) return 0 ;; esac
+  return 1
 }
 
 fm_es_tied() {
-  local pid=$1 tty=$2 copy=$3 cwd
+  local pid=$1 tty=$2 copy=$3 terminal=$4
   if [ "${FM_ES_TTY[$pid]:-0}" != 0 ]; then
     [ "${FM_ES_TTY[$pid]}" = "$tty" ]
     return
   fi
-  [ -n "$copy" ] || return 1
-  cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || return 1
-  case "$cwd/" in "$copy"/*) return 0 ;; esac
-  return 1
+  [ "${FM_ES_TERMINAL[$pid]:-}" = "$terminal" ] && fm_es_in_copy "$pid" "$copy"
 }
 
 fm_es_hosts_terminal() {
@@ -257,12 +273,13 @@ fm_es_tied_pids() {
   for entry in ${FM_ES_MARKED[$key]:-}; do
     pid=${entry%%:*}
     [ "$kind" = secondmate ] || [ "${entry#*:}" = "$id" ] || continue
-    fm_es_tied "$pid" "$tty" "$copy" && ! fm_es_hosts_terminal "$pid" "$tty" && printf '%s\n' "$pid"
+    fm_es_tied "$pid" "$tty" "$copy" "${FM_ES_ENDPOINTS[$1]}" && ! fm_es_hosts_terminal "$pid" "$tty" &&
+      printf '%s\n' "$pid"
   done
 }
 
 fm_es_identify_record() {
-  local state=$1 canonical=$2 meta=$3 id kind gen key tty copy entry pid agents=' ' others='' top=0 count=0
+  local state=$1 canonical=$2 meta=$3 id kind gen key tty='' terminal='' copy entry pid agents=' ' others='' top=0 count=0
   id=${meta##*/}
   id=${id%.meta}
   kind=$(fm_meta_get "$meta" kind)
@@ -271,7 +288,10 @@ fm_es_identify_record() {
   [ -n "$gen" ] || return 0
   key="$canonical/$id.inbox|$gen"
   [ -n "${FM_ES_MARKED[$key]:-}" ] || return 0
-  tty=$(fm_es_endpoint_tty "$meta") || tty=''
+  if fm_es_endpoint "$meta"; then
+    tty=$FM_ES_ENDPOINT_TTY
+    terminal=$FM_ES_ENDPOINT_TERMINAL
+  fi
   copy=$(fm_meta_get "$meta" worktree)
   { [ -n "$copy" ] && copy=$(CDPATH='' cd -- "$copy" 2>/dev/null && pwd -P); } || copy=''
   for entry in ${FM_ES_MARKED[$key]}; do
@@ -300,6 +320,15 @@ fm_es_identify_record() {
     case "$FM_ES_LOCKED" in *" $top "*) return 0 ;; esac
   fi
   FM_ES_FACTS["$state/$id"]="$kind|$id|$tty|$copy|$key"
+  FM_ES_ENDPOINTS["$state/$id"]=$terminal
+  for entry in ${FM_ES_MARKED[$key]}; do
+    pid=${entry%%:*}
+    [ -n "$tty" ] && [ "${FM_ES_TTY[$pid]:-0}" = 0 ] && [ "${FM_ES_TERMINAL[$pid]:-}" != "$terminal" ] || continue
+    [ "$kind" = secondmate ] || [ "${entry#*:}" = "$id" ] || continue
+    ! fm_es_has_ancestor_in "$pid" "$top" && fm_es_in_copy "$pid" "$copy" && fm_es_is_heavy "$pid" || continue
+    FM_ES_NOTES+=("foreign-$id|a heavy test with the marks of task $id comes from another terminal, so it is not stopped")
+    break
+  done
   FM_ES_TASKS+=("$top|$state|$id|$gen")
   [ "$count" -eq 0 ] || [ "$kind" = secondmate ] || FM_ES_WORKERS+=("$top|$state|$id|$gen")
 }
@@ -307,8 +336,8 @@ fm_es_identify_record() {
 fm_es_identify() {
   local state canonical meta
   FM_ES_WORKERS=() FM_ES_TASKS=() FM_ES_NOTES=()
-  unset FM_ES_FACTS
-  declare -gA FM_ES_FACTS=()
+  unset FM_ES_FACTS FM_ES_ENDPOINTS
+  declare -gA FM_ES_FACTS=() FM_ES_ENDPOINTS=()
   fm_es_snapshot
   fm_es_lock_holders
   fm_es_index_marked
