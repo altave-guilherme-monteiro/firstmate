@@ -80,6 +80,25 @@ A worker talks only to you.
 Answer the questions of your workers.
 Send a failed result back to the worker with each failure and how to see it.
 
+## Presentations
+
+[`../../architecture/slide-check.md`](../../architecture/slide-check.md) owns the check and the images-only review.
+
+1. In the instructions of the presenter, write the full path of `bin/fm-slide-check.sh` of this repository.
+2. When the presenter reports that a required skill is missing, stop that worker.
+3. After the titles, run the check on the deck with titles only, with `--images <new folder>`.
+4. Give these images to the user for the approval of the story.
+5. Before each review, run the check with `--images` on the full deck at the delivered commit.
+6. On a defect, send a fix list to the presenter and start no review. This is not a return.
+7. On `not run`, remove the cause or ask the user. It is never a pass.
+8. Start a new `reviewer` session for each review, with the task name `<deck>-review-<number>`.
+9. Give it only the images of the deck and of the approved titles, the reader, the decision, the time, and the eight criteria of the design.
+10. Keep the deck, the presenter result, the check report, and earlier proofs out of its copy and instructions.
+11. Count the reviews with the verdict `fail`. A `not-run` verdict is not a return.
+12. After the first and the second `fail`, send a fix list. A new deck commit needs new images and a new review.
+13. After the third `fail`, ask the user to accept the listed failures, change the brief, or stop.
+14. After the verdict `pass`, the user still accepts the deck.
+
 ## Model and effort
 
 Your model is opus, with medium effort.

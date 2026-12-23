@@ -7,6 +7,17 @@ Model and effort: opus, medium.
 
 Open first: `presentation` (external), `dataviz` (external).
 Open last: the check of the slide rules on rendered images.
+Gate value for `bin/fm-brief.sh --skill-gate`: `first=presentation,dataviz`.
+
+#### Deck form
+
+- The deck is one HTML file in your copy, and it starts with `<!doctype html>`.
+- Each slide is a `section` with the class `slide`, has the shape 16:9, and is visible in the normal flow.
+- Each slide has one `h1`.
+- Each path is relative and stays in the folder of the deck, with no link in that folder.
+- The deck is complete without a script and needs no network.
+- Make each chart as an SVG drawing or a picture.
+- Use no `.gif` file, SVG animation element, looping video, `iframe`, `object`, `embed`, or `meta` refresh.
 
 #### Rules
 
@@ -22,6 +33,9 @@ Open last: the check of the slide rules on rendered images.
 - A deck has one font family and one accent colour, and the accent marks only the main point.
 - Use no gradients, icon cards, badges, or repeated animation.
 - Use no empty marketing words.
+- Run the slide check on the three sample slides, then on the full deck: `<script> <deck.html>`.
+- Your instructions give the full path of `<script>`.
+- Correct each defect. A result `not run` is not a pass, so report its reason to your lead.
 
 #### Limits
 

@@ -157,7 +157,7 @@ A lead copies them into the worker instructions, and only the skill gate blocks 
 |---|---|---|---|---|---|
 | Product | Figma designer | Screens in Figma | sonnet, medium | `product-design`, product UX, `figma-use` | `product-design-gate` |
 | Product | HTML designer | Pages and prototypes | sonnet, medium | `product-design`, `dataviz` | `product-design-gate` |
-| Product | Presenter | Presentations | opus, medium | `presentation`, `dataviz` | `skill-gate`, `slide-check` |
+| Product | Presenter | Presentations | opus, medium | `presentation`, `dataviz` | `skill-gate` |
 | Product | Flow reviewer | Use cases and user flows | opus, medium | `product-design`, product UX, `playwright-cli` | `proof-check` |
 | Product | Design reviewer | Review of a design from its images. It never edits. | opus, medium | `product-design` | Common hooks only |
 | Technical | Front end | Screens from an approved design | sonnet, low | `ponytail`, `product-design`, engineering standard | `skill-gate`, `commit-check`, `product-design-gate` |
@@ -187,7 +187,6 @@ A home connects them to its types in private configuration.
 | `skill-gate` | Refuses the first code edit until the required skills are open, and refuses the end until the review skill runs on the last change | Partial |
 | `commit-check` | Runs the format, lint, and fast test commands of the project. A ship worker gets it from `config/commit-check`, and a type folder does not yet name it. `git commit --no-verify` skips it, so the PR check and the reviewer must find that. | Partial |
 | `product-design-gate` | Refuses a user interface write until the design skill is open | Active in the user configuration |
-| `slide-check` | Measures text size, overflow, contrast, and list length on each slide | Planned |
 | `named-host` | Permits only the host that the contract names. [`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the routes that it does not see. | Partial |
 | `proof-check` | Refuses a review result without evidence | Planned |
 | `card-shape` | Refuses a tracker card without the mandatory template | Partial |
@@ -289,7 +288,8 @@ flowchart TD
   R -->|accepted| F([User accepts the deck])
 ```
 
-[`slide-check.md`](slide-check.md) owns the planned measures, the order of the images-only review, and the entry of the skill.
+The product lead runs `bin/fm-slide-check.sh` before each review. It is not a hook.
+[`slide-check.md`](slide-check.md) owns its measures, the order of the images-only review, and the entry of the skill.
 [`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons.
 
 ### Quality of skills, hooks, and rules - Planned
