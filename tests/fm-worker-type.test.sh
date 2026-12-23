@@ -724,9 +724,10 @@ test_a_hook_or_rule_of_the_user_needs_a_decision() {
     > "$ACCOUNT/settings.json"
   local unit='{"hooks":[{"type":"http","url":"http://localhost:9/s"}],"matcher":"*"}'
   assert_no_build "has no decision for 2 entries of the user settings"
-  assert_contains "$OUTPUT" "include, in claude.hooks.Stop:  $unit" "the line to include"
-  assert_contains "$OUTPUT" "drop, in dropped.hooks.Stop:    $unit" "the line to drop"
-  assert_contains "$OUTPUT" 'include, in claude.permissions.deny:  "Bash(rm *)"' "the deny rule to include"
+  assert_contains "$OUTPUT" 'Stop hook  {"matcher":"*","type":"http","url":"http://localhost:9"}' "the entry of the user"
+  assert_contains "$OUTPUT" "include in claude.hooks.Stop, or drop in dropped.hooks.Stop" "the two choices"
+  assert_contains "$OUTPUT" 'deny rule  "Bash(rm ...)"' "the deny rule of the user"
+  assert_contains "$OUTPUT" "include in claude.permissions.deny, or drop in dropped.deny" "the choices for a rule"
   assert_contains "$OUTPUT" "start it without --worker-type" "the step for a first start"
   assert_no_build "relaunch --worker-type none" back-end --relaunch
   assert_absent "$H/fake/calls" "the runtime was asked without a decision"
@@ -742,6 +743,39 @@ test_a_hook_or_rule_of_the_user_needs_a_decision() {
   home_set '.dropped.hooks.Stop[0].matcher = "Bash"'
   assert_no_build "has no decision for 1 entry of the user settings"
   pass "a hook or a deny rule of the user needs a decision of the home"
+}
+
+test_a_refusal_prints_no_secret_of_the_user() {
+  home_new secrets
+  local token="sk-$RANDOM$RANDOM" at
+  at=$(printf '\100')
+  jq -n --arg t "$token" --arg at "$at" '"https://user:\($t)" as $login | {
+    hooks: {Stop: [{matcher: "*", hooks: [
+      {type: "http", url: "\($login)\($at)hooks.example.invalid:8443/p/\($t)?key=\($t)", headers: {Authorization: "Bearer \($t)"}},
+      {type: "http", url: "\($login)/broken\($at)hooks.example.invalid/p"},
+      {type: "command", command: "notify --token \($t)"},
+      {type: "command", command: "KEY=\($t) notify"},
+      {type: "command", command: "notify;KEY=\($t)"}
+    ]}]},
+    permissions: {deny: ["Bash(curl -H \($t) *)", "Bash(KEY=\($t) curl)"]},
+    enabledPlugins: {"guard@example": true}
+  }' > "$ACCOUNT/settings.json"
+  mkdir -p "$H/plugin/hooks"
+  jq -n --arg t "$token" '{hooks: {PreToolUse: [{matcher: "Write", hooks: [{type: "command", command: "scan --key \($t)"}]}]}}' \
+    > "$H/plugin/hooks/hooks.json"
+  jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
+  assert_no_build "has no decision for 8 entries of the user settings"
+  assert_not_contains "$OUTPUT" "$token" "a secret in the refusal for a missing decision"
+  assert_contains "$OUTPUT" '{"matcher":"*","type":"http","headers":["Authorization"],"url":"https://hooks.example.invalid:8443"}' "the HTTP hook"
+  assert_contains "$OUTPUT" '{"matcher":"*","type":"http","url":"https://..."}' "an address that cannot be read"
+  assert_contains "$OUTPUT" '{"matcher":"*","type":"command","command":"notify"}' "the command hook"
+  assert_contains "$OUTPUT" '{"matcher":"Write","type":"command","command":"scan"}' "the hook of the plugin"
+  home_set --arg t "$token" '.claude = {pluginHooks: {"guard@example": {PreToolUse: [{matcher: "Write", hooks:
+    [{type: "command", command: "${CLAUDE_PLUGIN_ROOT}/hooks/absent.sh --key \($t)"}]}]}}} | .dropped = {plugins: ["guard@example"]}'
+  printf '{"enabledPlugins":{"guard@example":true}}\n' > "$ACCOUNT/settings.json"
+  assert_no_build "hooks/absent.sh is absent"
+  assert_not_contains "$OUTPUT" "$token" "a secret in the refusal for a kept hook"
+  pass "a refusal prints no secret of the user"
 }
 
 folder_plugin() {
@@ -783,7 +817,8 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   guard_plugin 1.0.0 with-file
   local unit='{"hooks":[{"command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh","type":"command"}],"matcher":"Write"}'
   assert_no_build 'drop, in dropped.plugins:  "guard@example"'
-  assert_contains "$OUTPUT" "include, in claude.pluginHooks[\"guard@example\"].PreToolUse:  $unit" "the line that keeps the hook"
+  local shown='{"matcher":"Write","type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}'
+  assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PreToolUse:  $shown" "the line that keeps the hook"
   home_set --argjson unit "$unit" \
     '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}} | .dropped = {plugins: ["guard@example"]}'
   assert_built
@@ -797,7 +832,7 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   assert_not_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/1.0.0" "the old folder stays"
   guard_plugin 3.0.0
   assert_no_build "the hook PreToolUse of guard@example cannot run: hooks/scan.sh is absent in version 3.0.0"
-  assert_contains "$OUTPUT" "$unit" "the line to change"
+  assert_contains "$OUTPUT" "$shown" "the line to change"
   printf '[]\n' > "$H/fake/plugins.json"
   assert_no_build "the plugin is absent or off"
   guard_plugin 4.0.0 with-file
@@ -862,6 +897,7 @@ fm_test_run \
   test_damaged_session_settings_are_refused \
   test_a_damaged_source_of_the_user_is_refused \
   test_a_hook_or_rule_of_the_user_needs_a_decision \
+  test_a_refusal_prints_no_secret_of_the_user \
   test_a_plugin_of_the_user_needs_a_decision \
   test_a_kept_hook_of_a_plugin_follows_an_update \
   test_a_start_that_cannot_use_a_type_is_refused \

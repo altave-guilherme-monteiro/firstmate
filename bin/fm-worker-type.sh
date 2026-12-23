@@ -13,6 +13,9 @@
 # file with the hooks of the start script. --relaunch selects the last line of a
 # refusal for a task that exists. The account folder is CLAUDE_CONFIG_DIR, or
 # ~/.claude. A refusal ends with status 1 and keeps a present session folder.
+# It prints no complete hook entry and no complete deny rule. It prints only the
+# event, the matcher, the type, the header names, the scheme and host of an
+# address, and the first word of a command or of a rule.
 # The only commands of the runtime are "claude -p /cost", which makes no model
 # call, and "claude plugin list --json".
 #
@@ -35,6 +38,33 @@ PLUGIN_NAME=worker-type
 MINIMUM_VERSION=2.1.314
 ANSWER_SECS=30
 RELAUNCH=0
+SUMMARY_JQ='
+  def first_word: [splits("\\s+") | select(. != "")][0] // "" | sub("[=;&|<>][\\s\\S]*$"; "...");
+  def address:
+    (capture("^(?<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?<authority>[^/?#]*)(?<rest>[\\s\\S]*)$") // null) as $url
+    | if $url == null then "..."
+      else ($url.authority | sub("^[\\s\\S]*@"; "")) as $host
+      | if ($host | test("^([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]+)?$") | not)
+          or (($url.authority | test("^[^@]*:")) and ($url.rest | contains("@")))
+        then "\($url.scheme)://..."
+        else "\($url.scheme)://\($host)"
+        end
+      end;
+  def rule:
+    (capture("^(?<tool>[^(]*)\\((?<content>[\\s\\S]*)\\)$") // null) as $part
+    | if $part == null then first_word
+      else ($part.content | first_word) as $first
+      | "\($part.tool)(\($first)\(if $first == $part.content then "" else " ..." end))"
+      end;
+  def summary:
+    .hooks[0] as $hook
+    | (if (.matcher | type) == "string" then {matcher} else {} end)
+      + (if ($hook.type | type) == "string" then {type: $hook.type} else {} end)
+      + (if ($hook.headers | type) == "object" then {headers: ($hook.headers | keys)} else {} end)
+      + (if ($hook.url | type) == "string" then {url: ($hook.url | address)} else {} end)
+      + (if ($hook.command | type) == "string" then {command: ($hook.command | first_word)} else {} end)
+    | tojson;
+'
 
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
@@ -148,11 +178,11 @@ kept_hook_lines() {
   local name=$1 dir lines
   dir=$(printf '%s' "$2" | jq -r --arg id "$name" 'first(.[] | select(.id == $id) | .installPath) // empty')
   [ -n "$dir" ] || return 0
-  lines=$(plugin_events "$dir" | jq -r --arg name "$name" '
-    def sorted: walk(if type == "object" then to_entries | sort_by(.key) | from_entries else . end);
+  lines=$(plugin_events "$dir" | jq -r --arg name "$name" "$SUMMARY_JQ"'
     to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
-    | "    include, in claude.pluginHooks[\($name | tojson)].\($event):  \($group | .hooks = [$hook] | sorted | tojson)"')
-  [ -z "$lines" ] || printf '    To keep its hook, add this line also\n%s\n' "$lines"
+    | "    To keep its hook, add it also in claude.pluginHooks[\($name | tojson)].\($event):  \($group | .hooks = [$hook] | summary)"' \
+    2> /dev/null)
+  [ -z "$lines" ] || printf '%s\n' "$lines"
 }
 
 compare_sources() {
@@ -162,16 +192,15 @@ compare_sources() {
   folders=$(folder_plugins) || exit 1
   missing=$(jq -cn --slurpfile home "$HOME_FILE" \
     --slurpfile sources <(printf '%s\n' "$user" "$local_settings") \
-    --slurpfile folders <(printf '%s\n' "$folders") '
+    --slurpfile folders <(printf '%s\n' "$folders") "$SUMMARY_JQ"'
     def units:
       (.hooks // {}) | to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
       | {event: $event, unit: ($group | .hooks = [$hook])};
-    def sorted: walk(if type == "object" then to_entries | sort_by(.key) | from_entries else . end);
     $home[0] as $home
     | [$sources[] | .enabledPlugins // {} | to_entries[]] as $set
     | {
         hooks: ([$sources[] | units] - [$home.claude // {} | units] - [$home.dropped // {} | units]
-          | unique | map({event, line: (.unit | sorted | tojson)})),
+          | unique | map({event, line: (.unit | summary)})),
         deny: ([$sources[] | .permissions.deny // [] | .[]]
           - ($home.claude.permissions.deny // []) - ($home.dropped.deny // []) | unique),
         plugins: ([$set[] | select(.value != false) | .key]
@@ -179,16 +208,16 @@ compare_sources() {
             | select([$set[] | select(.key == $id) | .value] | length == 0 or any(.[]; . != false))
             | $id]
           | unique - ($home.dropped.plugins // []))
-      }') || fail "cannot compare the sources of the user"
+      }' 2> /dev/null) || fail "cannot compare the sources of the user"
   count=$(printf '%s' "$missing" | jq '[.[] | length] | add')
   [ "$count" != 0 ] || return 0
   noun=entries
   [ "$count" != 1 ] || noun=entry
   {
     printf 'error: config/worker-types.json has no decision for %s %s of the user settings\n' "$count" "$noun"
-    printf '%s' "$missing" | jq -r '
-      (.hooks[] | "  \(.event) hook\n    include, in claude.hooks.\(.event):  \(.line)\n    drop, in dropped.hooks.\(.event):    \(.line)"),
-      (.deny[] | "  deny rule\n    include, in claude.permissions.deny:  \(tojson)\n    drop, in dropped.deny:                \(tojson)")'
+    printf '%s' "$missing" | jq -r "$SUMMARY_JQ"'
+      (.hooks[] | "  \(.event) hook  \(.line)\n    include in claude.hooks.\(.event), or drop in dropped.hooks.\(.event)"),
+      (.deny[] | "  deny rule  \(rule | tojson)\n    include in claude.permissions.deny, or drop in dropped.deny")'
     list=''
     while IFS= read -r name; do
       [ -n "$list" ] || list=$(printf '%s\n' "$(plugin_list || echo '[]')" "$folders" \
@@ -196,6 +225,7 @@ compare_sources() {
       printf '  plugin %s\n    drop, in dropped.plugins:  "%s"\n' "$name" "$name"
       kept_hook_lines "$name" "$list"
     done < <(printf '%s' "$missing" | jq -r '.plugins[]')
+    printf '  This output shows no complete entry. Copy a complete entry from its source file.\n'
     advice
   } >&2
   exit 1
@@ -204,7 +234,7 @@ compare_sources() {
 refuse_hook() {
   {
     printf 'error: the hook %s of %s cannot run: %s\n' "$2" "$1" "$4"
-    printf '  Change this line of config/worker-types.json, in claude.pluginHooks["%s"].%s:\n    %s\n' "$1" "$2" "$3"
+    printf '  Change this entry of config/worker-types.json, in claude.pluginHooks["%s"].%s:\n    %s\n' "$1" "$2" "$3"
     advice
   } >&2
   exit 1
@@ -224,10 +254,9 @@ kept_hooks() {
       [ -n "$dir" ] && [ -d "$dir" ] || refuse_hook "$name" "$event" "$unit" "the plugin is absent or off"
       [ -z "$file" ] || [ -e "$dir/$file" ] \
         || refuse_hook "$name" "$event" "$unit" "$file is absent in version $version"
-    done < <(jq -r --arg id "$name" '
-      def sorted: walk(if type == "object" then to_entries | sort_by(.key) | from_entries else . end);
+    done < <(jq -r --arg id "$name" "$SUMMARY_JQ"'
       .claude.pluginHooks[$id] | to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
-      | ($group | .hooks = [$hook] | sorted | tojson) as $unit
+      | ($group | .hooks = [$hook] | summary) as $unit
       | [$hook | .. | strings | gsub("[\"\u0027]"; "")
           | scan("\\$\\{?CLAUDE_PLUGIN_ROOT\\}?/([^\\s;&|()<>$`*?]+)") | .[0]] as $files
       | ($files[], if $files == [] then "" else empty end)
