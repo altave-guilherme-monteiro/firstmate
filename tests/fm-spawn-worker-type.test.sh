@@ -217,6 +217,41 @@ test_a_typed_worker_with_a_contract_needs_a_review_only_for_a_result() {
   pass "a typed worker with a contract needs a review only for a result"
 }
 
+report_done() {
+  change_and_commit "$1"
+  jq -n --arg worker "$ID" --arg head "$(git -C "$WT" rev-parse HEAD)" --argjson at "$(date +%s)" \
+    '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1, summary: "s", at: $at, seen: 0,
+      delivery: "https://github.com/o/r/pull/1", head: $head, success: {TEST_A: {state: "pass", proof: "p"}},
+      skills_used: [], open: [], lesson: "none"}' > "$HOME_DIR/data/$ID/result.json"
+  printf 'done [at=%s]: s\n' "$(date +%s)" >> "$HOME_DIR/state/$ID.status"
+}
+
+test_a_done_stays_open_after_a_later_message() {
+  local name message out rc
+  for name in question blocker wait; do
+    case $name in
+      question) message='{"type":"question","summary":"ask","key":"k1","question":"q?","options":["a","b"],"recommendation":"a","waits":"w"}' ;;
+      blocker) message='{"type":"blocked","summary":"no access","key":"k2","needs":"n","tried":["t"]}' ;;
+      wait) message='{"type":"wait","summary":"the job runs","key":"k3","on":"external","until":"2099-01-01T00:00Z","clears":"the job ends"}' ;;
+    esac
+    new_case "done-$name"
+    fm_git_identity
+    contract_of_type back-end@v1
+    : > "$HOME_DIR/config/worker-contract"
+    assert_started
+    run_session_hook SessionStart > /dev/null
+    report_done work
+    send_message "$message"
+    out=$(run_session_hook Stop); rc=$?
+    expect_code 2 "$rc" "$ID: a $name after a done must need a review: $out"
+    assert_contains "$out" done-withdrawn "$ID: the refusal does not say how to take the done back"
+    printf 'working [key=done-withdrawn] [at=%s]: not done\n' "$(date +%s)" >> "$HOME_DIR/state/$ID.status"
+    send_message "$message"
+    out=$(run_session_hook Stop) || fail "$ID: a $name must end after the done is taken back: $out"
+  done
+  pass "a done stays open after a question, a blocker, or a wait"
+}
+
 test_a_different_runtime_gets_the_rules_as_text() {
   local out rc
   new_case other-runtime
@@ -255,4 +290,5 @@ fm_test_run \
   test_a_start_that_cannot_use_a_type_makes_no_terminal \
   test_the_contract_gives_the_type \
   test_a_typed_worker_with_a_contract_needs_a_review_only_for_a_result \
+  test_a_done_stays_open_after_a_later_message \
   test_a_different_runtime_gets_the_rules_as_text

@@ -4,8 +4,8 @@
 #
 # Usage: fm-skill-gate.sh spec <brief>
 #        fm-skill-gate.sh check <spec>
-#        fm-skill-gate.sh install <settings.json> <spec> <state-dir> <copy> <status-file>
-#        <hook JSON on stdin> | fm-skill-gate.sh hook <state-dir> <copy> <status-file> <spec>
+#        fm-skill-gate.sh install <settings.json> <spec> <state-dir> <copy> <status-file> [<skill-list>]
+#        <hook JSON on stdin> | fm-skill-gate.sh hook <state-dir> <copy> <status-file> <spec> [<skill-list>]
 #
 # Input: one line in the task instructions, read by bin/fm-spawn.sh:
 #   Skill gate: first=<skill>[,<skill>] ui=<skill>[,...] end=<skill>[,...]
@@ -13,7 +13,8 @@
 # prefix also matches that skill from a plugin. No line means no gate.
 # spec prints the value of that line and refuses an invalid or repeated line.
 # check validates one value. install adds the hooks to the settings of a worker
-# and removes the state of an earlier launch.
+# and removes the state of an earlier launch. <skill-list> is a file with one
+# skill name on each line.
 #
 # Rules of the gate:
 #   first  refuses an edit in the copy until the skill is open.
@@ -22,9 +23,15 @@
 #   end    refuses the end of a turn when the content of the copy changed after
 #          the skill opened last. A changed copy also needs each first skill, and
 #          each ui skill when a user interface file changed.
-# A turn can end with no skill when the content of the copy did not change, or
-# when the last status line starts with blocked, needs-decision, paused, or failed
-# and is newer than each changed file.
+# A turn can end with no skill when the content of the copy did not change. With
+# no open done line, it can also end when the last status line starts with blocked,
+# needs-decision, paused, or failed and is newer than each changed file.
+# A done line of this session stays open until the gate permits an end with each
+# required skill, or an unchanged copy. A later blocked, needs-decision, or paused
+# line does not close it. A later failed line closes it, and so does
+# "working [key=done-withdrawn]: <why>".
+# With FM_SKILL_GATE_ONLY_OPEN_DONE, the end is examined only when a done line is
+# open. bin/fm-worker-stop.sh uses that for an end that is not a result.
 # After 3 refused ends, the gate appends "blocked [key=skill-gate]" with the
 # reason to the status file and permits each later end. Only an end of a changed
 # copy that has each required skill starts the count again.
@@ -33,12 +40,14 @@
 # (PostToolUse) or a skill typed as a command (UserPromptExpansion). The gate
 # sees that the skill opened, not what the worker did with it.
 #
-# At the start of a session the gate asks `claude -p /cost` for the skill list
-# (no model call). A required skill that the list does not contain is reported to
-# the worker and to the status file, and the gate does not require it. With no
-# list after 30 seconds (FM_SKILL_GATE_LIST_SECS), or with a copy that git cannot
-# read, the gate reports that it is off.
-# State is kept per session identifier, so a new session starts clean.
+# At the start of a session the gate reads <skill-list>. Without it, the gate asks
+# `claude -p /cost` for the skill list (no model call). A required skill that the
+# list does not contain is reported to the worker and to the status file, and the
+# gate does not require it. With no answer from claude after 30 seconds
+# (FM_SKILL_GATE_LIST_SECS), or with a copy that git cannot read, the gate reports
+# that it is off. With a <skill-list> that cannot be read, it requires each skill.
+# State is kept per session identifier, so a new session starts clean. A new
+# session (relaunch or /clear) starts without the open done of an earlier session.
 #
 # docs/architecture/agent-hierarchy.md "Skill gate" owns the routes that the gate
 # cannot see and the harnesses that have no gate.
@@ -214,7 +223,19 @@ ensure_session() {
   else
     require_present_skills
   fi
+  mark_reviewed
   printf '%s\n' "$baseline" >"$SESSION/baseline"
+}
+
+mark_reviewed() {
+  wc -l 2>/dev/null <"$STATUS" >"$SESSION/reviewed" || :
+}
+
+done_is_open() {
+  local seen
+  seen=$(cat "$SESSION/reviewed" 2>/dev/null || printf 0)
+  tail -n "+$((seen + 1))" "$STATUS" 2>/dev/null |
+    awk '/^done[ :[]/ { open = 1 } /^failed[ :[]/ || /^working[^:]*\[key=done-withdrawn\]/ { open = 0 } END { exit !open }'
 }
 
 unopened() {
@@ -303,17 +324,23 @@ waiting() {
 }
 
 gate_end() {
-  local baseline now changed need ui='' refusals
+  local baseline now changed need ui='' refusals open='' ask
   baseline=$(cat "$SESSION/baseline")
   [ "$baseline" != unreadable ] || return 0
+  ! done_is_open || open=1
+  [ -n "$open" ] || [ -z "${FM_SKILL_GATE_ONLY_OPEN_DONE:-}" ] || return 0
   now=$(tree_of) || now=unreadable
-  [ "$now" != "$baseline" ] || return 0
+  [ "$now" != "$baseline" ] || {
+    mark_reviewed
+    return 0
+  }
   changed=$(git -C "$COPY" -c core.quotePath=false diff --name-only "$baseline" "$now" 2>/dev/null)
-  ! waiting "$changed" || return 0
+  [ -n "$open" ] || ! waiting "$changed" || return 0
   ! grep -Eiq "$UI_FILE" <<<"$changed" || ui=$(unopened ui)
   need=$(joined "$(unopened first)" "$ui" "$(unopened end "$now")")
   if [ -z "$need" ]; then
     rm -f "$SESSION/refusals"
+    mark_reviewed
     return 0
   fi
   refusals=0
@@ -327,7 +354,10 @@ gate_end() {
         "the end was refused $END_REFUSAL_LIMIT times and these skills did not open for the last change: $need"
     return "${FM_SKILL_GATE_GIVE_UP_STATUS:-0}"
   fi
-  printf 'skill-gate: the work changed and these skills did not open for the last change: %s. Open them with the Skill tool in the main session, act on their findings, then end. To ask or to wait, append a blocked, needs-decision, paused, or failed status line first.\n' "$need" >&2
+  ask='To ask or to wait, append a blocked, needs-decision, paused, or failed status line first.'
+  [ -z "$open" ] ||
+    ask="Your done line is open until this review. To ask or to wait first, take the done back: append 'working [key=done-withdrawn]: <why>' to the status file, then send your question, blocker, or wait again."
+  printf 'skill-gate: the work changed and these skills did not open for the last change: %s. Open them with the Skill tool in the main session, act on their findings, then end. %s\n' "$need" "$ask" >&2
   return 2
 }
 
