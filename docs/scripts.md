@@ -61,6 +61,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-commit-check.sh`     | `commit-check` hook: validates `config/commit-check` and runs the format, lint, and fast test commands of a project on the staged files before a commit |
 | `fm-early-stop.sh`       | Memory early stop of one machine with an `early-stop` line in `config/machine-guard`: stops heavy tests, then the newest worker, and moves aside the git locks of a stopped worker before its relaunch |
 | `fm-resource-guard.sh`   | `resource-guard` hook: refuses the configured heavy commands on a protected machine |
+| `fm-skill-gate.sh`       | `skill-gate` hook: a Claude ship worker opens the required skills before it edits and before it ends |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
 | `fm-guard.sh`            | Warn on primary-checkout tangles, main-session pending wakes, and unhealthy supervision |
 | `fm-primary-scope-lib.sh` | Shared task-worker exclusion and marker-or-plain-checkout primary-home predicate for tracked hooks |

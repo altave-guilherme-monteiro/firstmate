@@ -41,9 +41,10 @@ Workers get the correct skills and rules in their instructions, and nothing bloc
 | D4, D7, D10 | Now, only as instruction text in the [worker types](../fork/worker-types/shared.md). The enforcement comes later. |
 | B3, C3, C5, C7 | Now, only the start of each Scrum Master and lead. Their proofs come later. |
 | D1, D2 | Separate tasks. The short version does not change them. |
+| D5 | Now, for a ship task of a Claude worker that carries the gate value. It does not wait for D4. |
 | B6 to B12 | Now, by the order of the user of 2026-12-23 |
 | B2, B4, B5, C1, C4, C6, C8, C9 | Later |
-| D3, D5, D6, D8, D9, D11 to D17 | Later. This includes automatic enforcement, KPIs, and machine placement. |
+| D3, D6, D8, D9, D11 to D17 | Later. This includes automatic enforcement, KPIs, and machine placement. |
 | E, including the quality review surface | Later |
 | F and G | Later |
 

@@ -46,7 +46,10 @@ When your session does not have a skill, record that in the result and continue.
 
 #### Result form
 
-Write `result.json` in the data folder of your task, outside the copy of the repository.
+When your instructions have the section `Worker contract and messages`, send the result as that section says.
+The message script then writes `result.json`, so do not write that file.
+
+For a task without a contract, write `result.json` in the data folder of your task, outside the copy of the repository.
 
 ```json
 {
