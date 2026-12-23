@@ -588,6 +588,7 @@ Together, the session would thus have each tool of both lists, and the type coul
 - The tenant launcher must therefore give one list: the tools that are in both.
 - The session folder must be visible in the limit, and read-only.
 - The skills are copies and not links, because the target of a link is not visible in the limit.
+- A link in a skill folder whose target is outside that folder refuses the start, and the refusal names the link.
 - Until this work is complete, the start refuses a type together with a tenant.
 
 ## Present tasks and the step back

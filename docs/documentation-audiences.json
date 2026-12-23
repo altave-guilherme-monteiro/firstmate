@@ -890,6 +890,14 @@
       "audience": "agent-runtime"
     },
     {
+      "path": "docs/fork/worker-types/design-reviewer.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": "docs/fork/worker-types/design-reviewer/instructions.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": "docs/fork/worker-types/devops.md",
       "audience": "agent-runtime"
     },
