@@ -82,6 +82,7 @@ Git locks `packed-refs` there for each removal of a reference, so these effects 
 - A submodule cannot be added or initialized.
 
 These effects come from a run with read-only folder permissions. The live cases prove the normal work in the limit.
+The launch message of a session in the limit names each effect with the step to take; `fm_tenant_launch_message` in `bin/fm-tenant-lib.sh` owns the text.
 
 A copy that has its own `.git` folder cannot commit in the limit, because that folder is the common folder.
 Such a copy is therefore refused, also a Scrum Master home: at a new start of the task, at a promotion, and at the launch in the terminal.

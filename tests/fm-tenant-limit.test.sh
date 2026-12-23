@@ -148,6 +148,22 @@ check_task() {
   "$LIMIT" check --tenant personal --mode "$1" --copy "$2" 2>&1
 }
 
+test_a_limited_worker_gets_the_git_rules() {
+  local out record rule
+  new_case git-rules
+  write_tenants
+  out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
+  record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
+  for rule in 'Do not delete a branch or a tag' 'git fetch --prune' "rm -f \"\$(git rev-parse --git-path CHERRY_PICK_HEAD)\"" \
+    'git rev-parse --git-path rebase-merge' 'packed-refs.lock' 'git push origin HEAD:refs/heads/' 'git submodule'; do
+    assert_grep "$rule" "$record" "the rules do not name: $rule"
+  done
+  new_case no-git-rules
+  out=$(spawn_ship plain-task) || fail "a start without the limit should succeed: $out"
+  ! grep -rq 'Tenant limit: Git rules' "$HOME_DIR/state" || fail "a session without the limit must not get the rules"
+  pass "a worker in the limit gets the exact Git steps in its launch message"
+}
+
 test_a_copy_with_its_own_git_folder_is_refused_in_the_limit() {
   local out copy linked home id=personal-scrum-master needle="has its own .git folder"
   prepare_limited own-git
@@ -1002,6 +1018,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_selection_uses_the_record_and_the_scrum_master
   test_a_local_only_task_is_refused_in_the_limit
   test_a_copy_with_its_own_git_folder_is_refused_in_the_limit
+  test_a_limited_worker_gets_the_git_rules
   test_unsafe_configurations_are_refused
   test_a_linked_home_is_refused
   test_a_linked_credential_path_is_refused
