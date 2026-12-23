@@ -148,6 +148,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | YouTrack issue gate on change spawns (`--issue`, `--no-issue`) | `bin/fm-spawn.sh` |
 | YouTrack board report at session start | `bin/fm-startup-network.sh`, `bin/fm-youtrack.sh` |
 | Evidence posted to the issue | `bin/fm-evidence.sh` |
+| Card template check before a new card (`card-shape`) | `bin/fm-card-shape.sh`, `bin/fm-youtrack.sh` |
 | Team routing of new issues | `bin/fm-team-routing.sh` |
 | Architecture and decision documents mirrored to issues | `bin/fm-architecture-sync.sh` |
 | Code graph | `bin/fm-graphify-setup.sh`, `.agents/skills/codebase-graph/` |
@@ -165,6 +166,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Machine warning levels, early stop, and `resource-guard`, opt-in with `config/machine-guard` | `bin/fm-capacity.sh`, `bin/fm-early-stop.sh`, `bin/fm-resource-limits-lib.sh`, `bin/fm-resource-guard.sh`, `bin/fm-spawn.sh`, `bin/fm-watch.sh`, `docs/configuration.md` |
 | Signed steering records, opt-in with `config/steer-signing` | `bin/fm-task-inbox-lib.sh`, `bin/fm-verify-steer.sh`, `bin/fm-brief.sh`, `docs/configuration.md` |
 | `skill-gate` for Claude ship workers, opt-in with a `Skill gate:` task line | `bin/fm-skill-gate.sh`, `bin/fm-spawn.sh`, `bin/fm-brief.sh`, `docs/architecture/agent-hierarchy.md` |
+| `named-host`, opt-in with `limits.hosts` in the task contract | `bin/fm-named-host.sh`, `bin/fm-named-host.mjs`, `bin/fm-spawn.sh`, `bin/fm-contract.jq` |
 
 ## Upstream rule - Active
 
