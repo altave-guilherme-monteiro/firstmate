@@ -4715,12 +4715,12 @@ delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task 
   esac
 }
 
+SKILL_GATE=
 # Brief/spawn delivery agreement, checked before any endpoint exists.
 # fm-brief.sh records a ship brief's mode as a fixed "Delivery contract: mode=<mode>"
 # line, with " forge=<forge>" appended on a bound forge. A spawn that disagrees
 # would launch a worker whose instructions and whose recorded task delivery
 # differ, which is the exact drift this contract prevents.
-SKILL_GATE=
 if [ "$KIND" = ship ]; then
   SKILL_GATE=$("$SCRIPT_DIR/fm-skill-gate.sh" spec "$BRIEF") || exit 1
   [ -z "$SKILL_GATE" ] || [[ $HARNESS == claude* ]] ||

@@ -172,6 +172,52 @@ test_the_end_gate_cannot_loop() {
   pass "after three refusals the gate reports blocked and permits the end"
 }
 
+test_a_copy_that_changes_by_itself_cannot_loop() {
+  make_case selfchange
+  session_start
+  open_skill ponytail
+  local n
+  for n in 1 2 3; do
+    printf '%s\n' "$n" >> "$WT/run.log"
+    refuses "refusal $n of a changing copy" ponytail-review stop
+    open_skill ponytail-review
+    printf 'after %s\n' "$n" >> "$WT/run.log"
+  done
+  allows "the fourth end of a changing copy" stop
+  assert_grep 'blocked [key=skill-gate]' "$STATUS" "the gate must report blocked"
+  pass "a review skill that opens does not reset the refusal count"
+}
+
+test_a_reviewed_end_resets_the_count() {
+  make_case recount
+  session_start
+  open_skill ponytail
+  local n
+  for n in 1 2; do
+    printf '%s\n' "$n" > "$WT/a.py"
+    refuses "refusal $n" ponytail-review stop
+  done
+  open_skill ponytail-review
+  allows "an end with a valid review" stop
+  printf 'more\n' > "$WT/a.py"
+  for n in 1 2 3; do
+    refuses "new refusal $n" ponytail-review stop
+  done
+  [ ! -s "$STATUS" ] || fail "three refusals after a valid end must not report: $(cat "$STATUS")"
+  pass "an end with a valid review resets the refusal count"
+}
+
+test_a_slow_skill_list_turns_the_gate_off() {
+  make_case slowlist
+  printf '#!/bin/sh\nexec sleep 20\n' > "$CASE/bin/claude"
+  local start=$SECONDS
+  FM_SKILL_GATE_LIST_SECS=1 session_start
+  [ $((SECONDS - start)) -lt 15 ] || fail "the skill list was not time-limited"
+  assert_grep 'the gate is off' "$STATUS" "the stand-down must be reported"
+  allows "an edit" edit "$WT/a.py"
+  pass "a skill list that does not return turns the gate off"
+}
+
 test_a_missing_skill_is_reported_and_not_required() {
   make_case missing '"ponytail:ponytail"'
   session_start
@@ -234,6 +280,9 @@ fm_test_run \
   test_shell_writes_are_edits \
   test_a_waiting_worker_can_end_its_turn \
   test_the_end_gate_cannot_loop \
+  test_a_copy_that_changes_by_itself_cannot_loop \
+  test_a_reviewed_end_resets_the_count \
+  test_a_slow_skill_list_turns_the_gate_off \
   test_a_missing_skill_is_reported_and_not_required \
   test_an_unreadable_skill_list_turns_the_gate_off \
   test_each_session_starts_clean \

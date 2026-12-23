@@ -209,18 +209,24 @@ Skill gate: first=ponytail ui=product-design end=ponytail-review
 - A worker that asks or waits can end its turn, because its status line says so.
 - The gate reports a missing skill at the start of the worker, and does not require it.
 - After three refused ends, the gate reports `blocked` with the reason and permits the end.
+  Only an end with each required skill starts this count again.
+- The gate is off, with a report, when the skill list does not arrive in 30 seconds.
 - Each new start of a task begins with a clean state. Changes from before that start need no new review.
+- A lost state folder or a new session identifier, as after `/clear`, also begins a clean state.
 
 No task line means no gate.
 A scout, a lead, the Orchestrator, and a scout that became a ship task in the same session have no gate.
-These harnesses have no gate: codex, opencode, pi, pi-signed, grok, kimi, cursor, omp, agy, muse, gemini, rovo, devin, commandcode, polytoken, cortex, kiro, hermes, and abacusai.
+Each harness other than Claude has no gate.
 The start script gives a warning when such a task carries the line.
 
 The edit refusal cannot see these routes:
 
 - A shell write without a literal target of `>`, `>>`, or `tee`, and without `sed -i`, `perl -i`, `git apply`, `git am`, or `patch`.
   Examples are a script, an interpreter, a formatter, `mv`, `cp`, and a variable as the target.
-- A write by an MCP tool or by PowerShell.
+- A command of the list above that is not in its plain form at the start of a command.
+  Examples are `sudo sed -i`, `/usr/bin/tee`, `sed s/a/b/ -i`, `git -C <copy> apply`, `patch<file`, and the second target of `tee`.
+- An edit through a symbolic link that points into the copy.
+- A write by an MCP tool, by PowerShell, or by the `Monitor` tool.
 
 The end rule compares the content of the copy, so it also sees the result of these routes.
 No rule sees these changes:

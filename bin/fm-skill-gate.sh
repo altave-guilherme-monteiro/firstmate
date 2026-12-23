@@ -26,7 +26,8 @@
 # when the last status line starts with blocked, needs-decision, paused, or failed
 # and is newer than each changed file.
 # After 3 refused ends, the gate appends "blocked [key=skill-gate]" with the
-# reason to the status file and permits each later end until an end skill opens.
+# reason to the status file and permits each later end. Only an end of a changed
+# copy that has each required skill starts the count again.
 #
 # An open skill is a successful Skill tool call of the main session
 # (PostToolUse) or a skill typed as a command (UserPromptExpansion). The gate
@@ -35,7 +36,8 @@
 # At the start of a session the gate asks `claude -p /cost` for the skill list
 # (no model call). A required skill that the list does not contain is reported to
 # the worker and to the status file, and the gate does not require it. With no
-# list, or with a copy that git cannot read, the gate reports that it is off.
+# list after 30 seconds (FM_SKILL_GATE_LIST_SECS), or with a copy that git cannot
+# read, the gate reports that it is off.
 # State is kept per session identifier, so a new session starts clean.
 #
 # docs/architecture/agent-hierarchy.md "Skill gate" owns the routes that the gate
@@ -48,6 +50,8 @@ SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]
 UI_FILE='\.(html?|css|scss|vue|tsx|jsx|svelte)$'
 EDIT_TOOLS='Edit|Write|MultiEdit|NotebookEdit|Bash'
 END_REFUSAL_LIMIT=3
+
+. "$(dirname "$SELF")/fm-timeout-lib.sh"
 
 usage() {
   sed -n '2,/^set -u$/{/^set -u$/d;s/^# \{0,1\}//;p;}' "$SELF"
@@ -139,8 +143,9 @@ spec_names() {
 }
 
 list_skills() {
-  (cd "$COPY" && DISABLE_AUTOUPDATER=1 claude -p /cost --output-format stream-json --verbose \
-    --settings '{"disableAllHooks":true}' --no-session-persistence --strict-mcp-config </dev/null 2>/dev/null) |
+  (cd "$COPY" && export DISABLE_AUTOUPDATER=1 &&
+    fm_run_timed "${FM_SKILL_GATE_LIST_SECS:-30}" claude -p /cost --output-format stream-json --verbose \
+      --settings '{"disableAllHooks":true}' --no-session-persistence --strict-mcp-config </dev/null 2>/dev/null) |
     jq -Rr 'fromjson? | select(.type == "system" and .subtype == "init") | .skills[]'
 }
 
@@ -211,7 +216,6 @@ record_skill() {
   [ -n "$name" ] || return 0
   if [ -f "$SESSION/end" ] && listed "$name" "$SESSION/end"; then
     tree=$(tree_of) || tree=unreadable
-    rm -f "$SESSION/refusals"
   fi
   printf '%s %s\n' "$name" "$tree" >>"$SESSION/opened"
 }
@@ -263,7 +267,7 @@ gate_edit() {
   ! grep -Eiq "$UI_FILE" <<<"$paths" || ui=$(unopened ui)
   need=$(joined "$(unopened first)" "$ui")
   [ -n "$need" ] || return 0
-  printf 'skill-gate: open these skills with the Skill tool, follow them, then edit again: %s. If a skill cannot open, append "blocked [at=<epoch>]: <reason>" to your status file and stop.\n' "$need" >&2
+  printf 'skill-gate: open these skills with the Skill tool in the main session, follow them, then edit again: %s. If a skill cannot open, append "blocked [at=<epoch>]: <reason>" to your status file and stop.\n' "$need" >&2
   return 2
 }
 
@@ -288,7 +292,10 @@ gate_end() {
   ! waiting "$changed" || return 0
   ! grep -Eiq "$UI_FILE" <<<"$changed" || ui=$(unopened ui)
   need=$(joined "$(unopened first)" "$ui" "$(unopened end "$now")")
-  [ -n "$need" ] || return 0
+  if [ -z "$need" ]; then
+    rm -f "$SESSION/refusals"
+    return 0
+  fi
   refusals=$(($(cat "$SESSION/refusals" 2>/dev/null || printf 0) + 1))
   printf '%s\n' "$refusals" >"$SESSION/refusals"
   if [ "$refusals" -gt "$END_REFUSAL_LIMIT" ]; then
@@ -297,7 +304,7 @@ gate_end() {
         "the end was refused $END_REFUSAL_LIMIT times and these skills did not open for the last change: $need"
     return 0
   fi
-  printf 'skill-gate: the work changed and these skills did not open for the last change: %s. Open them with the Skill tool, act on their findings, then end. To ask or to wait, append a blocked, needs-decision, paused, or failed status line first.\n' "$need" >&2
+  printf 'skill-gate: the work changed and these skills did not open for the last change: %s. Open them with the Skill tool in the main session, act on their findings, then end. To ask or to wait, append a blocked, needs-decision, paused, or failed status line first.\n' "$need" >&2
   return 2
 }
 
