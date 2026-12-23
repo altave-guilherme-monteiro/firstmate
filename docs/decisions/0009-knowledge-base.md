@@ -47,7 +47,7 @@ This record owns only the reasons.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **A later `seen` or `told user` line, selected** | No new command. The contradiction and its solution stay visible in the note. | A fact without a system needs the user. |
+| **A `seen` or `told user` line that is not older than the contradiction, selected** | No new command. The contradiction and its solution stay visible in the note. | A fact without a system needs the user. |
 | The larger number of sources | It needs no person. | Many copies of an old value win against one correct check. |
 | A command that closes it | It is explicit. | One more command, and it can close without evidence. |
 
@@ -97,7 +97,7 @@ The user decided this.
 
 ## Decision 11 - The absence of a reason is the mark
 
-The user decided that an import accepts a decision without a reason. This table is about the mark.
+The user decided that an import accepts a decision without a reason. The same rule applies to a lesson of an import or of a finished task. This table is about the mark.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
@@ -109,7 +109,7 @@ The user decided that an import accepts a decision without a reason. This table 
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **Read all notes, selected** | No second copy. 374 ms for 2000 claims. | The time grows with the number of notes. |
+| **Read all notes, selected** | No second copy. 206 ms for 2000 claims. | The time grows with the number of notes. |
 | SQLite FTS5 of the Python standard library | Fast for many notes | A second copy that can be old. It is not necessary at the measured size. |
 
 ## Decision 13 - A person names each piece of an old note

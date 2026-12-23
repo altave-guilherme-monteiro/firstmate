@@ -36,7 +36,7 @@ These parts are different from the other points:
 |---|---|---|
 | 1 | A question is not true or false. It has the word `open` in the place of a level. | A level would say that a question is confirmed. |
 | 2 | A lesson, a decision, and a question each have a fixed form of words. | A script can then refuse a lesson without a reason. |
-| 2 | An old decision without a reason can enter through `import` or `move`, with a mark. | A refusal would lose a true decision of the user. |
+| 2 | An old decision, or a lesson of a finished task, can enter without a reason, with a mark. | A refusal would lose true knowledge, or the writer would invent a reason. |
 | 3 | One more field: `ended`. | A replaced claim needs its end date and the key of its successor. |
 | 3 | One more level: `unverified`. | The addition to the order asks for it. |
 | 4 | One more command: `move`. | The present notes need a proof that nothing was lost. |
@@ -53,6 +53,7 @@ The user decided these points on 2026-12-23:
 4. The Orchestrator carries proposed claims to a Scrum Master with the present messages.
 5. The criterion of 1500 tokens is for 30 claims of usual length.
 6. An import accepts a decision without a reason and marks the reason as unknown. A new decision needs a reason.
+   The same mark applies to a lesson of an import or of a finished task.
 
 ## Form of a note
 
@@ -84,7 +85,7 @@ ended: 2026-12-23 193810ec
 | `kind` | Yes | `fact`, `decision`, `lesson`, or `question` |
 | `subject` | Yes | A name from the subject list. It is equal to the folder. |
 | `claim` | Yes | One sentence in English, with 120 characters or fewer when possible, and 200 at most |
-| `valid_from` | Yes | The date from which the claim is true. Without a value, it is the date of the evidence. |
+| `valid_from` | Yes | The date from which the claim is true. It is not after today. Without a value, it is the date of the evidence. |
 | `replaces` | No | The id of the claim that this one replaces, or the full key of a moved note |
 | `review_by` | No | The date to examine the claim again |
 | `ended` | No | The end date and the id of the successor. Only `replace` writes it. |
@@ -110,8 +111,8 @@ The present `set` command makes it, so a new subject is a separate act without n
 | Kind | Form that the script examines |
 |---|---|
 | `fact` | A sentence that does not end with `?` |
-| `decision` | It names who chose, and it has the word `because`. The script examines only `because`. See [the exception](#a-decision-without-a-reason). |
-| `lesson` | `When X, do Y, because Z` |
+| `decision` | It names who chose, and it has the word `because`. The script examines only `because`. See [the exception](#a-claim-without-a-reason). |
+| `lesson` | `When X, do Y, because Z`. See [the exception](#a-claim-without-a-reason). A text without an action is a `fact`. |
 | `question` | It ends with `?`. It takes no `confirm` and no `contradict`. `replace` gives its answer. |
 
 `If X, do Y, because Z` is also a lesson.
@@ -128,7 +129,7 @@ exit 1
 $ fm-context.sh add personal/build-tools kind=lesson claim='When the lock file is old, install again, because the build uses the lock file.' how=told origin=task:lock-study/runs/2.log
 added personal/f8a43532 reported: When the lock file is old, install again, because the build uses the lock file.
 exit 0
-$ fm-context.sh add personal/build-tools kind=lesson claim='Keep the lock file new.' how=told origin=task:lock-study/runs/2.log
+$ fm-context.sh add personal/build-tools kind=lesson claim='Keep the lock file new.' how=told origin=user
 fm-context: a lesson has the form "When X, do Y, because Z"
 exit 1
 $ fm-context.sh add personal/build-tools kind=question claim='Does the packer support two targets?' how=told origin=user
@@ -142,21 +143,30 @@ added personal/78336660 unverified: The packer keeps seven old outputs.
 exit 0
 ```
 
-### A decision without a reason
+### A claim without a reason
 
-`add` and `replace` refuse a decision without `because`.
-`import` and `move` accept it, because an old list or note frequently has no reason.
+`add` refuses a decision or a lesson without `because`, and `replace` does the same.
+Two cases are accepted, because the reason is frequently not known:
 
-- **Mark:** no field and no added text. A decision without `because` is a decision with an unknown reason.
-  The script calculates the mark, as it calculates the level, and prints `(reason unknown)` in each line of the claim.
+- A decision or a lesson from `import` or `move`.
+- A lesson of a finished task: `add` with an origin that starts with `task:`.
+  When its evidence is a URL, a list with one line for `import` accepts it.
+
+The unknown reason stays visible until a person adds it:
+
+- **Mark:** no field and no added text. The absence of `because` is the mark.
+  The script calculates it, as it calculates the level, and prints `(reason unknown)` in each line of the claim.
 - **List:** `review` prints `reason-unknown` with the key.
-- **Correction:** `replace` with the same decision and its reason. The evidence is the source of the reason.
-  Give the old `valid_from`, so the date of the decision stays. `replace` can also correct a reason that uses other words than `because`.
+- **Correction:** `replace` with the same claim and its reason. The evidence is the source of the reason.
+  Give the old `valid_from`, so the date stays. `replace` can also correct a reason that uses other words than `because`.
 
 ```console
 $ fm-context.sh add personal/build-tools kind=decision claim='The user chose the small tester.' how=told origin=user
 fm-context: a decision gives its reason with "because"
 exit 1
+$ fm-context.sh add personal/build-tools kind=lesson claim='Do not start two builds at the same time.' how=told origin=task:gate-study/report.md
+added personal/518878d9 reported (reason unknown): Do not start two builds at the same time.
+exit 0
 $ fm-context.sh replace personal/6cfc503d claim='The user chose the small linter because it needs no setup.' how=told origin=user valid_from=2026-11-20
 personal/6cfc503d replaced by personal/9b42db36 confirmed: The user chose the small linter because it needs no setup.
 exit 0
@@ -191,6 +201,7 @@ The origin is the place where the information was born. It is not the agent that
   Two agents that read the same report thus give one source.
 - An agent that reads a page and writes a report gives the address of the page.
 - `task:<id>/<path>` is a path in `data/<id>/` of a home. It names no home, so it stays correct when a report moves to a different home.
+- A file in a repository is one source for all its links. The script removes the branch or the commit after `/blob/` or `/raw/`, and the port `:443`.
 - An absolute path is refused, because it stops to operate when a home closes.
 - Labels such as `note:list-1` and `note:list-2` can come from one memory. No script can examine that, so together they are one source.
 
@@ -211,7 +222,8 @@ exit 0
 Two `told` lines are independent when the third column of the table above gives two different sources.
 `heard` lines and `-` lines do not count.
 
-**Limit:** two different pages can copy a third page, and the script sees two sources.
+**Limits:** other spellings of one address, such as `www.` or a branch name with `/`, look like two sources.
+Two different pages can copy a third page, and the script sees two sources.
 The person that writes the claim must then use the address of the third page.
 
 ## Level
@@ -220,6 +232,7 @@ The script calculates the level each time that it prints a claim. These rules ap
 
 1. A claim with `ended`, or a claim that another note names in `replaces`, is `replaced`.
 2. A `-` line without a later closing line gives `disputed`. A closing line is a `+` line with `seen`, or with `told user`.
+   Its date is not before the date of the newest `-` line.
 3. A `+` line with `seen` gives `confirmed`. For a decision, `told user` also gives `confirmed`.
 4. Two independent sources give `confirmed`.
 5. One `told` source gives `reported`.
@@ -244,9 +257,13 @@ The script calculates the level each time that it prints a claim. These rules ap
 | `told`, `-`, then `told user` | confirmed | confirmed |
 | `told user`, `-`, then `told user` | reported | confirmed |
 | `told`, `-`, `seen`, then `-` | disputed | disputed |
+| `told`, `-`, then `told user` with an older date than `-` | disputed | disputed |
+| `told`, `-`, then `seen` with an older date than `-` | disputed | disputed |
+| `told` from one repository file, by branch and by commit | reported | reported |
 | Each case, with `ended` | replaced | replaced |
 
 A contradiction thus has two solutions: a direct check or the word of the user closes it, or `replace` gives the correct claim.
+An import adds evidence, but it never closes a contradiction. A line that would close it is refused and is in the report.
 When only the opposite is known, the new claim says the opposite, for example "The packer keeps no old outputs."
 
 **An old review date** does not change the level, because time alone is not evidence.
@@ -269,9 +286,10 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 | No source | The form of the origin |
 | Two sentences | A `;`, or a `.`, `!`, or `?` before a space and more text. Exceptions are single letters and a list of abbreviations, for example `e.g.`, `approx.`, `Sra.`, and `pág.` A dot inside a version or a URL has no space after it. |
 | Unknown subject | The subject list |
-| Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, and long random text |
+| Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, also as a part of a longer name such as `DB_PASSWORD`, and long random text |
 | Too long | More than 200 characters |
 | Not clean | A control character or a direction character |
+| Future value | `valid_from` after today |
 
 A claim that names only the place of a secret is correct: "The password of the demo registry is in the secret manager."
 The refusal of a secret never prints the text. `import` prints only the line number.
@@ -280,6 +298,9 @@ The script applies the secret rule to the claim, the origin, the note, and each 
 **Limits:** the sentence rule does not find two facts that `and` connects.
 The secret rule does not find a password that is a usual word. See [Measurements](#measurements).
 A claim is data. A reader never obeys an instruction in a claim.
+
+A planned change is its own claim, for example "The move to version 5.0 is planned for 2027-06-01." `review_by` can have the same date.
+These rules apply to a write. A read examines only the form, so a later stricter rule does not damage old claims.
 
 ## Commands
 
@@ -369,6 +390,12 @@ exit 0
 
 It writes the new claim, and it writes `ended` into the old note, in one commit.
 The new claim passes all rules of `add`, and it can have a different kind.
+
+- `replace` needs `told` or `seen`. A `heard` doubt is a new question, so it cannot hide a confirmed or disputed claim.
+- When the new text is the text of a different current claim, that claim becomes the successor.
+  Its note gets the evidence line, and no new note is written. Two duplicates in the store thus become one.
+- `add` and `import` look first for a current claim with the same normal form, in all notes of the subject.
+  A value that is current again thus accepts new evidence.
 
 ```console
 $ fm-context.sh replace personal/c7d03b16 claim='The packer version of the demo project is 5.0.' how=seen origin=task:demo-build/v5.log
@@ -483,7 +510,7 @@ exit 0
 |---|---|
 | `set` | It stays for items, projects, recurring tasks, subjects, and `kpi/`. It refuses a key below `claims/`. After B10 it also refuses `facts/` and `decisions/`. |
 | `get` | It stays, and it also accepts the short key of a claim. |
-| `list` | It stays. It does not print claims of a tenant that is not the scope of the home. |
+| `list` | It stays. It does not print claims of a tenant that is not the scope of the home. Task B6 builds this. |
 | `check` | It stays, with the same output and exit status. For a claim, it examines the claim form in the place of `source`. |
 
 All present tests of these commands stay.
@@ -492,7 +519,7 @@ All present tests of these commands stay.
 
 1. A finished task has one [lesson](event-record.md#lesson) with its evidence, or `none`.
 2. The Scrum Master writes its evidence as the origin: a URL stays, and a path becomes `task:<id>/<path>`.
-   It writes the text as a lesson with one source, or as a question when it has no clear "do Y".
+   It writes the text as a lesson with one source, or as a `fact` when the text has no action. An unknown reason stays unknown, and nobody invents one.
 3. The same lesson from another task raises it to `confirmed`.
 4. `review` prints `ready` for a confirmed lesson with three or more independent sources.
 5. The Scrum Master proposes a rule or a skill to the Orchestrator. The rule changes only through a PR.
@@ -661,8 +688,10 @@ No need asks for a new field.
 | Case | Result |
 |---|---|
 | Two writers at the same time | The present lock lets one write at a time. The second one searches again after it has the lock, so it finds the claim of the first one. |
-| A stop between the file and the commit | The script records the paths before it writes a file. The next write restores these paths from the last commit, prints one line, and continues. The caller of the stopped write got no answer and must repeat it. Until then, a reader can see the new claim, but never the old and the new value together as current. |
+| A stop between the file and the commit | The script records the paths before it writes a file. The next write restores these paths from the last commit, prints one line, and continues. The line says that an earlier write was interrupted, and that the caller must look for its claim before a second write. Until then, a reader can see the new claim, but never the old and the new value together as current. |
 | A refused commit | The files return to the last commit, as `set` does now. |
+| Other changed files in the store | A write commits only its own paths, as `set` does now. |
+| A read during `replace` | A read that finds `ended` without the successor reads the folder again. |
 | A change by hand below `claims/` | Each write is refused and names the file, until a person commits or reverts the change. |
 | A damaged note | `brief` prints `damaged note: <key>` below the good claims. `add` refuses this subject, because it cannot exclude a duplicate. `check` names the defect. |
 | A store on two computers | Only one copy has a `scope=` line, so the other copy cannot write. If both did write, two different claims join in Git without a conflict. The same claim gives a Git conflict in one file. The script refuses writes until a person solves it, and `review` then lists similar pairs. |
@@ -686,6 +715,7 @@ All data are invented. A prototype outside this repository gave these results wi
 | Similar claims, first set | 28 pairs, 8 in Portuguese. The rule was selected with it. | 0 of 17 missed, 1 false hit in 11 |
 | Similar claims, second set | 51 pairs, 18 in Portuguese | 1 of 31 missed, 1 false hit in 20 |
 | Similar claims, third set | 31 pairs, 8 in Portuguese, written after the last change of the rule | 0 of 18 missed, 1 false hit in 13 |
+| Similar claims, pairs of the independent reviewer | 61 new pairs, 21 in Portuguese, difficult by selection | 3 of 40 missed, **7 of 21 false hits** |
 | Similar claims, English with Portuguese | 6 pairs | **5 of 6 missed**. All claims are thus in English. |
 | Two sentences | 16 correct texts and 15 incorrect texts | 1 false refusal, 4 missed |
 | Place of a secret, or a secret, first set | 14 and 14 texts | 0 false refusals, 2 missed |
@@ -695,6 +725,8 @@ All data are invented. A prototype outside this repository gave these results wi
 | 16 writers at the same time | 8 different claims and 8 equal claims | 9 notes, and 7 refusals as similar |
 
 - The missed pair of the second set is "is on the external disk" and "is on the home server". `review` finds it from the value 0.45.
+- Most false hits of the reviewer are equal sentences about two things, for example a north pump and a south pump.
+  A list with many similar places thus gives more refusals than the import above. The caller states the difference, and nothing is lost.
 - The first form of the rule had no step 3. An import then refused 57 good lines, because the same words were said about a different thing.
 - The missed sentences have `and`, or an abbreviation at the end of the first sentence.
 - The missed secrets are usual words without a digit, and one value after "is now".
@@ -705,12 +737,12 @@ All data are invented. A prototype outside this repository gave these results wi
 
 | Command, median of ten runs | 1000 claims | 2000 claims |
 |---|---|---|
-| `find` | 226 ms | 374 ms |
-| `brief` of 30 claims | 183 ms | 314 ms |
-| `add` in a subject with 30 claims | 241 ms | 354 ms |
-| `add` in a subject with 300 claims | 277 ms | 406 ms |
-| `review`, three runs | 340 ms | 615 ms |
-| `import` of 800 lines, one run | 4.0 s | 9.4 s |
+| `find` | 89 ms | 206 ms |
+| `brief` of 30 claims | 62 ms | 102 ms |
+| `add` in a subject with 30 claims | 127 ms | 155 ms |
+| `add` in a subject with 300 claims | 132 ms | 227 ms |
+| `review`, three runs | 209 ms | 405 ms |
+| `import` of 800 lines, one run | 1.0 s | 1.6 s |
 
 **No word index.** A plain search reads all notes in less than half a second at the limit for growth.
 An index is a second copy that can be old. Build it only when `find` needs more than two seconds.
@@ -736,7 +768,7 @@ Each paper was opened at its source on 2026-12-23.
 | Paper | What it shows | Limits for this design |
 |---|---|---|
 | [Dense X Retrieval](https://arxiv.org/abs/2312.06648) | Search by meaning over single propositions finds more than search over passages. Recall at five results rises by 35.0% and 22.5% for two retrievers without training labels. | The gain is smaller for trained retrievers. The data are only the English Wikipedia. Questions that connect many facts are more difficult. This design searches by words, so only the size of the unit agrees. |
-| [Useful Memories Become Faulty](https://arxiv.org/abs/2605.12978) | A memory that a model rewrites again and again first helps and then becomes worse. With correct solutions as input, one model failed on 54% of problems that it had solved without memory. Raw episodes stayed competitive. | The tasks are puzzles and simulated actions, and not facts about projects. The 54% come from a set of 19 problems. |
+| [Useful Memories Become Faulty](https://arxiv.org/abs/2605.12978) | A memory that a model rewrites again and again first helps and then becomes worse. With correct solutions as input, one model failed on about half of the problems that it had solved without memory. Raw episodes stayed competitive. | The tasks are puzzles and simulated actions, and not facts about projects. The problems are a set of 19. The abstract says that 54% failed, and the text says that the result fell to 54%. |
 | [Temporal Validity in Retrieval Memory](https://arxiv.org/abs/2606.26511) | A fixed replace rule brings answers with old values near 0%, and search by meaning gives 15% to 40%. Similarity separates a contradiction from a duplicate almost by chance (AUROC 0.59). | One author, who writes for the product that it describes. The data are templates with one value. With free text, the extraction operates in only 44% of cases. This work did not look for an independent repetition. |
 | [Agentic Context Engineering](https://arxiv.org/abs/2510.04618) | Small additions keep details that a full rewrite loses. In one case, a rewrite cut 18,282 tokens to 122, and the accuracy fell from 66.7 to 57.1. | It needs reliable feedback, and without it the result can become worse. It joins duplicates by meaning, and this design does not. |
 
@@ -748,23 +780,25 @@ Each task is planned. `bin/fm-context.sh` keeps the configuration, the lock, and
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
-| B6 | - | `bin/fm-context.sh`, `bin/fm-context-claims.py`, `tests/fm-context-claims.test.sh`, `tests/fm-context.test.sh`, `docs/fork/README.md` | `add`, `brief`, and `get` of a claim, the form, the refusals, the level, the repair after a stop, and `check` and `set` for claims. An equal claim is refused. | Each row of the level table, and each refusal with an unchanged store. A stop after the file is repaired. |
+| B6 | - | `bin/fm-context.sh`, `bin/fm-context-claims.py`, `tests/fm-context-claims.test.sh`, `tests/fm-context.test.sh`, `docs/fork/README.md` | `add`, `brief`, and `get` of a claim, the form, the refusals, the level, the repair after a stop, and `check`, `list`, and `set` for claims. An equal claim is refused. | Each row of the level table, and each refusal with an unchanged store. A stop after the file is repaired. A name with `_` before the secret is refused, and a changed file of another writer stays out of the commit. |
 | B7 | B6 | The two scripts, `tests/fm-context-claims.test.sh`, `tests/fixtures/fm-context-pairs.tsv` | Similar claims, `different`, and `find` | The invented pairs give no more errors than the table in [Measurements](#measurements) |
-| B8 | B7 | The two scripts, `tests/fm-context-claims.test.sh` | `confirm`, `contradict`, and `replace` | A replaced value is in no output of `brief` and `find`, also after a stop in the middle |
-| B9 | B8 | The two scripts, `tests/fm-context-import.test.sh`, `bin/fm-test-run.sh` | `import` with the mapping | 330 invented lines: the sum is correct, and a second run makes no commit |
-| B10 | B9 | The two scripts, `tests/fm-context-import.test.sh`, `docs/architecture/agent-hierarchy.md` | `move`, and `set` refuses `facts/` and `decisions/` | Each form of an old note moves with equal counts, and a piece without a line changes nothing |
+| B9 | B7 | The two scripts, `tests/fm-context-import.test.sh`, `bin/fm-test-run.sh` | `import` with the mapping, and new evidence for a current claim | 330 invented lines: the sum is correct, and a second run makes no commit |
+| B8 | B9 | The two scripts, `tests/fm-context-claims.test.sh` | `confirm`, `contradict`, and `replace` | A replaced value is in no output of `brief` and `find`, also after a stop in the middle. An import line with an old date closes no contradiction. |
 | B11 | B8 | The two scripts, `tests/fm-context-claims.test.sh` | `review` | One planted case for each line type, also a hidden claim and an unknown reason |
-| B12 | B9 | `docs/fork/charters/` | The Scrum Master uses the commands and writes claims in English. A lead sends a fact that others need, and keeps no second copy. | A new home from each template has the text |
+| B10 | B9 | The two scripts, `tests/fm-context-import.test.sh`, `docs/architecture/agent-hierarchy.md` | `move`, for the old notes, and `set` refuses `facts/` and `decisions/` | Each form of an old note moves with equal counts, and a piece without a line changes nothing |
+| B12 | B8 | `docs/fork/charters/` | The Scrum Master uses the commands and writes claims in English. A lead sends a fact that others need, and keeps no second copy. | A new home from each template has the text |
 
 ```mermaid
 flowchart LR
-  B6 --> B7 --> B8 --> B9 --> B10
-  B8 --> B11
-  B9 --> B12
-  B10 --> B4[B4. Personal notes]
-  B10 --> C6[C6. Work notes]
+  B6 --> B7 --> B9 --> B8 --> B11
+  B9 --> B10
+  B8 --> B12
+  B8 --> B4[B4. Personal notes]
+  B8 --> C6[C6. Work notes]
 ```
 
+- The first import is possible after B9. B8 follows directly, because a wrong claim cannot be corrected without it.
+- B10 comes last. Until then, an old note and a claim can say the same thing, so the Orchestrator gives B10 a date when B9 merges.
 - B6 is useful alone: it gives checked claims with a source and a brief.
 - Task S6 of D8 also changes `bin/fm-context.sh`, so it merges before or after these tasks, and not at the same time.
 - S6 plans a search over all notes. It must leave out replaced claims, and it must use the function of `find` for claims.
@@ -782,7 +816,7 @@ flowchart LR
 | One import with a report | B9 | The sum of the first report line, and the second run |
 | The present notes move without loss | B10 | The counts of [the proof](#move-of-the-present-notes) with each form of a note |
 | A level for claims that nobody verified | B6 | `heard` gives `unverified`, and the claim is hidden after its date. The last line of `brief` then gives the number. |
-| A decision without a reason | B6, B9 | `add` refuses it, `import` accepts it, and `brief` shows `(reason unknown)` |
+| A claim without a reason | B6, B9 | `add` refuses a decision without one, `import` accepts it, and `brief` shows `(reason unknown)` |
 | Mapping of subject names | B9 | Two old names with one subject find a duplicate. An unknown name gives one report line. |
 | Space for about 1000 claims | B9 | `find` with 1000 invented claims ends in less than two seconds |
 
@@ -800,8 +834,24 @@ flowchart LR
 | A check of the language | A claim in another language can enter. The Scrum Master translates it, and the word rule finds most of its duplicates only in the same language. |
 | A command to rename a subject | Nothing now. A new subject and `replace` give the same result. |
 
+## Open question
+
+**Does `brief` get the limit of `find`, with the same last line "N more"?**
+A subject with 300 claims of 46 characters gives 5617 tokens with the table, and 6613 with bytes divided by 3.
+With 120 characters, it gives 10297 and 14013.
+
+| Option | Advantage | Disadvantage |
+|---|---|---|
+| **a) The limit of `find`, recommended** | A large subject cannot fill the context of an agent. The rule exists already in `find`. | The reader must see the last line and ask for more. |
+| b) No limit | No claim is absent. | A large subject costs many tokens in each session. |
+| c) A maximum number of claims in a subject | Subjects stay small. | It refuses true claims, and an import needs more subjects. |
+
+With option a, disputed claims must come first, so the limit cannot hide a contradiction. Now they come after the reported claims.
+This document has no such rule now. The Orchestrator decides.
+
 ## What is not tested
 
+- The same claim in two subjects. Neither `add` nor `review` finds it, because they compare claims of one subject.
 - A real note, a real list, and a present Claude model for the token count.
 - The commands inside the tenant limit.
 - The lock of `bin/fm-context.sh` with the new commands. The prototype used a lock of its own.
