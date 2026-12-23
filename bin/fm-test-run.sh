@@ -1678,6 +1678,11 @@ families_for_changed_path() {
     tests/fixtures/fm-prepared-defect.sh)
       printf '%s\n' "__script__:fm-proof.test.sh"
       ;;
+    tests/fixtures/fm-fake-claude-lists.sh)
+      printf '%s\n' "__script__:fm-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-spawn-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-control-relaunch.test.sh"
+      ;;
     .agents/skills/quota-array-dispatch/SKILL.md)
       printf '%s\n' pure-contract-unit
       printf '%s\n' live-harness-optin
