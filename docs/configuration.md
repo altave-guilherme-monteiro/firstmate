@@ -1329,9 +1329,12 @@ graph TD
   The system can still select a permanent process first when that process holds about 80% of the total limit more than each worker.
 - The workers reach their own limit before the total limit, so the permanent agents always have at least `permanent_memory` below the total.
 - `MemoryMin` also goes on each permanent scope, because without the `memory_recursiveprot` mount option the slice value alone protects no process.
-- An Orchestrator that you start by hand is in this slice only with this command: `systemd-run --user --scope --slice=fm-permanent.slice -p MemoryMin=2G -- claude`, with your value and your agent command.
-- A terminal keeps its slice, so a running agent, and a relaunch into the same terminal, stay in the old slice.
-  An agent moves at its next start in a new terminal.
+- At each session start, the process that holds the session lock of a home moves into this slice, when it is not there.
+  The move is live, so you start the Orchestrator with your usual agent command.
+  Only that process moves: processes that it started earlier stay, and memory already in use stays counted in the old group.
+  When the move fails, one line gives the reason, and the session start continues.
+- A terminal keeps its slice, so a running worker, and a relaunch into the same terminal, stay in the old slice.
+  A worker moves at its next start in a new terminal.
 - Another backend gets no hard limit.
 
 A fresh hc spawn whose slice has under 1 GB free below `memory_high`, else `memory_max`, prints `deferred:` and exits 75, and the backlog item stays queued.
