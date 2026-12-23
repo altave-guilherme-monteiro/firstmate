@@ -1506,7 +1506,7 @@ The daily KPI note is on only when [`config/context-store`](#context-store-confi
 - Agent names, machine names, [account labels](#account-labels-configaccount-labels), and skill names go into the note.
   Do not use the name of a client or a person in them.
 - A value without a source is `unknown`, with the reason. Each value also tells how many homes and records gave no value.
-- `bin/fm-kpi-note.sh write <date>` writes one note again. An `unknown` value never replaces a known one.
+- `bin/fm-kpi-note.sh write <date>` writes one note again. An `unknown` value, or a value from fewer homes, never replaces a known one.
   In a note that did not exist, the open decisions are `unknown` when the day ended more than 24 hours ago.
 - `state/uptime/last-note` holds the last completed day, and `note-tried` and `note-failed` hold the last start and the day of the last failure wake.
 

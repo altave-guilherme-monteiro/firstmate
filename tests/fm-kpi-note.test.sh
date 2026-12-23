@@ -245,6 +245,36 @@ test_later_write_keeps_the_known_values() {
   pass "write: a later write replaces a known value only with a known value"
 }
 
+early_stops() {
+  local at
+  for at in $(seq "$2"); do
+    event "$1" "$at" task.status "$3" "\"state\":\"blocked\",\"key\":\"early-stop\",\"text\":\" stop $at\""
+  done
+}
+
+test_later_write_with_a_lost_home() {
+  local home lead before
+  home=$(new_root_home lost)
+  lead=$(new_home lost-lead)
+  register_lead "$home" "$lead"
+  event "$home" -100 task.dispatched root-task '"kind":"ship"'
+  event "$lead" -100 task.dispatched lead-task '"kind":"ship"'
+  early_stops "$home" 3 root-task
+  early_stops "$lead" 2 lead-task
+  note "$home" write "$DAY" || fail "the note was not written"
+  before='early stops: 5; no value: 0 homes, 0 records; refused starts: unknown - no home records refused starts; no value: 2 homes, 0 records'
+  expect_field "$home" early_stops_and_refused_starts "$before"
+
+  rm "$lead/config/fleet-ledger"
+  note "$home" write "$DAY" 2>/dev/null || fail "the later write failed"
+  expect_field "$home" early_stops_and_refused_starts "$before"
+
+  early_stops "$lead" 4 lead-task
+  note "$home" write "$DAY" || fail "the write with all homes failed"
+  expect_field "$home" early_stops_and_refused_starts "${before/stops: 5/stops: 7}"
+  pass "write: a later write with fewer homes keeps the old value"
+}
+
 test_result_without_a_skill() {
   local home
   home=$(new_root_home no-skill)
@@ -342,6 +372,7 @@ test_values_without_a_source_are_unknown
 test_damaged_sources_do_not_stop_the_note
 test_undated_decisions_are_not_zero
 test_later_write_keeps_the_known_values
+test_later_write_with_a_lost_home
 test_result_without_a_skill
 test_first_day_of_the_record
 test_daily_run

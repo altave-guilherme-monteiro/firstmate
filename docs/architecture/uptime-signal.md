@@ -192,6 +192,7 @@ Each value also has the number of homes and of records that gave no value.
 - A home without `config/fleet-ledger`, or without an event before the end of the day, has no numbers of the event record. The note counts it as a home without a value.
 - The note uses only events before the end of its day, so a later run gives the same values from the event record.
   A known value stays when a later run finds it, or a part of it, `unknown`.
+  It also stays when more homes give no value in the later run.
 - No event shows that a home can record refused starts. A home without such an event thus gives no value, and not zero.
 - An item with a review on that day is accepted when the last review of each examined task is `pass`.
   A task of that item that still runs has no `task.finished`, so its tokens are not in the sum.

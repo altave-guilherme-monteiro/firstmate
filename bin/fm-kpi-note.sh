@@ -15,7 +15,7 @@ usage() {
     '       config/uptime, or when config/context-store has no scope=kpi line.' \
     '       A failure is tried again after 30 minutes, and gives one wake a day.' \
     'write  Write or replace kpi/<date> in the context store. The day must be over.' \
-    '       An unknown value never replaces a known one.' \
+    '       An unknown value, or one from fewer homes, never replaces a known one.' \
     'count  Print the numbers of this home as JSON, without a text of a task.' \
     '' \
     'Exit 0 success, 1 failure, 2 incorrect usage.'
@@ -204,10 +204,23 @@ unknown_parts() {
   printf '%s\n' "$(((${#1} - ${#rest}) / 7))"
 }
 
+homes_without_value() {
+  grep -oE 'no value: [0-9]+ homes' <<<"$1" | grep -oE '[0-9]+'
+}
+
+loses_a_home() {
+  local old_count new_count
+  while read -r old_count new_count; do
+    [ "${new_count:-0}" -le "${old_count:-0}" ] || return 0
+  done < <(paste -d ' ' <(homes_without_value "$1") <(homes_without_value "$2"))
+  return 1
+}
+
 loses_a_known_value() {
   local old=$1 new=$2
   case "$old" in ''|unknown*) return 1 ;; esac
   case "$new" in unknown*) return 0 ;; esac
+  ! loses_a_home "$old" "$new" || return 0
   [ "$(unknown_parts "$new")" -gt "$(unknown_parts "$old")" ]
 }
 
