@@ -348,7 +348,7 @@ A reviewer installs no tool without approval.
 | End check (K3, active) | It calls the check for a proof, and it owns the count and the blocker. |
 | End command (K5, planned) | No change. It calls `contract-check`, and `proof-check` is inside that call. |
 | Hooks of the type (D4, planned) | No new hook name and no new entry in the settings of the session. The end command of K5 is sufficient. |
-| `skill-gate` (D5, [PR 36](https://github.com/altave-guilherme-monteiro/firstmate/pull/36), not merged) | A reviewer is an investigation, and PR 36 gives it no gate. In that PR, the end part runs at each end after a change of the copy, but not while the worker waits. K5 plans to run it only for a result. If a type gives the gate to a reviewer before K5, the checkout of the examined commit counts as a change. The end then needs the skills of the gate. |
+| `skill-gate` (D5, [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), not merged) | A reviewer is an investigation, and PR 36 gives it no gate. In that PR, the end part runs at each end after a change of the copy, but not while the worker waits. K5 plans to run it only for a result. If a type gives the gate to a reviewer before K5, the checkout of the examined commit counts as a change. The end then needs the skills of the gate. |
 | Reviewer instructions | They name the run command, the necessary files, and `not-run`. |
 | `resource-guard` | It can refuse a heavy command. The reviewer then uses the diagram above. |
 | Event record (D11) | It can read `verdict`, `of`, and `head` from the proof. This design adds nothing more for D11. |

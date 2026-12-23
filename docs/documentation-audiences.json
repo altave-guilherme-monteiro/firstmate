@@ -786,10 +786,6 @@
       "audience": "agent-runtime"
     },
     {
-      "path": ".agents/skills/nabors-programme/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
       "path": ".agents/skills/lavish-url/SKILL.md",
       "audience": "agent-runtime"
     },
