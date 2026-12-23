@@ -442,7 +442,7 @@
       "audience": "maintainer-architecture"
     },
     {
-      "path": "docs/decisions/0003-tenant-separation.md",
+      "path": "docs/decisions/0004-tenant-separation.md",
       "audience": "maintainer-architecture"
     },
     {

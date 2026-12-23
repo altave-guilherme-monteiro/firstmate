@@ -562,7 +562,7 @@ Without the file, each launch is unchanged, and `--tenant` is refused.
 scrum_master=personal-scrum-master
 write=/home/me/.claude-personal
 write=/home/me/context-personal
-read=/home/me/notes/projects
+read=/home/me/notes/personal-plan.md
 tool=/home/me/.local/bin
 tool=/home/me/.local/share/claude
 mcp=https://gmailmcp.googleapis.com/*
@@ -583,14 +583,17 @@ tool=/home/me/.local/share/claude
 | `scrum_master=` | The identifier of the local lead that is the Scrum Master of the tenant. |
 
 A path must be absolute, must exist, and must have no symbolic link.
-A path that is on no list is not visible to the session, so a new credential is refused until a line names it.
+A path that is on no list is not visible to the session, so a new credential or a new note is refused until a line names it.
 Use a `write=` line for a folder and not for one file, because some programs replace a file when they write it.
+Each tenant has its own store repository, and each list names only its own.
+A note folder with work content is not named: name each personal note of a mixed folder with its own `read=` line, and give no line to a digest note.
 A file with an incorrect line, or with a private path that overlaps the other tenant, refuses each launch.
 
 With the file present, each ship or scout spawn needs `--tenant <name>`.
 The task record keeps the name as `tenant=`, and a relaunch uses the recorded name.
 A Scrum Master gets its tenant from `scrum_master=`, also in an automatic recovery.
 Other leads have no limit.
+A session in the limit has `FM_TENANT_LIMITED` in its environment, and `bin/fm-spawn.sh` refuses to start a worker there.
 
 Each limited session needs its own Claude account folder on a `write=` line, selected with a [worker account pin](#worker-account-pin-configclaude-account-configpi-account) or `--account`.
 The host needs `bwrap` (package `bubblewrap`) and `/usr/bin/python3`.

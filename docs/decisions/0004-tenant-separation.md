@@ -1,6 +1,6 @@
-# 0003 - Tenant separation
+# 0004 - Tenant separation
 
-Status: proposed on 2026-12-22.
+Status: proposed on 2026-12-22. The user decided points 6, 7, and 8 on the same day.
 [`../architecture/tenant-separation.md`](../architecture/tenant-separation.md) owns the design.
 This record owns only the reasons.
 
@@ -31,5 +31,7 @@ This record owns only the reasons.
 | 3 | Give the session its own network with a relay to public addresses. | A file limit does not stop a debug port or SSH to another machine. | Git needs HTTPS, and local servers are not available. |
 | 4 | Name the tenant of a Scrum Master in the private file. | The automatic recovery of a lead passes no tenant option. | A lead without a name in the file has no limit. |
 | 5 | Permit only `claude`, `tmux`, and `hc`. | Real sessions prove each permitted combination. | A new combination needs a proof first. A new start of an existing task on `hc` has no proof yet. |
-| 6 | Recommend one store repository for each tenant. | One history contains both folders. | The user decides before the store is made. |
-| 7 | Give no terminal tool to the session. | It can start a process outside the limit. | A Scrum Master in the limit cannot start a worker. |
+| 6 | Use one store repository for each tenant. | One history contains both folders. | The user makes the second repository before the separation is turned on. |
+| 7 | A session in the limit starts no worker. | The terminal tool can start a process outside the limit. | A Scrum Master in the limit gives work for a worker to the Orchestrator. `bin/fm-spawn.sh` refuses, and no terminal socket is visible. |
+| 8 | Install `bubblewrap` on each host only when the separation is turned on. | The limit is opt-in, and a start without it is refused. | No host has the limit before the user turns it on. |
+| 9 | Name personal notes in the list, and never a folder with work content. | A folder with mixed notes cannot be named without its work notes. | A new note, and a new digest note, is refused until a line names it. |

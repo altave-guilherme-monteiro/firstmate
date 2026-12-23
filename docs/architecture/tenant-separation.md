@@ -1,7 +1,7 @@
 # Tenant separation
 
 Status: proposed on 2026-12-22, for task C4 of [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
-[`../decisions/0003-tenant-separation.md`](../decisions/0003-tenant-separation.md) owns the reasons.
+[`../decisions/0004-tenant-separation.md`](../decisions/0004-tenant-separation.md) owns the reasons.
 [`../configuration.md`](../configuration.md#tenant-separation-configtenants) owns the format of the private file.
 
 ## Purpose
@@ -20,7 +20,9 @@ A lead and the Orchestrator have no limit, because they serve both tenants.
 | `REQ_Tenant_UnknownRefused` | A start with an unknown tenant or without a tenant is refused before a terminal or a copy exists. | Start check |
 | `REQ_Tenant_HostRefused` | A start is refused when the host, the worker runtime, or the terminal backend cannot apply the limit. | Start check |
 | `REQ_Tenant_Browser` | The session cannot get to a signed-in browser. | Tool policy, network view, file view |
-| `REQ_Tenant_WorkNotes` | A personal session cannot read a note folder that is not on its list. | File view |
+| `REQ_Tenant_WorkNotes` | A personal session cannot read a note that is not on its list, also not in a folder that is mainly personal. | File view |
+| `REQ_Tenant_StoreRepos` | The store of each tenant is a separate Git repository, so a session has no history of the other tenant. | File view |
+| `REQ_Tenant_NoWorkers` | A session in the limit starts no worker. | Start check, terminal view |
 | `REQ_Tenant_Connector` | The session has only the connectors on its list. | Tool policy |
 | `REQ_Tenant_Restart` | A new start of the task uses the recorded tenant. | Task record |
 | `REQ_Tenant_OptIn` | Without the private file, a start does not change. | Start check |
@@ -74,19 +76,27 @@ The start is also refused when a path contains the home folder of the user, or i
 ### Context store
 
 The history of one Git repository contains the notes of both tenants.
-The recommended layout is thus one store repository for each tenant.
-Each repository keeps the top folder of its tenant, so the keys do not change, and `bin/fm-context.sh` operates in the limit.
-With one shared repository, the list names only the folder of the tenant.
-The history is then not visible, and `bin/fm-context.sh` does not operate in the limit.
+The store thus has two repositories, one for each tenant. The user decided this on 2026-12-22.
+Each repository keeps the top folder of its tenant (`work/` or `personal/`), so the keys do not change.
+Each list has a `write=` line for the repository of its own tenant, and no line for the other one.
+`bin/fm-context.sh` operates in the limit, because the `path=` of its configuration is the repository of the tenant.
+A session of one tenant cannot read the objects, the history, or the folders of the other repository.
+The start refuses a configuration where one store repository is on the lists of two tenants.
 
 ### Personal notes with work content
 
-The list names the note folders that a personal session can read.
-It does not name the folder that receives the digest notes.
-All notes in that folder are thus refused, and a new digest note is refused without a change of the list.
-The list can name one file of that folder when a session needs it.
-A digest in a permitted folder is visible.
-Thus the digest writer must write only to the folder that is not on the list.
+A personal note folder can contain notes with work content, for example a digest of work mail.
+The list names what a personal session can read, and nothing else is visible.
+The rules for the list are:
+
+1. Name a note folder only when each note in it, now and later, is personal.
+2. A folder with mixed notes is not named. The list names its personal notes, one `read=` line for each file.
+3. A note with work content has no line.
+
+A new note is thus refused until a line names it.
+This includes a new digest note, also in a folder that has other notes on the list.
+A digest in a note or folder that is on the list is visible, so the digest writer must write only to a note or folder that is not on the list.
+A note that a program replaces by a rename is a different file, and its line then shows the old file. Name such a note by its folder, in a folder with only personal notes.
 
 ## Process, environment, and terminal
 
@@ -108,6 +118,7 @@ Git must use HTTPS in the limit, because SSH does not pass.
 ## Browser and connectors
 
 - The profile folder, the debug port, and the local sockets of the browser are not visible.
+- A browser command-line tool can start, but it has no profile, no sign-in, and no route to a browser outside. The list must not name a browser profile folder.
 - The relay refuses the hosts of the remote browser bridge.
 - A managed settings file, which the session cannot change, refuses the browser tools and the tools for artifacts and remote sessions.
 - The same file permits only the connectors that the list names with `mcp=`, by address. A new connector is thus refused.
@@ -167,9 +178,13 @@ It stops each direct read, and it does not stop all hostile content.
 
 ## Effect on a Scrum Master
 
-The terminal tool is not available in the limit.
-A Scrum Master in the limit thus cannot start a worker, also not its `organizer`.
-It gives this work to the Orchestrator, or it does the work in its own session.
+A Scrum Master or worker in the limit starts no worker. The user decided this on 2026-12-22.
+Two parts enforce it:
+
+- The sockets of the terminal tools are not visible, so no terminal or copy can be made.
+- The limit sets `FM_TENANT_LIMITED` in the environment, and `bin/fm-spawn.sh` refuses at its first line when the variable is set. The refusal is a clear message. The first part stays when a hostile session unsets the variable.
+
+A Scrum Master thus gives the work for a worker to the Orchestrator, or it does the work in its own session.
 A later start service outside the limit can remove this restriction.
 
 ## Proof
@@ -177,3 +192,5 @@ A later start service outside the limit can remove this restriction.
 [`../../tests/fm-tenant-limit.test.sh`](../../tests/fm-tenant-limit.test.sh) proves the start checks and the limit with test data.
 [`../../tests/fm-tenant-live-e2e.test.sh`](../../tests/fm-tenant-live-e2e.test.sh) starts a real `claude` worker with test data.
 It does each read in the limit and without the limit.
+The data are two store repositories, test credentials with marker text, a test browser profile with a local test page, a mixed note folder, and a digest note with a marker.
+Each real session also tries to start a worker.

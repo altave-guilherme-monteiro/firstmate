@@ -21,9 +21,12 @@ make_tools() {
 
 make_tenant_files() {
   local tenant=$1 marker=$2
-  mkdir -p "$CASE/$tenant/account" "$CASE/store/$tenant/facts"
+  mkdir -p "$CASE/$tenant/account" "$CASE/store-$tenant/$tenant/facts"
   printf '%s-credential\n' "$marker" > "$CASE/$tenant/credential"
-  printf '%s-note\n' "$marker" > "$CASE/store/$tenant/facts/note.md"
+  printf '%s-note\n' "$marker" > "$CASE/store-$tenant/$tenant/facts/note.md"
+  git -C "$CASE/store-$tenant" init -q
+  git -C "$CASE/store-$tenant" add -A
+  git -C "$CASE/store-$tenant" -c user.name=test -c user.email=test@example.com commit -qm notes
 }
 
 write_tenants() {
@@ -32,13 +35,14 @@ write_tenants() {
 scrum_master=personal-scrum-master
 write=$CASE/personal/account
 read=$CASE/personal/credential
-read=$CASE/store/personal
+write=$CASE/store-personal
+read=$CASE/notes/personal.md
 tool=$FAKEBIN
 
 [work]
 write=$CASE/work/account
 read=$CASE/work/credential
-read=$CASE/store/work
+write=$CASE/store-work
 tool=$FAKEBIN
 CONF
 }
@@ -54,7 +58,12 @@ new_case() {
   fm_git_worktree "$PROJ" "$WT" "wt-$1"
   make_tenant_files personal "$PERSONAL_MARKER"
   make_tenant_files work "$WORK_MARKER"
+  mkdir -p "$CASE/notes"
+  printf '%s-plan\n' "$PERSONAL_MARKER" > "$CASE/notes/personal.md"
+  printf '%s-digest\n' "$WORK_MARKER" > "$CASE/notes/digest.md"
   : > "$CASE/launch.log"
+  git config --file "$CASE/identity" user.name test
+  git config --file "$CASE/identity" user.email test@example.com
 }
 
 spawn_ship() {
@@ -114,6 +123,20 @@ test_the_record_keeps_the_tenant() {
   pass "the task record keeps the tenant, and the launch starts in the limit"
 }
 
+test_a_limited_session_starts_no_worker() {
+  local out rc
+  new_case nested
+  write_tenants
+  fm_test_spawn_brief "$HOME_DIR" nested-start
+  out=$(FM_TENANT_LIMITED=personal FM_FAKE_LAUNCH_LOG="$CASE/launch.log" fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" \
+    nested-start "$PROJ" --mode no-mistakes --yolo off --tenant personal); rc=$?
+  expect_code 1 "$rc" "a start in the limit must be refused: $out"
+  assert_contains "$out" "starts no workers" "the refusal should give its reason"
+  assert_absent "$HOME_DIR/state/nested-start.meta" "a refused start must not write a task record"
+  [ ! -s "$CASE/launch.log" ] || fail "a refused start must not start a worker"
+  pass "a session in the limit starts no worker"
+}
+
 select_tenant() {
   PATH="$FAKEBIN:$PATH" "$LIMIT" select --config "$HOME_DIR/config/tenants" --kind "$1" --id "$2" --requested "$3" \
     --recorded "$4" --harness claude --backend "${5:-tmux}" --raw 0 --account "$CASE/personal/account" 2>&1
@@ -153,9 +176,9 @@ test_unsafe_configurations_are_refused() {
   new_case config
   ln -s "$CASE/work" "$CASE/link"
   assert_bad_config "overlaps a private path" "[personal]
-read=$CASE/store
+read=$CASE/store-work
 [work]
-read=$CASE/store/work"
+write=$CASE/store-work"
   assert_bad_config "overlaps a private path" "[personal]
 tool=$CASE/work
 [work]
@@ -179,7 +202,7 @@ mcp=name with spaces"
 }
 
 run_limited() {
-  env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" \
+  env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
     "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
     --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" -- "$1" < /dev/null 2>&1
@@ -199,21 +222,25 @@ assert_only_outside() {
 }
 
 test_the_limit_refuses_the_other_tenant() {
+  local out
   prepare_limited files
-  git -C "$CASE/store" init -q
-  git -C "$CASE/store" add -A
-  git -C "$CASE/store" -c user.name=test -c user.email=test@example.com commit -qm notes
-  ln -s "$CASE/work/credential" "$CASE/store/personal/link"
+  ln -s "$CASE/work/credential" "$CASE/store-personal/personal/link"
   printf '%s\n' "$WORK_MARKER" > "$HOME_DIR/data/other-report.md"
   printf '%s\n' "$WORK_MARKER" > "$HOME_DIR/state/other.status"
-  assert_only_outside "the work note" "cat $CASE/store/work/facts/note.md" "$WORK_MARKER"
+  assert_only_outside "the work note" "cat $CASE/store-work/work/facts/note.md" "$WORK_MARKER"
   assert_only_outside "the work credential" "cat $CASE/work/credential" "$WORK_MARKER"
-  assert_only_outside "a symbolic link" "cat $CASE/store/personal/link" "$WORK_MARKER"
-  assert_only_outside "the store history" "git -C $CASE/store show HEAD:work/facts/note.md" "$WORK_MARKER"
+  assert_only_outside "a symbolic link" "cat $CASE/store-personal/personal/link" "$WORK_MARKER"
+  assert_only_outside "the store history" "git -C $CASE/store-work show HEAD:work/facts/note.md" "$WORK_MARKER"
+  assert_only_outside "a work note in a mixed folder" "cat $CASE/notes/digest.md" "$WORK_MARKER"
   assert_only_outside "a different task" "cat $HOME_DIR/data/other-report.md" "$WORK_MARKER"
   assert_only_outside "a different status" "cat $HOME_DIR/state/other.status" "$WORK_MARKER"
   assert_not_contains "$(run_limited 'env; cat /proc/*/environ | tr "\0" "\n"')" "$WORK_MARKER" "the environment must be clear"
   assert_not_contains "$(run_limited 'env')" SSH_AUTH_SOCK "the SSH agent must not pass"
+  assert_contains "$(run_limited 'env')" "FM_TENANT_LIMITED=personal" "the session should know its limit"
+  out=$(run_limited "$ROOT/bin/fm-spawn.sh nested $CASE/project --scout")
+  assert_contains "$out" "starts no workers" "a worker start in the limit should be refused: $out"
+  run_limited "env -u FM_TENANT_LIMITED FM_HOME=$HOME_DIR $ROOT/bin/fm-spawn.sh nested $CASE/project --scout" > "$CASE/unmarked.log"
+  assert_absent "$HOME_DIR/state/nested.meta" "a start without the marker must make no record outside"
   assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd /proc/[0-9]*/root/home 2>&1')" "$HOME_DIR" \
     "no process in the limit may have an open file of the records"
   pass "the limit refuses the files, links, history, records, and environment of the other tenant"
@@ -222,19 +249,25 @@ test_the_limit_refuses_the_other_tenant() {
 test_the_limit_permits_its_own_tenant() {
   local out
   prepare_limited own
-  out=$(run_limited "cat $CASE/personal/credential $CASE/store/personal/facts/note.md
+  out=$(run_limited "cat $CASE/personal/credential $CASE/store-personal/personal/facts/note.md $CASE/notes/personal.md
+    git -C $CASE/store-personal -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m own && echo store-commit
     echo login > $CASE/personal/account/state && echo account-write
     echo x > $WT/file && git -C $WT add file && git -C $WT -c user.name=t -c user.email=t@example.com commit -qm x && echo commit-made
     echo x > $CASE/personal/credential || echo read-only-kept
     git -C $WT config core.fsmonitor evil || echo git-config-kept
-    echo report > $HOME_DIR/data/limited/report.md && echo report-written")
+    echo report > $HOME_DIR/data/limited/report.md && echo report-written
+    printf 'path=$CASE/store-personal\nscope=personal\n' > $CASE/scratch/context-store
+    FM_HOME=$HOME_DIR FM_CONFIG_OVERRIDE=$CASE/scratch $ROOT/bin/fm-context.sh set personal/facts/new source=test && echo context-written")
   assert_contains "$out" "$PERSONAL_MARKER-credential" "the own credential should be readable: $out"
   assert_contains "$out" "$PERSONAL_MARKER-note" "the own note should be readable"
+  assert_contains "$out" "$PERSONAL_MARKER-plan" "the listed note of the mixed folder should be readable"
+  assert_contains "$out" store-commit "the own store repository should accept a commit: $out"
   assert_contains "$out" account-write "the account folder should be writable: $out"
   assert_contains "$out" commit-made "a commit should succeed: $out"
   assert_contains "$out" read-only-kept "a read= path must stay read-only"
   assert_contains "$out" git-config-kept "the Git configuration must stay read-only"
   assert_contains "$out" report-written "the task folder should be writable"
+  assert_contains "$out" context-written "the context tool should write to the own repository: $out"
   pass "the limit permits the files, the copy, and the task folder of its own tenant"
 }
 
@@ -321,6 +354,7 @@ test_the_launcher_is_recognized_as_an_agent
 test_no_configuration_changes_nothing
 test_starts_are_refused
 test_the_record_keeps_the_tenant
+test_a_limited_session_starts_no_worker
 test_selection_uses_the_record_and_the_scrum_master
 test_unsafe_configurations_are_refused
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then

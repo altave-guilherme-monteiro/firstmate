@@ -843,6 +843,7 @@ case "${1:-}" in
   ;;
 esac
 
+[ -z "${FM_TENANT_LIMITED:-}" ] || { echo "error: tenant limit: a limited session starts no workers" >&2; exit 1; }
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 

@@ -32,7 +32,7 @@ TOKEN_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:_-]*")
 CONNECT_PATTERN = re.compile(r"CONNECT (\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):(\d{1,5}) HTTP/1\.[01]")
 SUPPORTED_HARNESSES = ("claude",)
 SUPPORTED_BACKENDS = ("tmux", "hc")
-HARNESS_ACCOUNT_VARIABLE = "CLAUDE_CONFIG_DIR"
+LIMITED_VARIABLE = "FM_TENANT_LIMITED"
 HOST_POLICY_DIR = Path("/etc/claude-code")
 POLICY_FILE = HOST_POLICY_DIR / "managed-settings.json"
 SYSTEM_DIRS = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32")
@@ -83,11 +83,11 @@ INNER_PORT = 3128
 INNER_PYTHON = "/usr/bin/python3"
 SETSID = "/usr/bin/setsid"
 INNER_SOCKET = Path("/run/fm-tenant/relay.sock")
+INNER_GIT_CONFIG = INNER_SOCKET.with_name("gitconfig")
+GIT_IDENTITY_KEYS = ("user.name", "user.email")
 INNER_HOST = "127.0.0.1"
 BUFFER_SIZE = 65536
 MAX_HEADER = 16384
-MAX_STATUS_LINE = 4096
-MAX_CONNECTIONS = 256
 CONNECT_SECONDS = 20
 RELAY_SECONDS = 0.3
 EXIT_SECONDS = 5
@@ -359,10 +359,11 @@ def system_arguments() -> Iterator[str]:
             yield from ("--ro-bind", name, name)
 
 
-def limited_environment(environment: Mapping[str, str], scratch: Path) -> dict[str, str]:
+def limited_environment(environment: Mapping[str, str], scratch: Path, tenant: Tenant) -> dict[str, str]:
     passed = {name: environment[name] for name in PASSED_VARIABLES if name in environment}
     proxy = {name: f"http://{INNER_HOST}:{INNER_PORT}" for name in PROXY_VARIABLES}
-    return {**passed, **proxy, "TMPDIR": str(scratch)}
+    extra = {"TMPDIR": str(scratch), LIMITED_VARIABLE: tenant.name, "GIT_CONFIG_GLOBAL": str(INNER_GIT_CONFIG)}
+    return {**passed, **proxy, **extra}
 
 
 def server_entry(server: str) -> dict[str, str]:
@@ -463,11 +464,7 @@ def serve_proxy(client: socket.socket) -> None:
                 raise TenantError("only CONNECT is permitted")
             upstream = open_public(match.group(1), int(match.group(2)))
         except (TenantError, OSError, UnicodeError) as error:
-            reply = f"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nfm-tenant: {error}\n"
-            try:
-                client.sendall(reply.encode())
-            except OSError:
-                return
+            client.sendall(f"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\nfm-tenant: {error}\n".encode())
             return
         with upstream:
             client.settimeout(None)
@@ -485,28 +482,24 @@ def serve_forward(client: socket.socket) -> None:
         join_sockets(client, upstream)
 
 
+def serve_safely(serve: Callable[[socket.socket], None], client: socket.socket) -> None:
+    try:
+        serve(client)
+    except OSError:
+        client.close()
+
+
 def accept_loop(server: socket.socket, serve: Callable[[socket.socket], None]) -> None:
-    slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
-
-    def handle(client: socket.socket) -> None:
-        try:
-            serve(client)
-        except OSError:
-            client.close()
-        finally:
-            slots.release()
-
     while True:
-        slots.acquire()
         try:
             client, _ = server.accept()
         except OSError:
             return
-        threading.Thread(target=handle, args=(client,), daemon=True).start()
+        threading.Thread(target=serve_safely, args=(serve, client), daemon=True).start()
 
 
 def start_server(server: socket.socket, serve: Callable[[socket.socket], None]) -> None:
-    server.listen(MAX_CONNECTIONS)
+    server.listen()
     threading.Thread(target=accept_loop, args=(server, serve), daemon=True).start()
 
 
@@ -525,10 +518,6 @@ def read_new(path: Path, offset: int) -> tuple[list[str], int]:
         return [], offset + len(data)
     lines = data[:complete].decode("utf-8", "replace").split("\n")[:-1]
     return lines, offset + complete
-
-
-def status_line(line: str) -> str:
-    return "".join(char for char in line if char.isprintable())[:MAX_STATUS_LINE]
 
 
 def busy_arguments(line: str, task: Task) -> list[str]:
@@ -559,7 +548,7 @@ class StatusRelay:
         return lines
 
     def copy_status(self) -> None:
-        lines = [line for line in map(status_line, self.take(self.status_name)) if line]
+        lines = [line for line in self.take(self.status_name) if line]
         if lines:
             with open(self.task.state / self.status_name, "a", encoding="utf-8") as stream:
                 stream.write("".join(f"{line}\n" for line in lines))
@@ -603,12 +592,20 @@ def write_private(path: Path, text: str, mode: int) -> None:
     path.chmod(mode)
 
 
+def write_git_identity(target: Path) -> None:
+    for key in GIT_IDENTITY_KEYS:
+        value = subprocess.run(["git", "config", "--get", key], capture_output=True, text=True, check=False).stdout.strip()
+        if value:
+            subprocess.run(["git", "config", "--file", str(target), key, value], capture_output=True, check=False)
+
+
 def prepare_private(task: Task, tenant: Tenant) -> Path:
     private = task.launch_dir / f"tenant.{os.getpid()}"
     for folder in (private, private / "net", private / "state", private / "state/operational-inbox"):
         folder.mkdir(mode=0o700)
     (task.state / f"{task.identifier}.inbox/handled").mkdir(parents=True, exist_ok=True)
     write_private(private / "policy.json", tool_policy(tenant), 0o400)
+    write_git_identity(private / "net" / INNER_GIT_CONFIG.name)
     write_private(private / "busy-shim", BUSY_SHIM.format(target=shlex.quote(str(task.state / BUSY_EVENTS))), 0o500)
     return private
 
@@ -696,7 +693,7 @@ def run_limited(tenant: Tenant, task: Task, command: str) -> int:
             start_server(server, serve_proxy)
             arguments = limit_arguments(tenant, task, private, command)
             relay.thread.start()
-            code = run_command(arguments, limited_environment(os.environ, task.scratch))
+            code = run_command(arguments, limited_environment(os.environ, task.scratch, tenant))
             relay.stop()
             return code
         finally:
