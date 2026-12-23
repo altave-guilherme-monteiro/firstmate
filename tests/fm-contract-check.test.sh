@@ -818,6 +818,19 @@ test_a_further_check_of_a_result() {
   pass "a further check refuses a result with the same count, and runs for a result only"
 }
 
+test_a_further_check_that_dies_covers_nothing() {
+  local home how
+  for how in 'kill -KILL $$' 'kill -TERM $$' 'kill -SEGV $$' 'exit 126' 'exit 127'; do
+    home=$(new_home)
+    send_result "$home"
+    check_end "$home" sh -c "$how"
+    [ "$STATUS_CODE" -eq 0 ] || fail "a check that ends with '$how': status $STATUS_CODE: $OUTPUT"
+    assert_contains "$OUTPUT" 'permit: uncovered' "a check that ended with '$how' counts as covered"
+    [ -n "$(open_blocker "$home")" ] || fail "no open blocker after a check that ended with '$how'"
+  done
+  pass "a further check that did not finish permits the end with a blocker"
+}
+
 fm_test_run \
   test_a_count_above_the_limit_is_damaged \
   test_a_repaired_status_link_refuses_again \
@@ -825,6 +838,7 @@ fm_test_run \
   test_an_inbox_that_is_not_readable_covers_nothing \
   test_a_further_check_of_a_result \
   test_a_final_message_without_lesson_refuses_the_end \
+  test_a_further_check_that_dies_covers_nothing \
   test_result_and_proof \
   test_only_the_line_of_the_message_covers \
   test_a_covered_end_starts_the_count_again \
