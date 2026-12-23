@@ -4217,7 +4217,8 @@ test_github_behind_updates_and_rechecks_before_merge() {
   jq '.mergeable = "MERGEABLE"' "$case_dir/github-view-after-update.json" \
     > "$case_dir/github-view-after-update-final.json"
   printf '%s\n' "$new_head" > "$case_dir/github-head-after-update"
-  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6186 --update-branch --allow-red ci -- --squash \
+  seed_released_hold "$case_dir" waiver-ci "Merge it and waive the ci check."
+  run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/6186 --update-branch --allow-red ci --instruction waiver-ci -- --squash \
     > "$case_dir/stdout" 2> "$case_dir/stderr" \
     || fail "github-behind-unknown-after-waived-red: UNKNOWN beside a waived failure should be awaited: $(cat "$case_dir/stderr")"
   assert_logged_gh_merge "$case_dir" 6186 example/repo --squash

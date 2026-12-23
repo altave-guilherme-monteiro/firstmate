@@ -24,7 +24,8 @@
 # - data/, state/, or config/ that holds a git repository or cannot be read;
 # - state/ that holds a task record or a session lock not proven dead;
 # - projects/ with an entry that is not a git clone, or a clone with a stash,
-#   an uncommitted change in any of its copies, or a commit not on origin.
+#   a submodule store, an uncommitted change in any of its copies, or a commit
+#   on any ref that origin does not have.
 # A removal that fails prints each path that remains.
 
 _FM_LEAD_RESIDUE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,6 +60,7 @@ fm_lead_residue_paths() {
 fm_lead_residue_clone_landed() {
   local repo=$1 stashes copies copy head unlanded dirty
   [ ! -L "$repo" ] && [ -d "$repo/.git" ] && [ ! -L "$repo/.git" ] || return 1
+  [ ! -e "$repo/.git/modules" ] || return 1
   stashes=$(git -C "$repo" stash list) || return 1
   [ -z "$stashes" ] || return 1
   copies=$(git -C "$repo" worktree list --porcelain) || return 1
@@ -71,7 +73,7 @@ fm_lead_residue_clone_landed() {
     unlanded=$(git -C "$repo" log -1 --format=%h "$head" --not --remotes=origin) || return 1
     [ -z "$unlanded" ] || return 1
   done < <(printf '%s\n' "$copies" | sed -n 's/^HEAD //p')
-  unlanded=$(git -C "$repo" log -1 --format=%h --branches --tags --not --remotes=origin) || return 1
+  unlanded=$(git -C "$repo" log -1 --format=%h --all --not --remotes=origin) || return 1
   [ -z "$unlanded" ]
 }
 

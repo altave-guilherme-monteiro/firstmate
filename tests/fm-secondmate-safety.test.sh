@@ -1726,7 +1726,7 @@ commit_in() {
 test_lead_residue_clear_refuses_unlanded_live_and_unknown_paths() {
   local slot case_name out rc path
   for case_name in dirty-clone unpushed stash no-remote linked-dirty linked-unpushed plain-entry \
-    repo-in-data task-record live-lock symlink not-a-directory; do
+    custom-ref submodule repo-in-data task-record live-lock symlink not-a-directory; do
     slot=$(make_residue_slot "$case_name")
     case "$case_name" in
       dirty-clone) printf 'work\n' > "$slot/projects/alpha/work.txt" ;;
@@ -1745,6 +1745,12 @@ test_lead_residue_clear_refuses_unlanded_live_and_unknown_paths() {
         commit_in "$slot-linked" detached
         ;;
       plain-entry) printf 'notes\n' > "$slot/projects/notes.txt" ;;
+      custom-ref)
+        commit_in "$slot/projects/alpha" wip
+        git -C "$slot/projects/alpha" update-ref refs/wip/kept HEAD
+        git -C "$slot/projects/alpha" reset -q --hard HEAD~1
+        ;;
+      submodule) mkdir "$slot/projects/alpha/.git/modules" ;;
       repo-in-data) fm_git_init_commit "$slot/data/scratch" ;;
       task-record) printf 'kind=ship\n' > "$slot/state/t1.meta" ;;
       live-lock) printf '%s\n' "$$" > "$slot/state/.lock" ;;
