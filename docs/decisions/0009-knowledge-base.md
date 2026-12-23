@@ -145,5 +145,7 @@ A subject with 300 claims of 46 characters gives 5617 tokens with the byte-pair 
 - Items, projects, recurring tasks, and `kpi/` do not change.
 - The Orchestrator carries proposed claims with the present messages. The user decided this, and no new mechanism exists.
 - A brief cuts its list at its limit, so a reader of a large subject must ask for more claims.
+- A stop inside `git commit` can leave the file `index.lock`. A write then stops until a person removes that file, because no program removes it.
+- The secret rule refuses a named value with `/` only when it has a small letter, a capital letter, and a digit.
 - A confirmed lesson changes a rule only through a PR.
 - The notes of a lead can still repeat a claim, because no check reads them. The user accepted this.

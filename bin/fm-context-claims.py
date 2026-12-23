@@ -45,6 +45,11 @@ NAMED_SECRETS = tuple(
         SECRET_NAMES + SECRET_OWNER + VALUE_AFTER_SIGN,
     )
 )
+VALUE_WITH_SLASH = re.compile(
+    SECRET_NAMES + SECRET_OWNER + r"""\s*(?:=|:|\bis\b|\be\b|\s)\s*["'`]?([^\s"'`]*/[^\s"'`]*)""",
+    re.IGNORECASE,
+)
+SECRET_CHARACTER_KINDS = ("[a-z]", "[A-Z]", r"\d")
 RAW_SECRETS = (
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")),
     (
@@ -157,9 +162,20 @@ class AddRequest:
     review_by: str = ""
 
 
-def fold(text: str) -> str:
+def without_accents(text: str) -> str:
     decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(mark for mark in decomposed if not unicodedata.combining(mark)).casefold()
+    return "".join(mark for mark in decomposed if not unicodedata.combining(mark))
+
+
+def fold(text: str) -> str:
+    return without_accents(text).casefold()
+
+
+def names_a_value_with_slash(text: str) -> bool:
+    return any(
+        all(re.search(kind, match[1]) for kind in SECRET_CHARACTER_KINDS)
+        for match in VALUE_WITH_SLASH.finditer(without_accents(text))
+    )
 
 
 def words_of(text: str) -> list[str]:
@@ -197,7 +213,7 @@ def secret_in(text: str) -> Optional[str]:
         if pattern.search(text):
             return name
     folded = fold(text)
-    if any(pattern.search(folded) for pattern in NAMED_SECRETS):
+    if any(pattern.search(folded) for pattern in NAMED_SECRETS) or names_a_value_with_slash(text):
         return "named secret"
     if any(looks_random(token.strip("\"'`,.()")) for token in re.split(r"[\s=]+", text)):
         return "long random text"
@@ -502,6 +518,12 @@ def write_in_one_step(path: Path, content: str) -> None:
 
 def restore_pending_write(root: Path, git_dir: Path) -> None:
     marker = git_dir / PENDING_WRITE
+    lock = git_dir / "index.lock"
+    if lock.exists():
+        raise Refusal(
+            f"{lock} blocks the repair of an interrupted write; "
+            "remove this file only when no git command runs on the store"
+        )
     for relative in marker.read_text(encoding="utf-8").split("\n"):
         temporary_path(root / relative).unlink(missing_ok=True)
         require_git(root, "reset", "-q", "--", relative)

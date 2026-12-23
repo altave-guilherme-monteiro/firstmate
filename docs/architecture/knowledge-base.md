@@ -287,7 +287,7 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 | No source | The form of the origin |
 | Two sentences | A `;`, or a `.`, `!`, or `?` before a space and more text. Exceptions are single letters and a list of abbreviations, for example `e.g.`, `approx.`, `Sra.`, and `pág.` A dot inside a version or a URL has no space after it. |
 | Unknown subject | The subject list |
-| Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, also as a part of a longer name such as `DB_PASSWORD`, and long random text |
+| Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, also as a part of a longer name such as `DB_PASSWORD`, and long random text. A named value with `/` counts when it has a small letter, a capital letter, and a digit |
 | Too long | More than 200 characters |
 | Not clean | A control character or a direction character |
 | Future value | `valid_from` after today |
@@ -298,6 +298,8 @@ The script applies the secret rule to the claim, the origin, the note, and each 
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
 The secret rule does not find a password that is a usual word. See [Measurements](#measurements).
+The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
+It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.
 
 A planned change is its own claim, for example "The move to version 5.0 is planned for 2027-06-01." `review_by` can have the same date.
@@ -696,6 +698,7 @@ No need asks for a new field.
 |---|---|
 | Two writers at the same time | The present lock lets one write at a time. The second one searches again after it has the lock, so it finds the claim of the first one. |
 | A stop between the file and the commit | The script records the paths before it writes a file. The next write restores these paths from the last commit, prints one line, and continues. The line says that an earlier write was interrupted, and that the caller must look for its claim before a second write. Until then, a reader can see the new claim, but never the old and the new value together as current. |
+| A stop inside `git commit` | The file `index.lock` of Git can stay. Each write then stops with one line that names the file. No program removes it, because it can belong to a person or to a commit that still runs. A person removes it when no Git command runs on the store. The next write then repairs. |
 | A refused commit | The files return to the last commit, as `set` does now. |
 | Other changed files in the store | A write commits only its own paths, as `set` does now. |
 | A read during `replace` | A read that finds `ended` without the successor reads the folder again. |

@@ -485,6 +485,58 @@ test_a_stop_before_the_commit_is_repaired() {
   pass "a stop between the file and the commit is repaired by the next write"
 }
 
+test_a_lock_of_git_stops_the_repair_with_one_line() {
+  local lock out rc claim='The packer is small today.'
+  new_world stop-lock
+  stop_at commit add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" >/dev/null 2>&1
+  lock="$STORE/.git/index.lock"
+  : > "$lock"
+  touch -d '2 days ago' "$lock"
+  out=$(told fact "$claim" 2>&1)
+  rc=$?
+  expect_code 1 "$rc" "add with a lock of Git"
+  assert_contains "$out" \
+    ".git/index.lock blocks the repair of an interrupted write; remove this file only when no git command runs on the store" \
+    "the line names the file and the condition"
+  [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] || fail "one line: $out"
+  refuses "index.lock blocks the repair" "set with a lock of Git" set personal/items/next source=user
+  [ -e "$lock" ] || fail "no program removes the lock of Git"
+  rm "$lock"
+  out=$(told fact "$claim" 2>&1) || fail "the write after the removal: $out"
+  assert_contains "$out" "an earlier write was interrupted" "the repair runs after the removal"
+  pass "a lock of Git stops the repair with one line, and no program removes it"
+}
+
+test_add_refuses_a_named_secret_with_a_slash() {
+  local value name separator key_word index sentence
+  new_world secret-slash
+  value="Kq$(repeat 7 3)/zM$(repeat 4 8)"
+  key_word=pass
+  key_word+=word
+  for name in "DB_PASS""WORD" "$key_word" senha "to""ken" "api k""ey"; do
+    for separator in '=' ': ' ' is ' ' '; do
+      refuses_secret "slash value: $name$separator" "$value" origin=user "claim=The demo has $name$separator$value"
+    done
+  done
+
+  index=0
+  for sentence in "The $key_word of the demo registry is in the secret manager." \
+    "The to""ken is in config/tokens/demo1.json now." \
+    "The sec""ret is at docs/Team/readme1.md now." \
+    "The $key_word: see docs/access/page2.md" \
+    "The API k""ey is stored in vault/kv/demo2 now." \
+    "The to""ken file is /etc/demo/token1 on the host." \
+    "The to""ken docs/api/v2.md explains the login." \
+    'A senha esta em docs/acesso/v2.md agora.' \
+    "The $key_word policy is in https://example.com/Docs/Rules1 now." \
+    "The to""ken limit is 1500/3000 for a brief."; do
+    index=$((index + 1))
+    new_world "place-$index"
+    told fact "$sentence" >/dev/null || fail "a place only must pass: $sentence"
+  done
+  pass "add refuses a named secret with a slash, and accepts a sentence that only names a place"
+}
+
 test_a_write_commits_only_its_own_files() {
   local out id
   new_world other-writer
@@ -590,6 +642,8 @@ fm_test_run \
   test_brief_of_thirty_claims_is_small \
   test_brief_stays_below_its_limit \
   test_a_stop_before_the_commit_is_repaired \
+  test_a_lock_of_git_stops_the_repair_with_one_line \
+  test_add_refuses_a_named_secret_with_a_slash \
   test_a_write_commits_only_its_own_files \
   test_parallel_adds_make_one_claim_each \
   test_list_check_and_set_with_claims
