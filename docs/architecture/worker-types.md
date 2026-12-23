@@ -657,7 +657,7 @@ A list of writable parts keeps each new part of Claude Code closed.
 | `.credentials.json` | Claude Code renews the login | The file of the account |
 
 - Without a private folder, a worker puts a command into the snapshot of a different session, which runs outside the limit.
-- `settings.json`, `CLAUDE.md`, `skills/`, `plugins/`, `hooks/`, `rules/`, and `output-styles/` are thus read-only.
+- Thus `settings.json`, `settings.local.json`, `CLAUDE.md`, `skills/`, `plugins/`, `agents/`, `commands/`, `hooks/`, `rules/`, and `output-styles/` are read-only.
 - An absent part that is not in the list cannot be made, because the folder is read-only.
 - An absent writable part gets an empty place before the mount. A folder is empty, and a JSON file has the content `{}`.
   The start makes the place, and it stays in the account folder.
