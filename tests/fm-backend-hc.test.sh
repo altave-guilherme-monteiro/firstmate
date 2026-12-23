@@ -106,7 +106,8 @@ write_hc_meta() {  # <id> <kind> [extra-line...]
   local id=$1 kind=$2
   shift 2
   mkdir -p "$HOMEDIR/state" "$HOMEDIR/data/$id"
-  printf '%s\n' window=fmtest:t2 "endpoint_task_id=$id" "worktree=$D" "project=$D" harness=claude \
+  [ -d "$D/wt" ] || fm_git_worktree "$D/project" "$D/wt" "task-$id"
+  printf '%s\n' window=fmtest:t2 "endpoint_task_id=$id" "worktree=$D/wt" "project=$D/project" harness=claude \
     "kind=$kind" backend=hc hc_session=fmtest hc_terminal=t2 spawn_gen=s1 "$@" > "$HOMEDIR/state/$id.meta"
 }
 
