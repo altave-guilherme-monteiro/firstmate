@@ -54,21 +54,40 @@ ABBREVIATIONS = frozenset(
     "e.g i.e etc vs approx no nr dr mr mrs ms st fig sec vol ed inc ltd co p pp ex sr sra dra art pag num "
     "prof tel av min max ca cf al jr aprox obs".split()
 )
-SECRET_NAMES = (
-    r"(?<![a-z0-9])(?:password|passwd|passphrase|pin|senha|secret|segredo|token|credential|credencial|"
-    r"api[ _-]?key|chave (?:de api|secreta)|access code|codigo de acesso)(?:_[a-z0-9]+)*\b"
+SECRET_WORDS = (
+    r"password|passwd|passphrase|pin|senha|secret|segredo|token|credential|credencial|"
+    r"api[ _-]?key|chave (?:de api|secreta)|access code|codigo de acesso"
 )
+
+
+def secret_name(words: str) -> str:
+    return rf"(?<![a-z0-9])(?:{words})(?:_[a-z0-9]+)*\b"
+
+
+SECRET_NAMES = secret_name(SECRET_WORDS)
+SIGNED_NAMES = secret_name(f"{SECRET_WORDS}|pwd")
 SECRET_OWNER = r"(?:\s+(?:of|for|to|do|da|de|dos|das|para)\s+[^=:]{1,40}?)?"
-VALUE_WITH_DIGIT = r"""["'`]?(?=[^\s"'`]*\d)(?![^\s]*/)[^\s"'`,.]{4,}"""
-VALUE_AFTER_SIGN = r"\s*[=:]\s*(?!(?:in|at|on|see|stored|kept|em|no|na|ver|veja)\b)[^\s/]{4,}(?=[\s.]|$)"
+PLAIN_VALUE = (
+    r"""(?!["'`]?(?:none|null|nil|nada|nenhuma?|gpio ?\d{1,3}|\d[\d.,]* (?:per|por|a) """
+    r"(?:second|minute|hour|day|week|month|year|segundo|minuto|hora|dia|semana|mes|ano))(?![\w-]))"
+)
+VALUE_WITH_DIGIT = PLAIN_VALUE + r"""["'`]?(?=[^\s"'`]*\d)(?![^\s]*/)[^\s"'`,.]{4,}"""
+VALUE_AFTER_SIGN = (
+    r"\s*[=:]\s*(?!(?:in|at|on|see|stored|kept|em|no|na|ver|veja)\b)" + PLAIN_VALUE + r"[^\s/]{4,}(?=[\s.]|$)"
+)
 NAMED_SECRETS = tuple(
-    re.compile(pattern)
+    re.compile(pattern, re.MULTILINE)
     for pattern in (
         SECRET_NAMES + SECRET_OWNER + r"\s*(?:=|:|\bis\b|\be\b)\s*" + VALUE_WITH_DIGIT,
         SECRET_NAMES + r"\s+" + VALUE_WITH_DIGIT,
-        SECRET_NAMES + SECRET_OWNER + VALUE_AFTER_SIGN,
+        SIGNED_NAMES + SECRET_OWNER + VALUE_AFTER_SIGN,
+        r"^\s*\|.*?" + SIGNED_NAMES + SECRET_OWNER + r"\s*\|\s*" + VALUE_WITH_DIGIT,
+        r"""\bauthorization\s*[:=]\s*["']?(?:bearer|basic|token)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}""",
     )
 )
+DECORATION = re.compile(r"""\*\*|(?<![a-z0-9])__|__(?![a-z0-9])|["'`](?=\s*[:=|])""", re.IGNORECASE)
+NAME_WITHOUT_VALUE = re.compile(SIGNED_NAMES + SECRET_OWNER + r"(?:\s+(?:is|e))?\s*[:=]\s*[|>]?-?\s*$")
+VALUE_LINE = re.compile(r"\s*(?:[-*+]\s+)?(?!-+\s*$|https?://)" + PLAIN_VALUE + r"\S{3,}[^\s:]\s*")
 VALUE_WITH_SLASH = re.compile(
     SECRET_NAMES + SECRET_OWNER + r"""\s*(?:=|:|\bis\b|\be\b|\s)\s*["'`]?([^\s"'`]*/[^\s"'`]*)""",
     re.IGNORECASE,
@@ -267,24 +286,44 @@ def looks_random(token: str) -> bool:
     return bool(mixed) and not re.search(r"[.:]", token)
 
 
-def secret_in(text: str) -> Optional[str]:
+def undecorated(text: str) -> str:
+    return DECORATION.sub("", text)
+
+
+def secret_in_line(line: str) -> Optional[str]:
     for name, pattern in RAW_SECRETS:
-        if pattern.search(text):
+        if pattern.search(line):
             return name
-    folded = fold(text)
-    if any(pattern.search(folded) for pattern in NAMED_SECRETS) or names_a_value_with_slash(text):
+    plain = undecorated(fold(line))
+    if any(pattern.search(plain) for pattern in NAMED_SECRETS) or names_a_value_with_slash(undecorated(line)):
         return "named secret"
-    if any(looks_random(token.strip("\"'`,.()")) for token in re.split(r"[\s=]+", text)):
+    if any(looks_random(token.strip("\"'`,.()")) for token in re.split(r"[\s=]+", line)):
         return "long random text"
     return None
 
 
+def secrets_of(lines: Sequence[str]) -> Iterator[Optional[str]]:
+    awaits_value = False
+    for line in lines:
+        secret = secret_in_line(line)
+        plain = undecorated(fold(line))
+        if awaits_value and plain.strip() and not plain.lstrip().startswith("```"):
+            secret = secret or ("named secret" if VALUE_LINE.fullmatch(plain) else None)
+            awaits_value = False
+        awaits_value = awaits_value or bool(NAME_WITHOUT_VALUE.search(plain))
+        yield secret
+
+
+def secret_in(text: str) -> Optional[str]:
+    return next(filter(None, secrets_of(text.split("\n"))), None)
+
+
 def require_clean(name: str, text: str) -> None:
-    if any(unicodedata.category(mark) in ("Cc", "Cf", "Cs", "Zl", "Zp") for mark in text):
-        raise Refusal(f"{name} has a control or direction character")
     secret = secret_in(text)
     if secret:
         raise Refusal(f"{name} has a possible secret ({secret}); the text is not shown")
+    if any(unicodedata.category(mark) in ("Cc", "Cf", "Cs", "Zl", "Zp") for mark in text):
+        raise Refusal(f"{name} has a control or direction character")
 
 
 def date_of(name: str, text: str) -> dt.date:
