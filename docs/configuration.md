@@ -1402,6 +1402,8 @@ The condition must be true in three measurements in sequence, and after each act
   Only `git` gets `SIGTERM`, so that it removes its own locks.
   When a step ends during a stop, after the early stop froze a process, the next step completes the stop, also when memory is normal again.
   When no process was frozen, or the agent runs and no process of the stop is suspended, the record is removed, the worker continues, and the count of three measurements starts again.
+  Before that, each process that the stop froze gets `SIGCONT`, so a suspension that still waits is removed.
+  A process that was suspended before the stop, or had a suspension waiting, gets no `SIGCONT`.
 - The Orchestrator, the leads, and the programs of the user are never stopped.
   When the machine cannot identify a process for certain, it does not stop it, and it wakes the Orchestrator one time.
   When a worker has a running agent with its launch marker that cannot be identified, and its task can be the newest, no worker is stopped.
@@ -1414,6 +1416,8 @@ The condition must be true in three measurements in sequence, and after each act
   A step that reaches its limit writes one record for each low memory period.
 - Each stop wakes the Orchestrator of the root home with the worker, the reason, and the measured values.
   When no identified worker remains, the user must be told.
+  No report comes while the wake queue cannot be written.
+  The record stays open until the report is complete, also after a new start, and the protection continues.
 - Nothing starts again automatically.
   Start the task again with `bin/fm-control.sh <task-id> relaunch --note "<progress>"`, which is refused below a warning level.
   The record of the stop stays until the new agent starts a turn, because a dialog in its terminal can wait for a person.

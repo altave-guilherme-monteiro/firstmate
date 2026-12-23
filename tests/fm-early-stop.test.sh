@@ -1082,7 +1082,8 @@ test_a_stop_of_a_person_that_still_waits_is_not_recorded_as_a_stop_of_the_machin
   mkfifo "$W/pause"
   start_agent "$H" fix-a1 ship python3 -c "$WAIT_CODE" "$W/pause"
   wait_until has_child "$AGENT" posix_spawn || fail "the child did not start"
-  waiter=$(child_of "$AGENT" posix_spawn)
+  wait_until has_child "$(child_of "$AGENT" posix_spawn)" posix_spawn || fail "the child did not start"
+  waiter=$(child_of "$(child_of "$AGENT" posix_spawn)" posix_spawn)
   wait_until in_state "$waiter" D || fail "no process in an uninterruptible wait"
   kill -STOP "$waiter"
   measure_times 3 1000
@@ -1096,8 +1097,9 @@ test_a_stop_whose_agent_ends_before_its_kill_is_still_reported() {
   make_world vanished
   cp "$(command -v bash)" "$W/bin/git"
   # shellcheck disable=SC2016
-  printf '%s\n' 'trap '\''kill -KILL "$PPID"; sleep 0.5; exit'\'' TERM' 'while :; do sleep 0.2; done' >"$W/slow-git.sh"
-  start_agent "$H" fix-a1 ship "$W/bin/git" "$W/slow-git.sh"
+  printf '%s\n' 'trap '\''kill -KILL "$(cat "$1")"; sleep 0.5; exit'\'' TERM' 'while :; do sleep 0.2; done' >"$W/slow-git.sh"
+  start_agent "$H" fix-a1 ship "$W/bin/git" "$W/slow-git.sh" "$W/agent.pid"
+  printf '%s\n' "$AGENT" >"$W/agent.pid"
   wait_until has_child "$AGENT" slow-git || fail "the fake git did not start"
   measure_times 3 1000
   ! process_running "$AGENT" || fail "the worker did not stop"
