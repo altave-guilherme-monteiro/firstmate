@@ -114,6 +114,7 @@ test_starts_are_refused() {
 
 test_the_record_keeps_the_tenant() {
   local out rc
+  needs_a_worker_start || return 0
   new_case recorded
   write_tenants
   out=$(spawn_ship tenant-kept --tenant personal); rc=$?
@@ -148,16 +149,46 @@ check_task() {
   "$LIMIT" check --tenant personal --mode "$1" --copy "$2" 2>&1
 }
 
+OPEN_ROUTE="no session starts in the tenant limit"
+
+limit_starts_workers() {
+  check_task direct-PR "" > /dev/null
+}
+
+needs_a_worker_start() {
+  limit_starts_workers && return 0
+  echo "skip: ${FUNCNAME[1]}: it needs the start of a worker in the limit, which is refused at this time"
+  return 1
+}
+
+test_no_session_starts_while_a_route_is_open() {
+  local out
+  new_case open-route
+  write_tenants
+  assert_refused tenant-route "$OPEN_ROUTE" --tenant personal
+  out=$(check_task direct-PR "$WT") && fail "a relaunch in the limit must be refused"
+  assert_contains "$out" "$OPEN_ROUTE" "the refusal of a relaunch gives no reason"
+  assert_contains "$out" "a link that a session puts into the Git folder" "the refusal does not name the open route"
+  fm_write_meta "$HOME_DIR/state/promoted.meta" kind=scout tenant=personal "project=$PROJ" "worktree=$WT"
+  out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" promoted --mode direct-PR --yolo off 2>&1) \
+    && fail "a promotion in the limit must be refused"
+  assert_contains "$out" "$OPEN_ROUTE" "the refusal of a promotion gives no reason"
+  assert_grep "kind=scout" "$HOME_DIR/state/promoted.meta" "a refused promotion must not change the record"
+  pass "no start, relaunch, or promotion in the limit while the link route is open"
+}
+
 test_a_limited_worker_gets_the_git_rules() {
   local out record rule
-  new_case git-rules
-  write_tenants
-  out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
-  record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
-  for rule in 'Do not delete a branch or a tag' 'git fetch --prune' "rm -f \"\$(git rev-parse --git-path CHERRY_PICK_HEAD)\"" \
-    'git rev-parse --git-path rebase-merge' 'packed-refs.lock' 'git push origin HEAD:refs/heads/' 'git submodule'; do
-    assert_grep "$rule" "$record" "the rules do not name: $rule"
-  done
+  if needs_a_worker_start; then
+    new_case git-rules
+    write_tenants
+    out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
+    record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
+    for rule in 'Do not delete a branch or a tag' 'git fetch --prune' "rm -f \"\$(git rev-parse --git-path CHERRY_PICK_HEAD)\"" \
+      'git rev-parse --git-path rebase-merge' 'packed-refs.lock' 'git push origin HEAD:refs/heads/' 'git submodule'; do
+      assert_grep "$rule" "$record" "the rules do not name: $rule"
+    done
+  fi
   new_case no-git-rules
   out=$(spawn_ship plain-task) || fail "a start without the limit should succeed: $out"
   ! grep -rq 'Tenant limit: Git rules' "$HOME_DIR/state" || fail "a session without the limit must not get the rules"
@@ -174,7 +205,8 @@ test_a_copy_with_its_own_git_folder_is_refused_in_the_limit() {
   git -C "$copy" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m first
   out=$(check_task direct-PR "$copy") && fail "a copy with its own .git folder must be refused"
   assert_contains "$out" "$needle" "the refusal gives no reason"
-  check_task direct-PR "$WT" > /dev/null || fail "a linked worktree must be permitted"
+  out=$(check_task direct-PR "$WT")
+  assert_not_contains "$out" "$needle" "a linked worktree must pass the rule of the .git folder"
   linked=$WT
   WT=$copy
   out=$(run_limited true) && fail "a launch in a copy with its own .git folder must be refused"
@@ -192,6 +224,7 @@ test_a_copy_with_its_own_git_folder_is_refused_in_the_limit() {
   printf 'agents\n' > "$home/AGENTS.md"
   printf 'charter\n' > "$home/data/charter.md"
   : > "$CASE/launch.log"
+  limit_starts_workers || needle=$OPEN_ROUTE
   out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" FM_SKIP_SECONDMATE_SYNC=1 \
     fm_test_run_spawn "$HOME_DIR" "$home" "$FAKEBIN" "$id" "$home" --secondmate 2>&1) \
     && fail "a Scrum Master home with its own .git folder must be refused"
@@ -209,7 +242,8 @@ test_a_local_only_task_is_refused_in_the_limit() {
   out=$(check_task local-only "$WT") && fail "a relaunch of a local-only task must be refused"
   assert_contains "$out" "$needle" "the refusal of a relaunch gives no reason"
   assert_contains "$out" "Use a different delivery mode" "the refusal names no way out"
-  check_task direct-PR "$WT" > /dev/null || fail "a different delivery mode must be permitted"
+  out=$(check_task direct-PR "$WT")
+  assert_not_contains "$out" "$needle" "a different delivery mode must pass the rule of the delivery mode"
   fm_write_meta "$HOME_DIR/state/promoted.meta" kind=scout tenant=personal "project=$PROJ"
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" promoted --mode local-only --yolo off 2>&1) \
     && fail "a promotion to local-only in the limit must be refused"
@@ -535,6 +569,7 @@ assert_refused_in_session() {
 
 test_the_guard_refuses_with_a_regular_file() {
   local out
+  needs_a_worker_start || return 0
   prepare_guarded guard-regular
   out=$(guard_in_session guard-regular)
   assert_contains "$out" "guard-exit=2" "a heavy command must be refused: $out"
@@ -543,6 +578,7 @@ test_the_guard_refuses_with_a_regular_file() {
 }
 
 test_a_linked_guard_file_is_refused() {
+  needs_a_worker_start || return 0
   prepare_guarded guard-file
   mv "$HOME_DIR/config/machine-guard" "$CASE/guard-target"
   ln -s "$CASE/guard-target" "$HOME_DIR/config/machine-guard"
@@ -577,6 +613,7 @@ test_a_link_in_a_parent_folder_is_refused() {
   mv "$HOME_DIR/config" "$CASE/config-target"
   ln -s "$CASE/config-target" "$HOME_DIR/config"
   assert_refused tenant-parent "$HOME_DIR/config is a symbolic link" --tenant personal
+  needs_a_worker_start || return 0
   prepare_guarded parent-data
   mv "$HOME_DIR/data" "$CASE/data-target"
   ln -s "$CASE/data-target" "$HOME_DIR/data"
@@ -586,6 +623,7 @@ test_a_link_in_a_parent_folder_is_refused() {
 
 test_linked_code_is_refused() {
   local ROOT=$ROOT
+  needs_a_worker_start || return 0
   prepare_guarded guard-code
   : > "$HOME_DIR/config/keep-ai-trailers"
   ln -s "$ROOT" "$CASE/code-link"
@@ -1066,6 +1104,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_record_keeps_the_tenant
   test_a_limited_session_starts_no_worker
   test_selection_uses_the_record_and_the_scrum_master
+  test_no_session_starts_while_a_route_is_open
   test_a_local_only_task_is_refused_in_the_limit
   test_a_copy_with_its_own_git_folder_is_refused_in_the_limit
   test_a_limited_worker_gets_the_git_rules
