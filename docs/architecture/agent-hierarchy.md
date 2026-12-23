@@ -501,7 +501,8 @@ The Orchestrator owns the KPIs and tells the user only what is not correct.
 | Skills opened for each worker type | Results | Planned |
 | Corrections from the user | Item | Planned |
 
-The event record needs the tenant, item, type, effort, machine, account, token count, and result.
+The event record needs the tenant, item, type, effort, machine, account, token count, result, and lesson.
+[`event-record.md`](event-record.md) owns the design of these fields.
 Each day, the Orchestrator writes the values to one note in `kpi/`.
 
 ## Herdr - Planned
