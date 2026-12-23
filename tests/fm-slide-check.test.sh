@@ -25,6 +25,10 @@ for arg in "$@"; do
 done
 printf '%s\n' "$*" >>"$STAND_IN/calls"
 [ ! -e "$STAND_IN/hang" ] || exec sleep 30
+if [ -e "$STAND_IN/abort" ]; then
+  cat "$STAND_IN/abort" >&2
+  exit 134
+fi
 if [ -n "$shot" ]; then
   [ ! -e "$STAND_IN/no-image" ] || [ "${url##*=}" != 2 ] || exit 0
   printf '\211PNG\r\n\032\n\0\0\0\015IHDR\0\0\007\200\0\0\004\070' >"$shot"
@@ -131,13 +135,40 @@ test_a_computer_without_a_browser_is_not_run() {
   pass "a computer without a browser is not run"
 }
 
-test_the_first_browser_on_the_path_is_used() {
+test_google_chrome_on_the_path_is_used_before_chromium() {
+  local programs
   new_case path
-  OUT=$(PATH="${STAND_IN_BIN%/*}:$PATH" "$CHECK" "$DECK" 2>&1)
+  programs="$CASE/programs"
+  mkdir "$programs"
+  ln -s "$STAND_IN_BIN" "$programs/google-chrome"
+  printf '#!/usr/bin/env bash\ntouch %q\n' "$CASE/chromium-started" >"$programs/chromium"
+  chmod +x "$programs/chromium"
+  OUT=$(PATH="$programs:$PATH" "$CHECK" "$DECK" 2>&1)
   RC=$?
   expect_code 0 "$RC" "a browser on the path: $OUT"
   assert_present "$STAND_IN/calls" "the browser on the path did not start"
-  pass "the first browser on the path is used"
+  assert_absent "$CASE/chromium-started" "chromium started before google-chrome"
+  pass "google-chrome on the path is used before chromium"
+}
+
+test_a_failed_browser_start_names_its_cause() {
+  new_case abort
+  mkdir -p "$CASE/person"
+  printf 'first line\n[7:FATAL:zygote.cc(1)] No usable \033[31msandbox! \377 %s/a/b.txt file://%s/deck.html end\nlast line\n' \
+    "$CASE/person" "$CASE/deck" >"$STAND_IN/abort"
+  OUT=$(HOME="$CASE/person" FM_SLIDE_BROWSER="$STAND_IN_BIN" "$CHECK" "$DECK" 2>&1)
+  RC=$?
+  assert_not_run abort "no report from the browser, browser status 134, page 0 bytes, browser text: \"[7:FATAL:zygote.cc(1)] No usable [31msandbox!"
+  assert_not_contains "$OUT" "$CASE" "a complete path is in the reason"
+  assert_not_contains "$OUT" "last line" "the reason is not the line of the cause"
+  assert_equals 1 "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" "the reason is not one line"
+  head -c 5000 /dev/zero | tr '\0' 'x' >"$STAND_IN/abort"
+  check "$DECK"
+  [ "${#OUT}" -lt 420 ] || fail "the reason has ${#OUT} characters"
+  : >"$STAND_IN/abort"
+  check "$DECK"
+  assert_not_run abort 'no report from the browser, browser status 134, page 0 bytes, browser text: ""'
+  pass "a failed browser start names its cause"
 }
 
 test_a_report_without_a_defect_gives_status_0() {
@@ -325,20 +356,27 @@ make_stand_in
 test_an_incorrect_call_gives_the_usage
 test_an_input_outside_the_deck_form_is_not_run
 test_a_computer_without_a_browser_is_not_run
-test_the_first_browser_on_the_path_is_used
+test_google_chrome_on_the_path_is_used_before_chromium
+test_a_failed_browser_start_names_its_cause
 test_a_report_without_a_defect_gives_status_0
 test_a_defect_gives_one_escaped_line_and_no_image
 test_a_report_that_is_not_complete_is_not_run
 test_images_are_made_for_each_slide
 test_a_failed_image_gives_status_3_and_no_images
 
-BROWSER=$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)
+BROWSER=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
 [ -n "$BROWSER" ] || printf '%s\n' 'skip: not run without a browser: each case whose name starts with browser'
-fm_live_gate default-on FM_SLIDE_CHECK_LIVE "${BROWSER:-chromium}"
-test_browser_the_correct_deck_has_no_report
-test_browser_each_prepared_defect_is_found
-test_browser_a_script_of_the_deck_does_not_change_the_report
-test_browser_the_images_have_the_slide_size
-test_browser_a_smooth_scroll_deck_is_measured
-test_browser_text_that_cannot_be_measured_gives_no_image
-test_browser_the_images_hold_the_lowest_rows
+fm_live_gate default-on FM_SLIDE_CHECK_LIVE "${BROWSER:-google-chrome}"
+printf 'browser: %s\n' "${BROWSER##*/}"
+FAILED=0
+for browser_case in \
+  test_browser_the_correct_deck_has_no_report \
+  test_browser_each_prepared_defect_is_found \
+  test_browser_a_script_of_the_deck_does_not_change_the_report \
+  test_browser_the_images_have_the_slide_size \
+  test_browser_a_smooth_scroll_deck_is_measured \
+  test_browser_text_that_cannot_be_measured_gives_no_image \
+  test_browser_the_images_hold_the_lowest_rows; do
+  ("$browser_case") || FAILED=$((FAILED + 1))
+done
+[ "$FAILED" -eq 0 ] || fail "browser: $FAILED cases failed"
