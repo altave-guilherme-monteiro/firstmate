@@ -26,10 +26,19 @@ The time of the result is already in the status events, so the late event loses 
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The last total in the session file, examined against the answers, selected** | It contains helpers, side requests, and compactions. It needs no process that always runs. | The format is internal. A killed session has no total. |
+| **The last total in the session file, when one process used the file, selected** | It contains helpers, side requests, and compactions. It needs no process that always runs. | The format is internal. A killed session has no total. A session that continued has no count, also when its total is correct. |
 | The sum of the answers in the session file | It also exists after a kill. | It does not contain the side requests and the compaction. The files of the helpers must be added. |
 | OpenTelemetry of Claude Code | It is documented. | It needs a receiver that always runs and a change of each start. It sends the email address by default. |
 | The usage page of the account | It is the number of the vendor. | It has no task. |
+
+A total can be too low after a kill, and a comparison with the answers does not always show it.
+The prompt hook thus records the process of each session file, and more than one process gives `null`.
+
+| Option for a session that continued | Advantages | Disadvantages |
+|---|---|---|
+| **`null` for each file that more than one process used, selected** | One simple rule, and no false count from a killed process that had a prompt | It loses the correct count of a session that ended normally and then continued. |
+| Examine at the first prompt of a new process if the last answer has a later total | It keeps those counts. | The prompt hook must read the session file, and a second state is necessary. |
+| Compare the start time of the total with the first answer | It needs no list of processes. | It does not find a kill after an earlier normal end. |
 
 An unknown format gives `null`, so a change of the format removes the number and does not make it false.
 R5 is the live test that finds such a change.
@@ -38,7 +47,7 @@ R5 is the live test that finds such a change.
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **The present hook at each prompt writes the path of its session file, selected** | The path is documented and exact. It stays correct after a new start and after a change of the account. | One addition to a script that runs at each prompt |
+| **The present hook at each prompt writes the process and the path of its session file, selected** | The path is documented and exact. It stays correct after a new start and after a change of the account. | One addition to a script that runs at each prompt |
 | Find the sessions by the folder and the time | No addition to a hook | A folder is used again by later tasks. No record has the exact time of the first start. |
 | `claude_session_id=` in the task record | It exists. | `bin/fm-spawn.sh` writes it for one terminal backend only, and it keeps only the last session. |
 | Give each session its identifier at the start | Exact | `bin/fm-spawn.sh` changes, and `/clear` makes a new identifier. |
@@ -74,5 +83,7 @@ A part of a token count is also not shown, because a reader would add it as a to
 - D11 adds one event, one small private file for the labels, and one list for each running task.
 - The first events have many `null` values, until the leads write contracts.
 - The token count is only for Claude, and a new version of Claude Code can remove it.
-- The refused starts stay without a source until a later task adds it.
+- The refused starts get their source from task S8 of D8, and not from D11.
+- The cleanup reads only normal files, and all reads together have a time limit.
+- A lesson with an email address is refused.
 - A lesson stays a claim. A rule changes only through a PR.

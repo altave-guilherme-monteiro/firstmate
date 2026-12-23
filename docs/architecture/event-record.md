@@ -14,16 +14,16 @@ It owns the form and the source of each new field, the lesson, the token count, 
   At that time the session is closed, and the task record still exists.
 - The event has all fields each time. A value that is not known is `null`, and never zero or a guess.
 - The tokens come from the total that Claude Code writes when its session ends.
-  When that total is absent or not complete, the tokens are `null`.
+  When that total is absent or not complete, or when a session continued in a new process, the tokens are `null`.
 - The worker writes one short lesson, or `none`, in its final message. The form check refuses a message without it.
-- The cleanup never refuses because of a missing value.
+- The cleanup never refuses because of a missing value, and it never waits longer than the time limit of the read.
 - No task of this design changes `bin/fm-spawn.sh`. There is no new script, no new hook, and no new dependency.
 
 ```mermaid
 flowchart LR
   W[Worker] -->|final message with lesson| M[fm-message.sh]
   M --> R[(result.json)]
-  H[Present hook of the session] -->|path of the session file| S[(sessions list)]
+  H[Present hook of the session] -->|process and path of the session file| S[(sessions list)]
   T[fm-teardown.sh] -->|present call| L[fm-fleet-ledger.sh]
   C[(contract.json)] --> L
   K[(task record)] --> L
@@ -138,8 +138,8 @@ The column "Source" names who wrote the value before that time.
 |---|---|---|---|---|
 | `type` | `<type>@v<number>` | `worker_type=` in the task record, after T4 of D4. Without it, `type` in `contract.json`. | At the start | No type was given |
 | `tenant` | A name of letters, digits, and hyphens | `tenant=` in the task record, from `fm_tenant_select` in `bin/fm-tenant-lib.sh`. Without it, `record.tenant` in `contract.json`. | At the start | Nobody said the tenant |
-| `item` | One line, 200 characters at most | `item` in `contract.json`, from the lead | Before the start | The task has no item |
-| `effort` | One word | `effort=` in the task record, from `bin/fm-spawn.sh` | At each start | The runtime used its own default |
+| `item` | One line, 200 characters at most, without an email address | `item` in `contract.json`, from the lead | Before the start | The task has no item, or the value has an incorrect form |
+| `effort` | One word | `effort=` in the task record, from `bin/fm-spawn.sh` | At each start | The runtime used its own default. The start script writes `default` in that case, and the event has `null`. |
 | `machine` | A short name | The host name up to the first dot, as in `bin/fm-capacity.sh` | At the cleanup | The name is absent or has an incorrect form |
 | `account` | A label | The [label](#account) of the account of the task | At the cleanup | No label, or more than one account |
 | `tokens` | Four integers from 0 | The [totals](#tokens) of the recorded sessions | At the end of each session | The count is absent or not complete |
@@ -154,10 +154,24 @@ The column "Source" names who wrote the value before that time.
 - A contract or a message that names a different task is not used.
   A message for an older version of the contract is also not used, because a later change can make it false.
 - The script examines the form of each value again. A damaged value becomes `null`, and the other fields stay.
+- An `item` or a lesson with an email address also becomes `null`.
 - A lead gets no `task.finished`, because it is not a task. Its record has `kind=secondmate`.
 - After a new start with a different effort, the event shows the last one.
 - After D9, a worker can run on another machine.
   D9 must then write `machine=` to the task record, and the event must use it first. Until then, a worker runs on the machine of its home.
+
+### Reading the sources
+
+A worker can write in its data folder, so a source can be a link or a named pipe.
+A read of a named pipe waits without an end, and the call in `bin/fm-teardown.sh` has no time limit.
+These rules apply to the contract, the message, the label file, the sessions list, and each session file:
+
+- The script reads a source only when it is a normal file and not a link, as `capture_task` does for the status log.
+- All reads together have a limit of 10 seconds, with `fm_run_timed` from `bin/fm-timeout-lib.sh`.
+  Each read gets only the time that remains.
+- A refused or stopped read gives `null` for the fields of that source, and the cleanup continues.
+- The limit also stops a read when a program replaces the file after the check.
+- The count of a file of 20 MB needs approximately 0.4 seconds, so a normal task does not reach the limit.
 
 ### Order of the events
 
@@ -229,6 +243,8 @@ These facts come from the structure and the numbers of session files. No text of
 | The total is written when the session ends, also when its terminal closes. | It was present 0.3 seconds after the hang-up signal. |
 | A session that is killed has no total. | The test after `SIGKILL` had one answer and no total. |
 | When a killed session continues, its new total does not contain the earlier part. | The test had two answers, and a total of one request. |
+| The missing part can be invisible. A compaction adds a request without an answer line, so the total is not below the answers. | Killed, continued, compacted: four requests, and a total of three. Ended, continued, killed, continued, compacted: five requests, and a total of four. |
+| A compaction does not call the prompt hook. | A session that continued, compacted, and was killed had three requests, and its old total had one. |
 
 - `input` does not contain the cache. `cache_read` and `cache_write` are apart, because their prices are different.
 - The four numbers are the sum of all models of the session.
@@ -238,11 +254,16 @@ These facts come from the structure and the numbers of session files. No text of
 
 `bin/fm-busy-event.sh` already runs at each prompt of a Claude worker, as the hook `UserPromptSubmit`.
 [Claude Code gives](https://code.claude.com/docs/en/hooks) each hook the path of its session file in `transcript_path`.
-The script gets one addition: it writes each new path to `state/<id>.sessions`, one path on each line.
+The script gets one addition: it writes each new pair of process and path to `state/<id>.sessions`, one pair on each line.
+The process is a checksum of `fm_pid_identity` in `bin/fm-wake-lib.sh`, which contains the start time of the process.
 
 - It does this only for the event `user-prompt-submit` of the source `claude-hook`, and only while `config/fleet-ledger` exists.
 - It does this after its present check that the event belongs to the present start of the task.
 - It accepts only an absolute path that ends in `/projects/<folder>/<session>.jsonl`.
+- The process is the first one that `fm_harness_ancestry_pids` in `bin/fm-session-lock-lib.sh` gives.
+  When it is not found, the line has `unknown` in its place.
+- In a test, two prompts of one process gave the same value, and the prompt after `--resume` gave a new one.
+  The search needed approximately 0.2 seconds for each prompt.
 - A failure changes nothing in the present work of the script, and the hook always permits the prompt.
 - A new start, a `--resume`, and a `/clear` each give their path at the next prompt. The list thus holds all of them, also after a change of the account.
 - `bin/fm-teardown.sh` deletes the list with the other files of the task.
@@ -255,10 +276,23 @@ The count is `null` when one of these conditions is true:
 2. The runtime of that event, or of the task record, is not `claude`.
 3. The list of sessions is absent or empty.
 4. A session file is absent. Claude Code deletes a file after 30 days by default.
-5. A session has no total, or it has an answer after its last total.
+5. A session has no total, or it has an answer or a compaction after its last total.
 6. One of the four numbers of a total is below the sum of the answers of that session, with each answer counted one time.
+   This finds a changed or damaged format. It does not find each killed session that continued.
+7. The list has more than one process, or `unknown`, for one session file.
+8. A source is not a normal file, or the read reached its time limit.
 
-Condition 6 finds the killed session that continued.
+Condition 7 finds the killed session that continued, because the new process has a new value.
+It is the simple rule, and it also loses correct counts:
+
+- A session that ended normally and then continued with `--resume` has a correct total, but its count is `null`.
+- A Claude worker on the Rex backend can keep its conversation in a new start of the task.
+  `relaunch_claude_resume_args` in `bin/fm-spawn.sh` then uses `--resume`, so its count is `null`.
+- One such session makes the count of the complete task `null`.
+
+A new start without `--resume` and a `/clear` make new files, so they do not lose the count.
+D11 gets no second mechanism for the lost cases.
+
 A task that the early stop killed thus has no token count. A part of a count would look like a small task.
 
 These errors stay open:
@@ -266,7 +300,9 @@ These errors stay open:
 - A session that a person starts in the copy of the task also counts.
 - A task that went from Claude to a different runtime and back has only the Claude part.
 - A task that had the record turned off and on again can miss a session.
-- A session that ends before its first prompt has no tokens and is not on the list.
+- A session that ends before its first prompt is not on the list.
+- A process that continues a session without a prompt is not on the list. Condition 5 finds its answers and compactions, but not its small side requests.
+  When a later process also has no prompt and ends normally, its total hides that compaction.
 
 ## Lesson
 
@@ -303,7 +339,30 @@ Invalid: a lesson without evidence.
 - `evidence` is one URL that starts with `https://`, or one path in the data folder of the task.
   A path does not start with `/` and has no `..`, so it cannot contain the name of a user.
   The message script refuses a path that does not exist.
+- `evidence` has the same line rules as `text`, 500 characters at most, and no space.
+  A program can thus print it without a false line.
+- `text` and `evidence` cannot contain the form of an email address, for example `name@example.com`.
+  A version such as `package@1.2.3` is permitted, because its last part has no letters.
 - `none` is a decision of the worker. `null` in the event means that no worker made that decision.
+
+The form check refuses each of these lessons:
+
+| Rule | Refused example |
+|---|---|
+| Both members are necessary | `{ "text": "The registry is slow" }` |
+| No other member | `{ "text": "a", "evidence": "a.log", "rule": "b" }` |
+| `text` is one line | `{ "text": "a\nb", "evidence": "a.log" }` |
+| `text` has no direction character | `{ "text": "a\u202eb", "evidence": "a.log" }` |
+| `text` has no email address | `{ "text": "Ask name@example.com", "evidence": "a.log" }` |
+| `evidence` is one line | `{ "text": "a", "evidence": "a.log\ndone:" }` |
+| `evidence` has no direction character | `{ "text": "a", "evidence": "a\u202e.log" }` |
+| `evidence` has no space | `{ "text": "a", "evidence": "a b.log" }` |
+| `evidence` has no email address | `{ "text": "a", "evidence": "https://name@example.com/1" }` |
+| `evidence` is no absolute path | `{ "text": "a", "evidence": "/tmp/a.log" }` |
+| `evidence` has no `..` | `{ "text": "a", "evidence": "../a.log" }` |
+| `evidence` is `https://` or a path | `{ "text": "a", "evidence": "http://example.com/1" }` |
+
+A `text` of 201 characters and an `evidence` of 501 characters are also refused.
 
 ### Who writes it, and what refuses
 
@@ -337,7 +396,7 @@ This table has each KPI of [Observability and KPIs](agent-hierarchy.md#observabi
 | KPI | How the event record serves it | After this design |
 |---|---|---|
 | Early stops | Count `task.status` with the key `early-stop` and the state `blocked`. `fm_es_status` in `bin/fm-early-stop.sh` writes that line. | Has a source, also now |
-| Refused starts | - | **No source.** See [open question 1](#open-questions). |
+| Refused starts | Count the events `task.start_refused`. The D8 design plans this event with `answer` and `exit` in its task S8. | Gets a source with S8 of D8. **D11 gives none.** See [open question 1](#open-questions). |
 | Time from order to result | From `task.dispatched` to the first `done` or `failed` status of the task. The time before the start is not in it. | Has a source, also now |
 | Part of the work tasks that use the work account | Of the `task.finished` events with the tenant `work`, the part with the account `work`. Show the events with `account: null` as a separate number. | Gets a source |
 | Tokens for each accepted item | Sum `tokens` of all tasks with the same `item`. The item is accepted when the last review of each change is `pass`. Show the number of tasks with `tokens: null`. | Gets a source |
@@ -363,6 +422,7 @@ This table has each KPI of [Observability and KPIs](agent-hierarchy.md#observabi
 | Item, lesson text, and evidence | They can name a client, a system, or a person of a tenant. |
 | Tenant, type, effort, tokens, result | Not secret alone. Together with a task name, they show the work of a tenant. |
 | Session file | The script reads the numbers and the message identifiers. It copies no text, and the list has only paths. |
+| Email address | The form check refuses one in a lesson. The event has `null` for an `item` or a lesson that contains one. |
 | Secret | A worker must not put a secret into a lesson. No script looks for one. |
 
 **Who reads it.** The event record is in `state/` of the home, and Git ignores that folder.
@@ -402,10 +462,10 @@ All tasks are planned.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
-| R1 | - | `bin/fm-fleet-ledger.sh`, `tests/fm-fleet-ledger.test.sh`, `docs/fleet-ledger.md`, `docs/configuration.md`, `.agents/skills/operational-home-layout/SKILL.md` | Write `task.finished` with all fields. `tokens` is `null`. Add `config/account-labels`. | A task with a contract gives each other field. A task without one gives `null`, and a damaged contract, message, or label file does not stop `task.cleaned_up`. |
-| R2 | P3 of D10 | `bin/fm-contract.jq`, `bin/fm-message.sh`, `tests/fm-contract.test.sh`, `tests/fm-message.test.sh`, `tests/fm-contract-check.test.sh`, `docs/architecture/worker-contract.md`, `docs/architecture/proof-check.md`, `docs/fork/worker-types/shared.md`, `docs/fork/charters/scrum-master.md` | Make `lesson` necessary in `result` and `proof`. Tell the worker and the personal Scrum Master. | A final message without `lesson` writes no file and no status line. `none` and a lesson with evidence are accepted. |
-| R3 | R1 | `bin/fm-busy-event.sh`, `bin/fm-fleet-ledger.sh`, `bin/fm-teardown.sh`, `tests/fm-busy-state.test.sh`, `tests/fm-fleet-ledger.test.sh`, `docs/fleet-ledger.md` | Record the sessions, and count the tokens | One test for each condition that gives `null`. Two sessions give their sum, and a repeated answer line does not change it. |
-| R4 | R3 | `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Give the path of the session file from the limit to the script outside. The relay accepts only a path in the account folder of the tenant. | A limited worker gives its sessions, and a path outside the account folder is refused |
+| R1 | - | `bin/fm-fleet-ledger.sh`, `tests/fm-fleet-ledger.test.sh`, `docs/fleet-ledger.md`, `docs/configuration.md`, `.agents/skills/operational-home-layout/SKILL.md` | Write `task.finished` with all fields. `tokens` is `null`. Add `config/account-labels`. | A task with a contract gives each other field. A task without one gives `null`, and a damaged contract, message, or label file does not stop `task.cleaned_up`. With a named pipe as `result.json`, and with a link, the cleanup ends inside the limit, and `result` and `lesson` are `null`. |
+| R2 | P3 of D10 | `bin/fm-contract.jq`, `bin/fm-message.sh`, `tests/fm-contract.test.sh`, `tests/fm-message.test.sh`, `tests/fm-contract-check.test.sh`, `docs/architecture/worker-contract.md`, `docs/architecture/proof-check.md`, `docs/fork/worker-types/shared.md`, `docs/fork/charters/scrum-master.md` | Make `lesson` necessary in `result` and `proof`. Tell the worker and the personal Scrum Master. | A final message without `lesson` writes no file and no status line. `none` and a lesson with evidence are accepted. Each [refused example](#form) is refused, and also a text of 201 and an evidence of 501 characters. |
+| R3 | R1 | `bin/fm-busy-event.sh`, `bin/fm-fleet-ledger.sh`, `bin/fm-teardown.sh`, `tests/fm-busy-state.test.sh`, `tests/fm-fleet-ledger.test.sh`, `docs/fleet-ledger.md`, `.agents/skills/operational-home-layout/SKILL.md` | Record the sessions with their processes, and count the tokens | One test for each condition that gives `null`. Two cases are necessary: killed, continued, compacted, ended; and ended, continued, killed, continued, compacted, ended. Two sessions give their sum, and a repeated answer line does not change it. |
+| R4 | R3 | `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Give the path and the process of the session file from the limit to the script outside. The relay accepts only a path in the account folder of the tenant. | A limited worker gives its sessions, and a path outside the account folder is refused |
 | R5 | R2, R3 | `tests/fm-event-record-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/architecture/agent-hierarchy.md`, `docs/fork/README.md` | Prove D11 with one real Claude worker | One completed task has all fields |
 
 ```mermaid
@@ -416,6 +476,7 @@ flowchart LR
 ```
 
 - No task changes `bin/fm-spawn.sh`. `bin/fm-teardown.sh` gets one file name in R3.
+- R1, R3, and S8 of D8 change `bin/fm-fleet-ledger.sh`, `tests/fm-fleet-ledger.test.sh`, and `docs/fleet-ledger.md`. They merge one at a time.
 - R2 waits for P3, because both change the same scripts and documents.
 - R5 writes a contract with a type, an item, and a tenant, and it labels the account of the test.
   It thus does not wait for the start with a type (T4) or for the written contract (K6).
@@ -437,9 +498,11 @@ flowchart LR
 
 ## Open questions
 
+The independent review recommends the same option for each question. The Orchestrator decides.
+
 | # | Question | Options | Recommendation |
 |---|---|---|---|
-| 1 | Which task gives a source to the refused starts? | a) D8, which adds the start check, writes one event for each refusal. b) D11 adds it to the present refusals of `bin/fm-spawn.sh`. | a. D8 already changes each place that refuses, and D11 then does not change `bin/fm-spawn.sh`. |
+| 1 | Which task gives a source to the refused starts? | a) D8, which adds the start check, writes one event for each refusal. b) D11 adds it to the present refusals of `bin/fm-spawn.sh`. | a. The D8 design plans the event `task.start_refused` in S8, and D11 then does not change `bin/fm-spawn.sh`. |
 | 2 | Does the professional Scrum Master also put the lesson in the success criteria? The order names only the personal one. | a) Only the personal one. The form check still asks each worker for the field. b) Both. | a. It is the exact order. The user can add the other one later. |
 | 3 | Is the short host name correct for `machine`? | a) Yes, as in the capacity file. b) A label from a new private file. | a. The record is private, and a new file can be absent or old. |
 
@@ -451,12 +514,17 @@ A small local server gave fixed answers to a real Claude Code 2.1.357 session.
 | # | Test | Result |
 |---|---|---|
 | X1 | A session that ends by the hang-up signal, by a closed terminal, and by `SIGKILL` | The first two have a total. The third has none. |
-| X2 | `--resume` after a normal end, and after `SIGKILL` | The first total continues. The second does not contain the earlier part, and condition 6 gives `null`. |
+| X2 | `--resume` after a normal end, and after `SIGKILL` | The first total continues. The second does not contain the earlier part. Condition 7 gives `null` for both, and the first is a lost correct count. |
 | X3 | A compaction, and `/clear` | One file with a total that contains the compaction, and two files |
 | X4 | The hook `UserPromptSubmit` of all test sessions | It gave the path of each of the six session files. |
 | X5 | A private prototype of the event with complete, absent, old, foreign, and damaged sources | Each value is correct or `null`. |
 | X6 | Each JSON example of this document, against the form of the event and of the lesson | The valid ones pass, and the invalid ones are refused. |
 | X7 | The present record script with a `task.finished` line in the file | It adds its events as before. |
+| X8 | Killed, continued, compacted, ended. Then ended, continued, killed, continued, compacted, ended. | The totals had 300 of 400 and 400 of 500 input tokens, and condition 6 did not find them. Condition 7 gives `null` for both. |
+| X9 | Ended, continued, compacted, killed, without a prompt in the second process | The old total had 100 of 300 input tokens. Condition 5 gives `null` with its rule for a compaction. |
+| X10 | The process value in the prompt hook of a real session | The same value for each prompt of one process, and a new value after `--resume` |
+| X11 | A named pipe and a link as `result.json` | The file check does not read them. Without the check, the time limit stops the read. |
+| X12 | Each refused lesson of this document, and both lengths | All are refused. A lesson with `package@1.2.3` is accepted. |
 
 The numbers for repeated lines, helpers, and side requests come from the session files of one computer.
 Only field names, field types, and numbers were read.
