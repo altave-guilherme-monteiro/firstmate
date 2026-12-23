@@ -295,8 +295,11 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 A claim that names only the place of a secret is correct: "The password of the demo registry is in the secret manager."
 The refusal of a secret never prints the text. `import` prints only the line number.
 The script applies the secret rule to the claim, the origin, the note, and each reason.
-The rule also finds a value in a table row, in JSON with quotation marks, after a bold name or `pwd:`, in an `Authorization` header, and on the line after its name.
-`none`, a `GPIO` pin name, and a number per unit of time are not values.
+The rule also finds a value in a table row, in a table column below its name, in JSON with quotation marks, and in an `Authorization` header.
+It finds a value after a bold name, a camel case name such as `dbPassword`, or a short name such as `pwd` or `pass`.
+It finds a value on the line after a name or a heading.
+A word for no value such as `none` is not a value when the line ends after it.
+The same is true for a `GPIO` pin name after `pin`, and for a number per unit of time after `token`.
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
 The secret rule does not find each secret.

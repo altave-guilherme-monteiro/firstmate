@@ -522,7 +522,26 @@ test_move_and_get_use_each_form_of_the_secret_rule() {
   pass "move and get use each form of the secret rule"
 }
 
+test_move_and_get_hide_each_form_that_the_review_names() {
+  local key=personal/facts/vault text out number
+  new_move_world move-secret-review
+  old_note vault "---\ntitle: Vault\npassword: kq100zm00\nsecret: none\n---\n## Password\n\nkq101zm01\npassword:\n1. kq102zm02\npassword:\n> kq103zm03\n| user | password |\n|---|---|\n| root | kq104zm04 |\n\npassword: none\nkq105zm05\ndbPassword=kq106zm06\nuserPassword: kq107zm07\nclientSecret: kq108zm08\naccess_key: kq109zm09\npass: kq110zm10\npasswords: kq111zm11\nsenhas: kq112zm12\na senha é: kq113zm13\npassword (demo): kq114zm14\nAuthorization: kq115zm15\npassword -> kq116zm16\n*Password*: kq117zm17\n_password_: kq118zm18\ntoken: 2000000 per day\nThe lamp uses pin: GPIO17.\n"
+  for text in "$(context move "$key")" "$(context get "$key")"; do
+    for number in $(seq 100 118); do
+      assert_not_contains "$text" "kq${number}zm" "the secret is shown: $number"
+    done
+    for out in "Vault" "secret: none" "token: 2000000 per day" "pin: GPIO17"; do
+      assert_contains "$text" "$out" "normal text is not shown: $out"
+    done
+  done
+  out=$(context get "$key" password) || fail "get of the field"
+  assert_not_contains "$out" "kq100zm00" "get of a field shows the secret"
+  assert_equals "none" "$(context get "$key" secret)" "get of a field without a value"
+  pass "move and get hide each form that the review names"
+}
+
 fm_test_run \
+  test_move_and_get_hide_each_form_that_the_review_names \
   test_move_and_get_use_each_form_of_the_secret_rule \
   test_move_keeps_the_reason_of_each_left_out_line \
   test_move_and_get_do_not_show_a_secret_of_an_old_note \

@@ -17,7 +17,7 @@ from collections import Counter
 from dataclasses import dataclass, fields, replace
 from enum import Enum
 from functools import lru_cache
-from itertools import combinations
+from itertools import chain, combinations
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
 
@@ -67,28 +67,55 @@ def secret_name(words: str) -> str:
 SECRET_NAMES = secret_name(SECRET_WORDS)
 SIGNED_NAMES = secret_name(f"{SECRET_WORDS}|pwd")
 SECRET_OWNER = r"(?:\s+(?:of|for|to|do|da|de|dos|das|para)\s+[^=:]{1,40}?)?"
-PLAIN_VALUE = (
-    r"""(?!["'`]?(?:none|null|nil|nada|nenhuma?|gpio ?\d{1,3}|\d[\d.,]* (?:per|por|a) """
-    r"""(?:second|minute|hour|day|week|month|year|segundo|minuto|hora|dia|semana|mes|ano))"""
-    r"""["'`]*(?=[\s,;)}\]|]|\.(?:\s|$)|$))"""
-)
-VALUE_WITH_DIGIT = PLAIN_VALUE + r"""["'`]?(?=[^\s"'`]*\d)(?![^\s]*/)[^\s"'`,.]{4,}"""
-VALUE_AFTER_SIGN = (
-    r"\s*[=:]\s*(?!(?:in|at|on|see|stored|kept|em|no|na|ver|veja)\b)" + PLAIN_VALUE + r"[^\s/]{4,}(?=[\s.]|$)"
-)
+SHORT_NAMES = r"(?<![a-z0-9])(?:pass|passwords|senhas|access[ _-]?key)\b"
+ANY_NAME = f"(?:{SIGNED_NAMES}|{SHORT_NAMES})"
+VALUE_WITH_DIGIT = r"""["'`]?(?=[^\s"'`]*\d)(?![^\s]*/)[^\s"'`,.]{4,}"""
+VALUE_BEGINS = r"\s*(?!(?:in|at|on|see|stored|kept|em|no|na|ver|veja)\b)"
+VALUE_END = r"[^\s/]{4,}(?=[\s.]|$)"
+VALUE_AFTER_SIGN = r"\s*[=:]" + VALUE_BEGINS + VALUE_END
 NAMED_SECRETS = tuple(
-    re.compile(pattern, re.MULTILINE)
+    re.compile(pattern)
     for pattern in (
         SECRET_NAMES + SECRET_OWNER + r"\s*(?:=|:|\bis\b|\be\b)\s*" + VALUE_WITH_DIGIT,
         SECRET_NAMES + r"\s+" + VALUE_WITH_DIGIT,
-        SIGNED_NAMES + SECRET_OWNER + VALUE_AFTER_SIGN,
-        r"^\s*\|.*?" + SIGNED_NAMES + SECRET_OWNER + r"\s*\|\s*" + VALUE_WITH_DIGIT,
-        r"""\bauthorization\s*[:=]\s*["']?(?:bearer|basic|token)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}""",
+        SECRET_NAMES + SECRET_OWNER + VALUE_AFTER_SIGN,
     )
 )
-DECORATION = re.compile(r"""\*\*|(?<![a-z0-9])__|__(?![a-z0-9])|["'`](?=\s*[:=|])""", re.IGNORECASE)
-NAME_WITHOUT_VALUE = re.compile(SIGNED_NAMES + SECRET_OWNER + r"(?:\s+(?:is|e))?\s*[:=]\s*[|>]?-?\s*$")
-VALUE_LINE = re.compile(r"\s*(?:[-*+]\s+)?(?!-+\s*$|https?://)" + PLAIN_VALUE + r"\S{3,}[^\s:]\s*")
+NAME_NOTE = r"(?:\s*\([^()\n]{0,40}\))?"
+SIGN = r"\s*(?:\b(?:is|e)\b\s*)?(?:->|[:=])"
+ADDED_SECRETS = tuple(
+    re.compile(pattern, re.MULTILINE)
+    for pattern in (
+        SIGNED_NAMES + SECRET_OWNER + NAME_NOTE + SIGN + VALUE_BEGINS + VALUE_END,
+        SHORT_NAMES + SECRET_OWNER + NAME_NOTE + SIGN + r"\s*" + VALUE_WITH_DIGIT,
+        r"^[^\S\n]*\|.*?" + ANY_NAME + SECRET_OWNER + r"\s*\|\s*" + VALUE_WITH_DIGIT,
+        r"""\bauthorization\s*[:=]\s*["']?(?:(?:bearer|basic|token)\s+)?(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}""",
+    )
+)
+NO_VALUE = r"(?:none|null|nil|nada|nenhuma?)"
+TIME_UNIT = r"(?:second|minute|hour|day|week|month|year|segundo|minuto|hora|dia|semana|mes|ano)"
+CLOSING_SIGNS = r"""(?:[^\S\n]|["'`)\]}.;,|*_])*$"""
+NORMAL_VALUES = tuple(
+    re.compile(rf"({before}){value}{CLOSING_SIGNS}", re.MULTILINE)
+    for before, value in (
+        (r"""(?:[:=|]|\b(?:is|e)\b)\s*["'`]*""", NO_VALUE),
+        (r"""\bpin\b["'`*_]*\s*[:=|]\s*["'`]*""", r"gpio ?\d{1,3}"),
+        (r"""\btoken["'`*_]*\s*[:=|]\s*["'`]*""", rf"\d[\d.,_]* (?:per|por|a) {TIME_UNIT}"),
+    )
+)
+SPACE_RUN = re.compile(r"[^\S\n]{2,}")
+CAMEL_JOINT = re.compile(r"(?<=[a-z])(?=[A-Z])")
+DECORATION = re.compile(r"""\*+|(?<![a-z0-9])_+|_+(?![a-z0-9])|["'`](?=\s*[:=|])""", re.IGNORECASE)
+NAME_WITHOUT_VALUE = re.compile(
+    ANY_NAME + SECRET_OWNER + NAME_NOTE + SIGN + r"""\s*[|>]?\s*["'`]*-?\s*$"""
+    + r"|^\s*(?:#{1,6} .*?)?" + ANY_NAME + r"\s*:?\s*$"
+)
+VALUE_LINE = re.compile(
+    r"\s*(?:(?:[-+>]|\d+[.)])\s*)*(?!-+\s*$|https?://|" + NO_VALUE + r"\W*$)\S{3,}[^\s:]\s*"
+)
+TABLE_RULE = re.compile(r"\s*\|(?:\s*:?-+:?\s*\|)+\s*")
+NAMED_COLUMN = re.compile(ANY_NAME + r"\s*$")
+COLUMN_VALUE = re.compile(r"(?!gpio ?\d{1,3}$)(?=\S*\d)\S{4,}")
 VALUE_WITH_SLASH = re.compile(
     SECRET_NAMES + SECRET_OWNER + r"""\s*(?:=|:|\bis\b|\be\b|\s)\s*["'`]?([^\s"'`]*/[^\s"'`]*)""",
     re.IGNORECASE,
@@ -222,13 +249,6 @@ def fold(text: str) -> str:
     return without_accents(text).casefold()
 
 
-def names_a_value_with_slash(text: str) -> bool:
-    return any(
-        all(re.search(kind, match[1]) for kind in SECRET_CHARACTER_KINDS)
-        for match in VALUE_WITH_SLASH.finditer(without_accents(text))
-    )
-
-
 def words_of(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+(?:[.:/_-][a-z0-9]+)*", fold(text))
 
@@ -288,32 +308,85 @@ def looks_random(token: str) -> bool:
     return bool(mixed) and not re.search(r"[.:]", token)
 
 
-def undecorated(text: str) -> str:
-    return DECORATION.sub("", text)
+def without_normal_values(text: str) -> str:
+    for pattern in NORMAL_VALUES:
+        text = pattern.sub(r"\1-", text)
+    return text
 
 
-def secret_in_line(line: str) -> Optional[str]:
-    for name, pattern in RAW_SECRETS:
-        if pattern.search(line):
-            return name
-    plain = undecorated(fold(line))
-    if any(pattern.search(plain) for pattern in NAMED_SECRETS) or names_a_value_with_slash(undecorated(line)):
-        return "named secret"
-    if any(looks_random(token.strip("\"'`,.()")) for token in re.split(r"[\s=]+", line)):
-        return "long random text"
-    return None
+def lines_of(match: re.Match[str], text: str) -> range:
+    first = text.count("\n", 0, match.start())
+    return range(first, first + match[0].count("\n") + 1)
+
+
+def matched_lines(patterns: Sequence[re.Pattern[str]], text: str) -> Iterator[int]:
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            yield from lines_of(match, text)
+
+
+def slash_lines(text: str) -> Iterator[int]:
+    for match in VALUE_WITH_SLASH.finditer(without_accents(text)):
+        if all(re.search(kind, match[1]) for kind in SECRET_CHARACTER_KINDS):
+            yield from lines_of(match, without_accents(text))
+
+
+def value_lines(rows: Sequence[str]) -> Iterator[int]:
+    awaits_value = False
+    for index, row in enumerate(rows):
+        if awaits_value and row.strip(" \t\r-") and not row.lstrip().startswith("```"):
+            if VALUE_LINE.fullmatch(row):
+                yield index
+            awaits_value = False
+        awaits_value = awaits_value or bool(NAME_WITHOUT_VALUE.search(row))
+
+
+def cells_of(row: str) -> list[str]:
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
+def column_lines(rows: Sequence[str]) -> Iterator[int]:
+    columns: frozenset[int] = frozenset()
+    for index, row in enumerate(rows):
+        if not row.lstrip().startswith("|"):
+            columns = frozenset()
+        elif index + 1 < len(rows) and TABLE_RULE.fullmatch(rows[index + 1]):
+            columns = frozenset(number for number, cell in enumerate(cells_of(row)) if NAMED_COLUMN.search(cell))
+        elif any(number in columns and COLUMN_VALUE.fullmatch(cell) for number, cell in enumerate(cells_of(row))):
+            yield index
+
+
+def named_lines(lines: Sequence[str]) -> frozenset[int]:
+    numbers = [number for number, line in enumerate(lines) if line.strip()]
+    text = SPACE_RUN.sub(" ", "\n".join(lines[number] for number in numbers))
+    written = without_normal_values(fold(text))
+    meant = without_normal_values(DECORATION.sub("", fold(CAMEL_JOINT.sub(" ", text))))
+    rows = meant.split("\n")
+    found = chain(
+        matched_lines(NAMED_SECRETS, written),
+        matched_lines(ADDED_SECRETS, meant),
+        slash_lines(text),
+        slash_lines(DECORATION.sub("", text)),
+        value_lines(rows),
+        column_lines(rows),
+    )
+    return frozenset(numbers[number] for number in found)
+
+
+def raw_secret(line: str) -> Optional[str]:
+    return next((name for name, pattern in RAW_SECRETS if pattern.search(line)), None)
+
+
+def random_secret(line: str) -> Optional[str]:
+    tokens = re.split(r"[\s=]+", line)
+    return "long random text" if any(looks_random(token.strip("\"'`,.()")) for token in tokens) else None
 
 
 def secrets_of(lines: Sequence[str]) -> Iterator[Optional[str]]:
-    awaits_value = False
-    for line in lines:
-        secret = secret_in_line(line)
-        plain = undecorated(fold(line))
-        if awaits_value and plain.strip() and not plain.lstrip().startswith("```"):
-            secret = secret or ("named secret" if VALUE_LINE.fullmatch(plain) else None)
-            awaits_value = False
-        awaits_value = awaits_value or bool(NAME_WITHOUT_VALUE.search(plain))
-        yield secret
+    named = named_lines(lines)
+    for index, line in enumerate(lines):
+        named_here = "named secret" if index in named else None
+        yield raw_secret(line) or named_here or random_secret(line)
 
 
 def secret_in(text: str) -> Optional[str]:
@@ -1020,13 +1093,18 @@ def hidden_line(line: str, secret: str) -> str:
     return f"{field[1]}: {notice}" if field and not secret_in(field[1]) else notice
 
 
+def holds_no_value(line: str) -> bool:
+    field = PIECE_FIELD.fullmatch(line)
+    return line.strip() == "---" or bool(field) and not (field[2] or "").strip()
+
+
 def masked(lines: Sequence[str]) -> Iterator[str]:
     in_private_key = False
     for line, found in zip(lines, secrets_of(lines)):
         secret = "private key" if in_private_key else found
         if secret == "private key":
             in_private_key = not PRIVATE_KEY_END.search(line)
-        yield hidden_line(line, secret) if secret else line
+        yield hidden_line(line, secret) if secret and not holds_no_value(line) else line
 
 
 def command_mask(arguments: Sequence[str]) -> None:

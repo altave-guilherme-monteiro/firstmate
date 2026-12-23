@@ -1056,16 +1056,62 @@ test_add_refuses_each_form_of_a_named_secret() {
     "The demo sets password: none!$value in the file."; do
     refuses_secret "form: ${claim%%"$value"*}" "$value" origin=user "claim=$claim"
   done
-  for claim in 'The demo sets secret: none in the file.' 'A lamp of the board uses pin: GPIO17 today.' \
-    'Each model has a limit of token: 2000000 per day.' 'Our plan gives {"secret": "none"} as its value.' \
+  for claim in 'The demo file sets secret: none.' 'A lamp of the board uses pin: GPIO17.' \
+    'Each model has a limit of token: 2000000 per day.' 'Our plan gives the value {"secret": "none"}.' \
     'The command pwd prints the folder of a shell.' 'An Authorization: Bearer header carries the key of each caller.' \
-    '| user | password | expires |'; do
+    'Each nightly run of the tests shows pass: 47 of 47.' '| user | password | expires |'; do
     context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" >/dev/null || fail "normal text: $claim"
   done
   pass "add refuses each form of a named secret, and accepts normal text"
 }
 
+test_add_refuses_a_value_after_a_word_for_no_value() {
+  local value=kq777zm77 claim
+  new_world secret-no-value
+  for claim in "password: none.$value" "password: null#$value" "password: none,$value" "password: none, $value" \
+    "password: none $value" $'password: none\n'"$value" "password: nil:$value" "password: gpio17#$value" \
+    "pin: gpio17#$value" $'password\n'"$value" $'the note\n## Password\n\n'"$value" \
+    $'password:\n'"$value user root" $'password:\nuser: root\n'"$value" $'password:\nNone\n'"$value" \
+    $'password:"none\n'"$value"; do
+    refuses_secret "no value: ${claim%%"$value"*}" "$value" origin=user "claim=The demo sets $claim"
+  done
+  refuses_secret "number a day" "48215" origin=user 'claim=The demo sets password: 48215 a day'
+  refuses_secret "number per day" "7319" origin=user 'claim=The demo sets password: 7319 per day'
+  refuses_secret "number after a secret" "500000" origin=user 'claim=The demo sets secret: 500000 per day'
+  refuses_secret "pin name after a password" "gpio17" origin=user 'claim=The demo sets password: gpio17'
+  pass "add refuses a value after a word for no value, as before"
+}
+
+test_add_refuses_the_forms_of_the_review() {
+  local value=kq777zm77 claim
+  new_world secret-review
+  for claim in "dbPassword=$value" "userPassword: $value" "clientSecret: $value" "access_key: $value" \
+    "pass: $value" "passwords: $value" "senhas: $value" "a senha é: $value" "password (demo): $value" \
+    "Authorization: $value" "password -> $value" "*Password*: $value" "*Password:* $value" "_password_: $value" \
+    $'the table\n| user | password |\n|---|---|\n| root | '"$value |" $'password:\n1. '"$value" \
+    $'password:\n> '"$value"; do
+    refuses_secret "review form: ${claim%%"$value"*}" "$value" origin=user "claim=The demo sets $claim"
+  done
+  pass "add refuses each form that the review names"
+}
+
+test_add_ends_fast_on_a_long_run_of_spaces() {
+  local spaces claim started
+  new_world secret-spaces
+  spaces=$(printf '%*s' 32000 '')
+  started=$SECONDS
+  for claim in "The demo sets password:${spaces}x" "The demo sets password${spaces}x" \
+    "The demo sets password${spaces// /$'\n'}x"; do
+    refuses "fm-context:" "a long run of spaces" add "$SUBJECT" kind=fact how=told origin=user "claim=$claim"
+  done
+  [ $((SECONDS - started)) -lt 8 ] || fail "a long run of spaces takes $((SECONDS - started)) seconds"
+  pass "add ends fast on a long run of spaces"
+}
+
 fm_test_run \
+  test_add_refuses_a_value_after_a_word_for_no_value \
+  test_add_refuses_the_forms_of_the_review \
+  test_add_ends_fast_on_a_long_run_of_spaces \
   test_replace_into_a_duplicate_keeps_the_closing_evidence \
   test_replace_refuses_an_end_before_the_start \
   test_find_counts_its_last_line_in_the_limit \
