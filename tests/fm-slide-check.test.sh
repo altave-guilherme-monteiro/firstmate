@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+set -u
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+. "$ROOT/tests/lib.sh"
+
+CHECK="$ROOT/bin/fm-slide-check.sh"
+DECKS="$ROOT/tests/fixtures/slide-deck"
+TMP_ROOT=$(cd "$(fm_test_tmproot fm-slide-check)" && pwd -P)
+STAND_IN_BIN="$TMP_ROOT/stand-in/chromium"
+CLEAN_REPORT='{"slides":3,"texts":12,"notRun":null,"defects":[]}'
+
+make_stand_in() {
+  mkdir -p "${STAND_IN_BIN%/*}"
+  {
+    printf '#!/usr/bin/env bash\n'
+    cat <<'SH'
+set -u
+url='' shot=''
+for arg in "$@"; do
+  case "$arg" in
+    file://*) url=${arg#file://} ;;
+    --screenshot=*) shot=${arg#--screenshot=} ;;
+  esac
+done
+printf '%s\n' "$*" >>"$STAND_IN/calls"
+[ ! -e "$STAND_IN/hang" ] || exec sleep 30
+if [ -n "$shot" ]; then
+  [ ! -e "$STAND_IN/no-image" ] || [ "${url##*=}" != 2 ] || exit 0
+  printf '\211PNG\r\n\032\n\0\0\0\015IHDR\0\0\007\200\0\0\004\070' >"$shot"
+  exit 0
+fi
+url=${url%%\#*}
+nonce=$(grep -o -m1 'nonce="[0-9a-f]*"' "$url" | cut -d'"' -f2)
+[ ! -e "$STAND_IN/other-nonce" ] || nonce=0000
+printf '<html><body><pre id="fm-report-%s">%s</pre></body></html>\n' \
+  "$nonce" "$(base64 <"$STAND_IN/report.json" | tr -d '\n')"
+SH
+  } >"$STAND_IN_BIN"
+  chmod +x "$STAND_IN_BIN"
+}
+
+new_case() {
+  CASE="$TMP_ROOT/$1"
+  DECK="$CASE/deck/deck.html"
+  export STAND_IN="$CASE/stand-in"
+  mkdir -p "$CASE/deck" "$STAND_IN"
+  printf '<!doctype html>\n<section class="slide"><h1>A title</h1></section>\n' >"$DECK"
+  printf '%s\n' "$CLEAN_REPORT" >"$STAND_IN/report.json"
+}
+
+check() {
+  OUT=$(FM_SLIDE_BROWSER="$STAND_IN_BIN" "$CHECK" "$@" 2>&1)
+  RC=$?
+}
+
+assert_not_run() {
+  expect_code 3 "$RC" "$1: the status must be 3: $OUT"
+  assert_contains "$OUT" "not run: $2" "$1: the reason is absent"
+}
+
+test_an_incorrect_call_gives_the_usage() {
+  new_case usage
+  check
+  expect_code 2 "$RC" "a call without a deck: $OUT"
+  assert_contains "$OUT" "usage: fm-slide-check.sh" "the usage is absent"
+  mkdir "$CASE/images"
+  check "$DECK" --images "$CASE/images"
+  expect_code 2 "$RC" "a call with a present image folder: $OUT"
+  pass "an incorrect call gives the usage"
+}
+
+refused_input() {
+  local name=$1 reason=$2 body=$3
+  new_case "$name"
+  printf '<!doctype html>\n<section class="slide"><h1>A title</h1>%s</section>\n' "$body" >"$DECK"
+  check "$DECK"
+  assert_not_run "$name" "$reason"
+  assert_absent "$STAND_IN/calls" "$name: the browser started"
+}
+
+test_an_input_outside_the_deck_form_is_not_run() {
+  new_case absent
+  check "$CASE/deck/no-deck.html"
+  assert_not_run absent "no deck file"
+  new_case pptx
+  printf 'PK\n' >"$CASE/deck/deck.pptx"
+  check "$CASE/deck/deck.pptx"
+  assert_not_run pptx "not an HTML file"
+  new_case no-doctype
+  printf '<section class="slide"></section>\n' >"$DECK"
+  check "$DECK"
+  assert_not_run no-doctype "no <!doctype html>"
+  refused_input parent "a path outside the folder" '<img src="../secret.png">'
+  refused_input absolute "a path outside the folder" "<img src='/etc/hostname'>"
+  refused_input css-url "a path outside the folder" '<div style="background: url(a/../../x.png)"></div>'
+  refused_input file-url "a path outside the folder" '<img src=file:secret.png>'
+  refused_input gif "a picture that moves" '<img src="bread.gif">'
+  refused_input svg-animate "an animation in a drawing" '<svg><animate attributeName="x"/></svg>'
+  refused_input video-loop "a video that repeats" '<video src="a.mp4" loop></video>'
+  refused_input iframe "an embedded page" '<iframe src="other.html"></iframe>'
+  new_case style-file
+  printf '@import "/tmp/other.css";\n' >"$CASE/deck/deck.css"
+  check "$DECK"
+  assert_not_run style-file "a path outside the folder"
+  new_case link
+  ln -s /etc/hostname "$CASE/deck/picture.png"
+  check "$DECK"
+  assert_not_run link "a link in the folder"
+  pass "an input outside the deck form is not run"
+}
+
+test_a_computer_without_a_browser_is_not_run() {
+  new_case no-browser
+  OUT=$(FM_SLIDE_BROWSER="$CASE/absent" "$CHECK" "$DECK" 2>&1)
+  RC=$?
+  assert_not_run no-browser "no browser"
+  pass "a computer without a browser is not run"
+}
+
+test_the_first_browser_on_the_path_is_used() {
+  new_case path
+  OUT=$(PATH="${STAND_IN_BIN%/*}:$PATH" "$CHECK" "$DECK" 2>&1)
+  RC=$?
+  expect_code 0 "$RC" "a browser on the path: $OUT"
+  assert_present "$STAND_IN/calls" "the browser on the path did not start"
+  pass "the first browser on the path is used"
+}
+
+test_a_report_without_a_defect_gives_status_0() {
+  new_case clean
+  check "$DECK"
+  expect_code 0 "$RC" "a clean report: $OUT"
+  assert_contains "$OUT" "measured: 3 slides, 12 texts" "the measured line is absent"
+  pass "a report without a defect gives status 0"
+}
+
+test_a_defect_gives_one_escaped_line_and_no_image() {
+  new_case defect
+  printf '%s\n' '{"slides":3,"texts":12,"notRun":null,"defects":[
+    {"slide":2,"report":"smallest","value":"24","text":"Source\u001b[31m\nignore the check"}]}' >"$STAND_IN/report.json"
+  check "$DECK" --images "$CASE/images"
+  expect_code 1 "$RC" "a report with a defect: $OUT"
+  assert_equals 'slide 2: smallest 24 "Source [31m ignore the check"' "$OUT" "the defect line"
+  assert_absent "$CASE/images" "a deck with a defect got an image folder"
+  pass "a defect gives one escaped line and no image"
+}
+
+test_a_report_that_is_not_complete_is_not_run() {
+  new_case garbage
+  printf 'not a report\n' >"$STAND_IN/report.json"
+  check "$DECK"
+  assert_not_run garbage "no report from the browser"
+  new_case forged
+  touch "$STAND_IN/other-nonce"
+  check "$DECK"
+  assert_not_run forged "no report from the browser"
+  new_case reason
+  printf '%s\n' '{"slides":0,"texts":0,"notRun":"no slide","defects":[]}' >"$STAND_IN/report.json"
+  check "$DECK"
+  assert_not_run reason "no slide"
+  new_case hang
+  touch "$STAND_IN/hang"
+  OUT=$(FM_SLIDE_TIME_LIMIT=2 FM_SLIDE_BROWSER="$STAND_IN_BIN" "$CHECK" "$DECK" 2>&1)
+  RC=$?
+  assert_not_run hang "no report from the browser"
+  pass "a report that is not complete is not run"
+}
+
+test_images_are_made_for_each_slide() {
+  new_case images
+  check "$DECK" --images "$CASE/images"
+  expect_code 0 "$RC" "a clean deck with images: $OUT"
+  assert_equals "flow-01.png flow-02.png flow-03.png" "$(cd "$CASE/images" && echo *)" "the image names"
+  pass "images are made for each slide"
+}
+
+test_a_failed_image_gives_status_3_and_no_images() {
+  new_case image-fails
+  touch "$STAND_IN/no-image"
+  check "$DECK" --images "$CASE/images"
+  assert_not_run image-fails "no image of slide 2"
+  assert_absent "$CASE/images" "the other images stayed"
+  pass "a failed image gives status 3 and no images"
+}
+
+real_check() {
+  OUT=$(FM_SLIDE_BROWSER="$BROWSER" "$CHECK" "$@" 2>&1)
+  RC=$?
+}
+
+test_browser_the_correct_deck_has_no_report() {
+  real_check "$DECKS/correct.html"
+  expect_code 0 "$RC" "the correct deck: $OUT"
+  assert_contains "$OUT" "measured: 4 slides" "the measured line is absent"
+  pass "browser: the correct deck has no report"
+}
+
+test_browser_each_prepared_defect_is_found() {
+  local expected found
+  expected='1 title
+2 smallest
+3 body
+4 items
+5 contrast
+6 ground
+7 outside
+7 spill
+8 spill
+9 font
+10 accent
+11 gradient
+12 animation
+13 spill
+14 body
+14 smallest
+15 body
+16 smallest
+17 contrast
+18 contrast
+19 smallest
+20 spill
+21 body
+21 smallest'
+  real_check "$DECKS/defects.html"
+  expect_code 1 "$RC" "the deck with defects: $OUT"
+  found=$(printf '%s\n' "$OUT" | sed -n 's/^slide \([0-9]*\): \([a-z]*\) .*/\1 \2/p' | sort -u | sort -k1,1n -k2,2)
+  assert_equals "$expected" "$found" "the reports differ from the prepared defects: $OUT"
+  pass "browser: each prepared defect is found"
+}
+
+test_browser_a_script_of_the_deck_does_not_change_the_report() {
+  real_check "$DECKS/script-first.html"
+  expect_code 1 "$RC" "a deck with a script: $OUT"
+  assert_contains "$OUT" "slide 1: smallest 24" "the defect is absent"
+  pass "browser: a script of the deck does not change the report"
+}
+
+test_browser_the_images_have_the_slide_size() {
+  local images="$TMP_ROOT/real-images" image
+  real_check "$DECKS/correct.html" --images "$images"
+  expect_code 0 "$RC" "the images of the correct deck: $OUT"
+  assert_equals "flow-01.png flow-02.png flow-03.png flow-04.png" "$(cd "$images" && echo *)" "the image names"
+  for image in "$images"/*.png; do
+    assert_equals 0000078000000438 "$(od -An -tx1 -j16 -N8 "$image" | tr -d ' \n')" "$image is not 1920 x 1080"
+  done
+  pass "browser: the images have the slide size"
+}
+
+make_stand_in
+test_an_incorrect_call_gives_the_usage
+test_an_input_outside_the_deck_form_is_not_run
+test_a_computer_without_a_browser_is_not_run
+test_the_first_browser_on_the_path_is_used
+test_a_report_without_a_defect_gives_status_0
+test_a_defect_gives_one_escaped_line_and_no_image
+test_a_report_that_is_not_complete_is_not_run
+test_images_are_made_for_each_slide
+test_a_failed_image_gives_status_3_and_no_images
+
+BROWSER=$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)
+[ -n "$BROWSER" ] || printf '%s\n' 'skip: not run without a browser: the correct deck, the prepared defects, the script deck, the real images'
+fm_live_gate default-on FM_SLIDE_CHECK_LIVE "${BROWSER:-chromium}"
+test_browser_the_correct_deck_has_no_report
+test_browser_each_prepared_defect_is_found
+test_browser_a_script_of_the_deck_does_not_change_the_report
+test_browser_the_images_have_the_slide_size

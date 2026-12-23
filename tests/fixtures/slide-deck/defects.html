@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invented bread deck with prepared defects</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; font-family: Arial, sans-serif; }
+body { width: 1920px; color: #222222; }
+.slide { position: relative; width: 1920px; height: 1080px; padding: 80px; overflow: hidden; background: #ffffff; }
+h1 { font-size: 64px; line-height: 1.2; margin-bottom: 60px; }
+h2 { font-size: 64px; margin-bottom: 60px; }
+p, li { font-size: 40px; }
+ul { padding-left: 60px; }
+footer { position: absolute; left: 80px; bottom: 40px; font-size: 28px; }
+.blue { color: #1d4ed8; }
+.red { color: #b91c1c; }
+.pulse { animation: pulse 1s infinite; }
+@keyframes pulse { from { opacity: 1; } to { opacity: 1; } }
+.tail::after { content: " and a small tail"; font-size: 20px; }
+</style>
+</head>
+<body>
+<section class="slide">
+<h2>Slide without a title element</h2>
+</section>
+<section class="slide">
+<h1>A source line is <span class="blue">too small</span></h1>
+<footer style="font-size: 24px">Source: invented till data, week 1, 5 days</footer>
+</section>
+<section class="slide">
+<h1>A paragraph is too small</h1>
+<p style="font-size: 32px">This body text has 32 pixels.</p>
+</section>
+<section class="slide">
+<h1>A list has five items</h1>
+<ul>
+<li>Rye</li>
+<li>Wheat</li>
+<li>Spelt</li>
+<li>Oat</li>
+<li>Barley</li>
+</ul>
+</section>
+<section class="slide">
+<h1>Grey text is too pale</h1>
+<p style="color: #8a8a8a">This text has a low contrast.</p>
+</section>
+<section class="slide">
+<h1>Text stands on a picture</h1>
+<div style="width: 900px; height: 300px; padding: 60px; background-image: url(picture.svg)">
+<p>Text directly on a picture</p>
+</div>
+</section>
+<section class="slide">
+<h1>A line leaves the slide</h1>
+<p style="position: absolute; left: 1700px; top: 500px; white-space: nowrap">This line continues after the right edge</p>
+</section>
+<section class="slide">
+<h1>A box cuts its text</h1>
+<p style="width: 200px; overflow: hidden; white-space: nowrap">A long label that the box cuts at its right side</p>
+</section>
+<section class="slide">
+<h1>A second font appears</h1>
+<p style="font-family: Georgia, serif">This text uses a different family.</p>
+</section>
+<section class="slide">
+<h1>A second accent appears</h1>
+<p><span class="red">A red word</span> beside the blue of the deck.</p>
+</section>
+<section class="slide">
+<h1>A colour change is used</h1>
+<div style="width: 400px; height: 100px; background: linear-gradient(#eeeeee, #bbbbbb)"></div>
+</section>
+<section class="slide">
+<h1>An animation does not stop</h1>
+<p class="pulse">This text repeats its animation.</p>
+</section>
+<section class="slide">
+<h1>Text continues below its box</h1>
+<div style="height: 48px; overflow: hidden"><p>First line of the note<br>Second line below the box</p></div>
+</section>
+<section class="slide">
+<h1>A scaled box shrinks text</h1>
+<div style="transform: scale(0.7); transform-origin: top left">
+<p style="font-size: 36px">This text shows at 25 pixels.</p>
+</div>
+</section>
+<section class="slide">
+<h1>A calculated size is small</h1>
+<p style="font-size: calc(20px + 10px)">This text has a calculated size.</p>
+</section>
+<section class="slide">
+<h1>A drawing shrinks its label</h1>
+<svg width="800" height="100" viewBox="0 0 1600 200">
+<text x="20" y="100" font-size="48" fill="#222222">Label in a scaled drawing</text>
+</svg>
+</section>
+<section class="slide">
+<h1>A dark box lies behind the text</h1>
+<div style="position: absolute; left: 80px; top: 400px; width: 900px; height: 120px; background: #333333"></div>
+<p style="position: absolute; left: 100px; top: 430px">Dark text on a dark box</p>
+</section>
+<section class="slide">
+<h1>A parent makes its text pale</h1>
+<div style="opacity: 0.3"><p>This text is in a pale parent.</p></div>
+</section>
+<section class="slide">
+<h1>A drawing holds small text</h1>
+<svg width="800" height="200" viewBox="0 0 800 200">
+<foreignObject x="0" y="0" width="800" height="200">
+<div style="font-size: 20px">Small text inside a drawing</div>
+</foreignObject>
+</svg>
+</section>
+<section class="slide">
+<h1>A large child leaves its box</h1>
+<div style="height: 40px; font-size: 36px"><span style="display: block; font-size: 80px">Large child</span></div>
+</section>
+<section class="slide">
+<h1>A style rule adds small text</h1>
+<p class="tail">A paragraph with a tail</p>
+</section>
+</body>
+</html>
