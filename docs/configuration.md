@@ -1397,7 +1397,7 @@ The condition must be true in three measurements in sequence, and after each act
   It freezes the processes of the worker, then it kills them, so no shell trap runs.
   Only `git` gets `SIGTERM`, so that it removes its own locks.
   When a step ends during a stop, after the early stop froze a process, the next step completes the stop, also when memory is normal again.
-  When no process was frozen, the record is removed, and the count of three measurements starts again.
+  When no process was frozen, or the agent runs and no process of the stop is suspended, the record is removed, the worker continues, and the count of three measurements starts again.
 - The Orchestrator, the leads, and the programs of the user are never stopped.
   When the machine cannot identify a process for certain, it does not stop it, and it wakes the Orchestrator one time.
   When a worker has a running agent with its launch marker that cannot be identified, and its task can be the newest, no worker is stopped.

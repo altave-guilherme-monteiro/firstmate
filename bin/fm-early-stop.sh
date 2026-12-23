@@ -37,7 +37,8 @@ fm_es_usage() {
     'Without certain identification, nothing of that task is stopped.' \
     'A running agent that cannot be identified, and can be the newest worker, protects all workers.' \
     "Each terminal tool call ends after $FM_ES_CALL_SECONDS s, and one step ends after $FM_ES_STEP_SECONDS s." \
-    'The next step completes an interrupted stop that froze a process, and removes the record of one that did not.' \
+    'The next step completes an interrupted stop that left a process suspended or ended the agent after a freeze.' \
+    'It removes the record of a stop that froze nothing, or that left the agent running with nothing suspended.' \
     'A step that reaches its limit writes one record for each low memory period.'
 }
 
@@ -488,6 +489,14 @@ fm_es_running() {
   return 1
 }
 
+fm_es_suspended() {
+  local target
+  for target in "$@"; do
+    fm_es_stat "${target%%:*}" && [ "$FM_ES_STAT_START" = "${target#*:}" ] && [ "$FM_ES_STAT_STATE" = T ] && return 0
+  done
+  return 1
+}
+
 fm_es_kill() {
   local target
   for target in "$@"; do
@@ -709,12 +718,12 @@ fm_es_recover_task() {
   while IFS= read -r line; do
     case "$line" in frozen=*) targets+=("${line#frozen=}") ;; esac
   done <"$record"
-  if [ "${#targets[@]}" -eq 0 ]; then
+  agent=$(fm_meta_get "$record" agent)
+  if [ "${#targets[@]}" -eq 0 ] || { fm_es_running "$agent" && ! fm_es_suspended "$agent" "${targets[@]}"; }; then
     rm -f "$record"
     return
   fi
   FM_ES_VALUES=$(fm_meta_get "$record" values)
-  agent=$(fm_meta_get "$record" agent)
   if fm_es_started_again "$record" "$state/$id.meta"; then
     fm_es_kill "${targets[@]}"
     printf 'stopped=1\n' >>"$record"
