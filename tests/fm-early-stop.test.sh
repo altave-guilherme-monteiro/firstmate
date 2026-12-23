@@ -24,8 +24,8 @@ TMP_ROOT=$(fm_test_tmproot fm-early-stop)
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 AGENT_PIDS=()
 PANES=0
-export TMUX_TMPDIR="$TMP_ROOT/tmux"
-mkdir -p "$TMUX_TMPDIR"
+export TMUX_TMPDIR
+TMUX_TMPDIR=$(mktemp -d /tmp/es-tmux.XXXXXX) || fail "no short folder for the terminal sockets"
 unset TMUX TMUX_PANE
 tmux new-session -d -s fm 'sleep 900'
 
@@ -38,7 +38,7 @@ stop_agents() {
   done
   pkill -KILL -f "$TMP_ROOT/" 2>/dev/null || true
 }
-trap 'stop_agents; fm_test_cleanup' EXIT
+trap 'stop_agents; rm -rf -- "$TMUX_TMPDIR"; fm_test_cleanup' EXIT
 
 make_world() {
   W="$TMP_ROOT/$1"
