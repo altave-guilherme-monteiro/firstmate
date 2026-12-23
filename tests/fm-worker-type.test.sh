@@ -1178,7 +1178,8 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   assert_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/1.0.0" "a hook of a plugin before a tool stays"
   home_set --argjson unit "$unit" '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}}'
   assert_built
-  [ "$(setting '.hooks.PreToolUse | length')" = 1 ] || fail "a hook that the home also keeps runs two times"
+  [ "$(setting '[.hooks.PreToolUse[].hooks[] | select(.command | contains("/hooks/scan.sh"))] | length')" = 1 ] \
+    || fail "a hook that the home also keeps runs two times"
   local command
   command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SESSION/settings.json")
   [ "$command" = "export CLAUDE_PLUGIN_ROOT='$H/cache/guard/1.0.0'; \"$H/cache/guard/1.0.0\"/hooks/scan.sh" ] \

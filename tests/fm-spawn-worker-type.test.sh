@@ -164,6 +164,59 @@ test_the_contract_gives_the_type() {
   pass "the contract gives the type, and a different option is refused"
 }
 
+run_session_hook() {
+  printf '{"hook_event_name":"%s","session_id":"s1"}' "$1" \
+    | sh -c "$(jq -r --arg event "$1" '.hooks[$event][-1].hooks[0].command' "$SESSION/settings.json")" 2>&1
+}
+
+change_and_commit() {
+  sleep 1
+  printf '%s\n' "$1" > "$WT/a.py"
+  git -C "$WT" add a.py
+  git -C "$WT" commit -qm "$1"
+}
+
+send_message() {
+  local out
+  printf '%s\n' "$1" > "$CASE/draft.json"
+  out=$(FM_ROOT_OVERRIDE='' FM_HOME="$HOME_DIR" "$ROOT/bin/fm-message.sh" "$ID" "$CASE/draft.json" 2>&1) \
+    || fail "$ID: the message was not sent: $out"
+}
+
+assert_end_without_review() {
+  local out
+  send_message "$2"
+  change_and_commit "after the $1"
+  out=$(run_session_hook Stop) || fail "$ID: a $1 must not need a review: $out"
+}
+
+test_a_typed_worker_with_a_contract_needs_a_review_only_for_a_result() {
+  local out rc
+  new_case stops
+  fm_git_identity
+  contract_of_type back-end@v1
+  : > "$HOME_DIR/config/worker-contract"
+  assert_started
+  run_session_hook SessionStart > /dev/null
+  change_and_commit start
+  assert_end_without_review question \
+    '{"type":"question","summary":"ask","key":"k1","question":"q?","options":["a","b"],"recommendation":"a","waits":"w"}'
+  assert_end_without_review blocker \
+    '{"type":"blocked","summary":"no access","key":"k2","needs":"n","tried":["t"]}'
+  assert_end_without_review wait \
+    '{"type":"wait","summary":"the job runs","key":"k3","on":"external","until":"2099-01-01T00:00Z","clears":"the job ends"}'
+  assert_no_grep "key=skill-gate" "$HOME_DIR/state/$ID.status" "$ID: the gate reported a limit"
+  jq -n --arg worker "$ID" --arg head "$(git -C "$WT" rev-parse HEAD)" --argjson at "$(date +%s)" \
+    '{schema: "fm-message.v1", type: "result", worker: $worker, contract: 1, summary: "s", at: $at, seen: 0,
+      delivery: "https://github.com/o/r/pull/1", head: $head, success: {TEST_A: {state: "pass", proof: "p"}},
+      skills_used: [], open: [], lesson: "none"}' > "$HOME_DIR/data/$ID/result.json"
+  printf 'done [at=%s]: s\n' "$(date +%s)" >> "$HOME_DIR/state/$ID.status"
+  out=$(run_session_hook Stop); rc=$?
+  expect_code 2 "$rc" "$ID: a result must need a review: $out"
+  assert_contains "$out" "skill-gate:" "$ID: the refusal is not from the skill gate"
+  pass "a typed worker with a contract needs a review only for a result"
+}
+
 test_a_different_runtime_gets_the_rules_as_text() {
   local out rc
   new_case other-runtime
@@ -201,4 +254,5 @@ fm_test_run \
   test_a_start_with_a_type_gets_its_session \
   test_a_start_that_cannot_use_a_type_makes_no_terminal \
   test_the_contract_gives_the_type \
+  test_a_typed_worker_with_a_contract_needs_a_review_only_for_a_result \
   test_a_different_runtime_gets_the_rules_as_text
