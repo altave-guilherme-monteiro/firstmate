@@ -154,7 +154,7 @@ def failure_problems($names):
       end);
 
 def lesson_field_problems:
-  if has("lesson") then .lesson | lesson_problems("message.lesson") else "message.lesson: is necessary" end;
+  if has("lesson") then .lesson | lesson_problems("message.lesson") else "message.lesson: is necessary, use \"none\" or an object with text and evidence" end;
 
 def body_problems($kind; $contract):
   if $kind == "question" then

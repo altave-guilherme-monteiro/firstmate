@@ -220,7 +220,7 @@ test_each_necessary_field() {
   for name in $EXAMPLE_NAMES; do
     prefix=message
     [ "$name" != contract ] || prefix=contract
-    for field in $(jq -r 'del(.item, .priority, .memory, .skills, .record, .type) | keys[]' "$EXAMPLES/valid-$name.json"); do
+    for field in $(jq -r 'del(.item, .priority, .memory, .skills, .record, .type, .lesson) | keys[]' "$EXAMPLES/valid-$name.json"); do
       assert_change "$name" "del(.$field)" "$prefix.$field: is necessary"
     done
   done
@@ -309,7 +309,7 @@ test_each_value_and_pattern_end() {
 test_the_lesson_of_a_final_message() {
   local name row rows=0
   for name in result proof; do
-    assert_change "$name" 'del(.lesson)' 'message.lesson: is necessary'
+    assert_change "$name" 'del(.lesson)' 'message.lesson: is necessary, use "none" or an object with text and evidence'
     assert_change "$name" '.lesson = "none"' ''
     assert_change "$name" '.lesson = {"text": "The registry needs a login", "evidence": "https://example.com/runs/2"}' ''
   done

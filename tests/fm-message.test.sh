@@ -219,12 +219,27 @@ test_a_final_message_needs_a_lesson() {
   local home lesson
   home=$(document_home)
   assert_refused "a result without lesson" "$home" \
-    "$(draft --slurpfile base "$(report_draft)" '$base[0] | del(.lesson)')" 'message.lesson: is necessary'
+    "$(draft --slurpfile base "$(report_draft)" '$base[0] | del(.lesson)')" 'message.lesson: is necessary, use "none" or an object with text and evidence'
   assert_refused "a lesson without evidence" "$home" \
     "$(with_lesson "$(report_draft)" '{"text": "The registry is slow"}')" 'message.lesson.evidence: is necessary'
   lesson='{"text": "The install step needs a login", "evidence": "logs/build.log"}'
   assert_refused "evidence that does not exist" "$home" "$(with_lesson "$(report_draft)" "$lesson")" \
-    'message.lesson.evidence: the path does not exist in the data folder of the task'
+    'message.lesson.evidence: the path is not a file in the data folder of the task'
+  mkdir "$home/data/$ID/logs"
+  local path
+  : > "$home/outside.log"
+  ln -s "$home/outside.log" "$home/data/$ID/outside.log"
+  ln -s "$home" "$home/data/$ID/up"
+  for path in . logs/ outside.log up/outside.log; do
+    assert_refused "evidence that is no file of the task: $path" "$home" \
+      "$(with_lesson "$(report_draft)" "$(jq -cn --arg path "$path" '{text: "a", evidence: $path}')")" \
+      'message.lesson.evidence: the path is not a file in the data folder of the task'
+  done
+  : > "$home/data/$ID/logs/build.log"
+  ln -s logs/build.log "$home/data/$ID/inside.log"
+  assert_sent "$home" "$(with_lesson "$(report_draft)" '{"text": "a", "evidence": "inside.log"}')" \
+    'done' 'PR https://example.com/pull/1'
+  home=$(document_home)
   mkdir "$home/data/$ID/logs"
   : > "$home/data/$ID/logs/build.log"
   assert_sent "$home" "$(with_lesson "$(report_draft)" "$lesson")" 'done' 'PR https://example.com/pull/1'
@@ -234,7 +249,7 @@ test_a_final_message_needs_a_lesson() {
   home=$(new_home)
   write_contract "$home" document reviewer@v1
   assert_refused "a proof with absent evidence" "$home" "$(with_lesson "$(proof_draft)" "$lesson")" \
-    'message.lesson.evidence: the path does not exist in the data folder of the task'
+    'message.lesson.evidence: the path is not a file in the data folder of the task'
   assert_sent "$home" "$(with_lesson "$(proof_draft)" '{"text": "a", "evidence": "https://example.com/runs/2"}')" \
     'done' 'One criterion fails'
   pass "a final message needs a lesson, and its evidence path must exist"

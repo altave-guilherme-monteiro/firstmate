@@ -627,7 +627,8 @@ test_a_final_message_without_lesson_refuses_the_end() {
   send_result "$home"
   jq 'del(.lesson)' "$home/data/$ID/result.json" > "$home/result.json" \
     && cp "$home/result.json" "$home/data/$ID/result.json"
-  assert_refuse "a result without lesson" "$home" 'message.lesson: is necessary'
+  assert_refuse "a result without lesson" "$home" 'message.lesson: is necessary, use '
+  assert_contains "$OUTPUT" 'or an object with text and evidence' "the refusal does not say what to use"
   pass "the end is refused for a final message without lesson"
 }
 

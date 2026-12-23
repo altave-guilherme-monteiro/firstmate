@@ -11,7 +11,7 @@
 # The script adds schema, worker, and contract, and for a worker message at and
 # seen, and it checks the message with bin/fm-contract.jq.
 # A result and a proof need "lesson" (docs/architecture/event-record.md). An
-# evidence path of a lesson must exist in data/<task-id>/.
+# evidence path of a lesson must be a file in data/<task-id>/.
 # A proof of a contract with "examines" must also pass "bin/fm-proof.sh check",
 # after the form check and before the script writes. Its status line starts
 # with "proof <verdict>:". A refusal of that check, and a check that did not
@@ -183,13 +183,23 @@ field() {
   jq -r "$1" "$WORK/message.json"
 }
 
+real_path() {
+  perl -MCwd=realpath -e 'print realpath(shift) // ""' "$1"
+}
+
+file_of_task() {
+  local root
+  [ -f "$DATA/$ID/$1" ] && root=$(real_path "$DATA/$ID") && [ -n "$root" ] || return 1
+  case $(real_path "$DATA/$ID/$1") in "$root"/*) ;; *) return 1 ;; esac
+}
+
 check_lesson_path() {
   local path
   path=$(field '.lesson | objects | .evidence | select(startswith("https://") | not)') \
     || refuse 'tell the lead in a blocked message' 'message.lesson.evidence: the check did not run'
-  [ -z "$path" ] || [ -e "$DATA/$ID/$path" ] \
+  [ -z "$path" ] || file_of_task "$path" \
     || refuse "put the file into $DATA/$ID, or correct the path, and run the same command again" \
-      'message.lesson.evidence: the path does not exist in the data folder of the task'
+      'message.lesson.evidence: the path is not a file in the data folder of the task'
 }
 
 check_evidence() {

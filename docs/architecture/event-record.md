@@ -354,7 +354,7 @@ Invalid: a lesson without evidence.
 - `text` is one line of 200 characters at most, with the rules of `summary`. It has no control character and no direction character.
 - `evidence` is one URL that starts with `https://` and a host, or one path in the data folder of the task.
   A path does not start with `/` and has no `..`, so it cannot contain the name of a user.
-  The message script refuses a path that does not exist.
+  The message script refuses a path that is not a file in that folder, also a link to a target outside it.
 - `evidence` has the same line rules as `text`, 500 characters at most, and no space.
   A program can thus print it without a false line.
 - `text` and `evidence` cannot contain the form of an email address, for example `name@example.com`.
