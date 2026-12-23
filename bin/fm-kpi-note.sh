@@ -61,6 +61,12 @@ day_start() {
   epoch_of "$1" 00:00:00 || epoch_of "$1" 01:00:00
 }
 
+set_day_limits() {
+  if ! DAY_START=$(day_start "$1") || ! DAY_END=$(day_start "$(shift_day "$1" 1)"); then
+    die "cannot calculate the day $1"
+  fi
+}
+
 shift_day() {
   local noon
   noon=$(epoch_of "$1" 12:00:00) || return 1
@@ -69,10 +75,6 @@ shift_day() {
 
 is_day() {
   [[ $1 =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(shift_day "$1" 0)" = "$1" ]
-}
-
-calculate() {
-  jq -L "$SCRIPT_DIR" "$@"
 }
 
 names_as_json() {
@@ -98,7 +100,7 @@ count_signal() {
   for file in "$RECORDS/$(shift_day "$day" -1).tsv" "$RECORDS/$day.tsv"; do
     [ ! -f "$file" ] || [ -L "$file" ] || files+=("$file")
   done
-  calculate -Rnc --argjson start "$start" --argjson end "$end" --argjson agents "$(permanent_agents | names_as_json)" \
+  jq -L "$SCRIPT_DIR" -Rnc --argjson start "$start" --argjson end "$end" --argjson agents "$(permanent_agents | names_as_json)" \
     'include "fm-kpi-note"; signal_values($start; $end; $agents)' "${files[@]:-/dev/null}"
 }
 
@@ -108,7 +110,7 @@ count_record() {
     printf 'null\n'
     return 0
   fi
-  calculate -Rnc --argjson start "$1" --argjson end "$2" --argjson leads "$(registered_leads | names_as_json)" \
+  jq -L "$SCRIPT_DIR" -Rnc --argjson start "$1" --argjson end "$2" --argjson leads "$(registered_leads | names_as_json)" \
     'include "fm-kpi-note"; record_values($start; $end; $leads)' "$record"
 }
 
@@ -121,8 +123,8 @@ count_skills() {
     if [[ $task =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ -f "$message" ] && [ ! -L "$message" ] && [ "$SECONDS" -lt "$deadline" ]; then
       text=$(fm_run_timed "$((deadline - SECONDS))" head -c "$MESSAGE_MAX_BYTES" -- "$message" 2>/dev/null) || text=''
     fi
-    calculate -Rsc --argjson run "$run" 'include "fm-kpi-note"; skills_of($run)' <<<"$text"
-  done | calculate -sc 'include "fm-kpi-note"; skill_values'
+    jq -L "$SCRIPT_DIR" -Rsc --argjson run "$run" 'include "fm-kpi-note"; skills_of($run)' <<<"$text"
+  done | jq -L "$SCRIPT_DIR" -sc 'include "fm-kpi-note"; skill_values'
 }
 
 count_decisions() {
@@ -130,7 +132,7 @@ count_decisions() {
   if [ "$((NOW - end))" -lt "$DAY_SECS" ] \
     && list=$(fm_run_timed "$DECISION_SECS" "$SCRIPT_DIR/fm-captain-hold.sh" list --json 2>/dev/null) \
     && decisions_are_readable "$list" \
-    && calculate -c --argjson end "$end" 'include "fm-kpi-note"; decision_values($end)' <<<"$list" 2>/dev/null; then
+    && jq -L "$SCRIPT_DIR" -c --argjson end "$end" 'include "fm-kpi-note"; decision_values($end)' <<<"$list" 2>/dev/null; then
     return 0
   fi
   printf 'null\n'
@@ -143,15 +145,15 @@ decisions_are_readable() {
 }
 
 count() {
-  local day=$1 start end signal record skills
+  local day=$1 signal record skills
   . "$SCRIPT_DIR/fm-timeout-lib.sh"
-  start=$(day_start "$day") && end=$(day_start "$(shift_day "$day" 1)") || die "cannot calculate the day $day"
-  signal=$(count_signal "$day" "$start" "$end") || die "cannot read the uptime signal"
-  record=$(count_record "$start" "$end") || die "cannot read the event record"
+  set_day_limits "$day"
+  signal=$(count_signal "$day" "$DAY_START" "$DAY_END") || die "cannot read the uptime signal"
+  record=$(count_record "$DAY_START" "$DAY_END") || die "cannot read the event record"
   skills=null
   [ "$record" = null ] || skills=$(jq -c '.finished[]' <<<"$record" | count_skills) || die "cannot read the results"
   jq -nc --arg schema "$COUNT_SCHEMA" --arg day "$day" --argjson signal "$signal" --argjson record "$record" \
-    --argjson skills "$skills" --argjson decisions "$(count_decisions "$end")" \
+    --argjson skills "$skills" --argjson decisions "$(count_decisions "$DAY_END")" \
     '{schema: $schema, day: $day} + $signal + (($record // {}) | del(.finished)) + {skills: $skills, decisions: $decisions}'
 }
 
@@ -178,7 +180,7 @@ with_name() {
 }
 
 render() {
-  calculate -r --argjson day_seconds "$1" 'include "fm-kpi-note"; note_values($day_seconds)'
+  jq -L "$SCRIPT_DIR" -r --argjson day_seconds "$1" 'include "fm-kpi-note"; note_values($day_seconds)'
 }
 
 all_counts() {
@@ -197,13 +199,13 @@ all_counts() {
 }
 
 write() {
-  local day=$1 start end counts values value fields=()
+  local day=$1 counts values value fields=()
   . "$SCRIPT_DIR/fm-timeout-lib.sh"
   . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
-  start=$(day_start "$day") && end=$(day_start "$(shift_day "$day" 1)") || die "cannot calculate the day $day"
-  [ "$NOW" -ge "$end" ] || die "the day $day is not over"
+  set_day_limits "$day"
+  [ "$NOW" -ge "$DAY_END" ] || die "the day $day is not over"
   counts=$(all_counts "$day" | jq -sc .) || die "cannot count the values of $day"
-  values=$(render "$((end - start))" <<<"$counts") || die "cannot calculate the values of $day"
+  values=$(render "$((DAY_END - DAY_START))" <<<"$counts") || die "cannot calculate the values of $day"
   while IFS= read -r value; do fields+=("$value"); done <<<"$values"
   "$SCRIPT_DIR/fm-context.sh" set "kpi/$day" source=fm-kpi-note.sh "${fields[@]}" || die "the note of $day was not written"
 }

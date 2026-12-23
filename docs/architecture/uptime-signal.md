@@ -1,6 +1,6 @@
 # Uptime signal and daily KPI note
 
-Status: proposed on 2026-12-23. U1 and U2 are built, and the other parts are planned.
+Status: proposed on 2026-12-23. U1, U2, and U3 are built, and U4 is planned.
 This document is the design of task D13 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the signal, the rule for "down", the alarm, and the daily note.
 [`agent-hierarchy.md`](agent-hierarchy.md#observability-and-kpis---partial) owns the list of KPIs.
@@ -153,6 +153,7 @@ The two minutes are thus valid only while a watcher runs.
 ## The daily note
 
 `bin/fm-kpi-note.sh` writes the note of the day before.
+It is on only in a home with `config/uptime` and the line `scope=kpi` in `config/context-store`, so a home without a store gets no wake.
 
 - **Time:** the first liveness pass of the watcher after 00:10 local time starts it in the background.
   When the computer is off at that time, the first pass after the start does it.
@@ -161,8 +162,8 @@ The two minutes are thus valid only while a watcher runs.
   A failed run is tried again after 30 minutes, and the first failure of a day gives one wake.
 - **Collection:** `bin/fm-kpi-note.sh count <date>` prints the numbers of one home as JSON.
   The script runs it for the root home and for each registered local home. For a home on the other computer, it uses `bin/fm-on.sh`.
-- **Write:** one call of `bin/fm-context.sh set kpi/<date>`, with one field for each KPI. The root home needs `scope=kpi`.
-- **Private data:** `count` prints only numbers, machine names, agent names, and worker types.
+- **Write:** one call of `bin/fm-context.sh set kpi/<date>`, with one field for each KPI.
+- **Private data:** `count` prints only numbers, machine names, agent names, worker types, account labels, and skill names.
   No item, task name, or other text leaves a home. The context store is private.
   Agent names, account labels, and skill names are free text of a home. A name of a client in them also goes into the note, so do not use one.
 - **Cleanup:** the script removes files of the signal that are more than eight days old.
@@ -177,18 +178,22 @@ Each value also has the number of homes and of records that gave no value.
 |---|---|---|---|
 | Uptime of the permanent agents | `state/uptime/` | For each agent, the part of the measured time with `up`. The minutes `absent`, `unreachable`, `planned`, and not measured are separate. | - |
 | Memory, processor, and disk of each machine | The `machine` lines | Lowest memory, highest load, and lowest disk | The machine has `config/machine-guard` |
-| Early stops and refused starts | Event record | Two counts | Refused starts: S8 of D8 |
+| Early stops and refused starts | Event record | Two counts. Each `task.start_refused` event counts. | Refused starts: S8 of D8, and the first such event of the home |
 | Time from order to result | Event record | Median of the tasks with a first result on that day | - |
 | Results accepted at the first proof | `task.finished` of the reviewer | Accepted and total | P3 of D10 and R1 |
 | Number of reviews for each item | `task.finished` | Average | R1 |
-| Time that work waits for the user | `bin/fm-captain-hold.sh list --json` | Number of open decisions, and the oldest age at the time of the note | Answered decisions have no time in this list |
+| Time that work waits for the user | `bin/fm-captain-hold.sh list --json` | Number of decisions that opened on that day or before and are still open, and the oldest age at the end of the day | The day ended more than 24 hours ago, because the list does not have the answered decisions |
 | Time from PR open to merge | Event record | Median of the merges | - |
-| Tokens for each accepted item | `task.finished` | Average of the items accepted on that day | R3 |
+| Tokens for each accepted item | `task.finished` | Average of input, output, cache reads, and cache writes of the items accepted on that day. An item with one unknown count is not in the average. | R3 |
 | Part of the work tasks that use the work account | `task.finished` | Count of each account label | R1 |
 | Skills opened for each worker type | `skills_used` in `result.json` | Count of each skill for each type | R1, for the type |
 | Corrections from the user | Item | - | An item has a field for corrections. No design has that field now. |
 
-- A home without `config/fleet-ledger` has no numbers. The note counts it as a home without a value.
+- A home without `config/fleet-ledger`, or without an event before the end of the day, has no numbers of the event record. The note counts it as a home without a value.
+- The note uses only events before the end of its day, so a later run gives the same values.
+- No event shows that a home can record refused starts. A home without such an event thus gives no value, and not zero.
+- An item with a review on that day is accepted when the last review of each examined task is `pass`.
+  A task of that item that still runs has no `task.finished`, so its tokens are not in the sum.
 - A line of the signal is valid until the next line, for 120 s at most. The remaining time is not measured.
 - `planned` and time that is not measured do not change the part with `up`.
 - An item counts on the day of its last review. The numbers of an item come only from the home of its tasks.
@@ -197,13 +202,13 @@ Each value also has the number of homes and of records that gave no value.
 
 ## Build tasks
 
-U1 and U2 are built. The other tasks are planned. No task changes `bin/fm-spawn.sh`.
+U1, U2, and U3 are built. U4 is planned. No task changes `bin/fm-spawn.sh`.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
 | U1 | - | `bin/fm-uptime.sh`, `bin/fm-secondmate-liveness-lib.sh`, `bin/fm-watch.sh`, `bin/fm-test-run.sh`, `tests/fm-uptime.test.sh`, `tests/fm-secondmate-liveness.test.sh`, `docs/configuration.md`, `docs/scripts.md`, `bin/fm-teardown.sh` | Write the lines of the leads. Add `show`, `planned`, and the alarm for an unreachable agent. | A stopped agent shows as `down` 120 s after its last `up`. An unreachable one also gives one wake only, and a second one only after an `up`. A restart below 120 s, a planned stop, and a gap give no `down`. A successful automatic start gives an `absent` line and then an `up` line in one pass of the real watcher. A planned stop is not started again. The mark ends at the first `up` after a `planned` line, and after 10 minutes without one. Without `config/uptime`, the watcher writes nothing. |
 | U2 | U1 | `bin/fm-capacity.sh`, `bin/fm-uptime.sh`, `bin/fm-supervise-daemon.sh` for the title, `docs/configuration.md`, `tests/fm-uptime.test.sh`, `tests/fm-machine-guard.test.sh`, `docs/wedge-alarm.md` | Write the lines of the Orchestrator and of the machine. The lock states `free` and `stale` give `absent`. A lock with a number that a different program now uses also gives `absent`: the state is then `unknown`, and `FM_LOCK_INSPECT_LIVE_HARNESS` is `false`. Send the alarm of the Orchestrator to the user. A user who closes the Orchestrator without a mark gets this alarm, and the text of the alarm says it. | The monitor continues after a real terminal of a laboratory session closes and after its session process is killed. `show` gives `down` 120 s later, and the recorder of the channel gets one call. A lock with the number of a different program gives the same result. |
-| U3 | U1, R1 of D11 | `bin/fm-kpi-note.sh`, `bin/fm-watch.sh`, `bin/fm-test-run.sh`, `tests/fm-kpi-note.test.sh`, `docs/configuration.md`, `docs/scripts.md` | Write the daily note. Tell the user in `docs/configuration.md` that agent names, account labels, and skill names go into the note. | With invented records, the note has all 12 KPIs with the calculated values. With empty homes, it has the same 12 fields, all `unknown`. An unreachable home is counted. A second run changes no value. |
+| U3 | U1, R1 of D11 | `bin/fm-kpi-note.sh`, `bin/fm-kpi-note.jq`, `bin/fm-watch.sh`, `bin/fm-test-run.sh`, `tests/fm-kpi-note.test.sh`, `tests/fm-uptime.test.sh`, `docs/configuration.md`, `docs/scripts.md` | Write the daily note. Tell the user in `docs/configuration.md` that agent names, account labels, and skill names go into the note. | With invented records, the note has all 12 KPIs with the calculated values. With empty homes, it has the same 12 fields, all `unknown`. An unreachable home is counted. A second run changes no value. |
 | U4 | U2, U3 | `docs/verification/supervision.md`, `docs/architecture/agent-hierarchy.md`, `docs/architecture/agent-hierarchy-build-plan.md` | Prove the row D13 in a laboratory home with one real agent. | The stopped agent shows as down in two minutes, and the note of that day has all 12 KPIs |
 
 ```mermaid

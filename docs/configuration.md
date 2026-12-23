@@ -1494,8 +1494,20 @@ With the file absent nothing changes.
   The lead can still work there, so examine the other computer and the network, and do not start the lead on this computer.
 - A stopped lead on `cursor` or `agy` shows as `down`, but no wake comes, because the watcher cannot start it again.
 - `state/uptime/` holds the daily files, `planned-<name>` for each planned stop, and `alarm-<name>` for each sent alarm.
-  Only `bin/fm-uptime.sh` writes there, so use its `planned` command and never edit a file. The removal of a lead also removes its two marks.
-- No script removes old files of `state/uptime/` now. One lead adds about 50 KB each day, and the reader uses the newest eight files.
+  Only `bin/fm-uptime.sh` and `bin/fm-kpi-note.sh` write there, so use `bin/fm-uptime.sh planned` and never edit a file. The removal of a lead also removes its two marks.
+- One lead adds about 50 KB each day to `state/uptime/`, and the reader uses the newest eight files.
+  The daily note removes files that are more than eight days old. Without the daily note, no script removes them.
+
+The daily KPI note is on only when [`config/context-store`](#context-store-configcontext-store) of the same home also has the line `scope=kpi`.
+
+- After 00:10 local time, the watcher starts `bin/fm-kpi-note.sh daily`. It writes the note `kpi/<date>` of the day before, and of each missed day, seven at most.
+- The note collects the numbers of this home and of each registered lead home.
+  A home gives the numbers of its tasks only with `config/fleet-ledger`.
+- Agent names, machine names, [account labels](#account-labels-configaccount-labels), and skill names go into the note.
+  Do not use the name of a client or a person in them.
+- A value without a source is `unknown`, with the reason. Each value also tells how many homes and records gave no value.
+- `bin/fm-kpi-note.sh write <date>` writes one note again. The open decisions are then `unknown` when that day ended more than 24 hours ago.
+- `state/uptime/last-note` holds the last completed day, and `note-tried` and `note-failed` hold the last start and the day of the last failure wake.
 
 [`architecture/uptime-signal.md`](architecture/uptime-signal.md) owns the rule for each state and the reasons.
 
