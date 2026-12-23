@@ -1,0 +1,540 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC1090,SC1091,SC2016
+set -u
+
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$ROOT/bin/fm-classify-lib.sh"
+. "$ROOT/bin/fm-task-inbox-lib.sh"
+
+SCRIPT="$ROOT/bin/fm-contract-check.sh"
+MESSAGE="$ROOT/bin/fm-message.sh"
+TMP_ROOT=$(fm_test_tmproot fm-contract-check-tests)
+ID=worker-a
+FUTURE=2030-01-02T03:04Z
+PAST=2001-01-02T03:04Z
+unset FM_WATCH_FAST_WAKE
+fm_git_identity
+
+new_home() {
+  local delivery=${1:-document} type=${2:-back-end@v1} home
+  home=$(mktemp -d "$TMP_ROOT/home.XXXXXX")
+  mkdir -p "$home/state" "$home/data/$ID" "$home/config"
+  : > "$home/config/worker-contract"
+  write_contract "$home" 1 "$delivery" "$type"
+  fm_write_meta "$home/state/$ID.meta" kind=scout mode=direct-PR
+  printf '%s' "$home"
+}
+
+write_contract() {
+  local home=$1 version=$2 delivery=${3:-document} type=${4:-back-end@v1}
+  jq -n --arg worker "$ID" --argjson version "$version" --arg delivery "$delivery" --arg type "$type" '{
+    schema: "fm-contract.v1", version: $version, worker: $worker, type: $type,
+    task: {goal: "g", source: "brief.md", not_this: "n"},
+    success: {TEST_A: "a check"}, delivery: $delivery
+  }' > "$home/data/$ID/contract.json"
+}
+
+ship_home() {
+  local home
+  home=$(new_home pr)
+  fm_git_worktree "$home/project" "$home/copy" "fm/$ID"
+  git -C "$home/copy" commit -q --allow-empty -m work
+  git -C "$home/copy" push -q origin "fm/$ID"
+  fm_write_meta "$home/state/$ID.meta" kind=ship mode=direct-PR \
+    "worktree=$home/copy" "project=$home/project"
+  printf '%s' "$home"
+}
+
+send() {
+  local home=$1 file output
+  shift
+  file=$(mktemp "$TMP_ROOT/draft.XXXXXX")
+  jq -n "$@" > "$file"
+  output=$(FM_HOME="$home" bash "$MESSAGE" "$ID" "$file" 2>&1) || fail "the message is not sent: $output"
+}
+
+send_question() {
+  send "$1" --arg key "${2:-branch}" '{type: "question", summary: "Which branch?", key: $key,
+    question: "Which one?", options: ["main", "release"], recommendation: "main", waits: "the build"}'
+}
+
+send_blocked() {
+  send "$1" '{type: "blocked", summary: "Access is refused", key: "access",
+    needs: "read access", tried: ["the read returns 403"]}'
+}
+
+send_wait() {
+  send "$1" --arg on "$2" --arg until "${3:-$FUTURE}" \
+    '{type: "wait", summary: "The test run continues", key: "test-run", on: $on, until: $until, clears: "the run ends"}'
+}
+
+send_result() {
+  send "$1" --arg head "${2:-}" '{type: "result", summary: "The report is ready", delivery: "report.md",
+    head: (if $head == "" then null else $head end), success: {TEST_A: {state: "pass", proof: "p"}},
+    skills_used: [], open: []}'
+}
+
+send_proof() {
+  send "$1" '{type: "proof", summary: "One criterion fails", of: "worker-b", head: null,
+    verdict: "fail", success: {TEST_A: {state: "fail", proof: "p", why: "w"}}}'
+}
+
+inbox_record() {
+  fm_task_inbox_write "$1/state" "$ID" "$2" >/dev/null || fail "no inbox record"
+}
+
+lead_text() {
+  local dir="$1/state/$ID.inbox"
+  inbox_record "$1" "$2"
+  mv "$dir"/*.msg "$dir/handled/"
+}
+
+status_add() {
+  printf '%s\n' "$2" >> "$1/state/$ID.status"
+}
+
+status_lines() {
+  cat "$1/state/$ID.status" 2>/dev/null
+}
+
+blocker_count() {
+  status_lines "$1" | grep -c '^blocked \[key=contract-check\]'
+}
+
+open_blocker() {
+  status_open_decisions "$1/state/$ID.status" | grep '^contract-check'
+}
+
+check() {
+  local home=$1
+  shift
+  OUTPUT=$(FM_HOME="$home" bash "$SCRIPT" "$@" "$ID" 2>&1)
+  STATUS_CODE=$?
+}
+
+snapshot() {
+  (cd "$1" && find . -path ./project -prune -o -path ./copy -prune -o -print0 \
+    | LC_ALL=C sort -z | xargs -0 ls -ld --time-style=full-iso 2>/dev/null)
+}
+
+assert_permit() {
+  local label=$1 home=$2 type=$3
+  shift 3
+  check "$home" "$@"
+  [ "$STATUS_CODE" -eq 0 ] || fail "$label: status $STATUS_CODE: $OUTPUT"
+  [ "$(printf '%s\n' "$OUTPUT" | grep '^permit: ')" = "permit: $type" ] \
+    || fail "$label: want permit: $type, got: $OUTPUT"
+}
+
+assert_refuse() {
+  local label=$1 home=$2 missing=$3
+  shift 3
+  check "$home" "$@"
+  [ "$STATUS_CODE" -eq 1 ] || fail "$label: status $STATUS_CODE, want 1: $OUTPUT"
+  printf '%s\n' "$OUTPUT" | head -1 | grep -q '^refused: ' || fail "$label: first line: $OUTPUT"
+  assert_contains "$OUTPUT" "$missing" "$label gives the missing condition"
+}
+
+test_result_and_proof() {
+  local home
+  home=$(new_home)
+  send_result "$home"
+  assert_permit "a result" "$home" result
+  status_add "$home" 'working: more work'
+  assert_refuse "a newer worker line" "$home" 'newest line'
+
+  home=$(new_home)
+  send_result "$home"
+  status_add "$home" 'resolved [key=other]: noted'
+  status_add "$home" 'captain-held [key=other]: moved'
+  status_add "$home" 'blocked [key=early-stop] [at=1]: stopped'
+  status_add "$home" 'blocked [key=contract-check] [at=1]: no message'
+  assert_permit "lines of a supervisor and of scripts after a result" "$home" result
+
+  home=$(new_home)
+  send_result "$home"
+  lead_text "$home" 'one more thing'
+  assert_refuse "an old result after a record" "$home" 'inbox'
+
+  home=$(new_home)
+  send_result "$home"
+  write_contract "$home" 2
+  assert_refuse "a result of an old contract version" "$home" 'message.contract'
+
+  home=$(new_home document reviewer@v1)
+  send_proof "$home"
+  assert_permit "a proof" "$home" proof
+  lead_text "$home" 'again'
+  assert_refuse "a proof before a record" "$home" 'inbox'
+  pass "a result and a proof cover the end only while their conditions are true"
+}
+
+test_result_of_a_change_needs_a_clean_copy() {
+  local home
+  home=$(ship_home)
+  send_result "$home" "$(git -C "$home/copy" rev-parse HEAD)"
+  assert_permit "a result of a change" "$home" result
+  : > "$home/copy/new-file"
+  assert_refuse "an uncommitted file" "$home" 'uncommitted file'
+  rm "$home/copy/new-file"
+  git -C "$home/copy" commit -q --allow-empty -m more
+  assert_refuse "a new commit" "$home" 'is not the commit of the copy'
+  fm_write_meta "$home/state/$ID.meta" kind=ship mode=direct-PR
+  assert_refuse "no copy in the record" "$home" 'not readable'
+  pass "a result of a change needs its commit and a clean copy"
+}
+
+test_question_and_blocker() {
+  local home kind verb key
+  for kind in question blocked; do
+    case "$kind" in
+      question) verb=needs-decision key=branch ;;
+      blocked) verb=blocked key=access ;;
+    esac
+    home=$(new_home)
+    "send_$kind" "$home"
+    assert_permit "$kind" "$home" "$kind"
+    status_add "$home" 'working: a different task step'
+    assert_permit "$kind, then an other line" "$home" "$kind"
+    status_add "$home" "resolved [key=$key]: answered"
+    assert_refuse "$kind after an answer" "$home" 'not open'
+
+    home=$(new_home)
+    "send_$kind" "$home"
+    lead_text "$home" 'a normal text'
+    assert_refuse "$kind after a record" "$home" 'inbox'
+
+    home=$(new_home)
+    "send_$kind" "$home"
+    status_add "$home" 'done: a later result'
+    assert_refuse "$kind before a later result" "$home" 'not open'
+
+    home=$(new_home)
+    "send_$kind" "$home"
+    status_add "$home" "$verb [key=$key]: a line without the script"
+    assert_refuse "$kind with a newer line of the key" "$home" 'not open'
+  done
+  home=$(new_home)
+  send_question "$home" default
+  status_add "$home" 'resolved: answered'
+  assert_refuse "a line without a key closes the key default" "$home" 'not open'
+  pass "a question and a blocker cover the end only while their key is open"
+}
+
+test_waits() {
+  local home on
+  for on in session-job external; do
+    home=$(new_home)
+    send_wait "$home" "$on"
+    assert_permit "$on" "$home" wait
+    status_add "$home" 'resolved [key=other]: noted'
+    assert_permit "$on, then an answer to an other key" "$home" wait
+    status_add "$home" 'working: the wait is over'
+    assert_refuse "$on that is not the present wait" "$home" 'not the present declared wait'
+
+    home=$(new_home)
+    send_wait "$home" "$on" "$PAST"
+    assert_refuse "$on with a past time" "$home" 'in the past'
+
+    home=$(new_home)
+    send_wait "$home" "$on"
+    lead_text "$home" 'stop the wait'
+    assert_refuse "$on after a record" "$home" 'inbox'
+  done
+  home=$(new_home)
+  send_wait "$home" session-job
+  assert_refuse "a job wait without a job" "$home" 'no job' --no-running-job
+  home=$(new_home)
+  send_wait "$home" external
+  assert_permit "an external wait without a job" "$home" wait --no-running-job
+  pass "a wait covers the end until its time, and a job wait needs its job"
+}
+
+test_sequences() {
+  local home
+  home=$(new_home)
+  send_result "$home"
+  lead_text "$home" 'fix list'
+  assert_refuse "result, fix list" "$home" 'inbox'
+
+  home=$(new_home)
+  send_question "$home"
+  lead_text "$home" 'a normal text'
+  send_result "$home"
+  lead_text "$home" 'fix list'
+  assert_refuse "question, text, result, fix list" "$home" 'inbox'
+
+  home=$(new_home)
+  send_question "$home"
+  lead_text "$home" 'stop'
+  assert_refuse "question, stop" "$home" 'inbox'
+
+  home=$(new_home)
+  send_question "$home"
+  lead_text "$home" 'a normal text'
+  send_question "$home"
+  assert_permit "question, text, same question" "$home" question
+
+  home=$(new_home)
+  send_question "$home"
+  write_contract "$home" 2
+  lead_text "$home" 'the contract changed'
+  send_question "$home"
+  assert_permit "question, change, same question" "$home" question
+
+  home=$(new_home)
+  send_question "$home"
+  status_add "$home" 'captain-held [key=branch]: moved to the user'
+  assert_permit "question, transfer" "$home" question
+  status_add "$home" 'resolved [key=branch]: use main'
+  lead_text "$home" 'use main'
+  assert_refuse "question, transfer, answer" "$home" 'inbox'
+  send_question "$home" branch-2
+  assert_permit "question, transfer, answer, new question" "$home" question
+
+  home=$(new_home)
+  assert_refuse "first end" "$home" 'no message'
+  assert_refuse "second end" "$home" 'no message'
+  assert_refuse "third end" "$home" 'no message'
+  [ "$(blocker_count "$home")" -eq 0 ] || fail "a blocker before the limit"
+  assert_permit "fourth end" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
+  status_lines "$home" | grep -q '^blocked \[key=contract-check\] \[at=[0-9]*\]: .*no message' \
+    || fail "the blocker does not give the missing condition: $(status_lines "$home")"
+  pass "each sequence of the design gives its decision"
+}
+
+test_count_and_blocker() {
+  local home
+  home=$(new_home)
+  : > "$home/config/watch-fast-wake"
+  for _ in 1 2 3; do assert_refuse "before the limit" "$home" 'no message'; done
+  assert_permit "at the limit" "$home" uncovered
+  assert_present "$home/state/.watch-doorbell" "the blocker rings no doorbell"
+  assert_permit "after the limit" "$home" uncovered
+  assert_permit "after the limit again" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "the blocker is not written one time only"
+  inbox_record "$home" 'a new record'
+  assert_refuse "after a new record" "$home" 'no message'
+  lead_text "$home" 'read'
+  send_question "$home"
+  assert_permit "a valid message" "$home" question
+  status_lines "$home" | tail -1 | grep -q '^resolved \[key=contract-check\]' \
+    || fail "the blocker is not closed: $(status_lines "$home")"
+  [ -z "$(open_blocker "$home")" ] || fail "the blocker is open"
+  assert_permit "a valid message again" "$home" question
+  [ "$(status_lines "$home" | grep -c '^resolved \[key=contract-check\]')" -eq 1 ] \
+    || fail "the blocker is closed two times"
+  status_add "$home" 'resolved [key=branch]: a'
+  for _ in 1 2 3; do assert_refuse "the count starts again" "$home" 'not open'; done
+  assert_permit "the limit again" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 2 ] || fail "want a new blocker"
+  pass "three refusals give one blocker, and a record or a valid message starts the count again"
+}
+
+test_damaged_count() {
+  local home count
+  for count in 'x' '' '99 0' '3' '-1 0'; do
+    home=$(new_home)
+    printf '%s\n' "$count" > "$home/state/$ID.contract-refusals"
+    for _ in 1 2 3; do assert_refuse "damaged '$count'" "$home" 'no message'; done
+    assert_permit "damaged '$count' gets the limit" "$home" uncovered
+  done
+
+  home=$(new_home)
+  printf '3 0\n' > "$home/state/$ID.contract-refusals"
+  chmod 000 "$home/state/$ID.contract-refusals"
+  assert_refuse "an unreadable count" "$home" 'no message'
+  [ "$(cat "$home/state/$ID.contract-refusals")" = '1 0' ] || fail "the count is not written again"
+
+  home=$(new_home)
+  mkdir "$home/state/$ID.contract-refusals"
+  assert_permit "a count that cannot be written" "$home" uncovered
+  assert_permit "a count that cannot be written, again" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
+  [ -z "$(ls -A "$home/state/$ID.contract-refusals")" ] || fail "a file is in the folder"
+  pass "a damaged count does not lock the worker and does not permit each end"
+}
+
+test_read_only_writes_nothing() {
+  local home before
+  home=$(new_home)
+  before=$(snapshot "$home")
+  for _ in 1 2 3 4; do assert_refuse "read only" "$home" 'no message' --read-only; done
+  [ "$before" = "$(snapshot "$home")" ] || fail "read only wrote a file"
+
+  for _ in 1 2 3 4; do check "$home"; done
+  send_result "$home"
+  before=$(snapshot "$home")
+  assert_permit "read only with a valid result" "$home" result --read-only
+  [ "$before" = "$(snapshot "$home")" ] || fail "read only closed a blocker or set the count"
+
+  home=$(new_home)
+  printf '{' > "$home/data/$ID/contract.json"
+  before=$(snapshot "$home")
+  assert_refuse "read only without a readable contract" "$home" 'contract' --read-only
+  [ "$before" = "$(snapshot "$home")" ] || fail "read only opened a blocker"
+  pass "read only decides and writes nothing"
+}
+
+test_no_contract_or_no_setting() {
+  local home before case_name
+  for case_name in contract setting; do
+    home=$(new_home)
+    case "$case_name" in
+      contract) rm "$home/data/$ID/contract.json" ;;
+      setting) rm "$home/config/worker-contract" ;;
+    esac
+    before=$(snapshot "$home")
+    for _ in 1 2 3 4 5; do assert_permit "no $case_name" "$home" off; done
+    [ "$before" = "$(snapshot "$home")" ] || fail "no $case_name: a file changed"
+  done
+  pass "without a contract or the setting the end is permitted and nothing is written"
+}
+
+test_contract_that_is_not_readable() {
+  local home case_name
+  for case_name in broken form owner link; do
+    home=$(new_home)
+    case "$case_name" in
+      broken) printf '{' > "$home/data/$ID/contract.json" ;;
+      form) write_contract "$home" 1 document no-version ;;
+      owner) sed -i.bak 's/"worker-a"/"other"/' "$home/data/$ID/contract.json" ;;
+      link) rm "$home/data/$ID/contract.json"; ln -s absent "$home/data/$ID/contract.json" ;;
+    esac
+    assert_permit "$case_name" "$home" uncovered
+    assert_contains "$OUTPUT" 'contract' "$case_name: the reason is visible"
+    send_blocked "$home"
+    assert_permit "$case_name after a blocked message" "$home" uncovered
+    [ "$(blocker_count "$home")" -eq 1 ] || fail "$case_name: want one blocker: $(status_lines "$home")"
+  done
+  rm "$home/data/$ID/contract.json" "$home/data/$ID/messages"/*.json
+  write_contract "$home" 1
+  send_question "$home"
+  assert_permit "a corrected contract" "$home" question
+  [ -z "$(open_blocker "$home")" ] || fail "the blocker is not closed"
+  pass "a contract that is not readable permits the end and opens one blocker"
+}
+
+test_worker_cannot_send_without_jq() {
+  local home tools tool
+  tools=$(mktemp -d "$TMP_ROOT/tools.XXXXXX")
+  for tool in /usr/bin/* /bin/*; do
+    [ "${tool##*/}" = jq ] || [ -e "$tools/${tool##*/}" ] || ln -s "$tool" "$tools/${tool##*/}"
+  done
+  home=$(new_home)
+  PATH="$tools" assert_permit "no jq" "$home" uncovered
+  assert_contains "$OUTPUT" 'jq' "the reason names jq"
+  PATH="$tools" assert_permit "no jq again" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
+  PATH="$tools" assert_refuse "no jq, read only" "$home" 'jq' --read-only
+  pass "without jq the end is permitted and the lead gets one blocker"
+}
+
+test_worker_cannot_send_to_the_status_file() {
+  local home
+  home=$(new_home)
+  : > "$home/other.status"
+  ln -s "$home/other.status" "$home/state/$ID.status"
+  assert_permit "a status link" "$home" uncovered
+  assert_contains "$OUTPUT" 'status file' "the reason names the status file"
+  [ ! -s "$home/other.status" ] || fail "a line went through the link"
+
+  home=$(new_home)
+  mkdir "$home/state/$ID.status"
+  assert_permit "a status folder" "$home" uncovered
+
+  home=$(new_home)
+  : > "$home/state/$ID.status"
+  chmod 200 "$home/state/$ID.status"
+  assert_permit "a status file that is not readable" "$home" uncovered
+  assert_permit "a status file that is not readable, again" "$home" uncovered
+  chmod 600 "$home/state/$ID.status"
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "the lead sees no single line: $(status_lines "$home")"
+  pass "a status file that the worker cannot use permits the end"
+}
+
+test_internal_error_permits_and_shows_itself() {
+  local home code before
+  code=$(mktemp -d "$TMP_ROOT/code.XXXXXX")
+  cp -R "$ROOT/bin" "$code/bin"
+  printf '\nfm_task_inbox_next_seq() { exit 7; }\n' >> "$code/bin/fm-task-inbox-lib.sh"
+  home=$(new_home)
+  SCRIPT="$code/bin/fm-contract-check.sh" assert_permit "an internal error" "$home" uncovered
+  SCRIPT="$code/bin/fm-contract-check.sh" assert_permit "the error again" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "want one blocker: $(status_lines "$home")"
+  assert_contains "$(status_lines "$home")" 'internal error' "the lead sees the error"
+  before=$(snapshot "$home")
+  SCRIPT="$code/bin/fm-contract-check.sh" assert_refuse "read only error" "$home" 'internal error' --read-only
+  [ "$before" = "$(snapshot "$home")" ] || fail "read only wrote a file"
+  send_result "$home"
+  assert_permit "after the repair" "$home" result
+  [ -z "$(open_blocker "$home")" ] || fail "the blocker is not closed"
+  pass "an internal error permits the end and shows itself to the lead"
+}
+
+test_refusal_text() {
+  local home long file
+  home=$(new_home)
+  assert_refuse "no message" "$home" 'no message'
+  assert_contains "$OUTPUT" "contract: $home/data/$ID/contract.json" "the refusal gives the contract"
+  assert_contains "$OUTPUT" "send: FM_HOME=$home $MESSAGE $ID <draft.json>" "the refusal gives the command"
+
+  send_question "$home"
+  long=$(printf 'n%.0s' {1..2000})
+  file="$home/data/$ID/messages/branch.json"
+  jq --arg name $'a\u2028b\u001b'"$long" '. + {($name): 1}' "$file" > "$file.new"
+  mv "$file.new" "$file"
+  assert_refuse "a long and unusual field name" "$home" '\u2028'
+  assert_not_contains "$OUTPUT" $'\u2028' "a raw line separator is in the refusal"
+  assert_not_contains "$OUTPUT" $'\u001b' "a raw control character is in the refusal"
+  [ "${#OUTPUT}" -lt 1500 ] || fail "the refusal is too long: ${#OUTPUT}"
+  pass "a refusal is short, printable, and sufficient to continue"
+}
+
+test_usage() {
+  local output status home
+  home=$(new_home)
+  output=$(FM_HOME="$home" bash "$SCRIPT" '../x' 2>&1)
+  status=$?
+  [ "$status" -eq 2 ] || fail "a path as task id: status $status: $output"
+  output=$(FM_HOME="$home" bash "$SCRIPT" --unknown "$ID" 2>&1)
+  status=$?
+  [ "$status" -eq 2 ] || fail "an unknown option: status $status: $output"
+  output=$(bash "$SCRIPT" --help) || fail "help failed"
+  assert_contains "$output" '--read-only' "the help states the interface"
+  assert_not_contains "$output" 'shellcheck' "the help shows no lint directive"
+  pass "a usage error exits 2, and the help states the interface"
+}
+
+test_left_out_keys_of_the_newest_worker_line() {
+  local file
+  file=$(mktemp "$TMP_ROOT/status.XXXXXX")
+  printf '%s\n' 'done: ready' 'blocked [key=early-stop] [at=1]: a' 'blocked [key=contract-check]: b' > "$file"
+  [ "$(last_crew_status_line "$file")" = 'blocked [key=contract-check]: b' ] \
+    || fail "without the argument the result changed"
+  [ "$(last_crew_status_line "$file" 'early-stop|contract-check')" = 'done: ready' ] \
+    || fail "the keys are not left out"
+  printf '%s\n' 'working: the note names [key=early-stop]' >> "$file"
+  [ "$(last_crew_status_line "$file" 'early-stop|contract-check')" = 'working: the note names [key=early-stop]' ] \
+    || fail "a note is read as a key"
+  pass "the optional argument leaves out the lines of its keys only"
+}
+
+fm_test_run \
+  test_result_and_proof \
+  test_result_of_a_change_needs_a_clean_copy \
+  test_question_and_blocker \
+  test_waits \
+  test_sequences \
+  test_count_and_blocker \
+  test_damaged_count \
+  test_read_only_writes_nothing \
+  test_no_contract_or_no_setting \
+  test_contract_that_is_not_readable \
+  test_worker_cannot_send_without_jq \
+  test_worker_cannot_send_to_the_status_file \
+  test_internal_error_permits_and_shows_itself \
+  test_refusal_text \
+  test_usage \
+  test_left_out_keys_of_the_newest_worker_line

@@ -174,11 +174,13 @@ last_status_line() {  # <status-file> [<previous-event-var>]
 
 # The newest event the crew itself declared: last_status_line past the resolved
 # and captain-held lines a supervisor writes about it. Bounded the same way as
-# last_status_line.
-last_crew_status_line() {  # <status-file>
+# last_status_line. <left-out-keys>, an extended-regex alternation of key slugs,
+# also leaves out each line that states one of those keys before its colon.
+last_crew_status_line() {  # <status-file> [<left-out-keys>]
   local f=$1 scan='' annotations
   [ -f "$f" ] && [ -r "$f" ] || return 0
   annotations="^[[:space:]]*(${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}|${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT})[[:space:]:[]"
+  [ -z "${2:-}" ] || annotations="$annotations|^[^:]*\[key=($2)\]"
   if ! scan=$(tail -n "$FM_CLASSIFY_EVENT_WINDOW_LINES" "$f" 2>/dev/null | grep -Ev "$annotations" | _fm_status_event_scan); then
     scan=$(grep -Ev "$annotations" "$f" | _fm_status_event_scan) || :
   fi
