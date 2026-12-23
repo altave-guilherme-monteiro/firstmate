@@ -453,7 +453,7 @@ test_restart_is_refused_for_a_lead_agent_without_the_launch_mark() {
   start_agent_process FM_TEST_UNRELATED=1
   write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$AGENT_PID"
   out=$(hc_shell '. "'"$FM_TEST_ROOT"'/bin/fm-control-lib.sh"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-restart-lib.sh"
-    fm_secondmate_restart_capable "'"$HOMEDIR/state/$id.meta"'" || printf "%s" "$FM_SECONDMATE_RESTART_REASON"')
+    fm_secondmate_restart_capable "'"$HOMEDIR/state/$id.meta"'" || declare -p FM_SECONDMATE_RESTART_REASON')
   stop_agent_process
   assert_contains "$out" "launch mark" "a lead agent without the mark must not be restarted"
   start_agent_process FM_AGENT_LAUNCH=s1
