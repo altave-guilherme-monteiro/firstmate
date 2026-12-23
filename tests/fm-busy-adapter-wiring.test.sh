@@ -691,6 +691,85 @@ test_claude_hooks_stale_incarnation_harmless() {
   pass "claude hook events from a superseded incarnation are rejected without breaking the hook"
 }
 
+add_skill_gate_line() {
+  printf 'Skill gate: %s\n' "$2" >> "$HOME_DIR/data/$1/brief.md"
+}
+
+test_claude_skill_gate_line_wires_the_gate() {
+  local rec id=busy-sg-1 out state settings cmd rc
+  rec=$(make_spawn_case skill-gate-claude claude "$id")
+  read_case_record "$rec"
+  add_skill_gate_line "$id" 'first=ponytail end=ponytail-review'
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR")
+  expect_code 0 $? "claude spawn with a gate line should succeed: $out"
+  state="$HOME_DIR/state"
+  settings="$WT_DIR/.claude/settings.local.json"
+  jq -e '(.hooks.SessionStart and .hooks.UserPromptExpansion)
+    and (.hooks.PostToolUse[0].matcher == "Skill") and (.hooks.PreToolUse | length == 1)' "$settings" >/dev/null \
+    || fail "the gate hooks are not in the worker settings: $(cat "$settings")"
+  printf '#!/bin/sh\nprintf '\''%%s\\n'\'' '\''{"type":"system","subtype":"init","skills":["ponytail","ponytail-review"]}'\''\n' \
+    > "$CASE_DIR/claude"
+  chmod +x "$CASE_DIR/claude"
+  cmd=$(jq -r '.hooks.Stop[0].hooks[0].command' "$settings")
+  printf '{"hook_event_name":"SessionStart","session_id":"s1"}' | PATH="$CASE_DIR:$PATH" sh -c "$cmd" >/dev/null 2>&1
+  rm -f "$state/$id.turn-ended"
+  run_claude_hook "$settings" UserPromptSubmit </dev/null
+  printf 'x = 1\n' > "$WT_DIR/a.py"
+  rc=0
+  out=$(printf '{"hook_event_name":"Stop","session_id":"s1"}' | PATH="$CASE_DIR:$PATH" sh -c "$cmd" 2>&1) || rc=$?
+  expect_code 2 "$rc" "an end with no review must be refused: $out"
+  assert_absent "$state/$id.turn-ended" "a refused end must not notify the watcher"
+  out=$(classify claude "$id" "$state")
+  [ "$out" = "busy claude-hook" ] || fail "a refused end must stay busy, got '$out'"
+  local skill
+  for skill in ponytail ponytail-review; do
+    printf '{"hook_event_name":"PostToolUse","session_id":"s1","tool_name":"Skill","tool_input":{"skill":"%s"}}' "$skill" \
+      | PATH="$CASE_DIR:$PATH" sh -c "$(jq -r '.hooks.PostToolUse[0].hooks[0].command' "$settings")"
+  done
+  printf '{"hook_event_name":"Stop","session_id":"s1"}' | PATH="$CASE_DIR:$PATH" sh -c "$cmd" \
+    || fail "an end after the review must pass"
+  [ -f "$state/$id.turn-ended" ] || fail "a permitted end must notify the watcher"
+  out=$(classify claude "$id" "$state")
+  [ "$out" = "idle claude-hook" ] || fail "a permitted end must classify idle, got '$out'"
+  pass "a claude ship task with a gate line gets the gate, and a refused end stays busy"
+}
+
+test_skill_gate_needs_a_ship_task_and_claude() {
+  local rec id=busy-sg-2 out
+  rec=$(make_spawn_case skill-gate-none claude "$id")
+  read_case_record "$rec"
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR")
+  expect_code 0 $? "claude spawn should succeed: $out"
+  jq -e '(.hooks | has("SessionStart") or has("PreToolUse")) | not' "$WT_DIR/.claude/settings.local.json" >/dev/null \
+    || fail "a task with no gate line must not change"
+
+  id=busy-sg-3
+  rec=$(make_spawn_case skill-gate-scout claude "$id")
+  read_case_record "$rec"
+  add_skill_gate_line "$id" 'end=ponytail-review'
+  out=$(fm_test_run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR" --scout)
+  expect_code 0 $? "scout spawn should succeed: $out"
+  jq -e '.hooks | has("SessionStart") | not' "$WT_DIR/.claude/settings.local.json" >/dev/null \
+    || fail "a scout must not get the gate"
+
+  id=busy-sg-4
+  rec=$(make_spawn_case skill-gate-codex codex "$id")
+  read_case_record "$rec"
+  add_skill_gate_line "$id" 'end=ponytail-review'
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR" 2>&1)
+  expect_code 0 $? "codex spawn should succeed: $out"
+  assert_contains "$out" 'codex has no skill gate' "the lead must see that this harness has no gate"
+
+  id=busy-sg-5
+  rec=$(make_spawn_case skill-gate-invalid claude "$id")
+  read_case_record "$rec"
+  add_skill_gate_line "$id" 'last=ponytail-review'
+  out=$(run_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$id" "$PROJ_DIR" 2>&1)
+  expect_code 1 $? "an invalid gate line must refuse the spawn: $out"
+  assert_absent "$HOME_DIR/state/$id.meta" "a refused spawn publishes no record"
+  pass "only a claude ship task with a valid gate line gets the gate"
+}
+
 test_codex_unverified_until_a_semantic_source_exists() {
   local rec id=busy-cx-1 out state
   rec=$(make_spawn_case codex-unverified codex "$id")
@@ -1075,6 +1154,8 @@ test_secondmate_claude_stop_guard_owns_the_stop_verdict() {
   state="$primary/state"
   settings="$state/$id.claude-settings.json"
   gen=$(cat "$state/$id.busy-gen")
+  jq -e '.hooks | has("SessionStart") | not' "$settings" >/dev/null \
+    || fail "a lead must not get the skill gate"
   git -C "$sm" status --porcelain | grep -F '.fm-busy-stop' >/dev/null \
     && fail "the secondmate Stop pointer is not excluded from the home's git status"
 
@@ -1340,6 +1421,8 @@ test_opencode_plugin_applies_events_in_emission_order
 test_opencode_plugin_v2_applies_events_in_emission_order
 test_claude_hooks_semantic_lifecycle
 test_claude_hooks_stale_incarnation_harmless
+test_claude_skill_gate_line_wires_the_gate
+test_skill_gate_needs_a_ship_task_and_claude
 test_gemini_hooks_semantic_lifecycle
 test_gemini_hooks_stale_incarnation_harmless
 test_raw_gemini_launch_has_no_semantic_wiring

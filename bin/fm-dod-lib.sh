@@ -159,6 +159,150 @@
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-brief-heading-lib.sh"
 # shellcheck source=bin/fm-external-review-lib.sh
 . "$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)/fm-external-review-lib.sh"
+FM_DOD_LIB_DIR=$(d=${BASH_SOURCE[0]%/*}; [ "$d" != "${BASH_SOURCE[0]}" ] || d=.; cd "${d:-/}" && pwd)
+
+fm_contract_setting() {
+  local file=$1/worker-contract
+  [ -e "$file" ] || [ -L "$file" ] || return 1
+  { [ -f "$file" ] && [ -r "$file" ]; } && return 0
+  echo "error: $file must be a readable regular file" >&2
+  return 2
+}
+
+fm_contract_delivery() {
+  local kind=$1 mode=$2
+  case "$kind:$mode" in
+    scout:*) printf 'document' ;;
+    *:local-only) printf 'branch' ;;
+    *) printf 'pr' ;;
+  esac
+}
+
+fm_contract_target_ok() {
+  [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; } && return 0
+  echo "error: $1 must be a regular file" >&2
+  return 1
+}
+
+fm_contract_checked() {
+  local contract=$1 task_id=$2 problems
+  problems=$(jq -n --slurpfile contract <(printf '%s\n' "$contract") -f "$FM_DOD_LIB_DIR/fm-contract.jq" 2>&1) || {
+    printf 'error: no worker contract for %s: %s\n' "$task_id" "$problems" >&2
+    return 1
+  }
+  printf '%s\n' "$contract"
+}
+
+fm_contract_new() {
+  local task_id=$1 delivery=$2 contract
+  contract=$(jq -n --arg worker "$task_id" --arg delivery "$delivery" '{
+    schema: "fm-contract.v1", version: 1, worker: $worker, type: "worker@v1",
+    task: {goal: "The intent in the instructions", source: "brief.md",
+           not_this: "Work that the instructions do not ask for"},
+    success: {intent: "The work satisfies the intent in the instructions"},
+    delivery: $delivery}') || { echo "error: no worker contract for $task_id: jq did not write it" >&2; return 1; }
+  fm_contract_checked "$contract" "$task_id"
+}
+
+fm_contract_next() {
+  local file=$1 task_id=$2 delivery=$3 contract
+  fm_contract_target_ok "$file" || return 1
+  contract=$(jq --arg worker "$task_id" --arg delivery "$delivery" \
+    'if .worker == $worker then .version += 1 | .delivery = $delivery else error("contract.worker: is not the task") end' \
+    "$file" 2>&1) || { printf 'error: %s is not readable: %s\n' "$file" "$contract" >&2; return 1; }
+  fm_contract_checked "$contract" "$task_id"
+}
+
+fm_contract_publish() {
+  local path=$1 content=$2 staged
+  fm_contract_target_ok "$path" || return 1
+  staged=$(mktemp "${path%/*}/.contract.XXXXXX") \
+    && printf '%s\n' "$content" > "$staged" \
+    && mv -f -- "$staged" "$path" && return 0
+  [ -z "$staged" ] || rm -f -- "$staged"
+  echo "error: could not write $path" >&2
+  return 1
+}
+
+fm_contract_message_command() {
+  local code_root=$1 home=$2 state=$3 data=$4 config=$5 task_id=$6 overrides=''
+  [ "$state" = "$home/state" ] || printf -v overrides '%sFM_STATE_OVERRIDE=%q ' "$overrides" "$state"
+  [ "$data" = "$home/data" ] || printf -v overrides '%sFM_DATA_OVERRIDE=%q ' "$overrides" "$data"
+  [ "$config" = "$home/config" ] || printf -v overrides '%sFM_CONFIG_OVERRIDE=%q ' "$overrides" "$config"
+  printf '%sFM_HOME=%q %q %q' "$overrides" "$home" "$code_root/bin/fm-message.sh" "$task_id"
+}
+
+fm_contract_json_text() {
+  local text
+  text=$(jq -n --arg text "$1" '$text') || return 1
+  text=${text#\"}
+  printf '%s' "${text%\"}"
+}
+
+fm_contract_review_draft() {
+  local branch
+  branch=$(fm_contract_json_text "$1") || return 1
+  printf '   {"type":"question","summary":"Review the branch %s","key":"review","question":"Is the branch %s correct?","options":["accept","correct"],"recommendation":"accept","waits":"The result"}\n' "$branch" "$branch"
+}
+
+fm_contract_section() {
+  local id=$1 data=$2 delivery=$3 branch=$4 command=$5
+  local summary target head='"<full commit of your copy>"' handoff=''
+  case "$delivery" in
+    pr)
+      summary='PR https://example.com/pull/1'
+      target='https://example.com/pull/1'
+      handoff="If there is no pull request yet, \`delivery\` is your branch, and \`summary\` names no PR."
+      ;;
+    branch)
+      summary="ready in branch $branch"
+      target=$branch
+      ;;
+    *)
+      summary='The cause is one absent setting'
+      target="$data/$id/report.md"
+      head=null
+      ;;
+  esac
+  summary=$(fm_contract_json_text "$summary") || return 1
+  target=$(fm_contract_json_text "$target") || return 1
+  printf '%s\n' '# Worker contract and messages'
+  cat <<EOF
+Your contract is \`$data/$id/contract.json\`. Read it first. It names each success criterion.
+Send each \`needs-decision\`, \`blocked\`, \`paused\`, \`done\`, and \`failed\` report with \`bin/fm-message.sh\`, not with \`echo\`.
+Where these instructions tell you to append one of these lines, send the message.
+Use the text of that line as \`summary\`, and use its key as \`key\`.
+A \`working\` line, a \`note\` line, and a \`resolved\` line stay as they are.
+Write one JSON draft to a temporary file, and run:
+   \`$command <draft.json>\`
+The draft and the files of this script are permitted writes outside your copy.
+The output starts with \`sent:\`. If it starts with \`refused:\` or \`failed:\`, do what it says.
+\`summary\` is one line of 200 characters at most.
+If the text of a line is longer, shorten \`summary\`, and put the full text in \`question\` or \`needs\`.
+
+Question, for a decision that is not yours. Then end your turn:
+   {"type":"question","summary":"Which branch supplies the package?","key":"package-branch","question":"Which branch must the build use?","options":["main","release"],"recommendation":"main","waits":"The change of the build file"}
+Blocked:
+   {"type":"blocked","summary":"The registry refuses the read of the package","key":"registry-access","needs":"Read access to the registry","tried":["The read returns 403"]}
+Wait. \`on\` is \`session-job\` for a job of your session, or \`external\`. \`until\` is the UTC time when you expect the end:
+   {"type":"wait","summary":"The test run continues","key":"test-run","on":"session-job","until":"2030-01-01T05:00Z","clears":"The test run ends"}
+Result. \`success\` has one entry for each criterion of the contract. A \`fail\` also has \`why\`, and it makes the report \`failed\`:
+   {"type":"result","summary":"$summary","delivery":"$target","head":$head,"success":{"intent":{"state":"pass","proof":"https://example.com/runs/1"}},"skills_used":[],"open":[]}
+$handoff
+Proof, in the place of a result, only when the contract type is \`reviewer\`:
+   {"type":"proof","summary":"One criterion fails","of":"other-task","head":null,"verdict":"fail","success":{"intent":{"state":"fail","proof":"https://example.com/runs/2","why":"The run returns 404"}}}
+
+The lead sends these records to your inbox. Do not send them.
+   {"schema":"fm-message.v1","type":"answer","worker":"$id","contract":1,"key":"package-branch","choice":"main"}
+   {"schema":"fm-message.v1","type":"change","worker":"$id","contract":1,"reason":"The package moved","changed":["task","success"]}
+   {"schema":"fm-message.v1","type":"fix-list","worker":"$id","contract":1,"failures":[{"criterion":"intent","see":"Run the build with the old lock file"}]}
+   {"schema":"fm-message.v1","type":"stop","worker":"$id","contract":1,"reason":"A different change already does this"}
+After an answer, continue with its \`choice\`.
+After a change, read the contract again.
+After a fix list, correct each failure, and report again as your Definition of done says.
+After a stop, send a result. Give each criterion that is not complete the state \`fail\`.
+EOF
+}
 
 fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
   local state=$1 task_id=$2 root=$3
@@ -575,7 +719,7 @@ EOF
 }
 
 fm_dod_block() {  # <mode> <task-id> [branch] [<forge>] [<base>] [<consent>] [<pr>] [<closes>]
-  local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-}
+  local mode=$1 id=$2 forge=${4:-none} base=${5:-} consent=${6:-} pr=${7:-auto} closes=${8:-} contract=${9:-} lo_report
   local branch=${3:-fm/$id} pr_base='' nm_base='' nm_closes='' nm_closes_manual='' contract_closes='' base_q contract_forge='' contract_consent='' forge_cli=gh-axi draft_check adapter
   # shellcheck disable=SC2016  # literal backticks in rendered prose must stay unexpanded
   local lo_track='Keep your branch a clean fast-forward onto the current default branch - if `main` has advanced, rebase onto it so the eventual merge stays a fast-forward.'
@@ -708,6 +852,18 @@ Do NOT run /no-mistakes. The configured merge authority decides whether to merge
 EOF
       ;;
     local-only:*)
+      lo_report="When it is implemented and committed, append \`done [at=<epoch>]: ready in branch $branch\` to the status file and stop."
+      if [ -n "$contract" ]; then
+        lo_report="When it is implemented and committed, ask for the review before you send the result.
+For the review, send a question with the key \`review\` and the options \`accept\` and \`correct\`, and end your turn:
+$(fm_contract_review_draft "$branch")
+After the answer \`accept\`, send the result with the summary \`ready in branch $branch\`, and stop.
+After the answer \`correct\`, do the corrections that the inbox records name, and commit.
+Then send the question again with a new key, \`review-2\` and then \`review-3\`, because the answer closed the key.
+If no record names a correction, ask for it in that new question.
+After a fix list without an answer, the key stays open: correct, commit, and send the question with the same key.
+The first accepted result records your commit. After that, a fix list and a change are refused."
+      fi
       cat <<EOF
 # Definition of done
 Delivery contract: mode=local-only
@@ -716,7 +872,7 @@ This task ships **local-only**: no remote, no PR, no pipeline.
 The task is complete only when committed on your branch \`$branch\`. Do NOT push, do NOT open a PR, do NOT merge.
 A \`done:\` is accepted when the named head is on this project's shared local branch, not only on a detached copy; the check tests that head, not merely that a branch moved.
 $lo_track
-When it is implemented and committed, append \`done [at=<epoch>]: ready in branch $branch\` to the status file and stop.
+$lo_report
 $lo_land
 EOF
       ;;

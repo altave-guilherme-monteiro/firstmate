@@ -7,6 +7,7 @@ Model and effort: sonnet, medium.
 
 Open first: `ponytail` (external), engineering standard (external), programme knowledge (external).
 Open last: `ponytail-review` (external).
+Gate value for `bin/fm-brief.sh --skill-gate`: `first=ponytail end=ponytail-review`.
 
 #### Rules
 

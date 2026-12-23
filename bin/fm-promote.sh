@@ -2,7 +2,10 @@
 # Promote a scout task to a ship task in place: the crewmate keeps its window,
 # worktree, and loaded context; only the contract changes. Flips kind= to ship in
 # state/<task-id>.meta so fm-teardown.sh applies the full ship-task teardown protection
-# again. Promotion also writes the crewmate's ship instructions to
+# again. A scout with data/<task-id>/contract.json gets the next version of it,
+# with the delivery of the ship mode, contract.v<n>.json keeps the old one, and
+# the ship instructions carry the message instructions again.
+# Promotion also writes the crewmate's ship instructions to
 # data/<task-id>/ship-instructions.md, appends that same superseding contract to
 # data/<task-id>/brief.md for future relaunches, and prints the fm-send.sh command
 # that delivers it to the current worker. Those instructions carry the
@@ -326,6 +329,20 @@ fi
 # promoted no-mistakes worker that never received the ask-user escalation rule or
 # the --yes ban is the delivery hole this file used to leave open.
 INSTRUCTIONS="$DATA/$ID/ship-instructions.md"
+CONTRACT_FILE="$DATA/$ID/contract.json"
+CONTRACT_OLD=
+CONTRACT_KEPT=
+CONTRACT_NEXT=
+CONTRACT_SECTION=
+if [ -e "$CONTRACT_FILE" ] || [ -L "$CONTRACT_FILE" ]; then
+  CONTRACT_DELIVERY=$(fm_contract_delivery ship "$MODE")
+  CONTRACT_NEXT=$(fm_contract_next "$CONTRACT_FILE" "$ID" "$CONTRACT_DELIVERY") || exit 1
+  CONTRACT_OLD=$(cat "$CONTRACT_FILE") || exit 1
+  CONTRACT_KEPT="$DATA/$ID/contract.v$(jq '.version' "$CONTRACT_FILE").json"
+  fm_contract_target_ok "$CONTRACT_KEPT" || exit 1
+  CONTRACT_COMMAND=$(fm_contract_message_command "$FM_ROOT" "$FM_HOME" "$STATE" "$DATA" "$CONFIG" "$ID")
+  CONTRACT_SECTION=$(fm_contract_section "$ID" "$DATA" "$CONTRACT_DELIVERY" "$BRANCH" "$CONTRACT_COMMAND")
+fi
 PROMOTION_ASK_USER_BLOCK=
 if [ "$MODE" = no-mistakes ]; then
   PROMOTION_ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
@@ -361,7 +378,8 @@ EOF
     printf '%s\n' "$PROMOTION_ASK_USER_BLOCK"
   fi
   printf '\n'
-  fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES"
+  [ -z "$CONTRACT_SECTION" ] || printf '%s\n\n' "$CONTRACT_SECTION"
+  fm_dod_block "$MODE" "$ID" "$BRANCH" "$FORGE" "$BASE_BRANCH" "$UPSTREAM_CONSENT" "$PR_TEXT" "$CLOSES" "$CONTRACT_NEXT"
 }
 mkdir -p "$DATA/$ID"
 [ ! -d "$INSTRUCTIONS" ] || { echo "error: ship instructions path is a directory: $INSTRUCTIONS" >&2; exit 1; }
@@ -432,6 +450,12 @@ fi
 TMP=
 rm -f -- "$BRIEF_ORIGINAL" 2>/dev/null || true
 BRIEF_ORIGINAL=
+if [ -n "$CONTRACT_NEXT" ]; then
+  { fm_contract_publish "$CONTRACT_KEPT" "$CONTRACT_OLD" && fm_contract_publish "$CONTRACT_FILE" "$CONTRACT_NEXT"; } || {
+    echo "error: $ID is promoted, but its contract is not: set \"delivery\" in $CONTRACT_FILE to \"$CONTRACT_DELIVERY\" and add 1 to \"version\"" >&2
+    exit 1
+  }
+fi
 fm_lock_release "$META_LOCK"
 META_LOCK_HELD=0
 
