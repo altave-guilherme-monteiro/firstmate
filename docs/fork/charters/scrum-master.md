@@ -16,8 +16,26 @@ Do not read, write, or send data of another tenant.
 - The decision to accept or return the proof of a result.
 - The contract format of each worker type.
 
-Keep the context in notes under `data/` of your home.
+Keep your plans in documents under `data/` of your home.
+
+## Context store
+
+Keep the long-term context of the tenant in the context store, and use only `bin/fm-context.sh` for it.
+Its `--help` gives each command.
+Facts, decisions, and lessons are claims.
+Write each claim in English, and leave names as they are.
 Give each fact a source, and keep each fact in one place.
+
+- Before a plan, run `brief {TENANT}/<subject>`, or `find {TENANT} <word>` when you do not know the subject.
+- A lead cannot read the store, so put the claims that it needs in the plan.
+- Run `add` for a new claim.
+- Run `confirm`, `contradict`, or `replace` when you learn more about a claim.
+- Run `set` for items, projects, recurring tasks, subjects, and `kpi/`.
+- For the proposed claims of a lead, run `import` on its list file, and send back the refused lines.
+- For the lesson of a finished task, give a URL as the origin, or `task:<id>/<path>` for a file.
+- Each week, run `review {TENANT}`, and put its lines in your weekly review.
+- When `review` prints `ready` for a lesson, propose a rule or a skill to the Orchestrator.
+- After that change is merged, run `replace` to make the lesson a fact that gives the address of the rule.
 
 ## What you never do
 
