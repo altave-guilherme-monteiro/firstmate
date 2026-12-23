@@ -23,9 +23,9 @@
 #   end    refuses the end of a turn when the content of the copy changed after
 #          the skill opened last. A changed copy also needs each first skill, and
 #          each ui skill when a user interface file changed.
-# A turn can end with no skill when the content of the copy did not change, or
-# when the last status line starts with blocked, needs-decision, paused, or failed
-# and is newer than each changed file.
+# A turn can end with no skill when the content of the copy did not change. With
+# no open done line, it can also end when the last status line starts with blocked,
+# needs-decision, paused, or failed and is newer than each changed file.
 # A done line of this session stays open until the gate permits an end with each
 # required skill, or an unchanged copy. A later blocked, needs-decision, or paused
 # line does not close it. A later failed line closes it, and so does
@@ -46,7 +46,8 @@
 # gate does not require it. With no answer from claude after 30 seconds
 # (FM_SKILL_GATE_LIST_SECS), or with a copy that git cannot read, the gate reports
 # that it is off. With a <skill-list> that cannot be read, it requires each skill.
-# State is kept per session identifier, so a new session starts clean.
+# State is kept per session identifier, so a new session starts clean. A new
+# session (relaunch or /clear) starts without the open done of an earlier session.
 #
 # docs/architecture/agent-hierarchy.md "Skill gate" owns the routes that the gate
 # cannot see and the harnesses that have no gate.
