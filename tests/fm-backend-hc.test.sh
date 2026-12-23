@@ -86,10 +86,43 @@ hc_shell() {  # <script>
 
 # terminal_json <address> <state> <task-label> <home> <fg-name> <fg-argv0>
 write_terminal() {
-  jq -n --arg a "$2" --arg s "$3" --arg t "$4" --arg h "$5" --arg n "$6" --arg v "$7" '
+  jq -n --arg a "$2" --arg s "$3" --arg t "$4" --arg h "$5" --arg n "$6" --arg v "$7" --arg p "${8:-1}" '
     {address: $a, state: $s, labels: {"firstmate.task": $t, "firstmate.home": $h},
-     cwd: "/start", foreground: (if $n == "" then null else {name: $n, argv: [$v], cwd: "/live", pid: 1} end)}' \
+     cwd: "/start", foreground: (if $n == "" then null else {name: $n, argv: [$v], cwd: "/live", pid: ($p | tonumber)} end)}' \
     > "$1/$2.json"
+}
+
+start_agent_process() {  # [NAME=value...] -> sets AGENT_PID
+  env -u FM_AGENT_LAUNCH "$@" sleep 60 >/dev/null 2>&1 &
+  AGENT_PID=$!
+  sleep 0.2
+}
+
+stop_agent_process() {
+  kill "$AGENT_PID" 2>/dev/null || true
+}
+
+write_hc_meta() {  # <id> <kind> [extra-line...]
+  local id=$1 kind=$2
+  shift 2
+  mkdir -p "$HOMEDIR/state" "$HOMEDIR/data/$id"
+  printf '%s\n' window=fmtest:t2 "endpoint_task_id=$id" "worktree=$D" "project=$D" harness=claude \
+    "kind=$kind" backend=hc hc_session=fmtest hc_terminal=t2 spawn_gen=s1 "$@" > "$HOMEDIR/state/$id.meta"
+}
+
+hc_control() {  # <id> <verb> [arg...]
+  FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
+    FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" FM_CONTROL_POLL=0.05 \
+    "$FM_TEST_ROOT/bin/fm-control.sh" "$@" 2>&1
+}
+
+assert_no_input() {
+  local calls
+  calls=$(cat "$D/log")
+  assert_not_contains "$calls" $'\x1fsend\x1f' "no text may reach the terminal"
+  assert_not_contains "$calls" $'\x1fkeys\x1f' "no key may reach the terminal"
+  assert_not_contains "$calls" $'\x1fkill\x1f' "no terminal may be closed"
+  assert_not_contains "$calls" $'\x1frun\x1f' "no terminal may be started"
 }
 
 hometag_of() {
@@ -318,7 +351,7 @@ test_create_task_refuses_an_unresolved_git_bash() {
 }
 
 test_relaunch_adopts_the_surviving_terminal() {
-  local tag out rc=0 id=hcre1 wt
+  local tag out rc=0 id=hcre1 wt launch
   setup_case relaunch
   tag=$(FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$FM_TEST_ROOT bash -c '. "'"$FM_TEST_ROOT"'/bin/fm-backend.sh"; fm_backend_source hc; fm_backend_hometag')
   wt="$D/wt"
@@ -340,23 +373,95 @@ test_relaunch_adopts_the_surviving_terminal() {
   assert_grep "hc_session=fmtest" "$HOMEDIR/state/$id.meta" "the record keeps the session"
   assert_grep "hc_terminal=t2" "$HOMEDIR/state/$id.meta" "the record keeps the terminal"
   assert_not_contains "$(cat "$D/log")" $'\x1frun\x1f' "no new terminal may start"
+  launch=$(grep -a $'\x1fsend\x1f' "$D/log" | sed -n "s/.*\. '\([^']*launch\.[^']*\.sh\)'.*/\1/p" | tail -1)
+  assert_grep "FM_AGENT_LAUNCH=$(sed -n 's/^spawn_gen=//p' "$HOMEDIR/state/$id.meta") " "$launch" \
+    "the replacement agent carries the launch mark of its record"
   pass "hc: fm-spawn --relaunch starts the replacement in the surviving terminal"
 }
 
 test_control_interrupt_delivers_the_harness_keys() {
-  local tag out rc=0 id=hcint1
+  local out rc=0 id=hcint1
   setup_case interrupt
-  tag=$(hometag_of)
-  write_terminal "$D" t2 live "fm-$id" "$tag" 2.1.312 claude
-  mkdir -p "$HOMEDIR/state" "$HOMEDIR/data"
-  printf 'window=fmtest:t2\nendpoint_task_id=%s\nworktree=%s\nproject=%s\nharness=claude\nkind=scout\nbackend=hc\nhc_session=fmtest\nhc_terminal=t2\n' \
-    "$id" "$D" "$D" > "$HOMEDIR/state/$id.meta"
-  out=$(FAKE_HC_DIR=$D PATH="$FB:$PATH" FM_HC_BIN="$FB/hc" FM_HOME=$HOMEDIR FM_ROOT_OVERRIDE=$HOMEDIR \
-    FM_STATE_OVERRIDE="$HOMEDIR/state" FM_DATA_OVERRIDE="$HOMEDIR/data" FM_CONTROL_POLL=0.05 \
-    "$FM_TEST_ROOT/bin/fm-control.sh" "$id" interrupt 2>&1) || rc=$?
+  start_agent_process FM_AGENT_LAUNCH=s1
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$AGENT_PID"
+  write_hc_meta "$id" scout
+  out=$(hc_control "$id" interrupt) || rc=$?
+  stop_agent_process
   expect_code 0 "$rc" "interrupt on an hc task should succeed"$'\n'"$out"
   assert_contains "$(grep $'\x1fkeys\x1f' "$D/log")" $'keys\x1f--json\x1ft2\x1f--\x1fesc' "interrupt must press Escape on the recorded terminal"
   pass "hc: fm-control interrupt delivers the harness's interrupt key"
+}
+
+test_control_leaves_an_agent_without_the_launch_mark() {
+  local out rc id=hchand1 mark
+  setup_case byhand
+  for mark in FM_TEST_UNRELATED=1 FM_AGENT_LAUNCH=s0; do
+    start_agent_process "$mark"
+    write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$AGENT_PID"
+    write_hc_meta "$id" scout
+    printf 'brief\n' > "$HOMEDIR/data/$id/brief.md"
+    for verb in interrupt exit 'relaunch --note again'; do
+      rc=0
+      # shellcheck disable=SC2086
+      out=$(hc_control "$id" $verb) || rc=$?
+      expect_code 1 "$rc" "$verb must refuse an agent with $mark"$'\n'"$out"
+      assert_contains "$out" "launch mark" "$verb must say why"
+    done
+    stop_agent_process
+  done
+  assert_no_input
+  assert_equals "$(cat "$HOMEDIR/data/$id/brief.md")" brief "a refused relaunch must not change the brief"
+  pass "hc: an agent without this record's launch mark is neither stopped nor replaced"
+}
+
+test_control_stops_and_starts_nothing_when_the_state_is_not_certain() {
+  local out rc id=hcunsure verb
+  setup_case unsure
+  write_hc_meta "$id" scout
+  printf 'brief\n' > "$HOMEDIR/data/$id/brief.md"
+  for state in missing unreadable; do
+    [ "$state" = missing ] || printf '1\n' > "$D/t2.exit"
+    for verb in interrupt exit 'relaunch --note again'; do
+      rc=0
+      # shellcheck disable=SC2086
+      out=$(hc_control "$id" $verb) || rc=$?
+      expect_code 1 "$rc" "$verb must refuse a $state terminal"$'\n'"$out"
+      assert_contains "$out" "$state" "$verb must name the state"
+    done
+  done
+  assert_no_input
+  pass "hc: a missing terminal or a silent core stops and starts nothing"
+}
+
+test_control_interrupt_refuses_a_gone_agent() {
+  local out rc=0 id=hcgone
+  setup_case gone
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash
+  write_hc_meta "$id" scout
+  out=$(hc_control "$id" interrupt) || rc=$?
+  expect_code 1 "$rc" "interrupt must refuse a gone agent"$'\n'"$out"
+  assert_contains "$out" "there is nothing to interrupt" "the message must say why"
+  assert_no_input
+  pass "hc: interrupt refuses a terminal whose agent is gone"
+}
+
+test_restart_is_refused_for_a_lead_agent_without_the_launch_mark() {
+  local id=hclead1 out
+  setup_case leadmark
+  write_hc_meta "$id" secondmate
+  start_agent_process FM_TEST_UNRELATED=1
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$AGENT_PID"
+  out=$(hc_shell '. "'"$FM_TEST_ROOT"'/bin/fm-control-lib.sh"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-restart-lib.sh"
+    fm_secondmate_restart_capable "'"$HOMEDIR/state/$id.meta"'" || printf "%s" "$FM_SECONDMATE_RESTART_REASON"')
+  stop_agent_process
+  assert_contains "$out" "launch mark" "a lead agent without the mark must not be restarted"
+  start_agent_process FM_AGENT_LAUNCH=s1
+  write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$AGENT_PID"
+  out=$(hc_shell '. "'"$FM_TEST_ROOT"'/bin/fm-control-lib.sh"; . "'"$FM_TEST_ROOT"'/bin/fm-secondmate-restart-lib.sh"
+    fm_secondmate_restart_capable "'"$HOMEDIR/state/$id.meta"'" && printf capable')
+  stop_agent_process
+  assert_equals "$out" capable "a marked lead agent can be restarted"
+  pass "hc: only a lead agent with the record's launch mark is restarted"
 }
 
 test_foreign_or_unlabeled_terminal_gets_no_input_and_no_close() {
@@ -647,6 +752,10 @@ fm_test_run \
   test_create_task_refuses_an_unresolved_git_bash \
   test_relaunch_adopts_the_surviving_terminal \
   test_control_interrupt_delivers_the_harness_keys \
+  test_control_leaves_an_agent_without_the_launch_mark \
+  test_control_stops_and_starts_nothing_when_the_state_is_not_certain \
+  test_control_interrupt_refuses_a_gone_agent \
+  test_restart_is_refused_for_a_lead_agent_without_the_launch_mark \
   test_foreign_or_unlabeled_terminal_gets_no_input_and_no_close \
   test_invalid_session_never_reaches_hc \
   test_inherited_socket_never_overrides_the_session \
