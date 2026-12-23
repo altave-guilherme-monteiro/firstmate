@@ -68,6 +68,8 @@
 #   as closes= in state/<id>.meta, which a relaunch reuses, and is refused on
 #   scouts, secondmates, relaunches, and any delivery but no-mistakes; without it
 #   nothing changes (bin/fm-dod-lib.sh's fm_closes_valid owns the check).
+#   A ship brief's `Skill gate:` line gives a claude worker the skill-gate hooks
+#   (bin/fm-skill-gate.sh); other harnesses get a warning and no gate.
 #   Ship/scout launches always put fm-dod-lib.sh's current worker role scope
 #   first in the private launch-brief overlay, including the exact task-owned
 #   steering inbox. This never rewrites a project's instruction files or a
@@ -4718,7 +4720,11 @@ delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task 
 # line, with " forge=<forge>" appended on a bound forge. A spawn that disagrees
 # would launch a worker whose instructions and whose recorded task delivery
 # differ, which is the exact drift this contract prevents.
+SKILL_GATE=
 if [ "$KIND" = ship ]; then
+  SKILL_GATE=$("$SCRIPT_DIR/fm-skill-gate.sh" spec "$BRIEF") || exit 1
+  [ -z "$SKILL_GATE" ] || [[ $HARNESS == claude* ]] ||
+    echo "warning: $ID: $HARNESS has no skill gate, so the 'Skill gate:' line of the brief is not enforced" >&2
   PROJ_NAME=$(basename "$PROJ_ABS")
   # The parser's own refusal reaches the operator here rather than being
   # discarded: an entry it refuses (an unknown forge token, or a forge on
@@ -7000,6 +7006,8 @@ BUSY_GEN=
       mkdir -p "$WT/.claude"
       printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
       exclude_path '.claude/settings.local.json'
+      [ -z "$SKILL_GATE" ] || "$FM_ROOT/bin/fm-skill-gate.sh" install "$WT/.claude/settings.local.json" \
+        "$SKILL_GATE" "$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" || exit 1
     fi
     ;;
   devin)

@@ -14,7 +14,7 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--skill-gate '<spec>'] [--herdr-lab]
 #        fm-brief.sh <task-id> [<repo-name>] --scout [--base-branch <branch>] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
@@ -132,6 +132,9 @@
 # --mode, --forge, --shape, and --pr are refused on scout and secondmate scaffolds: a
 # scout's deliverable is a report rather than a merge, and a charter is not a
 # delivery contract.
+# --skill-gate adds the `Skill gate:` line of a ship task, so bin/fm-spawn.sh
+# gives the Claude worker the skill-gate hooks. bin/fm-skill-gate.sh's header
+# owns the format and the rules. Ship-only.
 # There is no --yolo flag here. The worker never owns merge decisions, so yolo is
 # a spawn-time and firstmate-side input only (AGENTS.md section 7).
 # Every scaffold's status protocol distinguishes the configured
@@ -250,6 +253,8 @@ UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 CLOSES=
 CLOSES_SET=0
+SKILL_GATE=
+SKILL_GATE_SET=0
 PROJECT_DIR=
 PROJECT_DIR_SET=0
 POS=()
@@ -268,6 +273,7 @@ for a in "$@"; do
       pr) PR_TEXT=$a; PR_TEXT_SET=1 ;;
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
       closes) CLOSES=$a; CLOSES_SET=1 ;;
+      skill-gate) SKILL_GATE=$a; SKILL_GATE_SET=1 ;;
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
@@ -295,6 +301,8 @@ for a in "$@"; do
     --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
     --closes) want_value="closes" ;;
     --closes=*) CLOSES=${a#--closes=}; CLOSES_SET=1 ;;
+    --skill-gate) want_value="skill-gate" ;;
+    --skill-gate=*) SKILL_GATE=${a#--skill-gate=}; SKILL_GATE_SET=1 ;;
     --project) want_value="project" ;;
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
@@ -387,6 +395,21 @@ if [ "$KIND" != ship ]; then
     echo "error: --closes applies only to ship briefs; a scout publishes nothing and a charter is not a delivery contract" >&2
     exit 1
   }
+  [ "$SKILL_GATE_SET" -eq 0 ] || {
+    echo "error: --skill-gate applies only to ship briefs; the gate is for a worker that delivers a change" >&2
+    exit 1
+  }
+fi
+SKILL_GATE_SECTION=
+if [ "$SKILL_GATE_SET" -eq 1 ]; then
+  "$SCRIPT_DIR/fm-skill-gate.sh" check "$SKILL_GATE" || exit 1
+  SKILL_GATE_SECTION="# Skill gate
+Skill gate: $SKILL_GATE
+Open the \`first\` skills with the Skill tool before your first edit, and the \`ui\` skills before you edit a user interface file.
+Open the \`end\` skills after your last change, before you report done.
+On Claude a hook refuses the edit and the end until you do.
+
+"
 fi
 if [ "$CLOSES_SET" -eq 1 ]; then
   [ -n "$CLOSES" ] || {
@@ -896,7 +919,7 @@ $WAIT_BLOCK$INBOX_SECTION
 A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
 A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
 
-$DOD
+$SKILL_GATE_SECTION$DOD
 EOF
 append_brief_include
 if [ "$PR_TEXT" = manual ]; then

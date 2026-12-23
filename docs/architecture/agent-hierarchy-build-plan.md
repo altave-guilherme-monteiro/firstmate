@@ -42,7 +42,7 @@ Workers get the correct skills and rules in their instructions, and nothing bloc
 | B3, C3, C5, C7 | Now, only the start of each Scrum Master and lead. Their proofs come later. |
 | D1, D2 | Separate tasks. The short version does not change them. |
 | B2, B4, B5, C1, C4, C6, C8, C9 | Later |
-| D3, D5, D6, D8, D9, D11 to D17 | Later. This includes automatic enforcement, KPIs, and machine placement. |
+| D3, D6, D8, D9, D11 to D17 | Later. This includes automatic enforcement, KPIs, and machine placement. |
 | E, including the quality review surface | Later |
 | F and G | Later |
 
@@ -93,8 +93,7 @@ C3 and the personal test path do not wait for that consent.
 | D2 | Tracked | D1 | Add the early stop, and give the permanent agents a protected allowance. | A test worker stops with all its files unchanged, and the permanent agents continue at the total limit |
 | D3 | Tracked | C1 | Add the contract schema, the message script, and `contract-check`. | A worker cannot stop without a valid message |
 | D4 | Tracked | D3 | Add type folders and a start that loads only the selected skills, tools, and hooks. | A real session shows only the permitted skills and refuses a forbidden write |
-| D5 | Tracked | D4 | Add `skill-gate`, and use it for Ponytail and `product-design`. | A real session is refused before the skill opens and at the end without a review |
-| D6 | Private | D5 | Write the `presentation` skill with the reference decks from the user. | The user selects the new result in a blind comparison on two real decks |
+| D6 | Private | - | Write the `presentation` skill with the reference decks from the user. | The user selects the new result in a blind comparison on two real decks |
 | D7 | Tracked | D6 | Add `slide-check`, the images-only review, and the `presentation` skill to `skill-gate`. | The check finds each defect in a prepared deck, and a start without the skill is refused |
 | D8 | Tracked | D1, D4 | Add the start check for tenant, login, tools, memory search, and capacity. | One test for each refusal, and one permitted start |
 | D9 | Tracked | D8 | Start one worker on another machine, with the ordered list. | The same task runs on two machines, and the record gives the reason for each choice |
@@ -109,7 +108,7 @@ These changes are not part of the PR that adds this plan.
 
 | Task | Surface | Needs | Work | Proof |
 |---|---|---|---|---|
-| D14 | Tracked | D5, D10, D12 | Remove no-mistakes as the default delivery path from `AGENTS.md`, the scripts, and the brief additions. The new default is `direct-PR` with `commit-check`, a security scan, and reviewer proof. | An unregistered project gets `direct-PR`, and existing runs are complete |
+| D14 | Tracked | D10, D12 | Remove no-mistakes as the default delivery path from `AGENTS.md`, the scripts, and the brief additions. The new default is `direct-PR` with `commit-check`, a security scan, and reviewer proof. | An unregistered project gets `direct-PR`, and existing runs are complete |
 | D15 | Private | D14 | Change the delivery setting of each registered project. | The registry has no project with the old path |
 | D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. | A start without an item is refused, and a start without a card is permitted |
 | D17 | Private | D16 | The user approves the related changes in the private user rules. | The private rules and the tracked rules agree |
@@ -132,7 +131,7 @@ The personal Scrum Master owns the item, the product lead owns the design, and t
 
 | Task | Surface | Needs | Work | Proof |
 |---|---|---|---|---|
-| F1 | Private | C3, D5 | List the current panels, their real data, their states, and the ideas that were not completed. | The user confirms the list |
+| F1 | Private | C3 | List the current panels, their real data, their states, and the ideas that were not completed. | The user confirms the list |
 | F2 | Private | F1 | Design the spaces, tabs, Work, Decisions, Health, and Quality views in the current Herdr visual identity. | The user approves rendered images at computer and phone widths |
 | F3 | Private | F2, D10, D13, E2 | Build the approved views in small worker tasks. | The reviewer uses each view with real data and gives screenshots |
 | F4 | Private | F3 | Test the phone application with the permanent agents. | The user answers one decision and reads one result on the phone |

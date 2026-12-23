@@ -1683,6 +1683,23 @@ ROWS
 # (a) An unregistered/default project - no --branch-prefix passed at all - must
 # keep every generated ship mode's branch on the legacy "fm/<task-id>" name, byte
 # for byte, so every existing firstmate installation is unaffected.
+test_skill_gate_line_is_rendered_only_when_set() {
+  local home="$TMP_ROOT/skill-gate-home" out rc spec='first=ponytail ui=product-design end=ponytail-review'
+  mkdir -p "$home/data"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" gated repo --mode direct-PR --skill-gate "$spec" 2>&1); rc=$?
+  expect_code 0 "$rc" "a ship brief with a gate must scaffold (got: $out)"
+  out=$("$ROOT/bin/fm-skill-gate.sh" spec "$home/data/gated/brief.md")
+  [ "$out" = "$spec" ] || fail "the brief does not carry the gate line: '$out'"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" plain repo --mode direct-PR >/dev/null 2>&1 || fail "plain ship brief failed"
+  if grep -q 'Skill gate' "$home/data/plain/brief.md"; then fail "a brief with no --skill-gate must not change"; fi
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" bad repo --mode direct-PR --skill-gate 'last=x' 2>&1); rc=$?
+  expect_code 1 "$rc" "an invalid value must refuse (got: $out)"
+  [ ! -e "$home/data/bad" ] || fail "a refused scaffold left a data directory"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" scouted --scout --skill-gate "$spec" 2>&1); rc=$?
+  expect_code 1 "$rc" "a scout has no gate (got: $out)"
+  pass "fm-brief.sh: the skill gate line is rendered only for a ship task that asks"
+}
+
 test_ship_branch_prefix_defaults_to_legacy_fm() {
   local home id mode brief
   home="$TMP_ROOT/branch-prefix-default-home"
@@ -1942,6 +1959,7 @@ test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
 test_base_branch_is_rendered_and_bounded
 test_closes_is_rendered_only_when_set
+test_skill_gate_line_is_rendered_only_when_set
 test_ship_branch_prefix_defaults_to_legacy_fm
 test_ship_branch_prefix_override_is_consistent_across_modes
 test_ship_branch_prefix_empty_override_yields_bare_task_id

@@ -162,6 +162,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Typed holds and the Decisions panel read API | `bin/fm-captain-hold.sh`, `bin/fm-hold-spec-lib.sh`, the watcher, the fleet snapshot, and cleanup scripts |
 | Machine warning levels and `resource-guard`, opt-in with `config/machine-guard` | `bin/fm-capacity.sh`, `bin/fm-resource-limits-lib.sh`, `bin/fm-resource-guard.sh`, `bin/fm-spawn.sh`, `bin/fm-watch.sh`, `docs/configuration.md` |
 | Signed steering records, opt-in with `config/steer-signing` | `bin/fm-task-inbox-lib.sh`, `bin/fm-verify-steer.sh`, `bin/fm-brief.sh`, `docs/configuration.md` |
+| `skill-gate` for Claude ship workers, opt-in with a `Skill gate:` task line | `bin/fm-skill-gate.sh`, `bin/fm-spawn.sh`, `bin/fm-brief.sh`, `docs/architecture/agent-hierarchy.md` |
 
 ## Upstream rule - Active
 
