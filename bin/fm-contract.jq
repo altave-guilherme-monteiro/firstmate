@@ -1,3 +1,5 @@
+include "fm-form" {search: "./"};
+
 def contract_fields:
   ["schema", "version", "worker", "type", "task", "success", "delivery", "item", "priority",
    "references", "memory", "machine", "model", "effort", "skills", "tools", "hooks", "helper",
@@ -15,13 +17,7 @@ def body_fields: {
   "stop": ["reason"]
 };
 
-def shown: tojson | .[1:-1];
-def one_of($values): . as $value | any($values[]; . == $value);
-def matches($pattern): type == "string" and test($pattern);
-def text: matches("\\S");
 def texts: type == "array" and all(.[]; text);
-def one_line: text and (test("[[:cntrl:]\\x{061C}\\x{200E}\\x{200F}\\x{2028}-\\x{202E}\\x{2066}-\\x{2069}]") | not);
-def integer_from($least): type == "number" and . == floor and . >= $least;
 def record_values:
   type == "object" and all(.[]; if type == "string" then text else type | one_of(["number", "boolean"]) end);
 def task_name: matches("^[A-Za-z0-9][A-Za-z0-9._-]*\\z");
@@ -39,18 +35,6 @@ def run_name: key_name;
 def reviewer_type: matches("^reviewer@");
 def proof_outcomes: ["pass", "fail", "not-run"];
 def from_lead: one_of(["answer", "change", "fix-list", "stop"]);
-
-def need($at; $name; check; $reason):
-  if has($name) | not then "\($at).\($name): is necessary"
-  elif .[$name] | check then empty
-  else "\($at).\($name): \($reason)"
-  end;
-
-def may($at; $name; check; $reason):
-  select(has($name)) | need($at; $name; check; $reason);
-
-def only($at; $names):
-  (keys_unsorted - $names)[] | "\($at).\(tojson): is not a field";
 
 def members($at; $names; check; $reason):
   objects | only($at; $names), need($at; $names[]; check; $reason);
@@ -237,8 +221,6 @@ def message_problems($contract):
       body_problems($type; $contract)
   end;
 
-def single: if length == 1 then .[0] else "" end;
-
 ($ARGS.named.contract // [] | single) as $contract
 | $ARGS.named.message as $messages
 | [if $messages == null or $contract != null then $contract | contract_problems else empty end] as $unreadable
@@ -246,6 +228,4 @@ def single: if length == 1 then .[0] else "" end;
   elif $messages == null then []
   else [$messages | single | message_problems($contract)]
   end
-| if . == [] then empty
-  else map(. + "\n") | add | halt_error(1)
-  end
+| report
