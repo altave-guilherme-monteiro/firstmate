@@ -2336,6 +2336,39 @@ test_keep_ai_trailers_omits_attribution_settings_and_strip_hooks() {
   pass "keep-ai-trailers omits Claude attribution settings and the pane strip hooks"
 }
 
+test_commit_check_reaches_a_configured_ship_and_an_invalid_file_refuses_the_start() {
+  local rec id out status hooks proj
+  id=profile-commit-check-z28
+  rec=$(make_spawn_case profile-commit-check claude "$id")
+  read_case_record "$rec"
+  proj=$(basename "$PROJ_DIR")
+  printf 'project %s\ntimeout 30\nrun true\n' "$proj" > "$HOME_DIR/config/commit-check"
+  : > "$HOME_DIR/config/keep-ai-trailers"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "a ship with a commit-check section should start"$'\n'"$out"
+  hooks="$HOME_DIR/state/$id.git-hooks"
+  [ -f "$hooks/fm-commit-check" ] || fail "a configured project did not get the commit check"
+  assert_grep "run true" "$hooks/fm-commit-check" "the resolved checks are not in the hooks folder"
+
+  printf 'project %s\ntimeout 0\nrun true\n' "$proj" > "$HOME_DIR/config/commit-check"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id-bad" "$PROJ_DIR" 2>&1)
+  status=$?
+  expect_code 1 "$status" "an invalid commit-check file should refuse the start"
+  assert_contains "$out" "commit-check" "the refusal does not name the file"
+
+  id=profile-commit-check-other-z29
+  rec=$(make_spawn_case profile-commit-check-other claude "$id")
+  read_case_record "$rec"
+  printf 'project other\ntimeout 30\nrun true\n' > "$HOME_DIR/config/commit-check"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" 2>&1)
+  status=$?
+  expect_code 0 "$status" "a ship without a section should start"$'\n'"$out"
+  [ ! -e "$HOME_DIR/state/$id.git-hooks/fm-commit-check" ] || fail "a project without a section got the commit check"
+  pass "a ship gets commit-check from config/commit-check, and an invalid file refuses the start"
+}
+
 test_keep_ai_trailers_reaches_secondmate_crew_launches() {
   local rec sm_rec sm_id crew_id sm out status launch
   sm_id=profile-keep-attribution-sm-z26
@@ -3110,6 +3143,7 @@ test_claude_secondmate_launch_omits_task_control_channel_authority
 test_claude_long_launch_is_delivered_intact
 test_claude_crewmate_launch_carries_the_attribution_policy
 test_keep_ai_trailers_omits_attribution_settings_and_strip_hooks
+test_commit_check_reaches_a_configured_ship_and_an_invalid_file_refuses_the_start
 test_keep_ai_trailers_reaches_secondmate_crew_launches
 test_claude_secondmate_launch_carries_the_attribution_policy
 test_active_dispatch_profile_does_not_block_secondmate_launch
