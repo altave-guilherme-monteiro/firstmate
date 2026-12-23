@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Observe published contributions owned by this home's durable task records.
-# shellcheck source-path=SCRIPTDIR
 #
 # Usage:
 #   fm-contributions.sh snapshot <input.json> [--all]

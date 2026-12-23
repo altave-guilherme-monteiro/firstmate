@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# shellcheck source-path=SCRIPTDIR disable=SC2016
 # Behavior tests for the home of a generated check file: a copied home runs its
 # own checks with its own code, and a check file from before that rule still runs.
 set -u
@@ -42,8 +41,8 @@ put_stand_ins() {
   local root=$1 label=$2 name
   for name in $SCRIPTS; do
     rm -f "$root/bin/$name.sh"
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s %%s %%s\\n" %q %q "$FM_HOME" "${FM_STATE_OVERRIDE:-none}" >> "$CHECK_LOG"\n' \
-      "$label" "$name" > "$root/bin/$name.sh"
+    printf '%s\n' '#!/usr/bin/env bash' \
+      "printf '%s %s %s %s\\n' '$label' '$name' \"\$FM_HOME\" \"\${FM_STATE_OVERRIDE:-none}\" >> \"\$CHECK_LOG\"" > "$root/bin/$name.sh"
     chmod +x "$root/bin/$name.sh"
   done
 }

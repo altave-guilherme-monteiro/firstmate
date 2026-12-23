@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Follow only PRs/MRs the captain explicitly asks about, without inventing a task.
-# shellcheck source-path=SCRIPTDIR
 # Usage: fm-pr-follow.sh add <url> --requested <captain-words>
 #        fm-pr-follow.sh remove <url> | list | arm | poll
 # config/pr-follow is opt-in, absent by default. add requires a live model-free
