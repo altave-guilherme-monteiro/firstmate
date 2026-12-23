@@ -1648,6 +1648,129 @@ EOF
   pass "secondmate teardown retires empty homes and releases routing"
 }
 
+test_secondmate_teardown_clears_lead_residue_from_the_returned_slot() {
+  local home subhome fakebin log lease fmroot rc case_name
+  for case_name in clears keeps-unremovable; do
+    home="$TMP_ROOT/residue-$case_name-home"
+    subhome="$TMP_ROOT/residue-$case_name-subhome"
+    fmroot="$TMP_ROOT/residue-$case_name-fmroot"
+    make_firstmate_git_root "$fmroot"
+    git -C "$fmroot" worktree add --quiet --detach "$subhome" HEAD
+    mkdir -p "$home/state" "$home/data" "$subhome/state" "$subhome/data" "$subhome/config"
+    printf 'domain\n' > "$subhome/.fm-secondmate-home"
+    printf 'private\n' > "$subhome/data/backlog.md"
+    cat > "$home/state/domain.meta" <<EOF
+window=firstmate:fm-domain
+worktree=$subhome
+project=$subhome
+harness=echo
+kind=secondmate
+mode=secondmate
+yolo=off
+home=$subhome
+projects=alpha
+EOF
+    printf '%s\n' '- domain - design domain (home: '"$subhome"'; scope: design domain; projects: alpha; added 2026-06-22)' > "$home/data/secondmates.md"
+    fakebin=$(make_fake_tmux "$TMP_ROOT/residue-$case_name-fake")
+    log="$TMP_ROOT/residue-$case_name-fake/tmux.log"
+    lease="$TMP_ROOT/residue-$case_name-fake/lease"
+    printf 'domain\n' > "$lease"
+    rc=0
+    if [ "$case_name" = clears ]; then
+      PATH="$fakebin:$PATH" FM_ROOT_OVERRIDE="$fmroot" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" \
+        FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/residue-$case_name-fake/pane.txt" FM_FAKE_TREEHOUSE_LEASE_FILE="$lease" \
+        FM_FAKE_TREEHOUSE_RETURN_KEEP=1 \
+        "$ROOT/bin/fm-teardown.sh" domain >/dev/null 2>"$TMP_ROOT/residue-$case_name-fake/err" || rc=$?
+      [ "$rc" -eq 0 ] || fail "teardown of a lead whose slot stays in the pool failed (rc=$rc)"$'\n'"$(cat "$TMP_ROOT/residue-$case_name-fake/err")"
+      [ -d "$subhome" ] || fail "the returned slot should stay in the pool"
+      [ ! -e "$subhome/.fm-secondmate-home" ] || fail "the returned slot kept the lead marker"
+      [ ! -e "$subhome/data" ] || fail "the returned slot kept the lead's data directory"
+      [ ! -e "$subhome/state" ] || fail "the returned slot kept the lead's state directory"
+      [ ! -e "$subhome/config" ] || fail "the returned slot kept the lead's config directory"
+    else
+      [ "$(id -u)" -ne 0 ] || continue
+      PATH="$fakebin:$PATH" FM_ROOT_OVERRIDE="$fmroot" FM_HOME="$home" FM_FAKE_TMUX_LOG="$log" \
+        FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/residue-$case_name-fake/pane.txt" FM_FAKE_TREEHOUSE_LEASE_FILE="$lease" \
+        FM_FAKE_TREEHOUSE_RETURN_KEEP=1 FM_FAKE_TREEHOUSE_RETURN_READONLY=1 \
+        "$ROOT/bin/fm-teardown.sh" domain >/dev/null 2>"$TMP_ROOT/residue-$case_name-fake/err" || rc=$?
+      chmod u+w "$subhome"
+      [ "$rc" -eq 4 ] || fail "an uncleared lead residue should report a lost slot (rc=$rc)"$'\n'"$(cat "$TMP_ROOT/residue-$case_name-fake/err")"
+      grep -F "private paths" "$TMP_ROOT/residue-$case_name-fake/err" >/dev/null \
+        || fail "the lost-slot warning did not explain the residue"
+      grep -F "$subhome/.fm-secondmate-home" "$TMP_ROOT/residue-$case_name-fake/err" >/dev/null \
+        || fail "the lost-slot warning did not name the marker"
+    fi
+  done
+  pass "secondmate teardown clears a retired lead's private paths from the returned slot and names any it cannot clear"
+}
+
+make_residue_slot() {  # <name>
+  local slot="$TMP_ROOT/blocker-$1/slot" origin="$TMP_ROOT/blocker-$1/origin"
+  make_firstmate_git_root "$slot"
+  fm_git_init_commit "$origin"
+  mkdir -p "$slot/data" "$slot/state" "$slot/config" "$slot/projects"
+  printf 'domain\n' > "$slot/.fm-secondmate-home"
+  printf 'private\n' > "$slot/data/backlog.md"
+  git clone -q "$origin" "$slot/projects/alpha"
+  printf '%s\n' "$slot"
+}
+
+clear_residue_slot() {  # <slot>
+  bash -c '. "$1/bin/fm-lead-residue-lib.sh"; fm_lead_residue_clear "$2"' _ "$ROOT" "$1"
+}
+
+commit_in() {  # <repo> <message>
+  git -C "$1" -c user.name='Firstmate Tests' -c user.email='tests@example.invalid' commit -q --allow-empty -m "$2"
+}
+
+test_lead_residue_clear_refuses_unlanded_live_and_unknown_paths() {
+  local slot case_name out rc path
+  for case_name in dirty-clone unpushed stash no-remote linked-dirty linked-unpushed plain-entry \
+    repo-in-data task-record live-lock symlink not-a-directory; do
+    slot=$(make_residue_slot "$case_name")
+    case "$case_name" in
+      dirty-clone) printf 'work\n' > "$slot/projects/alpha/work.txt" ;;
+      unpushed) commit_in "$slot/projects/alpha" unpushed ;;
+      stash)
+        printf 'work\n' > "$slot/projects/alpha/work.txt"
+        git -C "$slot/projects/alpha" -c user.name=t -c user.email=t@example.invalid stash push -q -u
+        ;;
+      no-remote) git -C "$slot/projects/alpha" remote remove origin ;;
+      linked-dirty)
+        git -C "$slot/projects/alpha" worktree add -q --detach "$slot-linked" HEAD
+        printf 'work\n' > "$slot-linked/work.txt"
+        ;;
+      linked-unpushed)
+        git -C "$slot/projects/alpha" worktree add -q --detach "$slot-linked" HEAD
+        commit_in "$slot-linked" detached
+        ;;
+      plain-entry) printf 'notes\n' > "$slot/projects/notes.txt" ;;
+      repo-in-data) fm_git_init_commit "$slot/data/scratch" ;;
+      task-record) printf 'kind=ship\n' > "$slot/state/t1.meta" ;;
+      live-lock) printf '%s\n' "$$" > "$slot/state/.lock" ;;
+      symlink) mv "$slot/config" "$slot-config"; ln -s "$slot-config" "$slot/config" ;;
+      not-a-directory) rmdir "$slot/config"; printf 'x\n' > "$slot/config" ;;
+    esac
+    rc=0
+    out=$(clear_residue_slot "$slot") || rc=$?
+    [ "$rc" -eq 1 ] || fail "$case_name: the clear did not refuse (rc=$rc)"$'\n'"$out"
+    for path in .fm-secondmate-home data/backlog.md state config projects/alpha; do
+      [ -e "$slot/$path" ] || fail "$case_name: a refused clear removed $path"
+    done
+    assert_contains "$out" "$slot/" "$case_name: the refusal named no path"
+  done
+
+  slot=$(make_residue_slot landed)
+  printf '999999999\n' > "$slot/state/.lock"
+  git -C "$slot/projects/alpha" worktree add -q --detach "$slot-linked" HEAD
+  out=$(clear_residue_slot "$slot") || fail "landed: a clean, pushed home was not cleared"$'\n'"$out"
+  for path in .fm-secondmate-home data state config projects; do
+    [ ! -e "$slot/$path" ] || fail "landed: $path was not cleared"
+  done
+  [ -e "$slot/AGENTS.md" ] || fail "landed: a tracked file was removed"
+  pass "the lead residue clear removes nothing while a path holds unlanded work, live work, or an unknown thing"
+}
+
 # A second mate's status log relays child outcomes, so a merged child PR there
 # must never let the supervision branch retire the mate itself.
 test_branch_actor_cannot_retire_secondmate() {
@@ -3175,6 +3298,8 @@ test_secondmate_spawn_requires_seeded_matching_home
 test_secondmate_spawn_refuses_operational_dirs_outside_subhome
 test_fm_send_refuses_bare_window_without_home_meta
 test_secondmate_teardown_retires_empty_home
+test_secondmate_teardown_clears_lead_residue_from_the_returned_slot
+test_lead_residue_clear_refuses_unlanded_live_and_unknown_paths
 test_branch_actor_cannot_retire_secondmate
 test_secondmate_teardown_refuses_ambiguous_and_mismatched_registry_bindings
 test_secondmate_teardown_sweeps_process_events_before_removal
