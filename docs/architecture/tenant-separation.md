@@ -68,6 +68,15 @@ The launcher adds only these paths:
 - The task folder, the steering inbox, the launch message, and the scripts of the Orchestrator, which are read-only.
 - For a Scrum Master, its home.
 
+A tenant start does not support symbolic links in the paths that the launcher gives to the session.
+These are the home path, the code folder, the account folder, the paths on the list, the copy, its `.git` entry, the protected Git files, the task folder, and each start file, such as `machine-guard`.
+Git reports the path of its data folder with each link resolved, and the launcher uses that path.
+The start is refused when one of these paths has a link in a part of it.
+The launcher opens each path one part at a time, without following a link, and mounts that open file or folder.
+The first process in the limit compares each of these mounts with the device and file number of the opened file or folder, before the command runs.
+When one is different, or when `bwrap` cannot mount it, the start stops.
+A link inside a folder that the session sees, for example in a tool folder, is not such a path.
+
 A new credential that is on no list is therefore not visible to a session of either tenant.
 A new store folder and a new digest note in a folder that is not on the list are also not visible.
 
@@ -142,8 +151,13 @@ It writes only the files of its own task.
 | Worker runtime | `claude` | All others. Their login files, connectors, and browser tools have no proof in the limit. |
 | Launch command | The template of the runtime | A raw command, because its content is unknown |
 | Terminal backend | `tmux`, `hc` | `t3code`, because its server starts the agent. All others, because the detection of a running agent has no proof there. |
-| Host | Linux with `bwrap` and user namespaces | A host without them, and a host with its own managed settings of Claude |
+| Host | Linux with user namespaces and a `bwrap` that has `--ro-bind-fd` | A host without them, and a host with its own managed settings of Claude |
 | Lead on another machine | - | A Scrum Master on a remote route |
+
+The `bwrap` option `--ro-bind-fd` is in upstream 0.10.0, with a backport in 0.6.3 (https://github.com/containers/bubblewrap/releases).
+The start check tests that the option exists, and not the version number, because some distributions add it to an older version.
+The option alone is not sufficient: such a version can read the path of the opened file again and mount a different file, with no error.
+The comparison in the limit stops that start.
 
 Real sessions prove `tmux` and `hc`.
 The proof of a new start of an existing task is from `tmux` only.
