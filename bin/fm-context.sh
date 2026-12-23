@@ -276,7 +276,7 @@ release_write() {
 require_committed_claims() {
   local changed
   [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || return 0
-  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims") \
+  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*') \
     || die "cannot read the store repository"
   [ -z "$changed" ] || die "a claim changed without this script; commit or revert it: $changed"
 }

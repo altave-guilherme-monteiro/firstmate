@@ -207,7 +207,12 @@ test_add_refuses_an_equal_claim() {
   commit_store
   refuses "was this claim, and it is replaced" "a replaced claim" add "$SUBJECT" kind=fact how=told origin=user \
     claim='The packer version of the demo project is 4.2.'
-  pass "add refuses an equal claim"
+
+  write_note "$CLAIMS_DIR/c7d03b16" fact "A hand changed the words of this claim." "" '+ 2026-01-01 told user'
+  commit_store
+  refuses "in use by a different claim" "a key with other words" add "$SUBJECT" kind=fact how=told origin=user \
+    claim='The packer version of the demo project is 4.2.'
+  pass "add refuses an equal claim and a key that is in use"
 }
 
 repeat() {
@@ -499,6 +504,8 @@ test_a_write_commits_only_its_own_files() {
     add "$SUBJECT" kind=fact how=told origin=user claim='The linter is fast now.'
   refuses "$CLAIMS_DIR/$id.md" "set after a hand change names the file" set personal/items/x source=user
   git -C "$STORE" checkout -q -- "$CLAIMS_DIR"
+  : > "$STORE/$CLAIMS_DIR/.DS_Store"
+  told fact 'The tester is fast now.' >/dev/null || fail "a hidden file is not a claim and blocks no write"
 
   mkdir -p "$WORLD/outside"
   ln -s "$WORLD/outside" "$STORE/personal/claims/linked"
