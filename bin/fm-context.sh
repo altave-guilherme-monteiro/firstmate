@@ -16,6 +16,10 @@ TOP_FOLDERS='work|personal|kpi'
 KEY_PATTERN="^($TOP_FOLDERS)(/[A-Za-z0-9_][A-Za-z0-9._-]*)+\$"
 FOLDER_PATTERN="^($TOP_FOLDERS)(/[A-Za-z0-9_][A-Za-z0-9._-]*)*\$"
 FIELD_PATTERN='^[A-Za-z_][A-Za-z0-9_-]*$'
+CLAIMS_SCRIPT="$SCRIPT_DIR/fm-context-claims.py"
+CLAIM_TENANTS='work|personal'
+CLAIM_KEY_PATTERN="^($CLAIM_TENANTS)/claims/"
+SHORT_CLAIM_PATTERN="^($CLAIM_TENANTS)/[0-9a-f]{8}\$"
 
 usage() {
   cat <<'USAGE'
@@ -27,10 +31,19 @@ its path in the store without ".md". The front matter fields are the values.
 
 Usage:
   fm-context.sh get <key> [<field>]
-      Print the note, or only the value of one field.
+      Print the note, or only the value of one field. For a claim, print
+      "level: <level>" above the note. A claim also has the short key
+      <tenant>/<id>.
   fm-context.sh set <key> source=<source> [<field>=<value>...]
       Create the note, or replace the named fields. Other fields and the body
       stay. Each write makes one Git commit.
+  fm-context.sh add <tenant>/<subject> kind=<kind> claim=<sentence> how=<how>
+      origin=<origin> [date=] [note=] [valid_from=] [review_by=]
+      Write one claim as one note, in one Git commit.
+  fm-context.sh brief <tenant>/<subject> [limit=<tokens>]
+      Print one line for each current claim of the subject, the disputed
+      claims first. The limit is 1500 tokens without a value, at one token for
+      each three bytes. "N more" counts the claims that do not fit.
   fm-context.sh list [<folder>]
       Print all keys, or the keys below one folder.
   fm-context.sh check
@@ -42,12 +55,29 @@ Rules:
   path, no hidden segment and no symbolic link.
   Each set needs a source= value. A value is one line.
   state= is one of next, doing, waiting, proof, done or dropped.
-  set writes only below the top folder that the scope= line names.
+  set writes only below the top folder that the scope= line names, and never
+  below claims/.
+  list prints claims only of the tenant that the scope= line names.
+  A write is refused while a file below claims/ of that tenant has a change
+  without a commit. A write first repairs an earlier interrupted claim write.
+
+Claims (docs/architecture/knowledge-base.md owns the form and the level):
+  A claim is in <tenant>/claims/<subject>/<id>.md. <tenant> is work or
+  personal, and it is equal to scope= for add, brief and get.
+  <subject> has a note <tenant>/subjects/<subject>.md, which set makes.
+  kind=   fact, decision, lesson ("When X, do Y, because Z") or question ("?").
+  claim=  one sentence, 200 characters at most.
+  how=    seen (needs a task: or https: origin and note="<check> => <result>"),
+          told or heard.
+  origin= an https: link, task:<id>/<path>, user or note:<label>.
+  add refuses a claim that is equal to one in the store, a possible secret, a
+  control character, a date after today, and a decision or lesson without
+  "because", except a lesson with a task: origin.
 
 Config, private and local, in $FM_HOME/config/context-store (or below
 FM_CONFIG_OVERRIDE). Blank lines and "#" lines are ignored:
   path=<absolute path of the store repository>
-  scope=<work|personal|kpi>    necessary for set only
+  scope=<work|personal|kpi>    necessary for set, add, brief and a claim
 
 Exit status: 0 success, 1 refusal or defects, 2 incorrect usage.
 USAGE
@@ -113,12 +143,35 @@ has_front_matter() {
        END { exit !closed }' "$1"
 }
 
+claims() {
+  command -v python3 >/dev/null 2>&1 || die "python3 is necessary for claims"
+  python3 -I -X utf8 "$CLAIMS_SCRIPT" "$@"
+}
+
+require_claim_tenant() {
+  [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || die "a claim needs scope=work or scope=personal in $CONFIG_FILE"
+  [ "$1" = "$SCOPE" ] || die "the tenant is outside the scope '$SCOPE' of this home: $1"
+}
+
+is_claim_reference() {
+  [[ $1 =~ $CLAIM_KEY_PATTERN ]] || { [[ $1 =~ $SHORT_CLAIM_PATTERN ]] && [ ! -e "$STORE/$1.md" ]; }
+}
+
 cmd_get() {
+  local key level="" found
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
   load_config
-  resolve_note "$1"
-  [ -f "$NOTE_FILE" ] || die "no note for the key: $1"
+  key=$1
+  if is_claim_reference "$key"; then
+    require_claim_tenant "${key%%/*}"
+    found=$(claims locate "$STORE" "$key") || exit 1
+    key=${found%$'\t'*}
+    level=${found#*$'\t'}
+  fi
+  resolve_note "$key"
+  [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
   if [ "$#" -eq 1 ]; then
+    [ -z "$level" ] || printf 'level: %s\n' "$level"
     cat -- "$NOTE_FILE"
     return
   fi
@@ -134,7 +187,7 @@ cmd_get() {
       exit
     }
     END { exit !found }
-  ' "$NOTE_FILE" || die "no field '$2' in $1"
+  ' "$NOTE_FILE" || die "no field '$2' in $key"
 }
 
 require_scope() {
@@ -220,6 +273,26 @@ release_write() {
   fm_lock_release "$LOCK_DIR"
 }
 
+require_committed_claims() {
+  local changed
+  [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || return 0
+  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims") \
+    || die "cannot read the store repository"
+  [ -z "$changed" ] || die "a claim changed without this script; commit or revert it: $changed"
+}
+
+lock_store() {
+  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir) || die "cannot read the store repository"
+  LOCK_DIR="$git_dir/fm-context.lock"
+  PAIRS_FILE=""
+  NEW_FILE=""
+  BACKUP_FILE=""
+  fm_lock_acquire_wait "$LOCK_DIR" || die "cannot lock the store"
+  trap release_write EXIT
+  [ ! -e "$git_dir/fm-context.pending" ] || claims repair "$STORE" "$git_dir" || exit 1
+  require_committed_claims
+}
+
 cmd_set() {
   local key git_dir
   [ "$#" -ge 1 ] || usage_error
@@ -228,15 +301,9 @@ cmd_set() {
   load_config
   resolve_note "$key"
   require_scope "$key"
+  [[ ! $key =~ $CLAIM_KEY_PATTERN ]] || die "set does not write below claims/; use add: $key"
   require_valid_pairs "$@"
-
-  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir) || die "cannot read the store repository"
-  LOCK_DIR="$git_dir/fm-context.lock"
-  PAIRS_FILE=""
-  NEW_FILE=""
-  BACKUP_FILE=""
-  fm_lock_acquire_wait "$LOCK_DIR" || die "cannot lock the store"
-  trap release_write EXIT
+  lock_store
 
   resolve_note "$key"
   [ ! -f "$NOTE_FILE" ] || has_front_matter "$NOTE_FILE" \
@@ -257,6 +324,29 @@ cmd_set() {
   fi
 }
 
+cmd_add() {
+  local tenant subject git_dir
+  [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
+  tenant=${1%%/*}
+  subject=${1#*/}
+  shift
+  load_config
+  require_claim_tenant "$tenant"
+  lock_store
+  claims add "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$subject" "$@"
+}
+
+cmd_brief() {
+  local tenant subject
+  [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
+  tenant=${1%%/*}
+  subject=${1#*/}
+  shift
+  load_config
+  require_claim_tenant "$tenant"
+  claims brief "$STORE" "$tenant" "$subject" "$@"
+}
+
 cmd_list() {
   local folder
   [ "$#" -le 1 ] || usage_error
@@ -269,7 +359,8 @@ cmd_list() {
   fi
   (cd "$STORE" && find "./$folder" -name '.?*' -prune -o -type f -name '*.md' -print) \
     | sed 's|^\./||; s|\.md$||' \
-    | awk -v pattern="$KEY_PATTERN" '$0 ~ pattern' \
+    | awk -v pattern="$KEY_PATTERN" -v claim="$CLAIM_KEY_PATTERN" -v own="$SCOPE/claims/" \
+      '$0 ~ pattern && ($0 !~ claim || index($0, own) == 1)' \
     | LC_ALL=C sort
 }
 
@@ -299,22 +390,33 @@ note_defects() {
   ' "$1"
 }
 
+claim_defects_of() {
+  printf '%s\n' "$CLAIM_DEFECTS" | awk -F '\t' -v key="$1" '$1 == key { print $2 }'
+}
+
 entry_defects() {
   if [ -L "$STORE/$1" ]; then
     echo "symbolic link"
   elif ! valid_key "$2"; then
     echo "invalid key or folder"
+  elif [[ $2 =~ $CLAIM_KEY_PATTERN ]]; then
+    claim_defects_of "$2"
   else
     note_defects "$STORE/$1"
   fi
 }
 
 cmd_check() {
-  local entries path key defects found=0
+  local entries path key defects claim_keys found=0
   [ "$#" -eq 0 ] || usage_error
   load_config
   entries=$(cd "$STORE" && find . -name '.?*' -prune -o \( -type l -o -type f -name '*.md' \) -print | LC_ALL=C sort) \
     || die "cannot read the store"
+  CLAIM_DEFECTS=""
+  claim_keys=$(printf '%s\n' "$entries" | sed -n 's|^\./\(.*\)\.md$|\1|p' | grep -E "$CLAIM_KEY_PATTERN")
+  if [ -n "$claim_keys" ]; then
+    CLAIM_DEFECTS=$(printf '%s\n' "$claim_keys" | claims defects "$STORE") || die "cannot read the claims"
+  fi
   while IFS= read -r path; do
     [ -n "$path" ] || continue
     path=${path#./}
@@ -328,7 +430,7 @@ cmd_check() {
 }
 
 case "${1:-}" in
-  get|set|list|check)
+  get|set|add|brief|list|check)
     verb=$1
     shift
     "cmd_$verb" "$@"

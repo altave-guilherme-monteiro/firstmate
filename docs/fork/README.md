@@ -154,7 +154,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Trace context to otel-cli | `bin/` otel-cli consumer |
 | User preference files change only by explicit instruction | `AGENTS.md`, `.agents/skills/stow/` |
 | Brief additions | `docs/fork/brief-include.md` |
-| Context store script | `bin/fm-context.sh`, `docs/configuration.md` |
+| Context store script | `bin/fm-context.sh`, `bin/fm-context-claims.py`, `docs/configuration.md` |
 | Tenant separation, opt-in with `config/tenants` | `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `bin/fm-spawn.sh`, `bin/fm-config-inherit-lib.sh`, `docs/configuration.md` |
 | Lead charter templates and worker types | `docs/fork/charters/`, `docs/fork/worker-types/` |
 | Affected-only pull request CI for each behaviour test lane (`--affected`, `--ci-scope`) | `bin/fm-test-run.sh`, `.github/workflows/ci.yml`, `docs/fm-test-portable-shards.md` |

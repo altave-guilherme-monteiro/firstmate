@@ -1,6 +1,6 @@
 # 0009 - Knowledge base of single claims
 
-Status: proposed on 2026-12-23. The build is planned.
+Status: proposed on 2026-12-23. Task B6 is built, and the other build tasks are planned.
 [`../architecture/knowledge-base.md`](../architecture/knowledge-base.md) owns the design, the measurements, and the points that the user decided.
 This record owns only the reasons.
 
@@ -128,11 +128,22 @@ The user decided that an import accepts a decision without a reason. The same ru
 | Only Bash and `awk` | One language | The words of Portuguese need tables for accents, and versions of `awk` are different. |
 | A new Python tool | One language | Two writers of one store |
 
+## Decision 15 - A brief has a limit
+
+The Orchestrator decided this on 2026-12-23.
+A subject with 300 claims of 46 characters gives 5617 tokens with the byte-pair table, and 6613 with bytes divided by 3.
+
+| Option | Advantages | Disadvantages |
+|---|---|---|
+| **The limit of `find`, with 1500 tokens without a value and disputed claims first, selected** | A large subject cannot fill the context of an agent. The rule is the same as in `find`. | The reader must see the `N more` line and ask for more. |
+| No limit | No claim is absent. | A large subject costs many tokens in each session. |
+| A maximum number of claims in a subject | Subjects stay small. | It refuses true claims, and an import needs more subjects. |
+
 ## Consequences
 
 - The Scrum Master must decide at each refusal. This is the cost of one place for each fact.
 - Items, projects, recurring tasks, and `kpi/` do not change.
 - The Orchestrator carries proposed claims with the present messages. The user decided this, and no new mechanism exists.
-- A brief never cuts its list, so a subject with many long claims costs more than 1500 tokens.
+- A brief cuts its list at its limit, so a reader of a large subject must ask for more claims.
 - A confirmed lesson changes a rule only through a PR.
 - The notes of a lead can still repeat a claim, because no check reads them. The user accepted this.
