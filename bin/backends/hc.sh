@@ -57,6 +57,8 @@
 . "$FM_BACKEND_LIB_DIR/fm-agent-process-lib.sh"
 # shellcheck source=bin/fm-resource-limits-lib.sh
 . "$FM_BACKEND_LIB_DIR/fm-resource-limits-lib.sh"
+# shellcheck source=bin/fm-timeout-lib.sh
+. "$FM_BACKEND_LIB_DIR/fm-timeout-lib.sh"
 
 # The default floor covers the adapter without terminal retention.
 FM_BACKEND_HC_MIN_VERSION=0.1.14
@@ -64,6 +66,9 @@ FM_BACKEND_HC_KEEP_MIN_VERSION=0.1.15
 
 # The one protocol generation this adapter speaks.
 FM_BACKEND_HC_GENERATION=1
+
+FM_BACKEND_HC_CALL_SECS=${FM_HC_CALL_TIMEOUT:-10}
+case "$FM_BACKEND_HC_CALL_SECS" in ''|0*|*[!0-9]*) FM_BACKEND_HC_CALL_SECS=10 ;; esac
 
 # The hc session a new task is created on: the caller's HC_SESSION, else hc's
 # own default session name.
@@ -140,10 +145,10 @@ fm_backend_hc_env_run() {  # <session> <args...>
     return 1
   }
   if [ -n "${FM_HC_SOCKET:-}" ]; then
-    env -u HC_TERMINAL_ID -u HC_TERMINAL_SOCKET -u HC_SCOPE \
+    fm_run_timed "$FM_BACKEND_HC_CALL_SECS" env -u HC_TERMINAL_ID -u HC_TERMINAL_SOCKET -u HC_SCOPE \
       HC_SESSION="$session" HC_SOCKET="$FM_HC_SOCKET" "$bin" "$@"
   else
-    env -u HC_TERMINAL_ID -u HC_TERMINAL_SOCKET -u HC_SCOPE -u HC_SOCKET \
+    fm_run_timed "$FM_BACKEND_HC_CALL_SECS" env -u HC_TERMINAL_ID -u HC_TERMINAL_SOCKET -u HC_SCOPE -u HC_SOCKET \
       HC_SESSION="$session" "$bin" "$@"
   fi
 }
@@ -455,13 +460,19 @@ fm_backend_hc_send_text_submit() {  # <target> <text> <retries> <enter-sleep> <s
   fm_backend_hc_target_ready "$target" "$expected" || { printf 'send-failed'; return 0; }
   wait_secs=$(awk -v r="$retries" -v s="$sleep_s" 'BEGIN { v = r * s; if (v < 1) v = 1; printf "%d", (v == int(v) ? v : int(v) + 1) }' 2>/dev/null)
   case "$wait_secs" in ''|*[!0-9]*|0) wait_secs=1 ;; esac
-  out=$(fm_backend_hc_cli "$FM_BACKEND_HC_SESSION" send --json "$FM_BACKEND_HC_ADDRESS" \
+  out=$(FM_BACKEND_HC_CALL_SECS=$((FM_BACKEND_HC_CALL_SECS + wait_secs)) \
+    fm_backend_hc_cli "$FM_BACKEND_HC_SESSION" send --json "$FM_BACKEND_HC_ADDRESS" \
     --wait --timeout "$wait_secs" -- "$text" 2>&1)
   rc=$?
   case "$rc" in
     0) ;;
     9)
       echo "error: hc send refused $target - the terminal is blocked waiting on input (never forced): $out" >&2
+      printf 'unknown'
+      return 0
+      ;;
+    124|137)
+      echo "error: hc send to $target gave no answer in time; the text may still arrive, so read the terminal before you send it again" >&2
       printf 'unknown'
       return 0
       ;;
@@ -554,6 +565,43 @@ EOF
   fm_backend_hc_group_has_agent "$pid" && { printf 'alive'; return 0; }
   [ "$class" != shell ] || { printf 'dead'; return 0; }
   printf 'ambiguous'
+}
+
+fm_backend_hc_process_has_env() {  # <pid> <NAME=value>
+  if [ -r "/proc/$1/environ" ]; then
+    grep -qxF -- "$2" < <(tr '\0' '\n' 2>/dev/null < "/proc/$1/environ")
+  else
+    grep -qxF -- "$2" < <(LC_ALL=C ps -Eww -o command= -p "$1" 2>/dev/null | tr ' ' '\n')
+  fi
+}
+
+fm_backend_hc_agent_has_env() {  # <target> <NAME=value>
+  local pid pgid member
+  pid=$(fm_backend_hc_get "$1" | jq -r '.foreground.pid // empty' 2>/dev/null)
+  case "$pid" in ''|*[!0123456789]*) return 1 ;; esac
+  fm_backend_hc_process_has_env "$pid" "$2" && return 0
+  pgid=$(LC_ALL=C ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
+  [ -n "$pgid" ] || return 1
+  while read -r member; do
+    fm_backend_hc_process_has_env "$member" "$2" && return 0
+  done < <(LC_ALL=C ps -A -o pid=,pgid= 2>/dev/null | awk -v group="$pgid" '$2 == group { print $1 }')
+  return 1
+}
+
+fm_backend_hc_terminal_agent() {  # <target> <NAME=value> -> pid
+  local pid tty member comm args
+  pid=$(fm_backend_hc_get "$1" | jq -r '.foreground.pid // empty' 2>/dev/null)
+  case "$pid" in ''|*[!0123456789]*) return 1 ;; esac
+  tty=$(LC_ALL=C ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
+  case "$tty" in ''|'?'*) return 1 ;; esac
+  while read -r member comm; do
+    fm_backend_hc_process_has_env "$member" "$2" || continue
+    args=$(LC_ALL=C ps -o args= -p "$member" 2>/dev/null) || continue
+    [ "$(fm_agent_process_classify "$comm" "${args%% *}" "$args" "$member")" = agent ] || continue
+    printf '%s' "$member"
+    return 0
+  done < <(LC_ALL=C ps -o pid=,comm= -t "$tty" 2>/dev/null)
+  return 1
 }
 
 # fm_backend_hc_group_has_agent: whether any other process in <pid>'s process

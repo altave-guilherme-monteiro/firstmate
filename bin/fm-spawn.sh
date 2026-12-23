@@ -2696,7 +2696,12 @@ if [ "$RELAUNCH" -eq 1 ]; then
     esac
   fi
   case "$RELAUNCH_STATE" in
-    dead) ;;
+    dead)
+      ! suspended=$(fm_backend_agent_suspended "$BACKEND" "$RELAUNCH_META") || {
+        echo "error: task $ID: $suspended. Nothing is started" >&2
+        exit 1
+      }
+      ;;
     missing) RELAUNCH_REBIND=1 ;;
     *)
       echo "error: task $ID's endpoint reads '$RELAUNCH_STATE'; a relaunch requires a positively agent-free endpoint (stop the agent first with bin/fm-control.sh $ID exit)" >&2
@@ -2799,6 +2804,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     HERDR_WORKSPACE_ID=$(fm_meta_get "$RELAUNCH_META" herdr_workspace_id)
     HERDR_TAB_ID=$(fm_meta_get "$RELAUNCH_META" herdr_tab_id)
     HERDR_PANE_ID=$(fm_meta_get "$RELAUNCH_META" herdr_pane_id)
+  fi
+  if [ "$BACKEND" = hc ]; then
+    HC_SES=$(fm_meta_get "$RELAUNCH_META" hc_session)
+    HC_TERMINAL=$(fm_meta_get "$RELAUNCH_META" hc_terminal)
   fi
   if [ "$BACKEND" = rex ]; then
     FM_REX_TASK_SESSION_ID=$(fm_meta_get "$RELAUNCH_META" rex_session_id)
@@ -8184,6 +8193,18 @@ if [ -n "$WORKER_ACCOUNT" ]; then
   esac
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
+fi
+if [ "$BACKEND" = hc ]; then
+  if [ "$RAW_LAUNCH" -eq 0 ] && [ "$HARNESS" = polytoken ]; then
+    LAUNCH=${LAUNCH/done; env /done; FM_AGENT_LAUNCH=$SPAWN_GEN env }
+  elif [ "$RAW_LAUNCH" -eq 0 ]; then
+    LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH"
+  else
+    case "$RAW_COMMAND" in
+      *[\;\&\|]* | *$'\n'* | \(*) ;;
+      *) LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH" ;;
+    esac
+  fi
 fi
 # Like CLAUDE_CONFIG_DIR above, FM_HOME cannot be left to pane inheritance:
 # every worker gets its home explicitly, or its bin/*.sh scripts fall back to
