@@ -833,7 +833,7 @@ test_a_path_that_cannot_be_used_refuses_the_start() {
   home_set '.claude = {pluginHooks: {"guard@example": {PreToolUse: [{matcher: "Write", hooks:
     [{type: "command", command: "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}]}]}}} | .dropped = {plugins: ["guard@example"]}'
   local sign
-  for sign in '"' "'" '$' '`' '\' $'\n'; do
+  for sign in '"' "'" '$' '`' "\\" $'\n'; do
     guard_plugin "1${sign}0" with-file
     assert_no_build "a shell cannot use the plugin folder"
   done
