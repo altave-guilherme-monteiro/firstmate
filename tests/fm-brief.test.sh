@@ -2144,6 +2144,78 @@ test_worker_contract_refusals_leave_nothing() {
   pass "fm-brief.sh: a refused worker contract leaves nothing"
 }
 
+reviewer_scaffold() {
+  local home=$1 id=$2 out rc
+  shift 2
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" repo --scout "$@" 2>&1); rc=$?
+  expect_code 0 "$rc" "$id: a brief with a worker type must scaffold (got: $out)"
+  printf '%s' "$out"
+}
+
+assert_reviewer_contract() {
+  local contract=$1 expected=$2
+  jq -n --slurpfile contract "$contract" -f "$ROOT/bin/fm-contract.jq" || fail "the reviewer contract is not valid: $(cat "$contract")"
+  assert_equals "$expected" "$(jq -c '[.type, .examines]' "$contract")" "the reviewer contract"
+}
+
+test_worker_contract_of_a_reviewer_names_the_examined_task() {
+  local home out sha=0123456789abcdef0123456789abcdef01234567
+  home=$(contract_brief_home)
+  out=$(reviewer_scaffold "$home" r-commit --worker-type reviewer --examines "service-a:$sha:back-end")
+  assert_not_contains "$out" "examines" "a complete reviewer brief gave a warning"
+  assert_reviewer_contract "$home/data/r-commit/contract.json" \
+    "[\"reviewer@v1\",{\"task\":\"service-a\",\"head\":\"$sha\",\"work\":\"back-end\"}]"
+  reviewer_scaffold "$home" r-none --worker-type=reviewer --examines=page-b:none:requirements >/dev/null
+  assert_reviewer_contract "$home/data/r-none/contract.json" \
+    '["reviewer@v1",{"task":"page-b","head":null,"work":"requirements"}]'
+  out=$(reviewer_scaffold "$home" r-bare --worker-type reviewer)
+  assert_contains "$out" "has no 'examines'" "a reviewer without examines gave no warning"
+  assert_reviewer_contract "$home/data/r-bare/contract.json" '["reviewer@v1",null]'
+  pass "fm-brief.sh: the contract of a reviewer names the examined task, and warns without it"
+}
+
+test_worker_type_changes_nothing_for_another_type_or_without_the_setting() {
+  local home id=same plain out
+  home=$(contract_brief_home)
+  reviewer_scaffold "$home" "$id" >/dev/null
+  plain=$(cat "$home/data/$id/brief.md" "$home/data/$id/contract.json")
+  rm -r "$home/data/$id"
+  out=$(reviewer_scaffold "$home" "$id" --worker-type back-end)
+  assert_equals "$plain" "$(cat "$home/data/$id/brief.md" "$home/data/$id/contract.json")" "another type changed the brief"
+  assert_not_contains "$out" "examines" "another type gave a warning"
+  rm -r "$home/data/$id" "$home/config/worker-contract"
+  reviewer_scaffold "$home" "$id" >/dev/null
+  plain=$(cat "$home/data/$id/brief.md")
+  rm -r "$home/data/$id"
+  out=$(reviewer_scaffold "$home" "$id" --worker-type reviewer --examines service-a:none:back-end)
+  assert_equals "$plain" "$(cat "$home/data/$id/brief.md")" "a home without the setting changed"
+  assert_absent "$home/data/$id/contract.json" "a home without the setting got a contract"
+  assert_not_contains "$out" "warning" "a home without the setting got a warning"
+  pass "fm-brief.sh: another type, and a home without the setting, do not change"
+}
+
+test_worker_type_and_examines_refusals_leave_nothing() {
+  local home options reason out rc
+  home=$(contract_brief_home)
+  while IFS='~' read -r options reason; do
+    read -r -a options <<< "$options"
+    out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" r-1 repo --scout "${options[@]}" 2>&1); rc=$?
+    expect_code 1 "$rc" "${options[*]} must refuse (got: $out)"
+    assert_contains "$out" "$reason" "${options[*]}: the refusal does not give the reason"
+    assert_absent "$home/data/r-1" "${options[*]}: a refusal left files"
+  done <<'CASES'
+--examines service-a:none:back-end~--examines needs --worker-type reviewer
+--worker-type back-end --examines service-a:none:back-end~--examines needs --worker-type reviewer
+--worker-type reviewer --examines service-a:back-end~--examines must be <task>:<commit|none>:<work>
+--worker-type reviewer --examines service-a:abc:back-end~contract.examines.head
+--worker-type reviewer --examines r-1:none:back-end~contract.examines.task
+--worker-type reviwer~unknown worker type
+--worker-type shared~unknown worker type
+--worker-type ../reviewer~unknown worker type
+CASES
+  pass "fm-brief.sh: an incorrect worker type or examines value is refused and leaves nothing"
+}
+
 test_worker_contract_is_valid_for_each_kind
 test_no_worker_contract_without_the_setting
 test_worker_contract_examples_are_accepted
@@ -2151,3 +2223,6 @@ test_worker_contract_local_only_reviews_before_the_result
 test_worker_contract_pr_result_example_is_accepted
 test_worker_contract_examples_are_json_with_odd_names
 test_worker_contract_refusals_leave_nothing
+test_worker_contract_of_a_reviewer_names_the_examined_task
+test_worker_type_changes_nothing_for_another_type_or_without_the_setting
+test_worker_type_and_examines_refusals_leave_nothing

@@ -4,6 +4,11 @@
 # A home with config/worker-contract also gets data/<task-id>/contract.json for
 # each ship and scout scaffold, with its message instructions
 # (docs/configuration.md "Worker contract").
+# In such a home, --worker-type reviewer writes the reviewer type into that
+# contract, and --examines <task>:<commit|none>:<work> writes its field
+# `examines` (docs/architecture/proof-check.md). Without --examines, a warning
+# says that no evidence is checked. Another worker type, and a home without the
+# setting, change nothing.
 # For ordinary tasks, the standard Setup/Rules/Definition-of-done contract is
 # filled in. Ship and scout `# Task` sections have two subsections Firstmate
 # fills before dispatch: `{TASK}` under `## Captain's intent` (the captain's
@@ -260,6 +265,10 @@ SKILL_GATE=
 SKILL_GATE_SET=0
 PROJECT_DIR=
 PROJECT_DIR_SET=0
+WORKER_TYPE=
+WORKER_TYPE_SET=0
+EXAMINES=
+EXAMINES_SET=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -278,6 +287,8 @@ for a in "$@"; do
       closes) CLOSES=$a; CLOSES_SET=1 ;;
       skill-gate) SKILL_GATE=$a; SKILL_GATE_SET=1 ;;
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
+      worker-type) WORKER_TYPE=$a; WORKER_TYPE_SET=1 ;;
+      examines) EXAMINES=$a; EXAMINES_SET=1 ;;
       *) echo "error: internal parser state for --$want_value" >&2; exit 1 ;;
     esac
     want_value=
@@ -308,6 +319,10 @@ for a in "$@"; do
     --skill-gate=*) SKILL_GATE=${a#--skill-gate=}; SKILL_GATE_SET=1 ;;
     --project) want_value="project" ;;
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
+    --worker-type) want_value="worker-type" ;;
+    --worker-type=*) WORKER_TYPE=${a#--worker-type=}; WORKER_TYPE_SET=1 ;;
+    --examines) want_value=examines ;;
+    --examines=*) EXAMINES=${a#--examines=}; EXAMINES_SET=1 ;;
     # yolo never reaches the worker: it is firstmate's merge authority, not a
     # brief input. Refuse it loudly so it is never silently dropped here and then
     # believed to have been recorded.
@@ -473,6 +488,42 @@ if [ "$NO_PROJECTS" -eq 1 ] && [ "$KIND" != secondmate ]; then
   exit 1
 fi
 
+if [ "$KIND" = secondmate ] && [ $((WORKER_TYPE_SET + EXAMINES_SET)) -gt 0 ]; then
+  echo "error: --worker-type and --examines apply only to ship or scout briefs" >&2
+  exit 1
+fi
+if [ "$WORKER_TYPE_SET" -eq 1 ]; then
+  case "$WORKER_TYPE" in ''|*[!a-z-]*|shared) WORKER_TYPE_FILE= ;; *) WORKER_TYPE_FILE="$FM_ROOT/docs/fork/worker-types/$WORKER_TYPE" ;; esac
+  if [ -z "$WORKER_TYPE_FILE" ] || { [ ! -f "$WORKER_TYPE_FILE/type.json" ] && [ ! -f "$WORKER_TYPE_FILE.md" ]; }; then
+    echo "error: unknown worker type '$WORKER_TYPE'; the types are in docs/fork/worker-types/" >&2
+    exit 1
+  fi
+fi
+if [ "$EXAMINES_SET" -eq 1 ]; then
+  [ "$WORKER_TYPE" = reviewer ] || { echo "error: --examines needs --worker-type reviewer" >&2; exit 1; }
+  case "$EXAMINES" in
+    *:*:*:*) false ;;
+    *:*:*) ;;
+    *) false ;;
+  esac || { echo "error: --examines must be <task>:<commit|none>:<work>" >&2; exit 1; }
+fi
+
+reviewer_contract() {
+  local contract=$1 version examined=null task head work
+  version=$(jq -er '.version' "$FM_ROOT/docs/fork/worker-types/reviewer/type.json") || {
+    echo "error: docs/fork/worker-types/reviewer/type.json has no version" >&2
+    return 1
+  }
+  if [ "$EXAMINES_SET" -eq 1 ]; then
+    IFS=: read -r task head work <<< "$EXAMINES"
+    examined=$(jq -n --arg task "$task" --arg head "$head" --arg work "$work" \
+      '{task: $task, head: (if $head == "none" then null else $head end), work: $work}') || return 1
+  fi
+  contract=$(jq --arg type "reviewer@v$version" --argjson examines "$examined" \
+    '.type = $type | if $examines then .examines = $examines else . end' <<< "$contract") || return 1
+  fm_contract_checked "$contract" "$ID"
+}
+
 # The optional home-local include is read before anything is written, so an
 # unusable file never leaves a partial scaffold behind.
 BRIEF_INCLUDE_FILE="$CONFIG/brief-include.md"
@@ -510,6 +561,7 @@ if [ "$KIND" != secondmate ]; then
   if [ "$setting_rc" -eq 0 ]; then
     CONTRACT_DELIVERY=$(fm_contract_delivery "$KIND" "$MODE")
     CONTRACT=$(fm_contract_new "$ID" "$CONTRACT_DELIVERY") || exit 1
+    [ "$WORKER_TYPE" != reviewer ] || CONTRACT=$(reviewer_contract "$CONTRACT") || exit 1
     fm_contract_target_ok "$CONTRACT_FILE" || exit 1
     CONTRACT_COMMAND=$(fm_contract_message_command "$FM_ROOT" "$FM_HOME" "$STATE" "$DATA" "$CONFIG" "$ID")
     CONTRACT_SECTION=$(fm_contract_section "$ID" "$DATA" "$CONTRACT_DELIVERY" "$BRANCH" "$CONTRACT_COMMAND")$'\n\n'
@@ -523,6 +575,8 @@ if [ "$KIND" = ship ] && [ -z "$REPO" ]; then
 fi
 mkdir -p "$DATA/$ID"
 [ -z "$CONTRACT" ] || fm_contract_publish "$CONTRACT_FILE" "$CONTRACT" || exit 1
+[ -z "$CONTRACT" ] || [ "$WORKER_TYPE" != reviewer ] || [ "$EXAMINES_SET" -eq 1 ] \
+  || echo "warning: the contract of reviewer $ID has no 'examines', so no evidence is checked; pass --examines <task>:<commit|none>:<work>" >&2
 
 ASK_USER_BLOCK=
 if [ "$KIND" = ship ] && [ "$MODE" = no-mistakes ]; then
