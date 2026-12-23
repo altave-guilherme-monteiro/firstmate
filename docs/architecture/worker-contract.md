@@ -1,7 +1,8 @@
 # Worker contract and `contract-check`
 
-Status: planned.
-No script does any part of this design yet.
+Status: the form check, the worker messages, the lead messages, and the decision of `contract-check` are active, and all other parts are planned.
+`bin/fm-contract.jq` checks the forms, and `bin/fm-message.sh` and `bin/fm-contract-check.sh` call it.
+No worker instructions name the message script yet, and no end of a turn and no supervisor calls the check yet.
 This document owns the exact form of the contract and of the messages, and the rules of `contract-check`.
 [`agent-hierarchy.md`](agent-hierarchy.md) owns the roles and the purpose of each field.
 [`../decisions/0003-worker-contract.md`](../decisions/0003-worker-contract.md) owns the reasons for the choices.
@@ -47,7 +48,24 @@ flowchart LR
 | Worker command at the end of a turn | `bin/fm-spawn.sh` | Replace, only for a task with a contract | Today it always permits the end. It also records idle, and a refused end must not record idle. |
 | Supervision check at the end of a turn | `bin/fm-turnend-guard.sh` | Keep | It protects a supervisor session, and it does nothing in a worker copy. |
 
-## Contract - Planned
+## Form check
+
+`bin/fm-contract.jq` checks the form of a contract, and of a message against its contract.
+It needs only `jq`.
+
+```sh
+jq -n --slurpfile contract <contract file> -f bin/fm-contract.jq
+jq -n --slurpfile contract <contract file> --slurpfile message <message file> -f bin/fm-contract.jq
+```
+
+A correct input gives the exit status 0 and no output.
+A refusal gives the exit status 1, and one line `<field>: <reason>` on standard error for each problem.
+An input that is not JSON gives a different exit status.
+When the contract is not readable, the caller gives a contract file that contains `null`, and only a `blocked` message can pass.
+A contract is not readable when it is absent, is not JSON, has an incorrect form, or names a different worker.
+The worker cannot correct these causes, so it must be able to tell the lead.
+
+## Contract
 
 The contract is `data/<id>/contract.json`.
 `task.source` names the instructions, so the long text has one owner.
@@ -78,6 +96,8 @@ The start script puts the contract into the launch instructions, so the worker s
 
 - A field without a source today is not necessary. The task that supplies its source makes it necessary.
 - An unknown field is refused, so a typing error does not disappear. The exception is a name in `record`.
+- When `limits`, `quality`, or `budget` exists, each of its members is necessary.
+- A text has one or more characters that are not spaces.
 - `record` carries the later fields of D11. This design gives those names no meaning.
 - `success` has a text for each name. The list of names in the first design did not tell the worker what to check.
 - `delivery` must agree with the delivery mode. `local-only` needs `branch`, and the other change modes need `pr`.
@@ -126,7 +146,10 @@ Invalid `contract`: it has no success criterion, and the type has no version.
 }
 ```
 
-## Messages - Planned
+## Messages
+
+The [form check](#form-check) is active.
+`bin/fm-message.sh` sends the messages of the worker and of the lead, and its header owns the call form.
 
 The **order** is the contract, and it has no second form.
 Each other message has these fields:
@@ -143,6 +166,10 @@ Each other message has these fields:
 
 The sender owns each field that a section below adds.
 The worker writes a draft with its own fields, and the script adds the others.
+When the contract is not readable, the script writes 1 in `contract`, and the form check accepts each integer from 1.
+`summary` has no control character, no line separator, and no direction character, because a supervisor reads it in a terminal.
+The direction characters are U+061C, U+200E, U+200F, U+202A to U+202E, and U+2066 to U+2069.
+They can change the order of the text in the terminal.
 
 ### Transport
 
@@ -160,16 +187,24 @@ The worker writes a draft with its own fields, and the script adds the others.
 
 - The text of the status line is `summary`. The definition of done in the instructions continues to own the text of a ready report.
 - The script writes the file first with a rename, and then it writes the status line.
+  After a stop between the two writes, the worker runs the same command again.
 - The status line uses the present append command of the instructions, with its fleet record and its notification.
 - A new question or blocker with an open key replaces the old one, and the script writes a new status line.
   The worker thus confirms that the question is still open, also after a change of the contract.
-- The script accepts a used key only while `status_open_decisions` in `bin/fm-classify-lib.sh` gives it as open.
-  It refuses a key after an answer, a transfer to the user, or a result, and the worker takes a new key.
+- For a question and a blocker, the script accepts a used key only while `status_open_decisions` in `bin/fm-classify-lib.sh` gives it as open.
+  A key is used when a status line opened it.
+  The script refuses it after an answer, a transfer to the user, or a result, and the worker takes a new key.
   Thus each accepted question writes a line that the lead sees.
 - A transfer to the user is complete at the next inbox record.
   Until then, the stored question covers the end, and the worker sends nothing.
   After that record, the worker continues, or it sends a question with a new key or an external wait.
-- A wait cannot use the key of an open question or blocker.
+- A wait cannot use the key of an open question or blocker. It can use each other key again.
+- For each result of a change, `head` must be the commit of the copy.
+  The script refuses the result when it cannot read that commit.
+- The script refuses a `summary` in which the present readers read a key, a different time, or a different wait type.
+- It refuses a link at the `messages` folder or at the status file, and a folder at the path of a message file.
+  It also refuses a status file that it cannot read.
+- Before the script writes a `done` line, it calls `fm_dod_accept_ship_done`.
 - A new result replaces the old one, because a new result answers a fix list or a change.
   The mode `local-only` has [a different rule](#corrections-in-the-local-only-mode).
 - In the `no-mistakes` mode, the worker sends one result at the present hand-off and one after the pipeline.
@@ -299,7 +334,8 @@ Invalid `blocked`: it does not say what the worker tried.
 
 It adds `key`, `on`, `until`, and `clears`.
 `on` is `session-job` for a job of the worker session, or `external` for each other wait.
-`until` is a UTC time, and the script also puts it in the status line for the present recheck.
+`until` is a UTC time that exists, and the script also puts it in the status line for the present recheck.
+`until` can have seconds.
 
 Valid `wait`:
 
@@ -341,7 +377,9 @@ Invalid `wait`: it has no end time.
 It adds `delivery`, `head`, `success`, `skills_used`, `open`, and optionally `record`.
 `success` has exactly the names of the contract.
 Each criterion has a `state` and a `proof`, and a failure also has `why`.
+A criterion that passes has no `why`.
 `head` is the full commit of the copy, or `null` for an investigation.
+`head` is a commit when `delivery` of the contract is `pr` or `branch`, and `null` when it is `document` or `page`.
 A result with a failure is permitted, because the lead must know it. Its event is `failed`, so no merge starts from it.
 
 Valid `result`:
@@ -390,9 +428,12 @@ Invalid `result`: one criterion of the contract is absent, and the other one has
 ### Proof
 
 It is the final message of a `reviewer` type, in the place of a result.
+Only the type `reviewer` sends a proof, so `flow-reviewer` sends a result.
 It adds `of`, `head`, `verdict`, and `success` with the form of a result.
+The names in `success` are those of the contract of the reviewer task.
 `of` is the task that did the work, and `head` is the commit that the reviewer ran, or `null`.
 `verdict` is `pass` only when each criterion passes.
+A verdict `fail` with all criteria `pass` is refused.
 The later check `proof-check` (D10) decides if the evidence is sufficient.
 
 Valid `proof`:
@@ -472,6 +513,8 @@ Invalid `answer`: it does not name the question.
 It adds `reason` and the names of the `changed` fields.
 `contract` is the new version.
 The script writes the new contract before it sends the message.
+The script computes `changed` from the two contracts.
+The draft of a change gives the complete new contract in `new_contract`.
 
 Valid `change`:
 
@@ -562,9 +605,12 @@ Invalid `stop`: the reason is empty.
 }
 ```
 
-## `contract-check` - Planned
+## `contract-check`
 
+The decision and the count of refusals are active.
+The [end command](#one-end-command-for-all-checks) and the [lead check](#other-worker-runtimes) are planned.
 `bin/fm-contract-check.sh <id>` answers one question: does a valid message cover this end?
+Its header owns the call form and the result lines.
 It reads local files only, so it needs no network and no model turn.
 It does not run a test, and it does not read the text of the session.
 
@@ -604,7 +650,7 @@ flowchart TD
 - After an early stop, a new start gives the same contract. The old messages stay valid only by the rules above.
 - After an interrupt, the next normal end has the same rules.
 - A record that the worker did not read has a higher number than `seen`. The refusal then tells the worker to read the inbox.
-- For a change, the message script also calls `fm_dod_accept_ship_done` before it writes `done`. The end hook does not, because that check can need the forge.
+- The end hook does not call `fm_dod_accept_ship_done`, because that check can need the forge. The message script [calls it](#transport).
 
 ### No lock and no endless loop
 
@@ -617,13 +663,21 @@ flowchart TD
 - The next valid message closes that blocker.
 - The limit of the runtime is not sufficient.
   Claude Code ends a turn after eight continuations in sequence, but [its count starts again at each tool call](https://code.claude.com/docs/en/hooks#stop-input).
-- When `jq` is absent, or the contract is not readable, the worker cannot correct the cause.
+- When `jq` is absent, the contract is not readable, or the status file is a link or is not readable, the worker cannot correct the cause.
   The check permits the end immediately and opens the same blocker.
+  It writes no line through a link, and then only the present monitor of the status file tells the lead.
+- A damaged or unreadable count is 0, and the check writes it again.
+  A count file that is not a regular file is damaged, and so is a count for a different inbox number.
+  When the check cannot write the count, it permits the end and opens the same blocker.
+- An internal error of the check permits the end and opens the same blocker.
+- When the check cannot write the blocker line, a later end tries again.
 - When the contract is not readable, the message script accepts a `blocked` message, and it refuses each other type.
 - A hook that reaches its time limit gives [no decision](https://code.claude.com/docs/en/hooks#timeouts), so the end is permitted.
   The hook has a limit of 30 seconds, and the lead still sees the worker as stopped.
 
 ### One end command for all checks
+
+This part is planned.
 
 [Claude Code runs all hooks of one event in parallel](https://code.claude.com/docs/en/hooks).
 Today the end command records idle and wakes the lead.
@@ -654,6 +708,8 @@ flowchart TD
 - If this part merges first, D5 adds its call to the end command.
 
 ### Other worker runtimes
+
+This part is planned.
 
 The present worker setup of each runtime decides what is possible.
 
@@ -698,8 +754,8 @@ A full return is the revert of the PR, because a task without a contract uses no
 | K3 | `bin/fm-contract-check.sh`, `bin/fm-classify-lib.sh`, `tests/fm-contract-check.test.sh` | The decision and the count of refusals | One test for each row of the decision table and for each sequence below | Yes, after K2 |
 | K4 | `bin/fm-message.sh`, `tests/fm-message.test.sh` | Send answer, change, fix list, and stop through `bin/fm-send.sh` | An answer closes its question, and a fix list makes the old result insufficient. In `local-only`, a fix list and a change are refused after an accepted result. | Yes, after K3 |
 | K5 | `bin/fm-worker-stop.sh`, `bin/fm-spawn.sh`, `tests/fm-busy-adapter-wiring.test.sh` | One end command, only for a task with a contract | A refused end records busy and does not wake the lead | No |
-| K6 | `bin/fm-brief.sh`, `bin/fm-dod-lib.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh`, `tests/fm-dod-lib.test.sh` | Write the contract, and add `config/worker-contract`. Tell the worker to use the message script, and in `local-only` to ask for the review before the result. | With the setting, the written contract is valid. Without it, no contract exists. | No |
-| K7 | `bin/fm-spawn.sh`, `tests/fm-spawn-contract.test.sh` | Examine the contract at the start, and show it in the launch instructions | A start with an invalid contract is refused, and a start without a contract is unchanged | No, after K6 |
+| K6 | `bin/fm-brief.sh`, `bin/fm-dod-lib.sh`, `bin/fm-promote.sh`, `docs/fork/worker-types/shared.md`, `docs/configuration.md`, `tests/fm-brief.test.sh`, `tests/fm-dod-lib.test.sh` | Write the contract, with `delivery` from the delivery mode, and add `config/worker-contract`. Tell the worker to use the message script, and in `local-only` to ask for the review before the result. | With the setting, the written contract is valid. Without it, no contract exists. | No |
+| K7 | `bin/fm-spawn.sh`, `tests/fm-spawn-contract.test.sh` | Examine the contract at the start, also `delivery` against the delivery mode, and show it in the launch instructions | A start with an invalid contract is refused, and a start without a contract is unchanged | No, after K6 |
 | K8 | `bin/fm-crew-state.sh`, `tests/fm-crew-state.test.sh` | The lead check | A `done` line without a valid result gives the state `blocked` | No, after K6 |
 | K9 | `tests/fm-contract-check-live-e2e.test.sh`, `docs/verification/runtime-backends.md` | Prove D3 with a real Claude worker, and turn on the first home | The worker cannot stop without a valid message, and it is free after three refusals | No, last |
 
@@ -748,7 +804,7 @@ flowchart LR
 
 | # | Criterion | Proof in this document |
 |---|---|---|
-| 1 | Exact form, with a valid and an invalid example for each | [Contract](#contract---planned) and [Messages](#messages---planned) |
+| 1 | Exact form, with a valid and an invalid example for each | [Contract](#contract) and [Messages](#messages) |
 | 2 | Owner of each field, and the files of each part | The owner columns, and [Build tasks](#build-tasks---planned) |
 | 3 | Decision for each way to end | [Decision for each end](#decision-for-each-end) |
 | 4 | Present tasks and a step back | [Present tasks and the step back](#present-tasks-and-the-step-back---planned) |

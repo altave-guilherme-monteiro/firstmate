@@ -2142,7 +2142,7 @@ test_claude_forwards_firstmate_config_dir_when_set() {
   status=$?
   expect_code 0 "$status" "claude spawn with CLAUDE_CONFIG_DIR set should succeed"
   launch=$(fm_test_launch_unframe "$(cat "$LAUNCH_LOG")")
-  assert_contains "$launch" "CLAUDE_CONFIG_DIR='$CASE_DIR/claude-work' env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude --dangerously-skip-permissions $(claude_worker_add_dirs "$HOME_DIR" "$id")--settings '{\"feedbackDrafts\":\"off\",\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}'" \
+  assert_contains "$launch" "CLAUDE_CONFIG_DIR='$CASE_DIR/claude-work' env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude --dangerously-skip-permissions --settings '$(claude_worker_settings "$HOME_DIR" "$id")'" \
     "claude launch did not forward firstmate's CLAUDE_CONFIG_DIR to the crewmate pane"
   pass "claude forwards firstmate's CLAUDE_CONFIG_DIR so the crewmate uses the same credential store"
 }
@@ -2334,6 +2334,39 @@ test_keep_ai_trailers_omits_attribution_settings_and_strip_hooks() {
   [ ! -e "$HOME_DIR/state/$id.git-hooks" ] \
     || fail "opted-in launch installed AI trailer strip hooks"
   pass "keep-ai-trailers omits Claude attribution settings and the pane strip hooks"
+}
+
+test_commit_check_reaches_a_configured_ship_and_an_invalid_file_refuses_the_start() {
+  local rec id out status hooks proj
+  id=profile-commit-check-z28
+  rec=$(make_spawn_case profile-commit-check claude "$id")
+  read_case_record "$rec"
+  proj=$(basename "$PROJ_DIR")
+  printf 'project %s\ntimeout 30\nrun true\n' "$proj" > "$HOME_DIR/config/commit-check"
+  : > "$HOME_DIR/config/keep-ai-trailers"
+
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR")
+  status=$?
+  expect_code 0 "$status" "a ship with a commit-check section should start"$'\n'"$out"
+  hooks="$HOME_DIR/state/$id.git-hooks"
+  [ -f "$hooks/fm-commit-check" ] || fail "a configured project did not get the commit check"
+  assert_grep "run true" "$hooks/fm-commit-check" "the resolved checks are not in the hooks folder"
+
+  printf 'project %s\ntimeout 0\nrun true\n' "$proj" > "$HOME_DIR/config/commit-check"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id-bad" "$PROJ_DIR" 2>&1)
+  status=$?
+  expect_code 1 "$status" "an invalid commit-check file should refuse the start"
+  assert_contains "$out" "commit-check" "the refusal does not name the file"
+
+  id=profile-commit-check-other-z29
+  rec=$(make_spawn_case profile-commit-check-other claude "$id")
+  read_case_record "$rec"
+  printf 'project other\ntimeout 30\nrun true\n' > "$HOME_DIR/config/commit-check"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" "$id" "$PROJ_DIR" 2>&1)
+  status=$?
+  expect_code 0 "$status" "a ship without a section should start"$'\n'"$out"
+  [ ! -e "$HOME_DIR/state/$id.git-hooks/fm-commit-check" ] || fail "a project without a section got the commit check"
+  pass "a ship gets commit-check from config/commit-check, and an invalid file refuses the start"
 }
 
 test_keep_ai_trailers_reaches_secondmate_crew_launches() {
@@ -2738,16 +2771,15 @@ claude_launch_brief_arg() {  # <launch>
   )
 }
 
-# The --add-dir segment every Claude worker launch now carries between the
-# permission flag and --settings, real-path resolved the way the spawn's
-# claude_add_dirs_flag resolves it. Prints a trailing space so callers can
-# drop it straight into an expected command.
-claude_worker_add_dirs() {  # <home> <id>
+# The --settings value every Claude worker launch carries: the session keys and
+# exactly the four task-channel directories, real-path resolved the way the
+# spawn resolves them.
+claude_worker_settings() {  # <home> <id>
   local state_real data_real root_real
   state_real=$(cd "$1/state" && pwd -P)
   data_real=$(cd "$1/data" && pwd -P)
   root_real=$(cd "$ROOT" && pwd -P)
-  printf '%s ' "--add-dir '$state_real/operational-inbox' --add-dir '$state_real/$2.inbox' --add-dir '$data_real/$2' --add-dir '$root_real/.agents/skills'"
+  printf '%s' "{\"feedbackDrafts\":\"off\",\"permissions\":{\"additionalDirectories\":[\"$state_real/operational-inbox\",\"$state_real/$2.inbox\",\"$data_real/$2\",\"$root_real/.agents/skills\"]},\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}"
 }
 
 claude_expected_launch() {  # <launch> <home> <id> <permission-flag>
@@ -2756,7 +2788,7 @@ claude_expected_launch() {  # <launch> <home> <id> <permission-flag>
   [ "$(printf '%s' "$doorbell" | "$ROOT/bin/fm-operational-input.sh" doorbell-kind)" = launch-brief ] \
     || doorbell="not a launch-brief doorbell"
   quoted="'$(printf '%s' "$doorbell" | sed "s/'/'\\\\''/g")'"
-  printf '%s' "export COMPACT_ADVISER_DISABLE=1; $(task_inbox_export "$2" "$3")$(fm_test_launch_git_prefix "$1")export FM_HOME='$2'; env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude $4 $(claude_worker_add_dirs "$2" "$3")--settings '{\"feedbackDrafts\":\"off\",\"attribution\":{\"commit\":\"\",\"pr\":\"\",\"sessionUrl\":false}}' $CLAUDE_CONTROL_CHANNEL_FLAG $quoted"
+  printf '%s' "export COMPACT_ADVISER_DISABLE=1; $(task_inbox_export "$2" "$3")$(fm_test_launch_git_prefix "$1")export FM_HOME='$2'; env -u CURSOR_AGENT -u CURSOR_INVOKED_AS -u GEMINI_CLI CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude $4 --settings '$(claude_worker_settings "$2" "$3")' $CLAUDE_CONTROL_CHANNEL_FLAG $quoted"
 }
 
 test_claude_permission_mode_absent_defaults_to_bypass() {
@@ -2832,7 +2864,7 @@ test_claude_permission_mode_auto_reaches_scout_launch() {
 # question; a "Block" answer on the machine then refuses the same reads even
 # under bypass. Drive the real emitted launch through a claude stub that
 # models that working-directory check: every channel path must resolve inside
-# the pane cwd or an --add-dir, under both permission modes, for ships and
+# the pane cwd or a granted directory, under both permission modes, for ships and
 # scouts alike.
 test_claude_worker_launch_covers_task_channel_dirs() {
   local mode kind rec id out status launch reqs eval_out eval_rc
@@ -3111,6 +3143,7 @@ test_claude_secondmate_launch_omits_task_control_channel_authority
 test_claude_long_launch_is_delivered_intact
 test_claude_crewmate_launch_carries_the_attribution_policy
 test_keep_ai_trailers_omits_attribution_settings_and_strip_hooks
+test_commit_check_reaches_a_configured_ship_and_an_invalid_file_refuses_the_start
 test_keep_ai_trailers_reaches_secondmate_crew_launches
 test_claude_secondmate_launch_carries_the_attribution_policy
 test_active_dispatch_profile_does_not_block_secondmate_launch

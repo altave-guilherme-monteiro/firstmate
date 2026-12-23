@@ -893,17 +893,6 @@ SH
   printf '%s\n' "$fakebin"
 }
 
-# The --add-dir grant a Claude secondmate launch carries between its
-# permission flag and --settings: only the PARENT home's state/<id>.inbox,
-# real-path resolved the way the spawn's claude_add_dirs_flag resolves it.
-# Prints a trailing space so callers can drop it straight into an expected
-# command.
-sm_claude_add_dir() {  # <world> <id>
-  local real
-  real=$(cd "$1/home/state" && pwd -P)
-  printf "%s " "--add-dir '$real/$2.inbox'"
-}
-
 # The parent-state settings file a Claude secondmate launch passes to --settings.
 sm_claude_settings() {  # <world> <id>
   local real
@@ -1016,9 +1005,9 @@ test_spawn_secondmate_harness_model_token() {
   [ "$(meta_field "$meta" model)" = opus ] || fail "model-token: meta model not opus (got '$(meta_field "$meta" model)')"
   [ "$(meta_field "$meta" effort)" = default ] || fail "model-token: meta effort not default (got '$(meta_field "$meta" effort)')"
   launch=$(cat "$launchlog")
-  assert_contains "$launch" "claude --dangerously-skip-permissions $(sm_claude_add_dir "$w" sm)--settings '$(sm_claude_settings "$w" sm)' --model 'opus'" \
+  assert_contains "$launch" "claude --dangerously-skip-permissions --settings '$(sm_claude_settings "$w" sm)' --model 'opus'" \
     "model-token: launch did not carry --model opus"
-  jq -e '.feedbackDrafts == "off" and .attribution.commit == "" and .attribution.pr == "" and .attribution.sessionUrl == false and .hooks.UserPromptSubmit' \
+  jq -e --arg inbox "$(cd "$w/home/state" && pwd -P)/sm.inbox" '.feedbackDrafts == "off" and .attribution.commit == "" and .attribution.pr == "" and .attribution.sessionUrl == false and .hooks.UserPromptSubmit and .permissions.additionalDirectories == [$inbox]' \
     "$(sm_claude_settings "$w" sm)" >/dev/null \
     || fail "model-token: the --settings file did not carry the session keys and busy hooks"
   assert_not_contains "$launch" "--effort" "model-token: launch must not carry an --effort flag"
@@ -1041,7 +1030,7 @@ test_spawn_secondmate_harness_model_and_effort_tokens() {
   [ "$(meta_field "$meta" model)" = opus ] || fail "model-effort-tokens: meta model not opus"
   [ "$(meta_field "$meta" effort)" = high ] || fail "model-effort-tokens: meta effort not high (got '$(meta_field "$meta" effort)')"
   launch=$(cat "$launchlog")
-  assert_contains "$launch" "claude --dangerously-skip-permissions $(sm_claude_add_dir "$w" sm)--settings '$(sm_claude_settings "$w" sm)' --model 'opus' --effort 'high'" \
+  assert_contains "$launch" "claude --dangerously-skip-permissions --settings '$(sm_claude_settings "$w" sm)' --model 'opus' --effort 'high'" \
     "model-effort-tokens: launch did not carry both --model opus and --effort high"
   pass "C4 spawn: config/secondmate-harness's model+effort tokens thread into the launch and meta"
 }
@@ -1714,7 +1703,7 @@ test_spawn_secondmate_claude_permission_mode_auto() {
   meta="$w/home/state/sm.meta"
   [ "$(meta_field "$meta" harness)" = claude ] || fail "permmode: meta harness not claude"
   launch=$(cat "$launchlog")
-  assert_contains "$launch" "claude --permission-mode auto $(sm_claude_add_dir "$w" sm)--settings '$(sm_claude_settings "$w" sm)' --model 'opus'" \
+  assert_contains "$launch" "claude --permission-mode auto --settings '$(sm_claude_settings "$w" sm)' --model 'opus'" \
     "permmode: secondmate launch did not swap the permission flag while keeping --model"
   assert_not_contains "$launch" "--dangerously-skip-permissions" "permmode: secondmate launch must not request bypass mode"
   pass "C2b spawn: config/claude-permission-mode=auto reaches a Claude secondmate launch"
@@ -1727,7 +1716,7 @@ test_spawn_secondmate_claude_permission_mode_auto() {
 # a steer, and a "Block" answer recorded anywhere on the machine would refuse
 # the same read even under bypass. Drive the real emitted launch through a
 # claude stub that models that working-directory gate, under both permission
-# modes: the parent inbox must resolve inside the pane cwd or an --add-dir.
+# modes: the parent inbox must resolve inside the pane cwd or a granted directory.
 test_spawn_secondmate_claude_grants_parent_inbox_dir() {
   local w sm launchlog launch reqs fakebin out status eval_out eval_rc
   for mode in auto bypass; do

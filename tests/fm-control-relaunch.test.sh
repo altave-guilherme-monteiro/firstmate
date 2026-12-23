@@ -939,6 +939,24 @@ test_relaunch_requires_a_note_for_a_ship_task() {
   pass "fm-control relaunch: a ship task refuses without the progress note its replacement needs"
 }
 
+test_relaunch_below_the_warning_level_leaves_the_agent_running() {
+  local dir out rc before
+  [ "$(uname -s)" = Linux ] || { pass "skipped: the machine levels read the Linux probes"; return; }
+  dir=$(new_case lowmemory rl40)
+  add_ship_task "$dir" rl40 claude
+  mkdir -p "$dir/home/config"
+  printf '%s\n' early-stop 'warn-avail-gb 4' > "$dir/home/config/machine-guard"
+  printf 'epoch=%s mem_avail_mb=1024 load1=0.10 cores=1 disk_free_mb=99999\n' "$(date +%s)" > "$dir/home/state/.machine-sample"
+  before=$(cat "$dir/home/data/rl40/brief.md")
+  out=$(run_control "$dir" rl40 relaunch --note "again"); rc=$?
+  expect_code 1 "$rc" "a relaunch below the warning level should refuse"$'\n'"$out"
+  assert_contains "$out" "under the warning level" "the refusal should give the level"
+  [ -z "$(cat "$dir/fake/literal")" ] || fail "a refused relaunch must send nothing"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "a refused relaunch must not stop the agent"
+  [ "$(cat "$dir/home/data/rl40/brief.md")" = "$before" ] || fail "a refused relaunch must not touch the instructions"
+  pass "fm-control relaunch: with an early-stop line, a start below the warning level refuses before the stop"
+}
+
 # --- 2. harness switch -------------------------------------------------------
 
 test_harness_switch_moves_the_record_and_clears_prior_wiring() {
@@ -3657,6 +3675,7 @@ test_disabled_relaunch_clears_prior_trace_context
 test_relaunch_appends_the_progress_note_to_the_instructions
 test_relaunch_note_inbox_listing_is_safe_on_empty_inbox
 test_relaunch_requires_a_note_for_a_ship_task
+test_relaunch_below_the_warning_level_leaves_the_agent_running
 test_harness_switch_moves_the_record_and_clears_prior_wiring
 test_refused_relaunch_onto_polytoken_keeps_the_project_hook_layer
 test_refused_polytoken_profile_leaves_the_running_agent

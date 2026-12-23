@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--issue <id>|--no-issue "<reason>"] [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--issue <id>|--no-issue "<reason>"] [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -102,8 +102,14 @@
 #   is what makes a harness switch one ordinary relaunch. It refuses unless the
 #   recorded endpoint is positively agent-free on a backend with both a
 #   recovery-grade agent-state classifier and replacement-agent support
-#   (tmux or herdr), and clears the previous harness's per-task wiring
-#   before arming the new incarnation. T3 Code has the classifier but refuses
+#   (the relaunch answer of bin/fm-backend.sh's capability table), and clears
+#   the previous harness's per-task wiring before arming the new incarnation.
+#   With an early-stop line in config/machine-guard, a ship or scout relaunch
+#   is deferred with exit 75 below the machine warning levels, git lock files
+#   that an early stop left are moved aside through bin/fm-early-stop.sh.
+#   Each launch on hc, and each launch with an early-stop line, marks its agent
+#   command with FM_AGENT_LAUNCH=<spawn_gen>. A compound raw command, or one
+#   that starts with a parenthesis, carries no mark. T3 Code has the classifier but refuses
 #   relaunch because a thread keeps its conversation across turns and provider
 #   changes. Two verdicts are agent-free: a `dead`
 #   endpoint is ADOPTED as-is, while an endpoint PROVEN gone is RE-CREATED in the recorded
@@ -583,6 +589,9 @@
 #   unless --account moves it. Without the list, --account refuses and nothing
 #   else changes. docs/configuration.md "Several Claude accounts" and "Several
 #   Codex accounts" own the contract.
+# Tenant limit (config/tenants, --tenant <name>):
+#   Opt-in. docs/configuration.md "Tenant separation" owns the contract, and
+#   bin/fm-tenant-limit.py owns the refusals and the limit.
 # Per-secondmate omp profile (config/secondmate-accounts/<id>/omp-profile):
 #   Opt-in, and read only for a local secondmate's own omp agent;
 #   bin/fm-omp-profile-lib.sh owns the file and its refusals. A pinned launch
@@ -597,12 +606,12 @@
 #                  record's claude_session_id (relaunch_claude_resume_args below
 #                  owns it; empty on every fresh spawn and every other harness)
 #     __CLAUDEPERMFLAG__ the claude permission flag selected by config/claude-permission-mode
-#     __CLAUDEADDDIRS__ quoted --add-dir flags granting exactly this task's
-#                  Firstmate channel directories (claude_add_dirs_flag below;
-#                  supplies its own trailing space, empty never used)
 #     __CLAUDESETTINGS__ the single claude --settings value: a quoted inline
 #                  JSON object for a crewmate or scout, or a quoted path to
-#                  state/<task-id>.claude-settings.json for a secondmate
+#                  state/<task-id>.claude-settings.json for a secondmate; both
+#                  carry permissions.additionalDirectories naming exactly this
+#                  task's Firstmate channel directories
+#                  (claude_directory_grant below)
 #     __PIBIN__    quoted concrete Pi-family executable path resolved from PATH
 #     __PITUIMODE__ optional --tui-mode regular when that executable advertises it
 #     __PIAPPROVE__ optional --approve on a seeded Pi/pi-signed secondmate when
@@ -842,6 +851,7 @@ case "${1:-}" in
   ;;
 esac
 
+[ -z "${FM_TENANT_LIMITED:-}" ] || { echo "error: tenant limit: a limited session starts no workers" >&2; exit 1; }
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 
@@ -1062,6 +1072,8 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 . "$SCRIPT_DIR/fm-worker-account-lib.sh"
 # shellcheck source=bin/fm-omp-profile-lib.sh
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
+# shellcheck source=bin/fm-tenant-lib.sh
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
 # a direct report (see bin/fm-gate-refuse-lib.sh).
 fm_refuse_if_gate_agent
@@ -1101,6 +1113,8 @@ CLOSES_SET=0
 TRACEPARENT_SET=0
 ACCOUNT_ARG=
 ACCOUNT_SET=0
+TENANT_ARG=
+TENANT_RECORD=
 RELAUNCH=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
 # Absent/unset keeps upstream refuse-on-contention. See header.
@@ -1177,6 +1191,7 @@ for a in "$@"; do
       ACCOUNT_ARG=$a
       ACCOUNT_SET=1
       ;;
+    tenant) TENANT_ARG=$a ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
       exit 1
@@ -1265,6 +1280,8 @@ for a in "$@"; do
     TRACEPARENT_ARG=${a#--traceparent=}
     TRACEPARENT_SET=1
     ;;
+  --tenant) want_value=tenant ;;
+  --tenant=*) TENANT_ARG=${a#--tenant=} ;;
   --account) want_value=account ;;
   --account=*)
     ACCOUNT_ARG=${a#--account=}
@@ -2344,6 +2361,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$ISSUE_SET" -eq 0 ] || shared_args+=(--issue "$ISSUE_ARG")
   [ "$NO_ISSUE_SET" -eq 0 ] || shared_args+=(--no-issue "$NO_ISSUE_ARG")
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
+  [ -z "$TENANT_ARG" ] || shared_args+=(--tenant "$TENANT_ARG")
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -2528,6 +2546,7 @@ if [ "$RELAUNCH" -eq 0 ]; then
   spawn_require_relocated_queued_work
 fi
 if [ "$KIND" = secondmate ]; then
+  fm_tenant_refuse_remote "$CONFIG" "$DATA/secondmates.md" "$ID" || exit 1
   if spawn_remote_secondmate "$ID"; then
     exit 0
   else
@@ -2698,7 +2717,12 @@ if [ "$RELAUNCH" -eq 1 ]; then
     esac
   fi
   case "$RELAUNCH_STATE" in
-    dead) ;;
+    dead)
+      ! suspended=$(fm_backend_agent_suspended "$BACKEND" "$RELAUNCH_META") || {
+        echo "error: task $ID: $suspended. Nothing is started" >&2
+        exit 1
+      }
+      ;;
     missing) RELAUNCH_REBIND=1 ;;
     *)
       echo "error: task $ID's endpoint reads '$RELAUNCH_STATE'; a relaunch requires a positively agent-free endpoint (stop the agent first with bin/fm-control.sh $ID exit)" >&2
@@ -2719,6 +2743,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: secondmate $ID's recorded endpoint is gone; its recovery is owned by the secondmate respawn path, not by relaunch (run bin/fm-spawn.sh $ID --secondmate, or let the session-start liveness sweep do it)" >&2
     exit 1
   fi
+  if [ "$KIND" != secondmate ]; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+      "$SCRIPT_DIR/fm-capacity.sh" --relaunch-gate </dev/null || exit $?
+  fi
   MODE=$(fm_meta_get "$RELAUNCH_META" mode)
   YOLO=$(fm_meta_get "$RELAUNCH_META" yolo)
   UPSTREAM_CONSENT=$(fm_meta_get "$RELAUNCH_META" upstream_consent)
@@ -2738,6 +2766,9 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: task $ID's recorded worktree '${RELAUNCH_WT:-none}' is missing; refusing to relaunch without the local copy its work lives in" >&2
     exit 1
   }
+  if [ "$KIND" != secondmate ]; then
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-early-stop.sh" clear-locks "$ID" "$RELAUNCH_WT" </dev/null || exit 1
+  fi
   if [ "$KIND" = secondmate ]; then
     FIRSTMATE_HOME=$(fm_meta_get "$RELAUNCH_META" home)
     [ -n "$FIRSTMATE_HOME" ] || FIRSTMATE_HOME=$RELAUNCH_WT
@@ -2801,6 +2832,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     HERDR_WORKSPACE_ID=$(fm_meta_get "$RELAUNCH_META" herdr_workspace_id)
     HERDR_TAB_ID=$(fm_meta_get "$RELAUNCH_META" herdr_tab_id)
     HERDR_PANE_ID=$(fm_meta_get "$RELAUNCH_META" herdr_pane_id)
+  fi
+  if [ "$BACKEND" = hc ]; then
+    HC_SES=$(fm_meta_get "$RELAUNCH_META" hc_session)
+    HC_TERMINAL=$(fm_meta_get "$RELAUNCH_META" hc_terminal)
   fi
   if [ "$BACKEND" = rex ]; then
     FM_REX_TASK_SESSION_ID=$(fm_meta_get "$RELAUNCH_META" rex_session_id)
@@ -3069,9 +3104,9 @@ launch_template() {
   # __CLAUDEPERMFLAG__ is the permission flag config/claude-permission-mode
   # selects (header above): --dangerously-skip-permissions by default, or
   # --permission-mode auto when configured.
-  # __CLAUDEADDDIRS__ is the task-channel directory grant
-  # claude_add_dirs_flag below builds: Claude path-checks Read/Glob/Grep (and
-  # an Edit's mandatory prior Read) against cwd plus --add-dir, and since
+  # The task-channel directory grant claude_directory_grant below builds rides
+  # that same --settings value: Claude path-checks Read/Glob/Grep (and
+  # an Edit's mandatory prior Read) against cwd plus added directories, and since
   # 2.1.257 the first outside read under --permission-mode auto parks the
   # pane on a one-time interactive question - while a "Block" answer anywhere
   # on the machine writes permissions.blockReadsOutsideWorkingDirectories
@@ -3083,7 +3118,7 @@ launch_template() {
   # project and fetched content. A persistent secondmate receives its own
   # supervisor contract instead, so this task-worker statement does not apply.
   claude)
-    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDERESUME____CLAUDEPERMFLAG__ __CLAUDEADDDIRS__--settings __CLAUDESETTINGS__ '
+    printf '%s' 'CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false CLAUDE_CODE_SEND_FEEDBACK=0 claude __CLAUDERESUME____CLAUDEPERMFLAG__ --settings __CLAUDESETTINGS__ '
     if [ "$kind" != secondmate ]; then
       printf '%s' '__CLAUDEEXCLUDE__'
       printf '%s' "--append-system-prompt '$(spawn_claude_task_channel_statement)' "
@@ -3771,6 +3806,9 @@ if [ -n "$WORKER_ACCOUNT" ] && [ "$HARNESS" = claude ]; then
     unset CLAUDE_CONFIG_DIR
   fi
 fi
+TENANT_RECORDED=
+[ "$RELAUNCH" -eq 0 ] || TENANT_RECORDED=$(fm_meta_get "$RELAUNCH_META" tenant)
+TENANT=$(fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}") || exit 1
 
 secondmate_registry_value() {
   secondmate_registry_field "$DATA/secondmates.md" "$1" "$2"
@@ -4261,7 +4299,7 @@ rovo_config_override_flag() {
 
 # Claude Code path-checks the Read/Glob/Grep file tools (and an Edit's
 # mandatory prior Read) against its working directories: the pane cwd plus
-# every --add-dir. Since 2.1.257 the first outside read in --permission-mode
+# every added directory. Since 2.1.257 the first outside read in --permission-mode
 # auto parks the pane on a one-time interactive question instead of reading,
 # and any "Block" answer on the machine lands
 # permissions.blockReadsOutsideWorkingDirectories in user settings, which
@@ -4276,14 +4314,17 @@ rovo_config_override_flag() {
 # task-channel directories. The skills grant is that directory, not the
 # checkout root, so the grant does not open the whole checkout. Paths resolve
 # the way rovo_config_override_flag resolves them
-# (real paths under the task's home). The state channel dirs are created
-# lazily by their first record, so they are made here: an --add-dir naming a
+# (real paths under the task's home). Claude takes the grant as
+# permissions.additionalDirectories in its --settings value, because since
+# 2.1.326 an --add-dir folder that workspace trust does not cover waits at a
+# dialog; abacusai takes it as --add-dir. The state channel dirs are created
+# lazily by their first record, so they are made here: a grant naming a
 # directory that does not exist at launch would leave the channel created
 # later outside the grant. The grant never covers the whole state/ (watcher
 # internals live there) or anything wider.
-claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
+claude_task_channel_dirs() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
   local kind=$1 state_dir=$2 data_dir=$3 code_root=$4 id=$5
-  local state_real data_real root_real out='' d
+  local state_real data_real root_real
   local dirs=()
   state_real=$(cd "$state_dir" && pwd -P) || return 1
   case "$kind" in
@@ -4299,10 +4340,27 @@ claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
     dirs=("$state_real/operational-inbox" "$state_real/$id.inbox" "$data_real/$id" "$root_real/.agents/skills")
     ;;
   esac
-  for d in "${dirs[@]}"; do
-    out="$out--add-dir $(shell_quote "$d") "
-  done
-  printf '%s' "$out"
+  printf '%s\n' "${dirs[@]}"
+}
+
+claude_add_dirs_flag() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
+  local dirs d
+  dirs=$(claude_task_channel_dirs "$@") || return 1
+  while IFS= read -r d; do
+    printf -- '--add-dir %s ' "$(shell_quote "$d")"
+  done <<<"$dirs"
+}
+
+claude_directory_grant() {  # <kind> <state-dir> <data-dir> <code-root> <task-id>
+  local dirs d list=''
+  dirs=$(claude_task_channel_dirs "$@") || {
+    echo "error: could not resolve the task-channel directories for $5's claude directory grant" >&2
+    return 1
+  }
+  while IFS= read -r d; do
+    list="$list${list:+,}\"$(json_escape "$d")\""
+  done <<<"$dirs"
+  printf '"permissions":{"additionalDirectories":[%s]}' "$list"
 }
 
 resolved_existing_dir() {
@@ -4562,13 +4620,15 @@ if [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
 fi
 SPAWN_LIMITS_HOME=$FM_HOME
 SPAWN_LIMITS_CONFIG=$CONFIG
+SPAWN_LIMITS_ROLE=worker
 if [ "$KIND" = secondmate ]; then
   SPAWN_LIMITS_HOME=$PROJ_ABS
   SPAWN_LIMITS_CONFIG=$PROJ_ABS/config
+  SPAWN_LIMITS_ROLE=permanent
 fi
 if [ "$BACKEND" = hc ] && [ "$RELAUNCH" -eq 0 ]; then
   SPAWN_LIMITS_RC=0
-  fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" || SPAWN_LIMITS_RC=$?
+  fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE" || SPAWN_LIMITS_RC=$?
   case "$SPAWN_LIMITS_RC" in
     0) ;;
     75) echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once the slice has free memory" >&2; exit 75 ;;
@@ -5714,7 +5774,7 @@ EOF
       validate_spawn_worktree "treehouse get --lease" "$WT (leased to $ID)"
       HC_CWD=$WT
     fi
-    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$HC_CWD" "$PROJ_ABS" "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG") || exit 1
+    HC_TERMINAL=$(fm_backend_hc_create_task "$HC_SES" "$W" "$HC_CWD" "$PROJ_ABS" "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE") || exit 1
     T="$HC_SES:$HC_TERMINAL"
     ;;
   orca)
@@ -7001,7 +7061,8 @@ BUSY_GEN=
       if [ "$KEEP_AI_TRAILERS" != 1 ]; then
         session_keys='"feedbackDrafts":"off","attribution":{"commit":"","pr":"","sessionUrl":false},'
       fi
-      printf '{%s%s}\n' "$session_keys" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
+      claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
+      printf '{%s%s,%s}\n' "$session_keys" "$claude_grant" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
       mkdir -p "$WT/.claude"
       printf '{%s}\n' "$hooks_json" >"$WT/.claude/settings.local.json"
@@ -7685,21 +7746,35 @@ EOF
 # home that keeps trailers gets a commit-msg wrapper that only chains.
 GIT_HOOKS_DIR="$STATE_REAL/$ID.git-hooks"
 GIT_HOOKS_INSTALLED=0
+# A ship whose project has a section in config/commit-check also gets the
+# check in its pre-commit wrapper (bin/fm-commit-check.sh); an invalid file
+# refuses the launch.
+COMMIT_CHECK_ARGS=()
+if [ "$KIND" = ship ]; then
+  COMMIT_CHECK_RC=0
+  "$FM_ROOT/bin/fm-commit-check.sh" applies "$CONFIG" "$(basename "$PROJ_ABS")" || COMMIT_CHECK_RC=$?
+  case "$COMMIT_CHECK_RC" in
+    0) COMMIT_CHECK_ARGS=(--commit-check "$CONFIG" "$(basename "$PROJ_ABS")" "$SPAWN_MACHINE_CONFIG") ;;
+    1) ;;
+    *) exit 1 ;;
+  esac
+fi
+strip_args=()
+[ "$KEEP_AI_TRAILERS" = 0 ] || strip_args=(--no-strip)
 if [ "$EXTERNAL_REVIEW" = 1 ]; then
   PUSH_GUARD_FILE="$STATE_REAL/$ID.push-guard"
   guard_args=("$PUSH_GUARD_FILE" "$WT" "$BRANCH" "$(fm_ship_branch_prefix "$BRANCH" "$ID")")
   [ -z "$EXTERNAL_BACKUP_REMOTE" ] || guard_args+=("$EXTERNAL_BACKUP_REMOTE" "$EXTERNAL_BACKUP_PREFIX")
-  strip_args=()
-  [ "$KEEP_AI_TRAILERS" = 0 ] || strip_args=(--no-strip)
   { "$FM_ROOT/bin/fm-git-push-guard.sh" write "${guard_args[@]}" \
     && "$FM_ROOT/bin/fm-git-strip-ai-trailers.sh" install "${strip_args[@]+"${strip_args[@]}"}" \
-      --push-guard "$PUSH_GUARD_FILE" "$GIT_HOOKS_DIR" "$WT"; } || {
+      --push-guard "$PUSH_GUARD_FILE" "${COMMIT_CHECK_ARGS[@]+"${COMMIT_CHECK_ARGS[@]}"}" "$GIT_HOOKS_DIR" "$WT"; } || {
     echo "error: could not install the external-review push guard hooks for $ID" >&2
     exit 1
   }
   GIT_HOOKS_INSTALLED=1
-elif [ "$KEEP_AI_TRAILERS" = 0 ]; then
-  "$FM_ROOT/bin/fm-git-strip-ai-trailers.sh" install "$GIT_HOOKS_DIR" "$WT" || {
+elif [ "$KEEP_AI_TRAILERS" = 0 ] || [ "${#COMMIT_CHECK_ARGS[@]}" -gt 0 ]; then
+  "$FM_ROOT/bin/fm-git-strip-ai-trailers.sh" install "${strip_args[@]+"${strip_args[@]}"}" \
+    "${COMMIT_CHECK_ARGS[@]+"${COMMIT_CHECK_ARGS[@]}"}" "$GIT_HOOKS_DIR" "$WT" || {
     echo "error: could not install the AI-trailer strip hooks for $ID" >&2
     exit 1
   }
@@ -7770,7 +7845,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
   awk -F= '
     BEGIN {
-      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo issue issue_waived branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version abacusai_version account account_provider omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential claude_session_id", keys, " ")
+      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo issue issue_waived branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version abacusai_version account account_provider tenant omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential claude_session_id", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
     !($1 in owned)
@@ -7813,6 +7888,7 @@ preserve_relaunch_meta() {
   # task record stays byte-identical.
   [ -z "$WORKER_ACCOUNT" ] || echo "account=$WORKER_ACCOUNT_DECLARED"
   [ -z "$WORKER_ACCOUNT_PROVIDER" ] || echo "account_provider=$WORKER_ACCOUNT_PROVIDER"
+  [ -z "$TENANT" ] || echo "tenant=$TENANT"
   # The per-secondmate omp profile pin, only when one applies, so every other
   # task record stays byte-identical.
   [ -z "$OMP_PROFILE_PIN" ] || echo "omp_profile=$OMP_PROFILE_PIN"
@@ -8020,7 +8096,7 @@ case "$LAUNCH" in
   if [ "$KIND" = secondmate ]; then
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$(shell_quote "$STATE_REAL/$ID.claude-settings.json")}
   else
-    claude_settings="'{\"feedbackDrafts\":\"off\"__CLAUDEATTRIBUTION__}'"
+    claude_settings="'{\"feedbackDrafts\":\"off\",__CLAUDEGRANT____CLAUDEATTRIBUTION__}'"
     LAUNCH=${LAUNCH//__CLAUDESETTINGS__/$claude_settings}
   fi
   ;;
@@ -8139,15 +8215,14 @@ case "$LAUNCH" in
     exit 1
   }
   LAUNCH=${LAUNCH//__BRIEFDOORBELL__/"$(shell_quote "$brief_doorbell")"}
+  [ -z "$TENANT" ] || fm_operational_doorbell_path "$brief_doorbell" TENANT_RECORD || exit 1
   ;;
 esac
 case "$LAUNCH" in
-*__CLAUDEADDDIRS__*)
-  CLAUDE_ADD_DIRS=$(claude_add_dirs_flag "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || {
-    echo "error: could not resolve the task-channel directories for $ID's claude --add-dir grant" >&2
-    exit 1
-  }
-  LAUNCH=${LAUNCH//__CLAUDEADDDIRS__/$CLAUDE_ADD_DIRS}
+*__CLAUDEGRANT__*)
+  claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
+  claude_grant=$(shell_quote "$claude_grant")
+  LAUNCH=${LAUNCH//__CLAUDEGRANT__/${claude_grant:1:${#claude_grant}-2}}
   ;;
 esac
 # abacusai takes the same task-channel grants through its own --add-dir.
@@ -8192,6 +8267,18 @@ if [ -n "$WORKER_ACCOUNT" ]; then
   esac
 elif [ "$HARNESS" = claude ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
   LAUNCH="CLAUDE_CONFIG_DIR=$(shell_quote "$CLAUDE_CONFIG_DIR") $LAUNCH"
+fi
+if [ "$BACKEND" = hc ] || { fm_machine_guard_read "$SPAWN_MACHINE_CONFIG" && [ "$FM_MG_EARLY_STOP" = 1 ]; }; then
+  if [ "$RAW_LAUNCH" -eq 0 ] && [ "$HARNESS" = polytoken ]; then
+    LAUNCH=${LAUNCH/done; env /done; FM_AGENT_LAUNCH=$SPAWN_GEN env }
+  elif [ "$RAW_LAUNCH" -eq 0 ]; then
+    LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH"
+  else
+    case "$RAW_COMMAND" in
+      *[\;\&\|]* | *$'\n'* | \(*) ;;
+      *) LAUNCH="FM_AGENT_LAUNCH=$SPAWN_GEN $LAUNCH" ;;
+    esac
+  fi
 fi
 # Like CLAUDE_CONFIG_DIR above, FM_HOME cannot be left to pane inheritance:
 # every worker gets its home explicitly, or its bin/*.sh scripts fall back to
@@ -8267,6 +8354,10 @@ LAUNCH_DIR="/tmp/fm-$ID+$LAUNCH_HOME_TOKEN"
 if [ "$GIT_HOOKS_INSTALLED" = 1 ]; then
   GIT_CONFIG_ENV_FILE=$(shell_quote "$LAUNCH_DIR/git-config.$SPAWN_GEN.sh")
   LAUNCH="$(shell_quote "$FM_ROOT/bin/fm-git-strip-ai-trailers.sh") env-file $(shell_quote "$GIT_HOOKS_DIR") $GIT_CONFIG_ENV_FILE && . $GIT_CONFIG_ENV_FILE || return 1 2>/dev/null || exit 1; $LAUNCH"
+fi
+if [ -n "$TENANT" ]; then
+  LAUNCH=$(fm_tenant_wrap "$LAUNCH" "$CONFIG" "$TENANT" "$HARNESS" "$KIND" "$ID" "$STATE_REAL" "$DATA" "$WT" "$FM_ROOT" "$TASK_TMP/gotmp" "$LAUNCH_DIR" \
+    "$GIT_HOOKS_DIR" "$STATE_REAL/$ID.claude-settings.json" "$SPAWN_MACHINE_CONFIG/machine-guard" "$TENANT_RECORD")
 fi
 # Every agent this fleet launches - crewmate, scout, and secondmate, on a fresh
 # spawn and on a relaunch alike - runs with the compact-adviser kill switch on.
@@ -8815,5 +8906,8 @@ SPAWN_ACCOUNT=
 [ ! -e "$CONFIG/herdr-project-groups" ] || [ "$BACKEND" != herdr ] || FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG "$SCRIPT_DIR/fm-herdr-groups.sh" sync "$ID" || true
 if [ "$BACKEND" = rex ] && [ "$HARNESS" = claude ] && rex_claude_resume_enabled; then
   record_claude_session_id "$T" "$WT" "$STATE/$ID.meta" || true
+fi
+if [ "$RELAUNCH" -eq 1 ]; then
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE "$SCRIPT_DIR/fm-early-stop.sh" relaunched "$ID" </dev/null || true
 fi
 echo "spawned $ID harness=$HARNESS kind=$KIND$SPAWN_DELIVERY window=$META_WINDOW worktree=$WT$SPAWN_ACCOUNT"

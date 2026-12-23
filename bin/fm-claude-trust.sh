@@ -41,6 +41,23 @@
 # second dialog's flags: a secondmate home has no separate "project" entry to
 # carry consent forward from, so its registration stays trust-only.
 #
+# THE TASK-CHANNEL FOLDERS ARE NEVER REGISTERED HERE. A claude launch also
+# reads outside the directory it starts in: a ship or scout reads the
+# operational inbox, its own inbox, its data folder, and the skills folder, and
+# a secondmate reads its inbox in the parent home. Since 2.1.326 an --add-dir
+# folder that trust does not cover waits at an "Adding a new directory" dialog,
+# also under --dangerously-skip-permissions, with "No, exit" preselected. A
+# "Yes, add it" answer holds for that session only, so every new start waits
+# again. bin/fm-spawn.sh therefore grants those folders as
+# permissions.additionalDirectories in the launch's --settings value, the
+# documented setting (https://code.claude.com/docs/en/permissions#working-directories),
+# which raises no dialog. Nothing is written to the store for them, so no
+# consent accumulates, and no parent folder or repository root is trusted. A
+# trust entry for one of them would also suppress the dialog, but it would
+# outlive the task and also load that folder's skills and settings.
+# Verified on 2.1.333 and 2.1.357; tests/fm-claude-grant-live.test.sh is the
+# guard that refreshes it.
+#
 # TWO PROJECT-CONFIG ENTRIES IN WORKTREE MODE, NOT ONE. Registering both flags
 # on the worktree entry alone (the original trust-only design) leaves the
 # external-imports dialog showing. Verified 2026-09-06 by disassembling the

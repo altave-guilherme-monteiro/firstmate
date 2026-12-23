@@ -63,6 +63,28 @@ run_capacity() {  # <home> <fakebin>
   PATH="$2:$BASE_PATH" FM_HOME="$1" "$CAPACITY" 2>&1
 }
 
+test_permanent_memory_caps_the_workers_together() {
+  local home lead fakebin out rc
+  home=$(make_home allowance 1 0)
+  fakebin=$(make_probes "$TMP_ROOT/p-allowance" 0.50 60 8 20971520)
+  printf 'total_memory_max=4G\npermanent_memory=1G\n' > "$home/config/resource-limits"
+  printf '#!/usr/bin/env bash\ncase "$*" in *fm-workers.slice) echo 2684354560 ;; *) echo 0 ;; esac\n' > "$fakebin/systemctl"
+  chmod +x "$fakebin/systemctl"
+  out=$(run_capacity_jq "$home" "$fakebin" --admit); rc=$?
+  expect_code 75 "$rc" "workers of all homes share the limit: $out"
+  assert_contains "$out" 'deferred: slice fm-workers.slice' "the refusal names the shared slice"
+  lead="$TMP_ROOT/allowance-lead"
+  mkdir -p "$lead/state" "$lead/config"
+  printf 'lead1\n' > "$lead/.fm-secondmate-home"
+  printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$home" > "$lead/.fm-secondmate-parent"
+  out=$(run_capacity_jq "$lead" "$fakebin" --admit); rc=$?
+  expect_code 75 "$rc" "a lead without its own file reads the root allowance: $out"
+  add_slice_fake "$fakebin" 0
+  out=$(run_capacity_jq "$lead" "$fakebin" --admit); rc=$?
+  expect_code 0 "$rc" "admit with room for workers: $out"
+  pass "with permanent_memory, the workers of all homes share one limit below the total"
+}
+
 test_no_target_prints_counts_only() {
   local home fakebin out rc
   home=$(make_home no-target 3 1)
@@ -619,6 +641,7 @@ test_publish_document
 test_captain_and_quota
 test_watcher_publishes_only_when_opted_in
 test_resource_limits_slice_report_and_admit
+test_permanent_memory_caps_the_workers_together
 test_real_host_smoke
 
 echo '# all fm-capacity tests passed'
