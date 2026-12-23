@@ -202,6 +202,10 @@ settle_covered() {
   permit "$1"
 }
 
+contract_is_hidden() {
+  { [ -d "$DATA" ] && [ ! -x "$DATA" ]; } || { [ -d "$DATA/$ID" ] && [ ! -x "$DATA/$ID" ]; }
+}
+
 contract_is_readable() {
   [ -f "$CONTRACT" ] \
     && jq -n --slurpfile contract "$CONTRACT" -f "$PROGRAM" >/dev/null 2>&1 \
@@ -395,7 +399,8 @@ main() {
   META="$STATE/$ID.meta"
   COUNT_FILE="$STATE/$ID.contract-refusals"
   NEWEST_RECORD=0
-  { [ -e "$CONTRACT" ] || [ -L "$CONTRACT" ]; } && [ -e "$CONFIG/worker-contract" ] || permit off
+  [ -e "$CONFIG/worker-contract" ] || permit off
+  [ -e "$CONTRACT" ] || [ -L "$CONTRACT" ] || contract_is_hidden || permit off
   trap fail_open EXIT
   load_libraries || exit
   next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") || exit

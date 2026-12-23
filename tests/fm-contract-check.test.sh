@@ -727,7 +727,87 @@ test_a_proof_without_examines_needs_no_tool() {
   pass "a proof without examines behaves as before"
 }
 
+test_a_count_above_the_limit_is_damaged() {
+  local home count
+  for count in 5 6 7 8 9; do
+    home=$(new_home)
+    printf '%s 0\n' "$count" > "$home/state/$ID.contract-refusals"
+    assert_refuse "a count of $count" "$home" 'no message'
+    [ "$(cat "$home/state/$ID.contract-refusals")" = '1 0' ] || fail "a count of $count is not written again"
+  done
+  pass "a count from 5 to 9 with a correct inbox number is damaged"
+}
+
+test_a_repaired_status_link_refuses_again() {
+  local home
+  home=$(new_home)
+  : > "$home/other.status"
+  ln -s "$home/other.status" "$home/state/$ID.status"
+  assert_permit "a status link" "$home" uncovered
+  rm "$home/state/$ID.status"
+  for _ in 1 2 3; do assert_refuse "after the repair" "$home" 'no message'; done
+  assert_permit "the limit after the repair" "$home" uncovered
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "the lead sees no single line: $(status_lines "$home")"
+  pass "a repaired status link gives the refusals and the blocker again"
+}
+
+test_a_data_folder_that_is_not_readable_shows_itself() {
+  local home folder
+  for folder in data "data/$ID"; do
+    home=$(new_home)
+    chmod 000 "$home/$folder"
+    assert_permit "$folder is not readable" "$home" uncovered
+    chmod 700 "$home/$folder"
+    [ "$(blocker_count "$home")" -eq 1 ] || fail "$folder: the lead got no line: $(status_lines "$home")"
+  done
+  pass "a data folder that is not readable permits the end and tells the lead"
+}
+
+test_an_inbox_that_is_not_readable_covers_nothing() {
+  local home
+  home=$(new_home)
+  send_question "$home"
+  inbox_record "$home" 'an answer'
+  chmod 000 "$home/state/$ID.inbox"
+  assert_permit "an inbox that is not readable" "$home" uncovered
+  chmod 700 "$home/state/$ID.inbox"
+  [ "$(blocker_count "$home")" -eq 1 ] || fail "the lead got no line: $(status_lines "$home")"
+  pass "an inbox that is not readable does not permit an old message"
+}
+
+check_end() {
+  local home=$1
+  shift
+  OUTPUT=$(FM_HOME="$home" bash "$SCRIPT" "$ID" -- "$@" 2>&1)
+  STATUS_CODE=$?
+}
+
+test_a_further_check_of_a_result() {
+  local home code
+  home=$(new_home)
+  send_result "$home"
+  for code in 0 1; do
+    check_end "$home" sh -c "exit $code"
+    [ "$STATUS_CODE:$OUTPUT" = '0:permit: result' ] || fail "a check with status $code: $STATUS_CODE: $OUTPUT"
+  done
+  check_end "$home" sh -c 'echo "no review" >&2; exit 2'
+  [ "$STATUS_CODE" -eq 1 ] || fail "a refusing check: status $STATUS_CODE: $OUTPUT"
+  assert_contains "$OUTPUT" 'a check at the end did not pass' "the refusal names no check"
+  assert_contains "$OUTPUT" 'missing: no review' "the refusal gives no condition"
+
+  home=$(new_home)
+  send_question "$home"
+  check_end "$home" sh -c 'exit 2'
+  [ "$STATUS_CODE:$OUTPUT" = '0:permit: question' ] || fail "a question ran the check: $STATUS_CODE: $OUTPUT"
+  pass "a further check refuses a result with the same count, and runs for a result only"
+}
+
 fm_test_run \
+  test_a_count_above_the_limit_is_damaged \
+  test_a_repaired_status_link_refuses_again \
+  test_a_data_folder_that_is_not_readable_shows_itself \
+  test_an_inbox_that_is_not_readable_covers_nothing \
+  test_a_further_check_of_a_result \
   test_result_and_proof \
   test_only_the_line_of_the_message_covers \
   test_a_covered_end_starts_the_count_again \
