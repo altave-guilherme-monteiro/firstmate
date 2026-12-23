@@ -1396,14 +1396,18 @@ The condition must be true in three measurements in sequence, and after each act
   The stop starts no commit, test, or hook, so the copy, the branch, the index, the uncommitted files, and the task record stay the same.
   It freezes the processes of the worker, then it kills them, so no shell trap runs.
   Only `git` gets `SIGTERM`, so that it removes its own locks.
-  When a stop ends between the freeze and the kill, the next measurement completes it if the condition is still true.
-  Else the processes that the early stop froze run again.
+  When a step ends during a stop, after the early stop froze a process, the next step completes the stop, also when memory is normal again.
+  When no process was frozen, the record is removed, and the count of three measurements starts again.
 - The Orchestrator, the leads, and the programs of the user are never stopped.
   When the machine cannot identify a process for certain, it does not stop it, and it wakes the Orchestrator one time.
-  When a worker has a running agent that cannot be identified, and it can be the newest worker, no worker is stopped.
-  Identified heavy tests still stop, and a task whose agent ended protects no worker.
+  When a worker has a running agent with its launch marker that cannot be identified, and its task can be the newest, no worker is stopped.
+  This applies also to an agent that is not on the recorded terminal, such as one that a person started by hand with inherited marks.
+  Identified heavy tests still stop, and a task that is certainly older, or whose agent ended, protects no worker.
+  An agent without the launch marker, or with a program name that the machine does not know, protects no worker.
+  A worker that a person suspended counts as a worker, and a stop can end it.
   Each call to a terminal tool has a limit of 5 s, and one step has a limit of 45 s.
   The record names a tool that gives no answer.
+  A step that reaches its limit writes one record for each low memory period.
 - Each stop wakes the Orchestrator of the root home with the worker, the reason, and the measured values.
   When no identified worker remains, the user must be told.
 - Nothing starts again automatically.
@@ -1415,7 +1419,7 @@ It has the launch marker and the task environment of the last start of the task.
 It is also on the terminal of the recorded endpoint, or it has no terminal and its directory is in the copy of the task.
 A process with no terminal must also have the terminal variables of that endpoint, such as `TMUX_PANE` or `HC_TERMINAL_ID`.
 A heavy test with other terminal variables continues, and the machine writes one record.
-An agent must be on the recorded terminal, and the machine can read that terminal for the `tmux`, `herdr`, and `hc` backends only.
+An agent must be on the recorded terminal, in any pane of a `tmux` window, and the machine can read that terminal for the `tmux`, `herdr`, and `hc` backends only.
 A worker with a tenant limit has its own terminal inside the limit, so its agent is on the recorded terminal when it is below the process of that terminal.
 A program of the user can inherit the marker from a terminal server that a worker started, and the second fact keeps it safe.
 Thus these heavy tests are not found: a detached test outside the copy, and a test in a terminal server that the worker started.
