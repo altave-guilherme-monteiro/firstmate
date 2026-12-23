@@ -146,7 +146,7 @@ fm_es_argv() {
 
 fm_es_marks() {
   local entry name
-  local -A terminal=()
+  local -A variables=()
   FM_ES_ENV_ID='' FM_ES_ENV_INBOX='' FM_ES_ENV_LAUNCH='' FM_ES_ENV_TERMINAL=''
   {
     while IFS= read -r -d '' entry; do
@@ -155,13 +155,13 @@ fm_es_marks() {
         FM_TASK_INBOX=*) FM_ES_ENV_INBOX=${entry#*=} ;;
         FM_AGENT_LAUNCH=*) FM_ES_ENV_LAUNCH=${entry#*=} ;;
         TMUX=* | TMUX_PANE=* | STY=* | WINDOW=* | ZELLIJ_SESSION_NAME=* | ZELLIJ_PANE_ID=* | HERDR_PANE_ID=* | HC_TERMINAL_ID=*)
-          terminal[${entry%%=*}]=${entry#*=}
+          variables[${entry%%=*}]=${entry#*=}
           ;;
       esac
     done <"/proc/$1/environ"
   } 2>/dev/null
   for name in TMUX TMUX_PANE STY WINDOW ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID HERDR_PANE_ID HC_TERMINAL_ID; do
-    FM_ES_ENV_TERMINAL+="${terminal[$name]:-};"
+    FM_ES_ENV_TERMINAL+="${variables[$name]:-};"
   done
 }
 
@@ -325,7 +325,9 @@ fm_es_identify_record() {
     pid=${entry%%:*}
     [ -n "$tty" ] && [ "${FM_ES_TTY[$pid]:-0}" = 0 ] && [ "${FM_ES_TERMINAL[$pid]:-}" != "$terminal" ] || continue
     [ "$kind" = secondmate ] || [ "${entry#*:}" = "$id" ] || continue
-    ! fm_es_has_ancestor_in "$pid" "$top" && fm_es_in_copy "$pid" "$copy" && fm_es_is_heavy "$pid" || continue
+    ! fm_es_has_ancestor_in "$pid" "$top" || continue
+    fm_es_in_copy "$pid" "$copy" || continue
+    fm_es_is_heavy "$pid" || continue
     FM_ES_NOTES+=("foreign-$id|a heavy test with the marks of task $id comes from another terminal, so it is not stopped")
     break
   done
