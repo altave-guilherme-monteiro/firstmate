@@ -958,13 +958,15 @@ test_select_gives_the_type_of_a_task() {
   assert_selected '' none
   assert_absent "$H/home/state/t1.status" "a status line without a lost type"
   assert_no_selection "unknown type: nothing" nothing
+  local reviewer
+  reviewer="reviewer@v$(jq -r .version "$TYPES/reviewer/type.json")"
   printf 'worker_type=reviewer@v1\n' > "$H/home/state/t1.meta"
-  assert_selected reviewer@v1
+  assert_selected "$reviewer"
   assert_selected back-end@v1 back-end
   task_contract worker@v1
-  assert_selected reviewer@v1
+  assert_selected "$reviewer"
   printf '{}\n' > "$H/home/data/t1/contract.json"
-  assert_selected reviewer@v1
+  assert_selected "$reviewer"
   task_contract researcher@v1
   assert_no_selection "the type researcher, which has no type folder"
   assert_no_selection "the contract of this task has the type researcher" back-end
