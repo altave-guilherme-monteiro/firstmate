@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/fixtures.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/fixtures.sh"
 
 TMP_ROOT=$(cd "$(fm_test_tmproot fm-hosts)" && pwd -P)
 GATE="$ROOT/bin/fm-named-host.sh"
@@ -43,8 +43,8 @@ test_each_program_permits_a_named_host() {
     'ssh -F /dev/null web-1.example.invalid' \
     'scp report.txt deploy@web-1.example.invalid:/tmp/' \
     'scp -P 2222 -r web-1.example.invalid:/var/log/app ./logs' \
-    'scp ./"$name" "[2001:db8::10]:/tmp/$name"' \
-    'ssh web-1.example.invalid "ls $DIR"' \
+    "scp ./\"\$name\" \"[2001:db8::10]:/tmp/\$name\"" \
+    "ssh web-1.example.invalid \"ls \$DIR\"" \
     'sftp -P 2222 deploy@db.example.invalid' \
     'rsync -avz -e "ssh -p 2222" ./dist/ web-1.example.invalid:/srv/app/' \
     'rsync rsync://db.example.invalid/backup/ ./backup' \
@@ -98,7 +98,7 @@ test_a_command_behind_another_is_examined() {
     'true | ssh other.example.invalid' \
     'if ssh other.example.invalid true; then echo ok; fi' \
     '(cd /tmp && ssh other.example.invalid)' \
-    'echo "$(ssh other.example.invalid hostname)"' \
+    "echo \"\$(ssh other.example.invalid hostname)\"" \
     'bash -c "ssh other.example.invalid"' \
     "ssh web-1.example.invalid 'ssh other.example.invalid'" \
     'ss"h" other.example.invalid'; do
@@ -130,13 +130,13 @@ test_a_route_to_another_host_is_refused() {
 
 test_a_host_that_cannot_be_read_is_refused() {
   assert_refused "cannot read" \
-    'ssh "$TARGET"' \
-    'ssh deploy@${HOST} uptime' \
-    'ssh $(cat host.txt)' \
-    'scp report.txt "$DEST"' \
-    'rsync -a ./a "$REMOTE:/a"' \
+    "ssh \"\$TARGET\"" \
+    "ssh deploy@\${HOST} uptime" \
+    "ssh \$(cat host.txt)" \
+    "scp report.txt \"\$DEST\"" \
+    "rsync -a ./a \"\$REMOTE:/a\"" \
     'echo other.example.invalid | xargs ssh' \
-    'ssh -o "$OPTION" web-1.example.invalid' \
+    "ssh -o \"\$OPTION\" web-1.example.invalid" \
     'ssh -Z web-1.example.invalid' \
     "ssh 'unclosed"
   pass "a host that the check cannot read is refused"
@@ -238,7 +238,10 @@ new_case() {
 
 start() {
   fm_test_spawn_brief "$HOME_DIR" "$1"
-  [ -z "$2" ] || printf '%s\n' "$2" > "$HOME_DIR/data/$1/contract.json"
+  [ -z "$2" ] || jq --arg worker "$1" '{schema: "fm-contract.v1", version: 1, worker: $worker,
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"} + .
+    | if has("limits") then .limits = {write: [], hidden: [], forbidden: []} + .limits else . end' \
+    <<<"$2" > "$HOME_DIR/data/$1/contract.json"
   FM_FAKE_LAUNCH_LOG="$CASE/launch.log" fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$1" "$CASE/project" \
     --mode no-mistakes --yolo off
 }

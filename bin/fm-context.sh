@@ -19,6 +19,7 @@ FIELD_PATTERN='^[A-Za-z_][A-Za-z0-9_-]*$'
 CLAIMS_SCRIPT="$SCRIPT_DIR/fm-context-claims.py"
 CLAIM_TENANTS='work|personal'
 CLAIM_KEY_PATTERN="^($CLAIM_TENANTS)/claims/"
+OLD_KEY_PATTERN="^($CLAIM_TENANTS)/(facts|decisions)/"
 SHORT_CLAIM_PATTERN="^($CLAIM_TENANTS)/[0-9a-f]{8}\$"
 
 usage() {
@@ -40,6 +41,17 @@ Usage:
   fm-context.sh add <tenant>/<subject> kind=<kind> claim=<sentence> how=<how>
       origin=<origin> [date=] [note=] [valid_from=] [review_by=] [different=]
       Write one claim as one note, in one Git commit.
+  fm-context.sh confirm <tenant>/<id> how= origin= [date=] [note=] [review_by=]
+  fm-context.sh contradict <tenant>/<id> how=seen|told origin= note= [date=]
+      Add one line of evidence, and print the old level and the new level. A
+      source that is already in the claim is refused. confirm with told or
+      seen removes review_by.
+  fm-context.sh replace <tenant>/<id> claim= how=seen|told origin= [kind=]
+      [date=] [note=] [valid_from=] [review_by=] [different=]
+      Write a new claim and end the old one, in one commit. The new claim passes
+      the rules of add. A current claim with the same words becomes the
+      successor. A disputed claim needs how=seen, or how=told origin=user, not
+      older than the contradiction.
   fm-context.sh import <tenant> <list file> [<mapping file>]
       Write the claims of a list in one commit, and print a report.
       The list has one JSON object with text values on each line: subject, kind,
@@ -48,6 +60,17 @@ Usage:
       name, a tab, and a subject of the store. A claim that is in the store gets
       the evidence of the line. A decision or lesson needs no reason here.
       Exit 1 when a line was refused.
+  fm-context.sh review <tenant>
+      Print one line for each case to examine: a disputed claim, an unknown
+      reason, a claim past review_by, a lesson with three sources, a pair that
+      was declared different, a possible duplicate, and a damaged note.
+  fm-context.sh move <tenant>/<facts|decisions>/<name> [<list file>]
+      Without a list file, print the numbered pieces of an old note. With one,
+      write its claims and remove the note, in one commit. Each line of the
+      file has pieces, a list of piece numbers, and either the fields of an
+      import line or leave_out with a reason of three words or more. Nothing
+      changes while one piece has no line or one claim is refused. set does not
+      write facts/ or decisions/.
   fm-context.sh find <tenant> <word>... [limit=<tokens>] [replaced=yes]
       Print the current claims of all subjects with the most words of the
       question. The limit is 500 tokens without a value. replaced=yes also
@@ -184,6 +207,9 @@ cmd_get() {
     level=${found#*$'\t'}
   fi
   resolve_note "$key"
+  if [ ! -f "$NOTE_FILE" ] && [[ $key =~ $OLD_KEY_PATTERN ]] && [ "${key%%/*}" = "$SCOPE" ]; then
+    claims moved "$STORE" "$key" || exit 1
+  fi
   [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
   if [ "$#" -eq 1 ]; then
     [ -z "$level" ] || printf 'level: %s\n' "$level"
@@ -317,6 +343,7 @@ cmd_set() {
   resolve_note "$key"
   require_scope "$key"
   [[ ! $key =~ $CLAIM_KEY_PATTERN ]] || die "set does not write below claims/; use add: $key"
+  [[ ! $key =~ $OLD_KEY_PATTERN ]] || die "set does not write facts/ or decisions/; use add: $key"
   require_valid_pairs "$@"
   lock_store
 
@@ -351,6 +378,17 @@ cmd_add() {
   claims add "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$subject" "$@"
 }
 
+cmd_change() {
+  local verb=$1 tenant git_dir
+  shift
+  [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
+  tenant=${1%%/*}
+  load_config
+  require_claim_tenant "$tenant"
+  lock_store
+  claims "$verb" "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
+}
+
 cmd_brief() {
   local tenant subject
   [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
@@ -381,6 +419,30 @@ cmd_import() {
   require_claim_tenant "$tenant"
   lock_store
   claims import "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
+}
+
+cmd_move() {
+  local key git_dir
+  [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
+  load_config
+  key=$1
+  [[ $key =~ $OLD_KEY_PATTERN ]] || die "move takes a note below facts/ or decisions/: $key"
+  require_claim_tenant "${key%%/*}"
+  [ "$#" -eq 1 ] || lock_store
+  resolve_note "$key"
+  [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
+  if [ "$#" -eq 1 ]; then
+    claims pieces "$STORE" "$key"
+    return
+  fi
+  claims move "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "${key%%/*}" "$key" "$2"
+}
+
+cmd_review() {
+  [ "$#" -eq 1 ] || usage_error
+  load_config
+  require_claim_tenant "$1"
+  claims review "$STORE" "$1"
 }
 
 cmd_list() {
@@ -466,7 +528,8 @@ cmd_check() {
 }
 
 case "${1:-}" in
-  get|set|add|brief|find|import|list|check)
+  confirm|contradict|replace) cmd_change "$@" ;;
+  get|set|add|brief|find|review|import|move|list|check)
     verb=$1
     shift
     "cmd_$verb" "$@"

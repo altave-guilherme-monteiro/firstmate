@@ -2092,7 +2092,7 @@ test_worker_contract_local_only_reviews_before_the_result() {
 test_worker_contract_pr_result_example_is_accepted() {
   local home id head
   home=$(contract_brief_home)
-  id=pr-flow
+  id='pr-flow'
   contract_scaffold "$home" "$id" direct-PR
   fm_git_worktree "$home/project" "$home/copy" "fm/$id"
   git -C "$home/copy" commit -q --allow-empty -m work

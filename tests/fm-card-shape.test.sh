@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -u
 
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tests/lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-card-shape)
 YT="$ROOT/bin/fm-youtrack.sh"
