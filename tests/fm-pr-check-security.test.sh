@@ -866,6 +866,18 @@ test_a_contract_needs_a_result_before_registration() {
   printf 'text\n' > "$dir/wt/later.txt"
   FM_PR_CHECK_MERGE=1 FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" \
     > "$dir/stdout" 2> "$dir/stderr" || fail "the merge record of a registered PR was refused: $(cat "$dir/stderr")"
+  mkdir -p "$dir/home/state/task-a.inbox"
+  printf 'a later message\n' > "$dir/home/state/task-a.inbox/001.msg"
+  rm -f "$dir/home/state/task-a.check.sh"
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    || fail "the monitor of a PR recorded at the same head was not set again: $(cat "$dir/stderr")"
+  [ -e "$dir/home/state/task-a.check.sh" ] || fail "no merge monitor was set again"
+  git -C "$dir/wt" commit -q --allow-empty -m 'a later change'
+  head=$(git -C "$dir/wt" rev-parse HEAD)
+  git -C "$dir/wt" update-ref refs/remotes/origin/main "$head"
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    && fail "a new PR head was recorded without a new result"
+  assert_grep 'contract: ' "$dir/stderr" "the refusal of a new head gives no contract reason"
   pass "fm-pr-check registers a PR of a task with a contract only with a valid result"
 }
 
