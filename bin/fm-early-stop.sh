@@ -230,7 +230,7 @@ fm_es_endpoint_pid() {
   backend=$(fm_backend_of_meta "$meta")
   target=$(fm_backend_target_of_meta "$meta") || return 1
   case "$backend" in
-    tmux) tmux list-panes -t "=${target%%:*}:=${target#*:}" -F '#{pane_pid}' 2>/dev/null ;;
+    tmux) tmux list-panes -t "=${target%%:*}:=${target#*:}" -F '#{pane_pid}' 2>/dev/null | cat ;;
     hc) fm_backend_source hc && fm_backend_hc_get "$target" | jq -r '.foreground.pid // empty' 2>/dev/null ;;
     herdr)
       fm_backend_source herdr &&
