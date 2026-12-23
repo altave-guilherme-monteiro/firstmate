@@ -20,7 +20,7 @@ def one_of($values): . as $value | any($values[]; . == $value);
 def matches($pattern): type == "string" and test($pattern);
 def text: matches("\\S");
 def texts: type == "array" and all(.[]; text);
-def one_line: text and (test("[[:cntrl:]\\x{2028}\\x{2029}]") | not);
+def one_line: text and (test("[[:cntrl:]\\x{061C}\\x{200E}\\x{200F}\\x{2028}-\\x{202E}\\x{2066}-\\x{2069}]") | not);
 def integer_from($least): type == "number" and . == floor and . >= $least;
 def record_values:
   type == "object" and all(.[]; if type == "string" then text else type | one_of(["number", "boolean"]) end);
@@ -192,7 +192,7 @@ def message_problems($contract):
         if $contract then . == $contract.version else integer_from(1) end;
         if $contract then "must be the version of the contract" else "must be an integer from 1" end),
       (select($type | from_lead | not)
-        | need("message"; "summary"; one_line and length <= 200; "must be one line of 200 characters at most, without control characters"),
+        | need("message"; "summary"; one_line and length <= 200; "must be one line of 200 characters at most, without control or direction characters"),
           need("message"; "at"; integer_from(0); "must be a Unix time in seconds"),
           need("message"; "seen"; integer_from(0); "must be an integer from 0")),
       (select($contract) | sender_problems($type; $contract)),

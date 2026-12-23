@@ -287,13 +287,27 @@ test_each_value_and_pattern_end() {
   assert_change wait '.until = "x" + .until' 'message.until: must be a UTC time such as 2026-12-23T05:00Z'
   for value in '\n' '\r' '\t' '\u0000' '\u000b' '\u001b' '\u007f' '\u0085' '\u2028' '\u2029'; do
     assert_change question ".summary = \"a${value}b\"" \
-      'message.summary: must be one line of 200 characters at most, without control characters'
+      'message.summary: must be one line of 200 characters at most, without control or direction characters'
   done
   assert_change question '.summary = "a é b"' ''
   assert_change contract '.task["a\nb"] = 1' 'contract.task."a\nb": is not a field'
   assert_change question '.["key: is a key of a script"] = 1' \
     'message."key: is a key of a script": is not a field'
   pass "each listed value passes, and each pattern holds at its two ends"
+}
+
+test_direction_characters_are_refused() {
+  local value
+  for value in '\u061c' '\u200e' '\u200f' '\u202a' '\u202b' '\u202c' '\u202d' '\u202e' \
+    '\u2066' '\u2067' '\u2068' '\u2069'; do
+    assert_change question ".summary = \"a${value}b\"" \
+      'message.summary: must be one line of 200 characters at most, without control or direction characters'
+  done
+  assert_change question '.summary = "A verificação não está concluída: órgão, à, ç, ñ, é."' ''
+  for value in '\u061b' '\u061d' '\u200d' '\u2010' '\u202f' '\u2065' '\u206a'; do
+    assert_change question ".summary = \"a${value}b\"" ''
+  done
+  pass "each direction character is refused, and its neighbors and accented text pass"
 }
 
 test_contract_form() {
@@ -328,8 +342,8 @@ test_message_form() {
   assert_change answer '.summary = "s"' 'message."summary": is not a field'
   assert_change question '.type = "note"' 'message.type: is not a message name'
   assert_change question '.schema = "fm-message.v2"' 'message.schema: must be fm-message.v1'
-  assert_change question '.summary = "a\nb"' 'message.summary: must be one line of 200 characters at most, without control characters'
-  assert_change question '.summary = ("s" * 201)' 'message.summary: must be one line of 200 characters at most, without control characters'
+  assert_change question '.summary = "a\nb"' 'message.summary: must be one line of 200 characters at most, without control or direction characters'
+  assert_change question '.summary = ("s" * 201)' 'message.summary: must be one line of 200 characters at most, without control or direction characters'
   assert_change question '.summary = ("s" * 200)' ''
   assert_change question '.seen = -1' 'message.seen: must be an integer from 0'
   assert_change question '.at = "now"' 'message.at: must be a Unix time in seconds'
@@ -439,6 +453,7 @@ fm_test_run \
   test_each_necessary_field \
   test_each_field_type \
   test_each_value_and_pattern_end \
+  test_direction_characters_are_refused \
   test_contract_form \
   test_message_form \
   test_message_against_contract \
