@@ -11,8 +11,8 @@
 # command writes to the folder in FM_PROOF_DIR, each with a name in UTF-8.
 # run.json is written last, so a run that was interrupted is not evidence. When
 # the contract examines a commit, the present folder must be a clean Git copy at
-# that commit. The command gets the exported variables of the caller, and
-# FM_PROOF_DIR.
+# that commit. The command gets the exported variables and functions of the
+# caller, and FM_PROOF_DIR.
 # check examines the proof message, by default data/<task-id>/result.json,
 # against the contract and the runs that the message names.
 # "changed" in run.json lists each tracked file that differs from the examined
@@ -36,7 +36,7 @@
 # shellcheck disable=SC2016
 set -u
 
-CALLER_EXPORTS=$(export -p)
+CALLER_EXPORTS=$(export -p; export -f -p)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
@@ -54,7 +54,7 @@ def sum: type == "string" and test("^[0-9a-f]{64}\\z");
 def commit: . == null or (type == "string" and test("^[0-9a-f]{40}\\z"));
 def texts: type == "array" and all(.[]; type == "string");
 def inside: (test("\u0000") | not) and (split("/") | length > 0 and all(.[]; . != "" and . != "." and . != ".."));
-try (fromjson
+try ($record | fromjson
   | .schema == "fm-proof-run.v1" and .name == $name
   and all(.contract, .started, .ended, .exit; type == "number")
   and has("head") and (.head | commit)
@@ -80,7 +80,7 @@ usage_error() {
 
 printable() {
   local escaped LC_ALL=C
-  if escaped=$(printf '%s' "$1" | jq -Rsa . 2>/dev/null); then
+  if escaped=$(jq -na --arg text "$1" '$text' 2>/dev/null); then
     printf '%s' "${escaped:1:${#escaped}-2}"
   else
     printf '%s' "${1//[![:print:]]/?}"
@@ -185,7 +185,7 @@ list_sums() {
 
 require_utf8_names() {
   local written read_back
-  jq -Rsj . "$WORK/sums" > "$WORK/read-back" \
+  jq -nj --rawfile sums "$WORK/sums" '$sums' > "$WORK/read-back" \
     && written=$(file_sum "$WORK/sums") && read_back=$(file_sum "$WORK/read-back") \
     || stop failed 'run record: cannot be written'
   [ "$written" = "$read_back" ] || stop failed 'a file of the run has a name that is not valid UTF-8'
@@ -272,7 +272,7 @@ load_record() {
     refuse "run $name: has no $RECORD_NAME"
   else
     cat -- "$record" > "$WORK/record.json" 2>/dev/null \
-      && complete=$(jq -Rs --arg name "$name" --arg log "$LOG_NAME" "$RECORD_FORM" "$WORK/record.json" 2>/dev/null) \
+      && complete=$(jq -n --arg name "$name" --arg log "$LOG_NAME" --rawfile record "$WORK/record.json" "$RECORD_FORM" 2>/dev/null) \
       || stop 'not run' "run $name: $RECORD_NAME cannot be examined"
     if [ "$complete" != true ]; then
       refuse "run $name: has no complete $RECORD_NAME"
