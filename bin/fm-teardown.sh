@@ -2306,6 +2306,7 @@ nested_deleted_folders() {
 nested_url_saves() {
   local repo=$1 url=$2 remote final folder
   case "$url" in
+    file://*%*) return 1 ;;
     file://*) url=${url#file://} ;;
     *::*) return 1 ;;
     *://*) return 0 ;;
