@@ -629,11 +629,15 @@ With the file present, `bin/fm-spawn.sh` does these things:
   A [named account](#worker-account-pin-configclaude-account-configpi-account) without a login is refused, also without this file.
 - It writes the six answers `tenant`, `login`, `tools`, `search`, `memory`, and `place` into the task record as `start_check=`.
 - With `config/fleet-ledger` also present, a refused or delayed start writes the event [`task.start_refused`](fleet-ledger.md#events).
-
 - With `config/tenants` also present, it refuses a start whose item belongs to the other tenant.
 - With `config/context-store` and a [task contract](architecture/worker-contract.md), it searches the store of the tenant with `task.goal`.
   It refuses a start when a result has no key in `memory` of the contract. The refusal names each of these keys.
   A store that is damaged or does not answer does not refuse the start.
+
+`bin/fm-spawn.sh … --check` runs the checks of a fresh ship or scout start, prints the value of `start_check=`, and does not start the task.
+It creates no terminal, copy, event, or file of the task, and the machine gate can still write its measurement.
+A refusal has the same text and exit status as at a start.
+It refuses `--relaunch`, `--secondmate`, and a home without the file.
 
 A new start of a present task does not run the check again.
 Delete the file to turn the check off.
