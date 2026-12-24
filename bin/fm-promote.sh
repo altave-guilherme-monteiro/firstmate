@@ -403,6 +403,9 @@ EOF
 mkdir -p "$DATA/$ID"
 [ ! -d "$INSTRUCTIONS" ] || { echo "error: ship instructions path is a directory: $INSTRUCTIONS" >&2; exit 1; }
 TMP="$DATA/$ID/.ship-instructions.md.${BASHPID:-$$}"
+set -C
+exec 3>"$TMP" || { echo "error: could not make the new file $TMP" >&2; TMP=; exit 1; }
+set +C
 {
   cat <<EOF
 Your scout task has been promoted to a ship task, mode=$MODE. Your window, worktree, and context stay as they are; only the contract below changes.
@@ -418,7 +421,8 @@ $PROMOTION_SHIP_SPEC
 
 EOF
   promote_delivery_contract
-} > "$TMP" || { echo "error: could not render ship instructions for mode=$MODE" >&2; exit 1; }
+} >&3 || { echo "error: could not render ship instructions for mode=$MODE" >&2; exit 1; }
+exec 3>&-
 mv "$TMP" "$INSTRUCTIONS"
 TMP=
 [ -f "$INSTRUCTIONS" ] && [ -r "$INSTRUCTIONS" ] || { echo "error: ship instructions were not published as a readable file: $INSTRUCTIONS" >&2; exit 1; }
@@ -427,15 +431,19 @@ TMP=
 # worker is launched from brief.md. Publish the same explicit precedence contract
 # there so a later relaunch cannot revive the original scout delivery rules.
 BRIEF_REPLACEMENT="$DATA/$ID/.brief.md.promote.${BASHPID:-$$}"
+set -C
+exec 3>"$BRIEF_REPLACEMENT" || { echo "error: could not make the new file $BRIEF_REPLACEMENT" >&2; BRIEF_REPLACEMENT=; exit 1; }
+set +C
 {
   cat "$SCOUT_BRIEF"
   printf '\n\n'
   printf '# Current ship Firstmate spec\n%s\n\n' "$PROMOTION_SHIP_SPEC"
   promote_delivery_contract
-} > "$BRIEF_REPLACEMENT" || {
+} >&3 || {
   echo "error: could not render the promoted brief for mode=$MODE" >&2
   exit 1
 }
+exec 3>&-
 BRIEF_ORIGINAL="$DATA/$ID/.brief.md.scout.${BASHPID:-$$}"
 mv "$SCOUT_BRIEF" "$BRIEF_ORIGINAL" || {
   echo "error: could not stage the scout brief for promotion: $SCOUT_BRIEF" >&2

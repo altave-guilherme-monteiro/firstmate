@@ -323,6 +323,44 @@ test_each_session_starts_clean() {
   pass "each session starts with a clean state"
 }
 
+test_a_gate_without_a_state_refuses() {
+  make_case nostate
+  mkdir "$CASE/gate"
+  chmod 500 "$CASE/gate"
+  refuses "an edit without a state" "cannot keep its state" edit "$WT/a.py"
+  allows "a file outside the copy" edit "$CASE/result.json"
+  refuses "the first end without a state" "cannot keep its state" stop
+  allows "the next end, so that the end cannot loop" hook "$(event_json Stop '{"stop_hook_active":true}')"
+  assert_grep "blocked [key=skill-gate]" "$STATUS" "the permitted end should leave a blocker"
+  chmod 700 "$CASE/gate"
+  make_case lost-state
+  session_start
+  chmod 000 "$CASE/gate/s1/first"
+  refuses "an edit with a state that cannot be read" "cannot keep its state" edit "$WT/a.py"
+  chmod 600 "$CASE/gate/s1/first"
+  open_skill ponytail
+  chmod 400 "$CASE/gate/s1/opened"
+  refuses "an edit with a state that cannot be written" "cannot keep its state" edit "$WT/a.py"
+  pass "a gate that cannot keep its state refuses, and never permits"
+}
+
+test_a_gate_works_when_the_git_data_is_read_only() {
+  local rc=0
+  make_case readonly-git
+  printf 'kept\n' >"$WT/untracked.py"
+  find "$WT/.git" -type d -exec chmod 500 {} +
+  (
+    session_start
+    refuses "an edit before the skill, with read-only Git data" ponytail edit "$WT/a.py"
+    open_skill ponytail
+    printf 'changed\n' >"$WT/later.py"
+    refuses "an end after a change, with read-only Git data" ponytail-review stop
+  ) || rc=$?
+  find "$WT/.git" -type d -exec chmod 700 {} +
+  [ "$rc" = 0 ] || fail "the gate did not work with read-only Git data"
+  pass "the gate works when the Git data is read-only"
+}
+
 test_the_task_line_is_validated() {
   local brief="$TMP_ROOT/brief.md" out rc=0 bad
   printf 'text\n' > "$brief"
@@ -494,4 +532,6 @@ fm_test_run \
   test_a_missing_skill_is_reported_and_not_required \
   test_an_unreadable_skill_list_turns_the_gate_off \
   test_each_session_starts_clean \
+  test_a_gate_without_a_state_refuses \
+  test_a_gate_works_when_the_git_data_is_read_only \
   test_the_task_line_is_validated

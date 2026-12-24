@@ -2677,7 +2677,7 @@ A worker type gives a ship or scout its own skills, tools, rules, and write limi
 Without the file, each start is unchanged, and `--worker-type` is refused.
 A lead home does not inherit it.
 Only the user turns worker types on, in each home, when they write this file.
-A type is no protection for the shell before task T8 of the design.
+Without the [system limit](#system-limit), a type is no protection for the shell.
 A typed session keeps each deny rule and ask rule of the user.
 It keeps each hook of the user that runs before a tool, unless the file selects that one hook by name or place.
 When the user settings have an `env` block, the start is refused until `dropped.env` lists each key name; no value goes into the session.
@@ -2700,6 +2700,37 @@ A relaunch examines the type before it stops the present agent.
 A worker runtime other than Claude Code has no limit, so it gets the rules as text.
 The task record then keeps `worker_type_limits=text`.
 A type that must not write the copy is refused on such a runtime.
+
+### System limit
+
+The field `"systemLimit": {"write": []}` turns on a system limit for the writes of each typed worker.
+Without the field, the limit is off.
+A task without a type starts without the limit, also when the field is there.
+`write` is a list of more folders that a session can write, each with an absolute path.
+With the limit, all files are read-only, except the folders of the task, those folders, and some parts of the account folder.
+`/tmp` and `/run` are new and empty, and the network stays.
+[`architecture/worker-types.md`](architecture/worker-types.md#system-limit) owns the list and the routes that stay open.
+
+The start is refused before a terminal exists in these cases:
+
+- The type writes the copy, because the Git rule of the limit is not built.
+- The worker runtime is not Claude Code, or the backend is not `tmux`.
+- The account folder is the default folder.
+- The task has the delivery mode `no-mistakes`.
+- A folder of `write` holds or is in the home records, the code, the account folder, `/run`, or `~/.ssh`, or it is `/tmp` or the home folder of the user.
+- A folder of `write` holds or is in the copy, its Git folders, or the launch folder; this refusal comes after the terminal exists.
+- The host has no `bwrap`, its `bwrap` has special rights, or it can make no user namespace.
+
+A limited session cannot renew its login.
+It can then stop with a login error.
+The worker rules and the status file say this at each start.
+When a limited worker shows a login error, relaunch the task.
+The relaunch renews the login.
+At the end of a session, the limit stops each process that the session left.
+When they do not end in 10 seconds, a `blocked` status line says so, and the worker ends.
+Then a `blocked` status line names each path that the limit cannot keep closed and that the session made.
+These are a symbolic link below `projects/` of the account folder, and a `contract.json` in a task that had none.
+Examine and remove such a path before the next start on the task or the account.
 
 ## Worker contract (config/worker-contract)
 

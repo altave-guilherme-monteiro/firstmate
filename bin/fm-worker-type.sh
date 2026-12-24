@@ -492,6 +492,7 @@ write_rules() {
     printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
     printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
     printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+    [ -z "${LIMIT:-}" ] || printf -- '- A system limit is on, so a shell command cannot write outside these folders either. This session cannot renew its login, so it can stop with a login error, and a relaunch renews the login.\n'
   else
     printf -- '- This worker runtime has no limit of skills, tools, or writes for a type. Obey the rules as text.\n'
   fi
@@ -608,6 +609,18 @@ rules() {
   printf '%s\n' "$text"
 }
 
+print_limit() {
+  [ -f "$HOME_FILE" ] || return 0
+  check_home
+  jq -e 'has("systemLimit")' "$HOME_FILE" > /dev/null || return 0
+  if jq -e 'any(.limits.write[]; . == "copy")' "$TYPE_FILE" > /dev/null; then
+    echo copy=write
+  else
+    echo copy=read
+  fi
+  jq -r '.systemLimit.write[] | "write=\(.)"' "$HOME_FILE"
+}
+
 report_lost() {
   printf 'working [at=%s]: the task starts without its worker type %s, because %s\n' "$(date +%s)" "$1" "$2" \
     >> "$STATE/$ID.status" || fail "cannot write the status line"
@@ -700,6 +713,7 @@ build() {
   jq -n --arg name "$PLUGIN_NAME" '{name: $name, version: "1.0.0"}' > "$NEW/plugin/.claude-plugin/plugin.json" \
     || fail "cannot write the plugin manifest"
   copy_skills
+  LIMIT=$(print_limit) || exit 1
   write_rules session > "$NEW/rules.md" ||fail "cannot write rules.md: a rule file is absent or not readable"
   excluded=$(fm_exclude_tools_names "$CONFIG") || exit 1
   TOOLS=$(jq -r --arg excluded "$excluded" '.tools - ($excluded | split(",")) | join(",")' "$TYPE_FILE")
@@ -725,12 +739,15 @@ build() {
     [ "$rc" != 2 ] || exit 1
     [ "$rc" != 1 ] || no_section=$(basename "$MAIN")
   fi
-  [ -z "$GATE" ] || "$SCRIPT_DIR/fm-skill-gate.sh" install "$NEW/settings.json" "$GATE" "$FINAL/gate" "$COPY" \
+  gate_state="$FINAL/gate"
+  [ -z "$LIMIT" ] || gate_state="/tmp/fm-$ID/skill-gate"
+  [ -z "$GATE" ] || "$SCRIPT_DIR/fm-skill-gate.sh" install "$NEW/settings.json" "$GATE" "$gate_state" "$COPY" \
     "$STATE/$ID.status" "$FINAL/skills.txt" || fail "cannot add the skill gate"
   rm -rf "$FINAL" || fail "cannot remove the old session folder"
   mv "$NEW" "$FINAL" || fail "cannot replace the session folder"
   [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
   [ -z "$no_section" ] || report "has no commit check: config/commit-check has no section for $no_section"
+  [ -z "$LIMIT" ] || report "runs with the system limit: it cannot renew its login, so relaunch the task after a login error"
   if [ -n "$GUARD_NOTE" ]; then
     report "$GUARD_NOTE"
     [ "$CHECKING" = 1 ] || printf 'note: type %s %s\n' "$TYPE" "$GUARD_NOTE" >&2
@@ -744,6 +761,11 @@ case "${1:-}" in
     [ "$#" = 2 ] || usage
     load_type "$2"
     print_text
+    ;;
+  limit)
+    [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --relaunch ]; } || usage
+    load_type "$2"
+    print_limit
     ;;
   build)
     [ "$#" = 5 ] || { [ "$#" = 6 ] && [ "$6" = --relaunch ]; } || usage

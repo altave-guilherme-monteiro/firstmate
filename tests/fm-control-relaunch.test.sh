@@ -3721,6 +3721,10 @@ test_relaunch_refuses_a_type_before_the_old_agent_stops() {
   assert_type_refusal_keeps_the_agent "$dir" "$id" "the contract of this task has the type back-end" \
     --worker-type reviewer
   rm "$dir/home/data/$id/contract.json"
+  cp "$dir/home/config/worker-types.json" "$dir/unlimited.json"
+  jq '.systemLimit = {write: []}' "$dir/unlimited.json" > "$dir/home/config/worker-types.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "system limit: a no-mistakes task writes to a local repository"
+  cp "$dir/unlimited.json" "$dir/home/config/worker-types.json"
   echo 'tenant=personal' >> "$dir/home/state/$id.meta"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "cannot be used with a tenant"
   pass "fm-control relaunch: a type that cannot start refuses before the old agent stops"
@@ -3750,6 +3754,32 @@ test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops(
   cp "$dir/meta-unrecorded" "$dir/home/state/$id.meta"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
   pass "fm-control relaunch: a task that cannot end in the limit refuses before the old agent stops"
+}
+
+test_relaunch_of_a_limited_worker_starts_it_in_the_limit() {
+  local dir out rc id=rl-type-limited
+  dir=$(new_case type-limited "$id")
+  add_typed_ship_task "$dir" "$id"
+  cp "$dir/home/config/worker-types.json" "$dir/unlimited.json"
+  jq '.systemLimit = {write: []}' "$dir/unlimited.json" > "$dir/home/config/worker-types.json"
+  ln -s "$(type -P true)" "$dir/fakebin/bwrap"
+  sed -i.bak 's/^mode=no-mistakes$/mode=direct-PR/' "$dir/home/state/$id.meta"
+  out=$(run_control "$dir" "$id" relaunch --note "limited" --worker-type reviewer); rc=$?
+  expect_code 0 "$rc" "a relaunch in the system limit must succeed"$'\n'"$out"
+  assert_contains "$(cat "$dir/fake/literal")" "fm-tenant-limit.py' run-writes" "the replacement is not in the limit"
+  pass "fm-control relaunch: a limited worker starts again in the system limit"
+}
+
+test_relaunch_without_the_home_file_gets_no_write_limit() {
+  local dir out rc id=rl-type-unconfigured
+  dir=$(new_case type-unconfigured "$id")
+  add_typed_ship_task "$dir" "$id"
+  rm "$dir/home/config/worker-types.json"
+  ln -s "$(type -P true)" "$dir/fakebin/bwrap"
+  out=$(run_control "$dir" "$id" relaunch --note "no home file"); rc=$?
+  expect_code 0 "$rc" "a relaunch without config/worker-types.json must succeed"$'\n'"$out"
+  assert_not_contains "$(cat "$dir/fake/literal")" "fm-tenant-limit" "the replacement got the write limit"
+  pass "fm-control relaunch: without config/worker-types.json there is no write limit"
 }
 
 test_relaunch_keeps_and_removes_the_type() {
@@ -3946,4 +3976,6 @@ test_a_lead_relaunch_is_refused_after_a_refused_path_step
 test_worker_type_applies_to_relaunch_only
 test_relaunch_refuses_a_type_before_the_old_agent_stops
 test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops
+test_relaunch_of_a_limited_worker_starts_it_in_the_limit
+test_relaunch_without_the_home_file_gets_no_write_limit
 test_relaunch_keeps_and_removes_the_type

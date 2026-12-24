@@ -124,14 +124,22 @@ install_hooks() {
   ' "$settings" >"$settings.skill-gate" && mv "$settings.skill-gate" "$settings"
 }
 
+private_git() {
+  local objects
+  objects=$(git -C "$COPY" rev-parse --git-path objects) || return 1
+  case "$objects" in /*) ;; *) objects="$COPY/$objects" ;; esac
+  mkdir -p "$SESSION/objects" &&
+    GIT_OBJECT_DIRECTORY="$SESSION/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects" git -C "$COPY" "$@"
+}
+
 tree_of() {
   local index copy_index="$SESSION/index.$$" tree status=1
   index=$(git -C "$COPY" rev-parse --git-path index) || return 1
   case "$index" in /*) ;; *) index="$COPY/$index" ;; esac
   rm -f "$copy_index"
   [ ! -f "$index" ] || cp -p "$index" "$copy_index" || return 1
-  if GIT_INDEX_FILE="$copy_index" git -C "$COPY" add -A >/dev/null 2>&1; then
-    tree=$(GIT_INDEX_FILE="$copy_index" git -C "$COPY" write-tree 2>/dev/null) && status=0
+  if GIT_INDEX_FILE="$copy_index" private_git add -A >/dev/null 2>&1; then
+    tree=$(GIT_INDEX_FILE="$copy_index" private_git write-tree 2>/dev/null) && status=0
   fi
   rm -f "$copy_index"
   [ "$status" -eq 0 ] && printf '%s\n' "$tree"
@@ -334,7 +342,7 @@ gate_end() {
     mark_reviewed
     return 0
   }
-  changed=$(git -C "$COPY" -c core.quotePath=false diff --name-only "$baseline" "$now" 2>/dev/null)
+  changed=$(private_git -c core.quotePath=false diff --name-only "$baseline" "$now" 2>/dev/null)
   [ -n "$open" ] || ! waiting "$changed" || return 0
   ! grep -Eiq "$UI_FILE" <<<"$changed" || ui=$(unopened ui)
   need=$(joined "$(unopened first)" "$ui" "$(unopened end "$now")")
@@ -365,6 +373,29 @@ field() {
   jq -r "$1 // empty" <<<"$INPUT" 2>/dev/null
 }
 
+state_usable() {
+  local key
+  { : >>"$SESSION/opened"; } 2>/dev/null && [ -r "$SESSION/opened" ] && [ -r "$SESSION/baseline" ] || return 1
+  for key in first ui end; do
+    [ ! -e "$SESSION/$key" ] || [ -r "$SESSION/$key" ] || return 1
+  done
+}
+
+gate_without_state() {
+  case "$(field .hook_event_name)" in
+  PreToolUse) [ -n "$(edited_paths)" ] || return 0 ;;
+  Stop)
+    if [ "$(field .stop_hook_active)" = true ]; then
+      append_status 'blocked [key=skill-gate]' "the gate cannot keep its state in $SESSION, so no skill was examined"
+      return "${FM_SKILL_GATE_GIVE_UP_STATUS:-0}"
+    fi
+    ;;
+  *) return 0 ;;
+  esac
+  printf 'skill-gate: the gate cannot keep its state in %s, so it refuses. Append "blocked [at=<epoch>]: <reason>" to your status file and stop.\n' "$SESSION" >&2
+  return 2
+}
+
 run_hook() {
   [ "$#" -eq 4 ] || [ "$#" -eq 5 ] || fail_usage "hook needs <state-dir> <copy> <status-file> <spec> [<skill-list>]"
   local state_dir=$1 session
@@ -374,6 +405,10 @@ run_hook() {
   session=$(field .session_id | tr -cd 'A-Za-z0-9-')
   SESSION="$state_dir/${session:-unknown}"
   ensure_session
+  if ! state_usable; then
+    gate_without_state
+    return
+  fi
   case "$(field .hook_event_name)" in
   SessionStart)
     [ ! -s "$SESSION/notice" ] ||

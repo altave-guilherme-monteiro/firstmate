@@ -1408,7 +1408,7 @@ check_tenant() {
 }
 
 check_worker_type() {
-  local selected root config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
+  local selected root limit line flags config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
   [ -n "$NEW_WORKER_TYPE" ] || [ -f "$config/worker-types.json" ] || return 0
   [ "$NEW_WORKER_TYPE" != none ] || return 0
   selected=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
@@ -1422,7 +1422,15 @@ check_worker_type() {
     fi
     FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
       "$SCRIPT_DIR/fm-worker-type.sh" check "${selected%@*}" "$ID" "$(fm_meta_get "$META" worktree)" \
-      "$TARGET_HARNESS" --relaunch
+      "$TARGET_HARNESS" --relaunch || exit 1
+    limit=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
+      "$SCRIPT_DIR/fm-worker-type.sh" limit "${selected%@*}" --relaunch) || exit 1
+    [ -n "$limit" ] || exit 0
+    flags=()
+    while IFS= read -r line; do flags+=("--${line%%=*}" "${line#*=}"); done <<<"$limit"
+    . "$SCRIPT_DIR/fm-tenant-lib.sh"
+    fm_writes_select "$TARGET_HARNESS" "$BACKEND" 0 "$(fm_meta_get "$META" mode)" "${CLAUDE_CONFIG_DIR:-}" \
+      "$config" "$STATE" "$DATA" "$FM_ROOT" "${flags[@]}"
   )
 }
 
