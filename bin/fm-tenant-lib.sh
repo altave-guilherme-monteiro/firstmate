@@ -32,6 +32,15 @@ fm_tenant_collect() {
   "$FM_TENANT_LIMIT" collect --state "$state" --id "$id" --worktree "$copy" --branch "$branch"
 }
 
+fm_tenant_guard_git() {
+  local setting count=${GIT_CONFIG_COUNT:-0}
+  for setting in core.fsmonitor=false core.hooksPath=/dev/null diff.ignoreSubmodules=all; do
+    export "GIT_CONFIG_KEY_$count=${setting%%=*}" "GIT_CONFIG_VALUE_$count=${setting#*=}"
+    count=$((count + 1))
+  done
+  export GIT_CONFIG_COUNT=$count
+}
+
 fm_tenant_check_task() {
   local tenant=$1 mode=$2 copy=$3
   [ -n "$tenant" ] || return 0

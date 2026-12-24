@@ -769,6 +769,31 @@ test_the_review_diff_collects_before_it_reads_the_local_branch() {
   pass "the review diff collects the branch first, and stops when the collect fails"
 }
 
+teardown_limited() {
+  env -u TMUX PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" \
+    "$ROOT/bin/fm-teardown.sh" limited "$@" 2>&1
+}
+
+test_cleanup_collects_before_it_examines_the_work() {
+  local out
+  prepare_limited teardown
+  run_limited "echo work > $WT/kept && git -C $WT add kept && git -C $WT commit -qm kept-work" > /dev/null
+  printf 'window=fake:fm-limited\nworktree=%s\nproject=%s\nkind=ship\nmode=direct-PR\nbranch=wt-teardown\n' \
+    "$WT" "$PROJ" > "$HOME_DIR/state/limited.meta"
+  out=$(teardown_limited) && fail "cleanup must refuse work that is not landed: $out"
+  assert_contains "$out" kept-work "cleanup must examine the collected branch: $out"
+  assert_present "$HOME_DIR/state/tenant-git/limited" "a refused cleanup must keep the private record"
+  git -C "$WT" push -q origin HEAD:refs/heads/wt-teardown
+  run_limited "git -C $WT branch side && git -C $WT switch -q side && git -C $WT commit -q --allow-empty -m aside \
+    && git -C $WT switch -q wt-teardown" > /dev/null
+  out=$(teardown_limited) && fail "cleanup must refuse work that does not come back: $out"
+  assert_contains "$out" other-refs "the refusal must name the work: $out"
+  assert_present "$HOME_DIR/state/tenant-git/limited" "a refused cleanup must keep the private record"
+  out=$(teardown_limited --force) || fail "a forced cleanup must finish: $out"
+  assert_absent "$HOME_DIR/state/tenant-git/limited" "a finished cleanup must remove the private record"
+  pass "cleanup collects first, keeps the record on a refusal, and removes it when it finishes"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1197,6 +1222,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_collect_brings_only_the_branch_back
   test_the_session_end_collects_and_a_refused_collect_leaves_nothing
   test_the_review_diff_collects_before_it_reads_the_local_branch
+  test_cleanup_collects_before_it_examines_the_work
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start

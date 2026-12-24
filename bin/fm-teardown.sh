@@ -1299,6 +1299,10 @@ fi
 # validator rather than probing or closing an ambient current window.
 WT=$(fm_meta_get "$META" worktree)
 PROJ=$(fm_meta_get "$META" project)
+if [ -d "$STATE/tenant-git/$ID" ]; then
+  . "$SCRIPT_DIR/fm-tenant-lib.sh"
+  fm_tenant_guard_git
+fi
 T_ORCA=
 if [ "$TEARDOWN_WINDOWLESS" = 1 ]; then
   BACKEND=tmux
@@ -4013,7 +4017,7 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != scout ] && [ "$KIND" != secondmate ] &&
   ORCA_PATH_MATCH_VERIFIED=1
 fi
 
-if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ]; then
+if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ] && [ ! -d "$STATE/tenant-git/$ID" ]; then
   if validate_worktree_teardown_safety; then
     :
   else
@@ -4161,12 +4165,17 @@ fi
 # recording a pending backlog close. On refusal, the reaper must leave the
 # terminal alone and the lease must stay held, even under --force.
 # See tests/fm-teardown-endpoint-safety.test.sh for the mismatched-label case.
-HC_KEEP_CLOSED=0
+ENDPOINT_CLOSED=0
 if [ "$BACKEND" = hc ] && [ "$TEARDOWN_WINDOWLESS" != 1 ] &&
    [ "$(meta_value "$META" hc_keep)" = 1 ]; then
   fm_backend_kill hc "$T" "" "fm-$ID" \
     || { endpoint_close_refusal "$ID" hc "$T" 0; exit 1; }
-  HC_KEEP_CLOSED=1
+  ENDPOINT_CLOSED=1
+fi
+if [ -d "$STATE/tenant-git/$ID" ] && [ "$TEARDOWN_WINDOWLESS" != 1 ] && [ "$ENDPOINT_CLOSED" = 0 ]; then
+  fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" \
+    || { endpoint_close_refusal "$ID" "$BACKEND" "$T" 0; exit 1; }
+  ENDPOINT_CLOSED=1
 fi
 
 if [ "$KIND" != secondmate ] && teardown_owns_worktree; then
@@ -4178,6 +4187,20 @@ fi
 # A worker can write after the first proof, including while its run is concluded
 # or its processes exit. Inspect the stopped copy before dropping its branch or
 # returning it on either backend path.
+if [ -d "$STATE/tenant-git/$ID" ] && [ "$KIND" = ship ] && [ "$FORCE" != "--force" ] &&
+   teardown_owns_worktree && [ -d "$WT" ]; then
+  tenant_branch=$(meta_value "$META" branch)
+  tenant_collected=$(fm_tenant_collect "$STATE" "$ID" "$WT" "${tenant_branch:-fm/$ID}") || {
+    echo "REFUSED: the branch of task $ID did not come back from its private record; the copy and the record are kept." >&2
+    exit 1
+  }
+  if [ "${tenant_collected#* }" != none ]; then
+    echo "REFUSED: task $ID has work that does not come back from its private record: ${tenant_collected#* }." >&2
+    echo "Relaunch the task and commit the work on its branch, or get the captain's explicit OK to discard, then --force." >&2
+    exit 1
+  fi
+fi
+
 if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ]; then
   validate_worktree_teardown_safety || exit 1
 fi
@@ -4352,7 +4375,7 @@ if [ "$BACKEND" = rex ] && [ "$KIND" = secondmate ] && [ "$TEARDOWN_WINDOWLESS" 
     fm_backend_kill "$BACKEND" "$T" "" "fm-$ID" ) \
     || endpoint_close_refusal "$ID" "$BACKEND" "$T" 1 || exit 1
 elif [ "$BACKEND" != orca ] && [ "$BACKEND" != t3code ] && [ "$BACKEND" != herdr ] &&
-     [ "$TEARDOWN_WINDOWLESS" != 1 ] && [ "$HC_KEEP_CLOSED" = 0 ]; then
+     [ "$TEARDOWN_WINDOWLESS" != 1 ] && [ "$ENDPOINT_CLOSED" = 0 ]; then
   # Undo Firstmate's own opt-in Rex attention mark, progress, and tint first
   # (bin/fm-rex-marks.sh), so a pane the close cannot reach is not left showing
   # a stale request. A task with no cached record costs nothing.
@@ -4445,7 +4468,7 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
 # agent config, the trust setting, and this task's sessions), so it needs a
 # recursive removal rather than the file rm above.
 rm -rf "$STATE/$ID.kiro-home" "$STATE/$ID.worker-type" "$STATE/$ID.worker-type.new" \
-  "$STATE/$ID.worker-type.hooks.json"
+  "$STATE/$ID.worker-type.hooks.json" "$STATE/tenant-git/$ID" "$STATE/tenant-git/.$ID.new"
 # The steering inbox (bin/fm-task-inbox-lib.sh) is runtime state for the
 # retired endpoint; teardown only runs after landing is confirmed, so any
 # leftover unhandled steer here is moot rather than unlanded work.
