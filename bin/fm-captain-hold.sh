@@ -1310,17 +1310,20 @@ command_hold() {
       repo=${repo%/}
       repo=${repo##*/}
     fi
-    [ -n "$repo" ] || repo=firstmate
-    validate_one_line repo "$repo"
+    local repo_args=()
+    if [ -n "$repo" ]; then
+      validate_one_line repo "$repo"
+      repo_args=(--repo "$repo")
+    fi
     [ -z "$origin" ] || body=$(printf 'Origin: %s' "$origin")
     # tasks-axi add never passes --due. Beads due.required would refuse this
     # create, and captain holds have no due semantics, so waive it for this
     # call only. --kind captain stays metadata; Beads native type is task.
     if [ -n "$body" ]; then
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" --body "$body" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} --body "$body" >/dev/null \
         || fail "could not create task $id"
     else
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} >/dev/null \
         || fail "could not create task $id"
     fi
   fi

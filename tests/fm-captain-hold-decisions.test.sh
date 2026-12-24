@@ -404,7 +404,20 @@ test_answer_in_the_main_home_queues_its_own_wake() {
   pass "an answer in the main home queues one check wake in the same home"
 }
 
+test_a_hold_without_a_repository_records_none() {
+  local home
+  home=$(make_home no-repo)
+  captain "$home" "$T0" hold plain-call --title "Choose a plan" --reason "the user must choose" >/dev/null \
+    || fail "a hold without a repository was refused"
+  captain "$home" "$T0" hold named-call --title "Choose a name" --reason "the user must choose" --repo sample >/dev/null \
+    || fail "a hold with a repository was refused"
+  assert_contains "$(tasks_in "$home" show plain-call)" 'repo: "-"' "a hold without a repository got one"
+  assert_contains "$(tasks_in "$home" show named-call)" 'repo: sample' "the given repository was lost"
+  pass "a hold records a repository only when one is given"
+}
+
 fm_test_run \
+  test_a_hold_without_a_repository_records_none \
   test_answer_reaches_the_lead_status_and_the_main_wake \
   test_answer_in_the_main_home_queues_its_own_wake \
   test_re_hold_never_reopens_an_answered_question \
