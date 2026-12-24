@@ -3705,6 +3705,18 @@ test_relaunch_of_a_limited_worker_starts_it_in_the_limit() {
   pass "fm-control relaunch: a limited worker starts again in the system limit"
 }
 
+test_relaunch_without_the_home_file_gets_no_write_limit() {
+  local dir out rc id=rl-type-unconfigured
+  dir=$(new_case type-unconfigured "$id")
+  add_typed_ship_task "$dir" "$id"
+  rm "$dir/home/config/worker-types.json"
+  ln -s "$(type -P true)" "$dir/fakebin/bwrap"
+  out=$(run_control "$dir" "$id" relaunch --note "no home file"); rc=$?
+  expect_code 0 "$rc" "a relaunch without config/worker-types.json must succeed"$'\n'"$out"
+  assert_not_contains "$(cat "$dir/fake/literal")" "fm-tenant-limit" "the replacement got the write limit"
+  pass "fm-control relaunch: without config/worker-types.json there is no write limit"
+}
+
 test_relaunch_keeps_and_removes_the_type() {
   local dir out rc id=rl-type-kept
   dir=$(new_case type-kept "$id")
@@ -3898,4 +3910,5 @@ test_away_branch_relaunch_accepts_existing_dispatchable_items
 test_worker_type_applies_to_relaunch_only
 test_relaunch_refuses_a_type_before_the_old_agent_stops
 test_relaunch_of_a_limited_worker_starts_it_in_the_limit
+test_relaunch_without_the_home_file_gets_no_write_limit
 test_relaunch_keeps_and_removes_the_type

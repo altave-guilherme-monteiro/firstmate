@@ -285,6 +285,18 @@ test_a_start_with_the_system_limit_runs_in_it() {
   pass "a start with the system limit runs in it, or is refused before a terminal exists"
 }
 
+test_a_start_without_the_home_file_gets_no_write_limit() {
+  new_case unconfigured
+  rm "$HOME_DIR/config/worker-types.json"
+  contract_of_type reviewer@v1
+  mkdir "$CASE/account"
+  ln -s "$(type -P true)" "$FAKEBIN/bwrap"
+  FM_TEST_CLAUDE_CONFIG_DIR="$CASE/account" assert_started
+  assert_no_type
+  assert_no_grep "fm-tenant-limit" "$CASE/launch.log" "a home without config/worker-types.json got the write limit"
+  pass "a start without config/worker-types.json gets no write limit"
+}
+
 test_cleanup_removes_the_files_of_the_type() {
   local out rc
   new_case cleanup
@@ -302,6 +314,7 @@ test_cleanup_removes_the_files_of_the_type() {
 
 fm_test_run \
   test_a_start_with_the_system_limit_runs_in_it \
+  test_a_start_without_the_home_file_gets_no_write_limit \
   test_cleanup_removes_the_files_of_the_type \
   test_a_start_without_a_type_is_unchanged \
   test_a_start_with_a_type_gets_its_session \
