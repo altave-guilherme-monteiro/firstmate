@@ -8,8 +8,8 @@
 # A ship or scout can have a worker type, from --worker-type <type>|none, the
 # contract, or the task record (bin/fm-worker-type.sh owns the selection and the
 # session folder; docs/configuration.md "Worker types" owns the behavior).
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--issue <id>|--no-issue "<reason>"] [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
-#        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--issue <id>|--no-issue "<reason>"] [--item <key>] [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--item <key>] [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--tenant <name>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] --secondmate
 #   --mode and --yolo are this task's delivery contract, REQUIRED for every ship
 #   spawn and refused on --scout and --secondmate spawns. Firstmate resolves both
@@ -86,7 +86,8 @@
 #   issue_waived=<reason>. The two are mutually exclusive, each requires a
 #   non-empty value, and neither value may contain a line break, which would
 #   otherwise forge a second key in the meta record. When this home has a
-#   tracker configured (config/youtrack-token present and not a symlink), a
+#   tracker configured (config/youtrack-token present and not a symlink) and no
+#   config/item-rule, a
 #   ship spawn REFUSES unless one of the two was passed, which is what makes
 #   AGENTS.md section 7's "work never starts off-board" mechanical rather than
 #   only reported; the waiver is the escape hatch for firstmate-internal and
@@ -94,6 +95,9 @@
 #   gate is inert and a ship spawn behaves exactly as before. --scout and
 #   --secondmate spawns are never gated by it, because a scout report and a
 #   persistent secondmate are not board work items.
+#   --item <key> records item=<key>, the item that the task serves. With
+#   config/item-rule, each fresh ship and scout needs one, from this flag or the
+#   contract, and a card is optional (docs/architecture/item-rule.md).
 #        fm-spawn.sh <task-id> --relaunch [--harness <name>] [--model <name>] [--effort <level>] [--account <entry>]
 #   --relaunch launches a replacement agent for an EXISTING task into that
 #   task's own recorded worktree, reusing its recorded endpoint when that
@@ -136,8 +140,8 @@
 #   cwd check refuses any endpoint that still reports another copy; a Herdr shell
 #   that has drifted out of the recorded worktree is told once to return, and
 #   only a shell that will not go refuses.
-#   The recorded issue= or issue_waived= line is carried over unchanged, so
-#   --issue and --no-issue are refused alongside --mode and --yolo.
+#   The recorded issue=, issue_waived=, and item= lines are carried over unchanged, so
+#   --issue, --no-issue, and --item are refused alongside --mode and --yolo.
 #   --harness <name> is the explicit per-spawn harness/profile adapter. The old
 #   positional harness arg still works for back-compat.
 #   --hermes-profile <name> selects Hermes's native -p profile for a tmux
@@ -466,7 +470,7 @@
 #     fm-spawn.sh fix-a-k3=projects/foo add-b-q7=projects/bar [--scout]
 #   Each pair re-execs this script in single-task mode, so the single path stays the only
 #   source of truth; shared --scout/--harness/--model/--effort/--backend/--mode/--yolo
-#   and --issue/--no-issue apply to every pair. A ship batch therefore carries one
+#   and --issue/--no-issue/--item apply to every pair. A ship batch therefore carries one
 #   delivery contract and one issue reference or waiver recorded on every pair, and each
 #   pair still checks it against its own brief; a batch spanning modes is two invocations.
 #   If config/crew-dispatch.json exists, shared --harness is required for crewmate
