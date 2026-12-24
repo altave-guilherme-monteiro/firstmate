@@ -3378,10 +3378,18 @@ project_copy_unlanded_work() {  # <copy>
   done < <(git -C "$copy" worktree list --porcelain -z 2>/dev/null || printf 'unreadable\0')
 }
 
-refuse_unlanded_standalone_home() {  # <home> <task-id>
-  local home=$1 copies copy work=''
+retired_copy_nested_work() {
+  local report
+  report=$(nested_examination "$1" nested_retired_scope) && [ "$report" = examined ] && return 0
+  printf '%q: repositories inside hold work that is not proved saved, or not all were examined\n' "$1"
+  printf '%s' "${report%examined}"
+}
+
+refuse_unlanded_standalone_home() {
+  local home=$1 copies copy work='' NESTED_HOME=$1
   [ -d "$home/projects" ] || return 0
   ! firstmate_home_has_treehouse_slot "$home" || return 0
+  nested_limit_valid || return 1
   if copies=$(find -H "$home/projects" -mindepth 1 -maxdepth 1 -type d 2>/dev/null); then
     while IFS= read -r copy; do
       [ -z "$copy" ] || work+=$(project_copy_unlanded_work "$copy")$'\n'
