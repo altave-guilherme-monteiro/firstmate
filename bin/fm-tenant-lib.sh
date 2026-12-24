@@ -20,6 +20,33 @@ fm_tenant_select() {
     --backend "$backend" --raw "$raw" --account "$account"
 }
 
+fm_writes_select() {
+  local harness=$1 backend=$2 raw=$3 mode=$4 account=$5 config=$6 state=$7 data=$8 code=$9
+  shift 9
+  "$FM_TENANT_LIMIT" select-writes --harness "$harness" --backend "$backend" --raw "$raw" --mode "$mode" \
+    --account "$account" --config "$config" --state "$state" --data "$data" --code "$code" "$@"
+}
+
+fm_writes_wrap() {
+  local command=$1 config=$2 harness=$3 kind=$4 id=$5 state=$6 data=$7 worktree=$8 code=$9
+  local scratch=${10} launch_dir=${11} path wrapped
+  shift 11
+  wrapped="$(shell_quote "$FM_TENANT_LIMIT") run-writes --harness $harness --kind $kind --id $(shell_quote "$id")"
+  wrapped="$wrapped --config $(shell_quote "$config") --state $(shell_quote "$state") --data $(shell_quote "$data")"
+  wrapped="$wrapped --worktree $(shell_quote "$worktree") --code $(shell_quote "$code")"
+  wrapped="$wrapped --scratch $(shell_quote "$scratch") --launch-dir $(shell_quote "$launch_dir")"
+  wrapped="$wrapped --account $(shell_quote "${CLAUDE_CONFIG_DIR:-}")"
+  while [ "$1" != -- ]; do
+    wrapped="$wrapped $(shell_quote "$1")"
+    shift
+  done
+  shift
+  for path in "$@"; do
+    { [ ! -e "$path" ] && [ ! -L "$path" ]; } || wrapped="$wrapped --visible $(shell_quote "$path")"
+  done
+  printf '%s -- %s' "$wrapped" "$(shell_quote "$command")"
+}
+
 fm_tenant_refuse_remote() {
   local config=$1 registry=$2 id=$3
   fm_tenant_configured "$config" || return 0

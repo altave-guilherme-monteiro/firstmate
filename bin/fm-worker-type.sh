@@ -758,7 +758,7 @@ case "${1:-}" in
     print_text
     ;;
   limit)
-    [ "$#" = 2 ] || usage
+    [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --relaunch ]; } || usage
     load_type "$2"
     print_limit
     ;;

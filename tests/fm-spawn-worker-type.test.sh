@@ -268,6 +268,23 @@ test_a_different_runtime_gets_the_rules_as_text() {
   pass "a different runtime gets the rules as text"
 }
 
+test_a_start_with_the_system_limit_runs_in_it() {
+  new_case limited
+  jq '.systemLimit = {write: []}' "$HOME_DIR/config/worker-types.json" > "$CASE/changed.json"
+  cp "$CASE/changed.json" "$HOME_DIR/config/worker-types.json"
+  mkdir "$CASE/account"
+  ln -s "$(type -P true)" "$FAKEBIN/bwrap"
+  refused "system limit: the session needs an account folder of its own" --worker-type reviewer
+  FM_TEST_CLAUDE_CONFIG_DIR="$CASE/account" refused "Git rule" --worker-type back-end
+  FM_TEST_CLAUDE_CONFIG_DIR="$CASE/account" assert_started --worker-type reviewer
+  assert_grep "fm-tenant-limit.py' run-writes" "$CASE/launch.log" "the session does not start in the limit"
+  assert_grep "'--copy' 'read'" "$CASE/launch.log" "the limit does not get the mode of the type"
+  assert_grep "--visible '$HOME_DIR/state/$ID.worker-type'" "$CASE/launch.log" "the session folder is not visible"
+  assert_grep "--visible '$META'" "$CASE/launch.log" "the task record is not visible"
+  assert_grep "cannot renew its login, so relaunch" "$HOME_DIR/state/$ID.status" "the lead does not get the login limit"
+  pass "a start with the system limit runs in it, or is refused before a terminal exists"
+}
+
 test_cleanup_removes_the_files_of_the_type() {
   local out rc
   new_case cleanup
@@ -284,6 +301,7 @@ test_cleanup_removes_the_files_of_the_type() {
 }
 
 fm_test_run \
+  test_a_start_with_the_system_limit_runs_in_it \
   test_cleanup_removes_the_files_of_the_type \
   test_a_start_without_a_type_is_unchanged \
   test_a_start_with_a_type_gets_its_session \

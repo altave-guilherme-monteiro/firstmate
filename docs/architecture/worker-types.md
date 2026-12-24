@@ -726,6 +726,7 @@ Each other row comes from reading.
 | The refs and the logs that all copies share | Move or delete the branch of a different copy |
 | Files of the copy that a different process runs later outside the limit: build files, project settings with a hook, shell and editor files, and ignored files that stay when the copy is used again | Put a command there |
 | The state of the skill gate, which the session writes | Change it, so that the gate permits an edit |
+| A new link below `projects/` of the account folder, and a new `contract.json` in a task that had none | A later session writes through the link, or a relaunch takes its type from the file. The end of the session names each one in a `blocked` line, and only a person removes it. |
 
 #### What the tests cannot cover
 

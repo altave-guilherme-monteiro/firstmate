@@ -982,7 +982,7 @@ test_limit_gives_the_system_limit_of_a_type() {
   home_set '.systemLimit = {write: ["/srv/build"]}'
   OUTPUT=$(worker_type limit back-end) || fail "limit was refused: $OUTPUT"
   [ "$OUTPUT" = $'copy=write\nwrite=/srv/build' ] || fail "the limit of a type that writes the copy: $OUTPUT"
-  OUTPUT=$(worker_type limit reviewer) || fail "limit was refused: $OUTPUT"
+  OUTPUT=$(worker_type limit reviewer --relaunch) || fail "limit was refused on a relaunch: $OUTPUT"
   [ "$OUTPUT" = $'copy=read\nwrite=/srv/build' ] || fail "the limit of a type that does not write the copy: $OUTPUT"
   pass "the system limit of a type is off unless the home has the field"
 }

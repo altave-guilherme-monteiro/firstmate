@@ -1128,7 +1128,7 @@ ACCOUNT_SET=0
 TENANT_ARG=
 WORKER_TYPE_ARG=
 WORKER_TYPE_SET=0
-TENANT_RECORD=
+LIMIT_RECORD=
 RELAUNCH=0
 # Opt-in only: exact-resume presentation-order lock waits instead of refusing.
 # Absent/unset keeps upstream refuse-on-contention. See header.
@@ -5498,6 +5498,8 @@ worker_type_run() {
 WORKER_TYPE=
 WORKER_TYPE_TEXT=
 WORKER_TYPE_OPTIONS=
+WRITES_LIMIT=
+WRITES_FLAGS=()
 if [ "$KIND" != secondmate ]; then
   WORKER_TYPE=$(worker_type_run select "$ID" "$WORKER_TYPE_ARG") || exit 1
 fi
@@ -5515,6 +5517,14 @@ if [ -n "$WORKER_TYPE" ]; then
     exit 1
   }
   worker_type_run check "${WORKER_TYPE%@*}" "$ID" "$PROJ_ABS" "$HARNESS" || exit 1
+  WRITES_LIMIT=$(worker_type_run limit "${WORKER_TYPE%@*}") || exit 1
+  if [ -n "$WRITES_LIMIT" ]; then
+    while IFS= read -r writes_line; do
+      WRITES_FLAGS+=("--${writes_line%%=*}" "${writes_line#*=}")
+    done <<<"$WRITES_LIMIT"
+    fm_writes_select "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "$MODE" "${CLAUDE_CONFIG_DIR:-}" \
+      "$CONFIG" "$STATE" "$DATA" "$FM_ROOT" "${WRITES_FLAGS[@]}" || exit 1
+  fi
   if [[ $HARNESS != claude* ]]; then
     WORKER_TYPE_TEXT=$(worker_type_run rules "${WORKER_TYPE%@*}" "$ID") || exit 1
     echo "warning: $HARNESS has no limit of skills, tools, or writes for the worker type $WORKER_TYPE, so its rules are text only" >&2
@@ -8439,7 +8449,7 @@ case "$LAUNCH" in
     exit 1
   }
   LAUNCH=${LAUNCH//__BRIEFDOORBELL__/"$(shell_quote "$brief_doorbell")"}
-  [ -z "$TENANT" ] || fm_operational_doorbell_path "$brief_doorbell" TENANT_RECORD || exit 1
+  [ -z "$TENANT$WRITES_LIMIT" ] || fm_operational_doorbell_path "$brief_doorbell" LIMIT_RECORD || exit 1
   ;;
 esac
 case "$LAUNCH" in
@@ -8581,7 +8591,11 @@ if [ "$GIT_HOOKS_INSTALLED" = 1 ]; then
 fi
 if [ -n "$TENANT" ]; then
   LAUNCH=$(fm_tenant_wrap "$LAUNCH" "$CONFIG" "$TENANT" "$HARNESS" "$KIND" "$ID" "$STATE_REAL" "$DATA" "$WT" "$FM_ROOT" "$TASK_TMP/gotmp" "$LAUNCH_DIR" \
-    "$GIT_HOOKS_DIR" "$STATE_REAL/$ID.claude-settings.json" "$SPAWN_MACHINE_CONFIG/machine-guard" "$TENANT_RECORD")
+    "$GIT_HOOKS_DIR" "$STATE_REAL/$ID.claude-settings.json" "$SPAWN_MACHINE_CONFIG/machine-guard" "$LIMIT_RECORD")
+elif [ -n "$WRITES_LIMIT" ]; then
+  LAUNCH=$(fm_writes_wrap "$LAUNCH" "$CONFIG" "$HARNESS" "$KIND" "$ID" "$STATE_REAL" "$DATA" "$WT" "$FM_ROOT" "$TASK_TMP" "$LAUNCH_DIR" \
+    "${WRITES_FLAGS[@]}" -- "$GIT_HOOKS_DIR" "$STATE_REAL/$ID.worker-type" "$STATE_REAL/$ID.meta" \
+    "$SPAWN_MACHINE_CONFIG/machine-guard" "$LIMIT_RECORD")
 fi
 # Every agent this fleet launches - crewmate, scout, and secondmate, on a fresh
 # spawn and on a relaunch alike - runs with the compact-adviser kill switch on.
