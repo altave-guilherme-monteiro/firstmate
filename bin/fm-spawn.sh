@@ -3972,7 +3972,11 @@ start_check_search() {
   [ -n "$tenant" ] || tenant=${START_CHECK_ITEM%%/*}
   case "$tenant" in
     work | personal) ;;
-    *) printf 'off|this start has no tenant and no item\n'; return 0 ;;
+    *)
+      [ -n "$TENANT" ] || { printf 'off|this start has no tenant and no item\n'; return 0; }
+      printf 'off|the tenant of this start is not work or personal\n'
+      return 0
+      ;;
   esac
   goal=$(jq -r '.task.goal' <<<"$START_CHECK_CONTRACT") || return 1
   keys=$(FM_HOME=$FM_HOME FM_CONFIG_OVERRIDE=$CONFIG \

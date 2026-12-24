@@ -234,6 +234,7 @@ One new command gives the results: `bin/fm-context.sh search <folder> <text>`.
 The folder is the tenant, and the text is `task.goal` of the contract.
 Without `config/tenants`, the start takes the first folder of the item, only when it is `work` or `personal`.
 Without a tenant and without an item, the answer of the start is `off`.
+With a tenant that is not `work` or `personal`, the answer is also `off`, and `why` names this.
 A search of the start that does not end in 10 seconds is `unknown`.
 
 1. Take each different word of the text with four or more letters or digits, in lower case.
