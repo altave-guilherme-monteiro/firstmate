@@ -3790,7 +3790,7 @@ FM_EVENT_RECORD_LIVE_E2E=1 bash tests/fm-event-record-live-e2e.test.sh
 ```
 
 ```
-ok - 2.1.357 (Claude Code), model haiku: one completed task has all fields, tokens {"input":4,"output":120,"cache_read":32110,"cache_write":8471}
+ok - 2.1.357 (Claude Code), model haiku: one completed task has all fields, tokens {"input":4,"output":102,"cache_read":32103,"cache_write":8446}
 ```
 
 The account keeps the session transcript of each run.
