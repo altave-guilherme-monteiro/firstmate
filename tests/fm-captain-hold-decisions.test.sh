@@ -298,6 +298,75 @@ test_list_names_each_lead_home_it_could_not_read() {
   pass "list names each home that it could not read"
 }
 
+hold_filled_questions() {
+  local home=$1 task=$2 count=$3 filler=$4
+  jq -n --argjson count "$count" --argjson filler "$filler" '
+    ("x" * $filler) as $fill
+    | {kind:"question", origin:"filled", watch_key:"filled-key", questions:[range($count) | {
+        id:"q\(.)", text:"Question \(.) \($fill)?", context:"Context \($fill)", details:{text:[range(6) | "Detail \(.) \($fill)"]},
+        options:[{id:"a", label:"A"}, {id:"b", label:"B"}], recommendation:"a", class:"merge", undo_cost:"hours", blocks:["ship-x"]}]}' \
+    > "$home/$task.json"
+  captain "$home" "$T0" hold "$task" --spec "$home/$task.json" --title "Filled call $task" --repo sample >/dev/null
+}
+
+filled_status_log() {
+  printf 'needs-decision [at=1] [key=filled-key]: memory is low\nresolved [at=2] [key=filled-key]: memory is free\n' > "$1/state/filled.status"
+  printf 'needs-decision [at=1] [key=not-filed]: which image\n' > "$1/state/other.status"
+}
+
+without_filler() {
+  jq -S --arg prefix "$1" 'walk(if type == "string" then gsub("x{5,}"; "xxxxx") | gsub("/\($prefix)-"; "/") else . end)'
+}
+
+list_of_a_fleet() {
+  local prefix=$1 filler=$2 main lead home
+  main=$(make_home "$prefix-main")
+  hold_filled_questions "$main" filled-call 15 "$filler" || return 1
+  filled_status_log "$main"
+  for lead in lead-1 lead-2 lead-3 lead-4 lead-5; do
+    home=$(make_home "$prefix-$lead")
+    cp "$main/data/backlog.md" "$home/data/backlog.md"
+    filled_status_log "$home"
+    printf -- '- %s - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$lead" "$home" >> "$main/data/secondmates.md"
+  done
+  printf -- '- gone - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$TMP_ROOT/$prefix-gone" >> "$main/data/secondmates.md"
+  printf 'working [at=1]: x\n' > "$main/state/lead-1.status"
+  touch -d '2026-11-01 00:00:00' "$main/state/lead-1.status"
+  captain "$main" "$T_LATE" list --json --all-homes
+}
+
+test_list_of_many_homes_with_long_questions_is_complete() {
+  local small large
+  small=$(list_of_a_fleet small 5) || fail "the list of short questions failed"
+  large=$(list_of_a_fleet large 280) || fail "the list of long questions failed"
+  [ "${#large}" -gt 200000 ] || fail "the long list has only ${#large} bytes"
+  assert_eq "$(printf '%s' "$large" | jq '.items | length')" "90" "items of all homes"
+  assert_eq "$(printf '%s' "$large" | jq -c '[.drift | group_by(.type)[] | {key:.[0].type, value:length}] | from_entries')" \
+    '{"answered_by_events":6,"stale_summary":1,"ttl_due":90,"unfiled":6,"unreadable_home":1}' "drift rows of all homes"
+  assert_eq "$(printf '%s' "$large" | jq -r '[.unread_homes[].id] | join(",")')" "gone" "unread homes"
+  [ "$(printf '%s' "$large" | without_filler large)" = "$(printf '%s' "$small" | without_filler small)" ] \
+    || fail "the long list differs from the short list in more than the filler"
+  pass "list of many homes with long questions is complete"
+}
+
+test_list_of_one_home_above_the_argument_limit_is_complete() {
+  local main lead own all task
+  lead=$(make_home big-lead)
+  for task in filled-one filled-two filled-three filled-four; do
+    hold_filled_questions "$lead" "$task" 20 280 || fail "the long hold $task was refused"
+  done
+  own=$(captain "$lead" "$T_LATE" list --json) || fail "the list of one large home failed"
+  [ "${#own}" -gt 131072 ] || fail "the list of one home has only ${#own} bytes"
+  assert_eq "$(printf '%s' "$own" | jq -c '[(.items | length), (.drift | length)]')" "[80,80]" "items and drift rows of the large home"
+  main=$(make_home big-main)
+  printf -- '- lead - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$lead" > "$main/data/secondmates.md"
+  all=$(captain "$main" "$T_LATE" list --json --all-homes) || fail "the list with one large lead home failed"
+  assert_eq "$(printf '%s' "$all" | jq -c '.unread_homes')" "[]" "the large home is read"
+  [ "$(printf '%s' "$all" | jq -S '[.items, .drift]')" = "$(printf '%s' "$own" | jq -S '[.items, .drift]')" ] \
+    || fail "the list of the main home differs from the list of the large home"
+  pass "list of one home above the argument limit is complete"
+}
+
 test_list_shows_a_vetoed_decision_as_vetoed() {
   local home out
   home=$(make_home vetoed)
@@ -445,6 +514,8 @@ test_a_hold_takes_no_repository_from_the_record_of_a_home() {
 }
 
 fm_test_run \
+  test_list_of_many_homes_with_long_questions_is_complete \
+  test_list_of_one_home_above_the_argument_limit_is_complete \
   test_a_hold_takes_no_repository_from_the_record_of_a_home \
   test_a_hold_without_a_repository_records_none \
   test_answer_reaches_the_lead_status_and_the_main_wake \
