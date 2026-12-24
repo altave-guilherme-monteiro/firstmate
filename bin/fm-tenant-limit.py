@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum
+from functools import partial
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
@@ -141,6 +142,8 @@ PROCESS_PATTERN = re.compile(r"[0-9]+|unknown")
 SESSION_LIST_MAX_BYTES = 262144
 SESSION_LIST_MAX_LINES = 1000
 PR_SET_CHILD_SUBREAPER = 36
+END_SECONDS = 10
+END_PAUSE_SECONDS = 0.01
 DRAIN_SECONDS = 1
 POLL_SECONDS = 0.2
 TENANT_LIMIT = "tenant limit"
@@ -826,7 +829,8 @@ def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str], de
         relay_terminal(master, child)
     finally:
         code = finish(child)
-        termios.tcsetattr(outer, termios.TCSADRAIN, saved)
+        with suppress(termios.error):
+            termios.tcsetattr(outer, termios.TCSADRAIN, saved)
         os.close(master)
     return code
 
@@ -861,14 +865,29 @@ def child_processes(parent: int) -> list[int]:
     return found
 
 
-def end_processes() -> None:
+def kill_process(child: int) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        if os.getsid(child) != os.getsid(0):
+            os.killpg(os.getpgid(child), signal.SIGKILL)
+    with suppress(ProcessLookupError):
+        os.kill(child, signal.SIGKILL)
+
+
+def end_processes(task: Task) -> None:
+    deadline = time.monotonic() + END_SECONDS
     while children := child_processes(os.getpid()):
+        if time.monotonic() > deadline:
+            report_blocked(
+                task,
+                ["processes of the session did not end in time and can still write. End them before the next start."],
+            )
+            return
         for child in children:
-            with suppress(ProcessLookupError):
-                os.kill(child, signal.SIGKILL)
+            kill_process(child)
         for child in children:
             with suppress(ChildProcessError):
-                os.waitpid(child, 0)
+                os.waitpid(child, os.WNOHANG)
+        time.sleep(END_PAUSE_SECONDS)
 
 
 def bind_in(server: socket.socket, folder: Path) -> None:
@@ -1122,13 +1141,21 @@ def unclosed_paths(task: Task, account: Path) -> set[str]:
     return links_below(account / ACCOUNT_SHARED) | {str(path) for path in records if os.path.lexists(path)}
 
 
-def report_made(task: Task, made: set[str]) -> None:
+def report_blocked(task: Task, texts: Sequence[str]) -> None:
     with open(task.state / f"{task.identifier}.status", "a", encoding="utf-8") as stream:
-        for path in sorted(made):
-            stream.write(
-                f"blocked [key=system-limit]: the session made {path!r}, which the limit cannot keep closed. "
-                "Examine it and remove it before the next start on this task or account.\n"
-            )
+        for text in texts:
+            stream.write(f"blocked [key=system-limit]: {text}\n")
+
+
+def report_made(task: Task, made: set[str]) -> None:
+    report_blocked(
+        task,
+        [
+            f"the session made {path!r}, which the limit cannot keep closed. "
+            "Examine it and remove it before the next start on this task or account."
+            for path in sorted(made)
+        ],
+    )
 
 
 def run_writes(task: Task, account: Path, folders: Sequence[Path], options: argparse.Namespace) -> int:
@@ -1147,13 +1174,12 @@ def run_writes(task: Task, account: Path, folders: Sequence[Path], options: argp
         try:
             code = run_command(arguments, writes_environment(os.environ, task.scratch), descriptors)
         finally:
-            relay.stop(end_processes)
-        made = unclosed_paths(task, account) - before
-        if made:
-            report_made(task, made)
+            relay.stop(partial(end_processes, task))
+            made = unclosed_paths(task, account) - before
+            if made:
+                report_made(task, made)
         return code
     finally:
-        end_processes()
         shutil.rmtree(private, ignore_errors=True)
 
 

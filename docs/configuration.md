@@ -2700,6 +2700,7 @@ The worker rules and the status file say this at each start.
 When a limited worker shows a login error, relaunch the task.
 The relaunch renews the login.
 At the end of a session, the limit stops each process that the session left.
+When they do not end in 10 seconds, a `blocked` status line says so, and the worker ends.
 Then a `blocked` status line names each path that the limit cannot keep closed and that the session made.
 These are a symbolic link below `projects/` of the account folder, and a `contract.json` in a task that had none.
 Examine and remove such a path before the next start on the task or the account.

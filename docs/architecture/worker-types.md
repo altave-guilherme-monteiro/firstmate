@@ -718,7 +718,7 @@ Each other row comes from reading.
 | A Unix socket outside `/tmp` and `/run`, for example below the home folder of the user. A read-only mount does not refuse a connection. | Ask that service to act outside the limit |
 | An abstract Unix socket, because the network stays | The same |
 | A terminal server that the terminal variables do not name, or that listens on TCP | Open a shell outside the limit |
-| A process of the same user, because the process list stays | Send a signal to it, for example to stop the monitor or a different worker |
+| A process of the same user, because the process list stays | Send a signal to it, for example to stop the monitor, a different worker, or the launcher, so that the processes of the session continue |
 | A service in the network, with a login that the worker can read | Push, publish, or change a remote record with the rights of the user |
 | A message in the steering inbox of the task | Change or add a message in its own inbox |
 | The account file `.claude.json`, which is writable | Add a connector or a trust entry that a later session without a type loads |

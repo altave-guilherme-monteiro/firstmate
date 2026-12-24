@@ -850,6 +850,26 @@ test_the_end_of_a_limited_session_ends_each_process() {
     -- "setsid sleep 30 & echo in-terminal" < /dev/null 2>&1) || fail "the session in a terminal should end: $out"
   assert_contains "$out" in-terminal "the session in a terminal ran"
   [ $((SECONDS - started)) -lt 15 ] || fail "a process that keeps the terminal held the launcher"
+  env TMUX="$CASE/tmux.sock,1,0" PATH="$FAKEBIN:$PATH" timeout 25 python3 -I -c 'import os, pty, sys
+child, master = pty.fork()
+if child == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+seen = b""
+while b"ready-to-close" not in seen:
+    seen += os.read(master, 4096)
+os.close(master)
+os.waitpid(child, 0)' \
+    "$LIMIT" run-writes --harness claude --copy read --kind scout --id limited \
+    --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch" --account "$ACCOUNT_DIR" \
+    -- "ln -s /etc/hostname $ACCOUNT_DIR/projects/closed; echo ready-to-close; sleep 20" || fail "a closed terminal should end the session"
+  assert_grep "$ACCOUNT_DIR/projects/closed" "$HOME_DIR/state/limited.status" "a closed terminal keeps the report"
+  printf '%s\n' 'import os, sys, time' 'end = time.time() + 6' 'while time.time() < end:' '    if os.fork():' \
+    '        os._exit(0)' '    time.sleep(0.02)' 'open(sys.argv[1], "w").close()' > "$CASE/chain.py"
+  out=$(run_writes "setsid python3 $CASE/chain.py $CASE/chained </dev/null >/dev/null 2>&1 & sleep 1") \
+    || fail "a session with a chain of processes should end: $out"
+  sleep 8
+  assert_absent "$CASE/chained" "a chain of new processes continued after the end of the session"
   pass "the end of a limited session ends each of its processes"
 }
 
