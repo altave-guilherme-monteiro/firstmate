@@ -77,8 +77,6 @@ test_handoff_is_refused_after_a_refused_path_step() {
   pass "a handoff is refused after a refused path step, and no backlog changes"
 }
 
-# A live local receiver gets the routed-work instruction through its durable
-# inbox record while the endpoint receives only the constant doorbell.
 test_handoff_wakes_live_local_receiver() {
   local home="$TMP_ROOT/live-wake-main" sub="$TMP_ROOT/live-wake-sub" fakebin out wake_count
   setup_homes "$home" "$sub"

@@ -1300,8 +1300,6 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-watch-triage-pause.test.sh" "__script__:fm-watch-triage-pause-recheck.test.sh"
       ;;
     tests/*.test.sh)
-      # A single test file change selects only that script via basename family
-      # resolution in the caller; emit a marker family of __script__
       printf '%s\n' "__script__:$(basename "$path")"
       ;;
     bin/fm-test-run.sh)

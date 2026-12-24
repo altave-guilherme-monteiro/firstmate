@@ -101,7 +101,7 @@ run_lifecycle() {
   [ ! -e "$HOME_DIR/state/$TASK.sessions" ] || fail "cleanup left the list of sessions behind"
 }
 
-ledger_rows() {  # <jq filter>: print one compact row per ledger record
+ledger_rows() {
   jq -c "$1" "$HOME_DIR/state/fleet-ledger.jsonl"
 }
 

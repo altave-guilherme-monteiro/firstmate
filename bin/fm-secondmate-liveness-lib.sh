@@ -306,7 +306,7 @@ fm_secondmate_liveness_signal() {
   esac
 }
 
-fm_secondmate_liveness_suspension_due() {  # <id>
+fm_secondmate_liveness_suspension_due() {
   local marker="$STATE/.secondmate-suspended-$1"
   [ -n "$FM_SM_LIVE_SUSPENDED" ] || { rm -f "$marker"; return 1; }
   [ "$(cat "$marker" 2>/dev/null)" != "$FM_SM_LIVE_SUSPENDED" ]

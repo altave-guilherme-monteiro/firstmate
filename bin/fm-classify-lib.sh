@@ -172,10 +172,7 @@ last_status_line() {  # <status-file> [<previous-event-var>]
   printf '%s\n' "${scan##*$'\n'}"
 }
 
-# The newest event the crew itself declared: last_status_line past the resolved
-# and captain-held lines a supervisor writes about it. Bounded the same way as
-# last_status_line.
-last_crew_status_line() {  # <status-file>
+last_crew_status_line() {
   local f=$1 left_out_keys=${2:-} scan='' annotations
   [ -f "$f" ] && [ -r "$f" ] || return 0
   annotations="^[[:space:]]*(${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}|${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT})[[:space:]:[]"

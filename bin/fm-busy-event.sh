@@ -222,7 +222,7 @@ record_session() {
   grep -qxF -- "$line" "$list" 2>/dev/null || printf '%s\n' "$line" >> "$list"
 }
 
-write_record() {  # <gen> <seq>
+write_record() {
   local tmp
   tmp="$REC.tmp.$$"
   printf 'v1 gen=%s seq=%s state=%s source=%s event=%s ts=%s\n' \
@@ -401,7 +401,6 @@ case "$SOURCE:$EVENT" in
     ;;
 esac
 if [ "$NEW_STATE" != busy ] || [ "$TURN_ENDED" != 0 ]; then
-  # shellcheck source=bin/fm-watch-doorbell.sh
   . "$SCRIPT_DIR/fm-watch-doorbell.sh"
   fm_watcher_ring_doorbell "$STATE" "$_busy_cfg" >/dev/null 2>&1 || true
 fi

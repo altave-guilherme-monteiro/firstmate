@@ -4783,18 +4783,6 @@ if [ "$KIND" = secondmate ]; then
   fi
   WT="$PROJ_ABS"
   fm_tenant_check_task "$TENANT" "$MODE" "$WT" || exit 1
-  # Local-HEAD sync: before launch, fast-forward this secondmate's worktree to the
-  # PRIMARY checkout's current default-branch commit, so a freshly spawned or
-  # recovery-respawned secondmate always runs the primary's version (AGENTS.md
-  # spawn section). Purely local - no fetch: the home is a worktree of this same
-# repo and already holds the commit. The same guarded path can reconcile a clean
-# divergence already present at the target; a dirty, uniquely diverged, or
-# wrong-branch home is left untouched and launches as-is. The agent re-reads
-  # AGENTS.md fresh on launch, so no nudge is needed here.
-  # On a remote host this spawn is the host-local leg of a launch whose parent has
-  # already synced the home to ITS primary commit, and $FM_ROOT here is only that
-  # host's own Firstmate copy; syncing again would target the wrong checkout, so
-  # the caller turns this step off (bin/fm-remote-secondmate-control.sh).
   if [ "${FM_SKIP_SECONDMATE_SYNC:-0}" = 1 ]; then
     :
   elif sm_primary_head=$(primary_head_commit "$FM_ROOT"); then
@@ -8331,8 +8319,6 @@ preserve_relaunch_meta() {
   [ -z "$START_CHECK" ] || echo "start_check=$START_CHECK"
   [ -z "$WORKER_TYPE" ] || echo "worker_type=$WORKER_TYPE"
   [ -z "$WORKER_TYPE_TEXT" ] || echo "worker_type_limits=text"
-  # The per-secondmate omp profile pin, only when one applies, so every other
-  # task record stays byte-identical.
   [ -z "$OMP_PROFILE_PIN" ] || echo "omp_profile=$OMP_PROFILE_PIN"
   [ "$HARNESS" != hermes ] || { echo "hermes_profile=$HERMES_PROFILE"; echo "hermes_home=$HERMES_PROFILE_HOME"; }
   # The abacusai release, which gates fm-control's version-pinned interrupt

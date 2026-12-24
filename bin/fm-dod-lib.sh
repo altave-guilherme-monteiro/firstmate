@@ -348,7 +348,7 @@ After a stop, send a result. Give each criterion that is not complete the state 
 EOF
 }
 
-fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
+fm_brief_worker_role() {
   local state=$1 task_id=$2 root=$3
   cat <<'EOF'
 # Current worker role contract
