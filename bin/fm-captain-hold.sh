@@ -383,8 +383,18 @@ CAPTAIN_META_LOCK_HELD=0
 CAPTAIN_CONTROL_LOCK=
 CAPTAIN_CONTROL_LOCK_HELD=0
 CAPTAIN_LIST_DIR=
+stop_lead_reads() {
+  local job
+  for job in $(jobs -p); do
+    kill -TERM -- "-$job" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+  rm -rf -- "$CAPTAIN_LIST_DIR" || true
+  CAPTAIN_LIST_DIR=
+}
+
 captain_hold_cleanup() {
-  [ -z "$CAPTAIN_LIST_DIR" ] || rm -rf -- "$CAPTAIN_LIST_DIR"
+  [ -z "$CAPTAIN_LIST_DIR" ] || stop_lead_reads
   if [ "$CAPTAIN_META_LOCK_HELD" = 1 ]; then
     fm_lock_release "$CAPTAIN_META_LOCK" || true
     CAPTAIN_META_LOCK_HELD=0
@@ -2685,6 +2695,7 @@ HOLD_LIST_LIMIT=500
 DECISIONS_LIST_SCHEMA=fm-decisions.v2
 UNFILED_EXIT=3
 STALE_LEAD_LOG_SECONDS=21600
+LEAD_READS_AT_ONCE=4
 VETO_REASON_PREFIX='Vetoed by the user'
 ADOPT_NOTE_MAX=300
 
@@ -2931,16 +2942,28 @@ read_lead_home() {  # <home> <output-file> [list-arg...]
     "$SCRIPT_DIR/fm-captain-hold.sh" list --json "$@" >"$out" 2>/dev/null || rm -f -- "$out"
 }
 
-start_lead_reads() {  # <registry-rows> [list-arg...]
+read_lead_homes() {
   local rows=$1 lead home index=0
   shift
   while IFS=$'\t' read -r lead home; do
     [ -n "$lead" ] || continue
     index=$((index + 1))
     read_lead_home "$home" "$CAPTAIN_LIST_DIR/$index" "$@" </dev/null &
+    [ $((index % LEAD_READS_AT_ONCE)) -ne 0 ] || wait
   done <<EOT
 $rows
 EOT
+  wait
+}
+
+read_lead_homes_until_a_stop() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  set -m
+  read_lead_homes "$@" </dev/null >/dev/null 2>&1 &
+  set +m
+  wait
 }
 
 complete_list_part() {  # <output-file>
@@ -2991,7 +3014,7 @@ command_list() {
     CAPTAIN_LIST_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-captain-hold-list.XXXXXX") \
       || fail "cannot stage the reads of the lead homes"
     leads=$(registered_lead_homes)
-    start_lead_reads "$leads" "${sub_since[@]+"${sub_since[@]}"}"
+    read_lead_homes_until_a_stop "$leads" "${sub_since[@]+"${sub_since[@]}"}"
   fi
   items=$(home_items_json "$now" "$since")
   drift=$(home_drift_rows "$items" "$now" | jq -sc '.')
@@ -3003,7 +3026,6 @@ command_list() {
   fi
   homes=$(jq -nc --arg home "$FM_HOME" '[{id:"main", home:$home}]')
   if [ "$all" = 1 ]; then
-    wait
     while IFS=$'\t' read -r lead home; do
       [ -n "$lead" ] || continue
       index=$((index + 1))
