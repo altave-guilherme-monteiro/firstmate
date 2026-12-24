@@ -320,6 +320,60 @@ test_an_event_after_a_torn_line_starts_on_its_own_line() {
   pass "an event after a torn line starts on its own line"
 }
 
+refused() {
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" start_refused "$TASK" "$@"
+}
+
+refused_case() {
+  local name=$1 ledger=$2 check=$3
+  make_case "$name" "$ledger"
+  [ "$check" = off ] || : > "$HOME_DIR/config/start-check"
+}
+
+assert_usage_error() {
+  local status=0
+  refused "$@" 2>/dev/null || status=$?
+  [ "$status" -eq 2 ] || fail "'$*' must be a usage error, got $status"
+}
+
+test_a_refused_start_writes_one_event() {
+  refused_case refused on on
+  refused memory 75 "deferred: little memory
+a second line" || fail "start_refused failed"
+  [ "$(ledger_rows '[.event, .task, .answer, .exit, .why]')" = \
+    "[\"task.start_refused\",\"$TASK\",\"memory\",75,\"deferred: little memory\"]" ] ||
+    fail "one event with the first line was expected: $(ledger_rows .)"
+  : > "$HOME_DIR/state/fleet-ledger.jsonl"
+  refused tools 1 "$(printf 'x%.0s' $(seq 400))" || fail "start_refused failed"
+  [ "$(ledger_rows '.why | length')" = 300 ] || fail "the reason must have 300 characters at most"
+  pass "a refused start writes one event with the answer, the exit, and the first line"
+}
+
+test_a_refused_login_has_only_a_fixed_text() {
+  refused_case refused-login on on
+  refused login 1 'error: /accounts/person@example.com is not signed in' || fail "start_refused failed"
+  refused login 1 'error: the sign-in check of the /accounts/person@example.com account did not answer in 30 s' ||
+    fail "start_refused failed"
+  [ "$(ledger_rows .why)" = '"the named account is not signed in"
+"the sign-in check did not answer"' ] || fail "a login event must have a fixed text: $(ledger_rows .)"
+  pass "a refused login writes no account name"
+}
+
+test_a_refused_start_writes_nothing_when_off_or_incorrect() {
+  refused_case refused-off off on
+  refused tools 1 why || fail "start_refused without the ledger must succeed"
+  [ ! -e "$HOME_DIR/state/fleet-ledger.jsonl" ] || fail "no flag, no event"
+  refused_case refused-unchecked on off
+  refused tools 1 why || fail "start_refused without the start check must succeed"
+  [ ! -e "$HOME_DIR/state/fleet-ledger.jsonl" ] || fail "no start check, no event"
+  : > "$HOME_DIR/config/start-check"
+  assert_usage_error delivery 1 why
+  assert_usage_error tools 2 why
+  assert_usage_error tools 1 ''
+  [ ! -e "$HOME_DIR/state/fleet-ledger.jsonl" ] || fail "a usage error writes no event"
+  pass "a refused start writes no event when off or incorrect"
+}
+
 test_a_lead_gets_no_task_finished() {
   finished_case lead
   task_record kind=secondmate
@@ -846,6 +900,9 @@ test_a_read_that_does_not_end_stops_at_the_limit
 test_a_result_from_before_the_last_start_is_not_used
 test_zero_bytes_in_the_record_do_not_hide_the_last_start
 test_an_event_after_a_torn_line_starts_on_its_own_line
+test_a_refused_start_writes_one_event
+test_a_refused_login_has_only_a_fixed_text
+test_a_refused_start_writes_nothing_when_off_or_incorrect
 test_a_lead_gets_no_task_finished
 test_a_failed_finished_event_does_not_stop_the_cleanup
 test_task_finished_sums_the_tokens_of_the_sessions

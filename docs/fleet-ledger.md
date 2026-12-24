@@ -20,7 +20,7 @@ Every record carries these members:
 | ------- | --------------------------------------------------------- |
 | `v`     | Record format version, currently `1`                      |
 | `ts`    | Unix time in seconds when the record was written          |
-| `event` | One of the six event names below                          |
+| `event` | One of the seven event names below                        |
 | `task`  | The firstmate task id the record is about                 |
 
 Readers must ignore members and events they do not recognize, so later versions can add them without breaking existing readers.
@@ -35,6 +35,13 @@ Readers must ignore members and events they do not recognize, so later versions 
 | `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
 | `task.finished`    | [the task summary](#taskfinished-members)      | A ship or scout task is cleaned up, immediately before `task.cleaned_up`. |
 | `task.cleaned_up`  | none                                           | The task's worker and local copy were removed. |
+| `task.start_refused` | `answer`, `exit`, `why`                      | The start check refuses or delays a start, so the task has no record. Written only while `config/start-check` also exists. |
+
+`task.start_refused` members: `answer` is `tenant`, `login`, `tools`, `search`, `memory`, or `place`, the name of the answer of the [start check](architecture/start-check.md#record-of-a-start); `exit` is `1` for a refusal and `75` for a delay; `why` is the first line of the refusal, with 300 characters at most.
+For the answer `login`, `why` is `the named account is not signed in` or `the sign-in check did not answer`, because the refusal can name an account.
+The other texts can contain a private path, as status texts can.
+A new attempt that is refused again writes a new event.
+`bin/fm-spawn.sh` does not write this event at this time.
 
 `task.dispatched` members: `kind` is `ship`, `scout`, or `secondmate`; `project` is the project directory name, or `null` for a remote second mate; `harness` names the agent tool; `model` is the requested model, or `null` for the tool's default.
 
