@@ -6199,18 +6199,47 @@ test_clean_repositories_inside_the_copy_pass() {
 }
 
 test_work_inside_the_copy_refuses() {
-  local kind state case_dir rel accepted=''
-  for kind in submodule nested ignored; do
+  local kind=$1 state=$2 case_dir rel
+  rel=$(nested_rel "$kind")
+  case_dir=$(make_nested_case "$kind-$state" "$kind")
+  nested_work "$case_dir" "$rel" "$state"
+  nested_refused "$case_dir" "$rel" \
+    || fail "inside-$kind-$state: cleanup did not refuse and name the repository"
+  ! grep -q marker-content "$case_dir/stderr" || fail "inside-$kind-$state: the refusal shows file content"
+  pass "inside-$kind-$state: cleanup refuses and names the repository"
+}
+
+nested_work_left() {
+  local inner=$1 state=$2 gitdir=$3 tip=$4
+  case "$state" in
+    changed) grep -qs marker-content "$inner/inner.txt" ;;
+    untracked) [ -f "$inner/new.txt" ] ;;
+    commit|named-commit) git --git-dir="$gitdir" cat-file -e "$tip^{commit}" 2>/dev/null ;;
+  esac && printf 'not-gone\n' || printf 'gone\n'
+}
+
+test_inner_work_stays_after_cleanup_with_the_clean_standin() {
+  local pair kind state case_dir rel inner gitdir tip rc after next lost=''
+  for pair in submodule/named-commit nested/named-commit ignored/changed ignored/untracked ignored/commit ignored/named-commit; do
+    kind=${pair%/*} state=${pair#*/}
     rel=$(nested_rel "$kind")
-    for state in changed untracked commit named-commit; do
-      case_dir=$(make_nested_case "$kind-$state" "$kind")
-      nested_work "$case_dir" "$rel" "$state"
-      nested_refused "$case_dir" "$rel" || accepted="$accepted $kind/$state"
-      ! grep -q marker-content "$case_dir/stderr" || fail "inside-$kind-$state: the refusal shows file content"
-    done
+    case_dir=$(make_nested_case "left-$kind-$state" "$kind")
+    add_treehouse_clean_fd "$case_dir"
+    nested_work "$case_dir" "$rel" "$state"
+    inner="$case_dir/wt/$rel"
+    gitdir=$(git -C "$inner" rev-parse --absolute-git-dir)
+    tip=$(git -C "$inner" rev-parse HEAD)
+    rc=0
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    after=$(nested_work_left "$inner" "$state" "$gitdir" "$tip")
+    git -C "$case_dir/wt" checkout -q --detach origin/main 2>/dev/null
+    "$case_dir/fakebin/treehouse" return "$case_dir/wt" >/dev/null 2>&1
+    next=$(nested_work_left "$inner" "$state" "$gitdir" "$tip")
+    printf 'evidence %s status=%s after-cleanup=%s after-next-use=%s\n' "$pair" "$rc" "$after" "$next"
+    [ "$after/$next" = not-gone/not-gone ] || lost="$lost $pair"
   done
-  [ -z "$accepted" ] || fail "cleanup did not refuse and name the repository:$accepted"
-  pass "work in a submodule, a nested repository and an ignored repository refuses cleanup"
+  [ -z "$lost" ] || fail "cleanup removed work from a repository inside the copy:$lost"
+  pass "cleanup leaves inner work in place when the return runs only git clean -fd"
 }
 
 test_a_deeper_repository_with_a_git_file_refuses() {
@@ -6248,17 +6277,33 @@ test_a_repository_that_cannot_be_examined_refuses() {
   mkdir -p "$case_dir/wt/vendor/broken/.git"
   nested_refused "$case_dir" vendor/broken \
     || fail "inside-broken: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  pass "a repository that cannot be examined refuses cleanup"
+}
+
+test_an_examination_over_the_time_limit_refuses() {
+  local case_dir
   case_dir=$(make_nested_case slow ignored)
   FM_TEARDOWN_NESTED_SECS=0 nested_refused "$case_dir" vendor/nested \
     || fail "inside-slow: cleanup did not refuse after the time limit: $(cat "$case_dir/stderr")"
-  pass "a repository that cannot be examined in time refuses cleanup"
+  pass "an examination over the time limit refuses cleanup"
 }
 
-test_clean_repositories_inside_the_copy_pass
-test_work_inside_the_copy_refuses
-test_a_deeper_repository_with_a_git_file_refuses
-test_the_examination_runs_no_command_of_a_nested_repository
-test_a_repository_that_cannot_be_examined_refuses
+inside_red=''
+run_inside_case() {
+  ( "$@" ) || inside_red="$inside_red [$*]"
+}
+run_inside_case test_clean_repositories_inside_the_copy_pass
+run_inside_case test_inner_work_stays_after_cleanup_with_the_clean_standin
+for inside_kind in submodule nested ignored; do
+  for inside_state in changed untracked commit named-commit; do
+    run_inside_case test_work_inside_the_copy_refuses "$inside_kind" "$inside_state"
+  done
+done
+run_inside_case test_a_deeper_repository_with_a_git_file_refuses
+run_inside_case test_the_examination_runs_no_command_of_a_nested_repository
+run_inside_case test_a_repository_that_cannot_be_examined_refuses
+run_inside_case test_an_examination_over_the_time_limit_refuses
+[ -z "$inside_red" ] || fail "red cases for repositories inside the copy:$inside_red"
 
 test_teardown_preserves_opencode_busy_plugin_on_pool_return
 
