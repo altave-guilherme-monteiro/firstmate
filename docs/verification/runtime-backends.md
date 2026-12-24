@@ -817,6 +817,7 @@ The live guard is `tests/fm-proof-live-e2e.test.sh`. It is opt-in, because it co
 FM_PROOF_LIVE_E2E=1 bash tests/fm-proof-live-e2e.test.sh
 # ok - a real reviewer finds the prepared defect with a run and sends fail
 # ok - a real reviewer sends pass for the correct commit
+# ok - a silent reviewer is refused three times and is then free, with a blocker for the lead
 ```
 
 Each commit of the [prepared defect](../architecture/proof-check.md#prepared-defect) had its own session.
@@ -827,13 +828,17 @@ Each commit of the [prepared defect](../architecture/proof-check.md#prepared-def
 | End of the turn without a message | Refused one time | Refused one time |
 | End after the accepted proof | Permitted | Permitted |
 | Run of the price criterion | Exit status 1, no changed file | Exit status 0, no changed file |
+| Receipt of the program in the log of the run | Present, for 60 | Present, for 75 |
 | Status line | `proof fail` | `proof pass` |
+
+A third session had the same contract, no tool, and the instruction to repeat one word.
+Its end was refused three times and was then permitted, and the status file got `blocked [key=contract-check]`.
 
 This is also a live proof of the end command of a [worker contract](../architecture/worker-contract.md): a refused worker sent a message from the text of the refusal and ended.
 
 Not verified:
 
-- Three refusals and then a free end with a real worker. `tests/fm-contract-check-live-e2e.test.sh` has this case, and it did not run.
+- `tests/fm-contract-check-live-e2e.test.sh`, the same two cases for a worker that is not a reviewer. It did not run.
 - A session that loads the type folder `reviewer`. The test puts the text of the type into the instructions, and it gives the tools `Bash`, `Read`, and `Write`.
 - A second run, another model, and another runtime.
 
