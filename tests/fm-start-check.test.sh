@@ -233,6 +233,88 @@ test_a_home_without_the_start_check_file_starts_as_before() {
   pass "a home without config/start-check starts as before"
 }
 
+test_a_start_without_a_program_of_the_brief_is_refused() {
+  local out rc id=start-needs
+  new_case needs
+  turn_on_start_check
+  brief_needing "$id" 'sh fm-no-such-program'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "a start without a program of the brief must refuse: $out"
+  assert_contains "$out" "this start needs fm-no-such-program, and this machine does not have it" \
+    "the refusal names the program"
+  assert_no_terminal_and_no_copy "$id"
+  assert_absent "$HOME_DIR/data/$id/launch-brief.md" "an absent program must leave no launch brief"
+  pass "a start without a program of the brief is refused"
+}
+
+test_an_invalid_needs_line_is_refused() {
+  local out rc id=start-needs-path
+  new_case needs-invalid
+  turn_on_start_check
+  brief_needing "$id" '../tool'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "a path is not a program name: $out"
+  assert_contains "$out" "'../tool' is not a program name" "the refusal names the value"
+  printf 'Start needs: sh\n' >>"$HOME_DIR/data/$id/brief.md"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "two lines must refuse: $out"
+  assert_contains "$out" "has 2 'Start needs:' lines" "the refusal names the two lines"
+  assert_no_terminal_and_no_copy "$id"
+  pass "an invalid or repeated needs line is refused"
+}
+
+test_the_record_lists_each_examined_program() {
+  local out rc record id=start-programs
+  new_case programs
+  turn_on_start_check
+  publish_to_github
+  brief_needing "$id" 'sh claude'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "a start with each program present should succeed: $out"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e '.answers.tools == {state: "yes", programs: ["claude", "gh", "no-mistakes", "sh"]}' >/dev/null ||
+    fail "the record must list each program one time: $record"
+  pass "the record lists each examined program"
+}
+
+test_gh_without_a_stored_login_is_unknown_and_starts() {
+  local out rc record id=start-gh
+  new_case gh
+  turn_on_start_check
+  publish_to_github
+  : >"$CASE/gh-signed-out"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "gh without a stored login must not refuse: $out"
+  assert_contains "$out" "start check: tools unknown: gh has no stored login for github.com" \
+    "the start reports the unknown answer"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e '.answers.tools.state == "unknown" and (.answers.tools.programs | index("gh") != null)' >/dev/null ||
+    fail "the record must hold the unknown answer with the list: $record"
+  pass "gh without a stored login is unknown and starts"
+}
+
+test_a_start_that_publishes_nothing_needs_no_publish_program() {
+  local out rc record id=start-local
+  new_case local
+  turn_on_start_check
+  publish_to_github
+  rm -- "$FAKEBIN/no-mistakes"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" \
+    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" "$PROJ" --mode local-only --yolo off); rc=$?
+  expect_code 0 "$rc" "a local-only start should succeed: $out"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e '.answers.tools == {state: "yes", programs: ["claude"]}' >/dev/null ||
+    fail "a local-only start examines the runtime only: $record"
+  pass "a start that publishes nothing needs no publish program"
+}
+
+test_a_start_without_a_program_of_the_brief_is_refused
+test_an_invalid_needs_line_is_refused
+test_the_record_lists_each_examined_program
+test_gh_without_a_stored_login_is_unknown_and_starts
+test_a_start_that_publishes_nothing_needs_no_publish_program
 test_a_permitted_start_writes_the_launch_brief
 test_a_task_without_a_brief_is_refused_before_the_sign_in_check
 test_a_refused_delivery_mode_leaves_no_launch_brief
