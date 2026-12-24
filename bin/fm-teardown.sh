@@ -2344,7 +2344,7 @@ validate_nested_repo_safety() {
     if found=$(nested_repo_work "$repo" "$project_common"); then
       [ -z "$found" ] || work+="$found"$'\n'
     else
-      work+="  $repo: cannot be examined in time"$'\n'
+      work+="  $repo: cannot be examined, or the examination took too long"$'\n'
     fi
   done <<< "$markers"
   [ -n "$work" ] || return 0
