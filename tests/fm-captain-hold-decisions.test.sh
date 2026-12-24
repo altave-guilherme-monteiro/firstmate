@@ -416,7 +416,36 @@ test_a_hold_without_a_repository_records_none() {
   pass "a hold records a repository only when one is given"
 }
 
+test_a_hold_takes_no_repository_from_the_record_of_a_home() {
+  local home lead_home origin
+  home=$(make_home home-records)
+  lead_home="$home/homes/firstmate"
+  mkdir -p "$lead_home"
+  printf 'local-lead\n' > "$lead_home/.fm-secondmate-home"
+  fm_write_meta "$home/state/local-lead.meta" "kind=secondmate" "home=$lead_home" "project=$lead_home"
+  fm_write_meta "$home/state/remote-lead.meta" "kind=secondmate" "home=/remote/lead" "project=/remote/firstmate"
+  fm_write_meta "$home/state/old-lead.meta" "home=/remote/old" "project=/remote/firstmate"
+  fm_write_meta "$home/state/home-scout.meta" "kind=scout" "project=$lead_home/"
+  fm_write_meta "$home/state/repo-scout.meta" "kind=scout" "project=$home/projects/sample/"
+  for origin in local-lead remote-lead old-lead home-scout; do
+    captain "$home" "$T0" hold "$origin-call" --title "Call of $origin" --reason "the user must choose" \
+      --origin "$origin" >/dev/null || fail "a hold with the origin $origin was refused"
+    assert_contains "$(tasks_in "$home" show "$origin-call")" 'repo: "-"' "the home of $origin became a repository"
+  done
+  captain "$home" "$T0" hold repo-call --title "Call of a project" --reason "the user must choose" \
+    --origin repo-scout >/dev/null || fail "a hold with a project origin was refused"
+  assert_contains "$(tasks_in "$home" show repo-call)" 'repo: sample' "the project of a scout was lost"
+  captain "$home" "$T0" hold named-call --title "Named call" --reason "the user must choose" \
+    --origin local-lead --repo sample >/dev/null || fail "a hold with a given repository was refused"
+  assert_contains "$(tasks_in "$home" show named-call)" 'repo: sample' "the given repository was lost"
+  printf 'needs-decision [at=1] [key=lead-choice]: Choose the sample plan?\n' > "$home/state/local-lead.status"
+  captain "$home" "$T0" adopt "$home/state/local-lead.status" lead-choice >/dev/null || fail "adopt refused the line of a lead"
+  assert_contains "$(tasks_in "$home" show lead-choice)" 'repo: "-"' "an adopted decision of a lead got a repository"
+  pass "a hold takes a repository only from a record of a project"
+}
+
 fm_test_run \
+  test_a_hold_takes_no_repository_from_the_record_of_a_home \
   test_a_hold_without_a_repository_records_none \
   test_answer_reaches_the_lead_status_and_the_main_wake \
   test_answer_in_the_main_home_queues_its_own_wake \
