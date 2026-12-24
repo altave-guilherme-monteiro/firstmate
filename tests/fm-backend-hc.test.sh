@@ -589,6 +589,7 @@ test_a_suspended_lead_is_reported_once_for_each_suspension() {
   assert_equals 1 "$(suspension_reports)" "one suspension gives one report"
   write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$SHELL_PID"
   watch_tick
+  sleep 1.1
   write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash "$SHELL_PID"
   watch_tick
   stop_terminal_shell
