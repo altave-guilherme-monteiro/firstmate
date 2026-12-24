@@ -288,7 +288,7 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 | Two sentences | A `;`, or a `.`, `!`, or `?` before a space and more text. Exceptions are single letters and a list of abbreviations, for example `e.g.`, `approx.`, `Sra.`, and `pág.` A dot inside a version or a URL has no space after it. |
 | Unknown subject | The subject list |
 | Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, also as a part of a longer name such as `DB_PASSWORD`, and long random text. A named value with `/` counts when it has a small letter, a capital letter, and a digit |
-| Too long | More than 200 characters |
+| Too long | More than 200 characters for a claim, or 16000 characters for each other text |
 | Not clean | A control character or a direction character |
 | Future value | `valid_from` after today |
 
@@ -309,7 +309,9 @@ The secret rule does not find each secret.
 It does not find a password that is a usual word after `is`. After `:` or `=` it finds one. See [Measurements](#measurements).
 The time of the secret rule grows with the length of a usual text, also with spaces and invisible marks.
 A repeated name without spaces, such as `psk:psk:` or `psk_psk_`, makes it grow with the square of the length.
-On one host, 4000 such characters took 0.2 s or less, 16000 took up to 2.6 s, and 64000 took up to 20 s.
+The script thus examines the length before the secret rule, and the refusal names the field and the limit, never the text.
+A claim has 200 characters at most. Each other text and each old note has 16000 at most.
+`get` and `move` refuse a longer old note; read the file then.
 The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
 It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.

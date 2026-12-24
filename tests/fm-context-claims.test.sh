@@ -1150,9 +1150,10 @@ test_add_accepts_normal_text_beside_the_new_forms() {
 test_add_ends_fast_on_many_values_with_a_slash() {
   local claim line='password Kq/77zm' started
   new_world secret-slashes
-  claim="The demo sets"$'\n'"$(repeat "$line"$'\n' 6000)"
+  claim="The demo sets"$'\n'"$(repeat "$line"$'\n' 850)"
   started=$SECONDS
-  refuses "possible secret" "many values with a slash" add "$SUBJECT" kind=fact how=told origin=user "claim=$claim"
+  refuses "possible secret" "many values with a slash" add "$SUBJECT" kind=fact how=told origin=user "note=$claim" \
+    claim='The packer is fast.'
   [ $((SECONDS - started)) -lt 20 ] || fail "many values with a slash take $((SECONDS - started)) seconds"
   pass "add ends fast on many values with a slash"
 }
@@ -1170,9 +1171,10 @@ test_add_refuses_a_command_with_a_password() {
 test_add_ends_fast_on_spaces_mixed_with_invisible_marks() {
   local mark=$'\xe2\x80\x8b' claim started
   new_world secret-marks
-  for claim in "password:$(repeat " $mark" 2000)x" "password$(repeat $'\n'"$mark" 16000)x"; do
+  for claim in "password:$(repeat " $mark" 2000)x" "password$(repeat $'\n'"$mark" 7900)x"; do
     started=$SECONDS
-    refuses "control or direction character" "invisible marks" add "$SUBJECT" kind=fact how=told origin=user "claim=$claim"
+    refuses "control or direction character" "invisible marks" add "$SUBJECT" kind=fact how=told origin=user \
+      "note=$claim" claim='The packer is fast.'
     [ $((SECONDS - started)) -lt 4 ] || fail "invisible marks take $((SECONDS - started)) seconds"
   done
   pass "add ends fast on spaces mixed with invisible marks"
@@ -1210,17 +1212,46 @@ test_add_accepts_a_placeholder_and_a_pin_name_after_each_sign() {
 test_add_ends_fast_on_a_long_run_of_spaces() {
   local spaces claim started
   new_world secret-spaces
-  spaces=$(printf '%*s' 32000 '')
+  spaces=$(printf '%*s' 15900 '')
   started=$SECONDS
   for claim in "The demo sets password:${spaces}x" "The demo sets password${spaces}x" \
     "The demo sets password${spaces// /$'\n'}x"; do
-    refuses "fm-context:" "a long run of spaces" add "$SUBJECT" kind=fact how=told origin=user "claim=$claim"
+    refuses "control or direction character" "a long run of spaces" add "$SUBJECT" kind=fact how=told origin=user \
+      "note=$claim"$'\t' claim='The packer is fast.'
   done
   [ $((SECONDS - started)) -lt 8 ] || fail "a long run of spaces takes $((SECONDS - started)) seconds"
   pass "add ends fast on a long run of spaces"
 }
 
+test_add_refuses_a_long_text_before_the_secret_check() {
+  local long field limit started out
+  local -a pairs
+  new_world long-text
+  long=$(repeat 'psk_' 16000)
+  for field in claim note origin different; do
+    limit=16000
+    pairs=("claim=The packer is fast." origin=user)
+    case $field in
+      claim) limit=200 pairs=("claim=$long" origin=user) ;;
+      origin) pairs=("claim=The packer is fast." "origin=$long") ;;
+      *) pairs+=("$field=$long") ;;
+    esac
+    started=$SECONDS
+    out=$(context add "$SUBJECT" kind=fact how=told "${pairs[@]}" 2>&1)
+    [ $((SECONDS - started)) -lt 4 ] || fail "$field takes $((SECONDS - started)) seconds"
+    assert_contains "$out" "$field has 64000 characters; $limit is the limit" "$field over the limit"
+    assert_not_contains "$out" psk_ "$field: the text is shown"
+  done
+  started=$SECONDS
+  out=$(context add "personal/$long" kind=fact how=told origin=user claim='The packer is fast.' 2>&1)
+  [ $((SECONDS - started)) -lt 4 ] || fail "the subject takes $((SECONDS - started)) seconds"
+  assert_contains "$out" "subject has 64000 characters; 16000 is the limit" "the subject over the limit"
+  assert_not_contains "$out" psk_ "the subject is shown"
+  pass "add refuses a long text before the secret check, and does not show it"
+}
+
 fm_test_run \
+  test_add_refuses_a_long_text_before_the_secret_check \
   test_add_refuses_a_value_after_a_word_for_no_value \
   test_add_refuses_the_forms_of_the_review \
   test_add_ends_fast_on_a_long_run_of_spaces \

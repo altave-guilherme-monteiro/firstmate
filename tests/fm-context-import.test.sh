@@ -505,6 +505,38 @@ test_move_keeps_the_reason_of_each_left_out_line() {
   pass "move keeps the reason of each left out line, and refuses a secret in it"
 }
 
+test_a_long_text_is_refused_before_the_secret_check() {
+  local key=personal/facts/router long started out command shown
+  local -a words
+  new_move_world long-note
+  long=$(printf 'psk:%.0s' {1..16000})
+  old_note router "---\ntitle: Router\nsource: user\n---\n$long\n"
+  left_line 1,2,3 > "$LIST"
+  for command in "get $key" "get $key title" "move $key" "move $key $LIST"; do
+    read -ra words <<<"$command"
+    started=$SECONDS
+    out=$(context "${words[@]}" 2>&1)
+    [ $((SECONDS - started)) -lt 4 ] || fail "$command takes $((SECONDS - started)) seconds"
+    assert_contains "$out" "characters; 16000 is the limit; read the file" "$command: the note over the limit"
+    assert_not_contains "$out" psk: "$command: the text is shown"
+  done
+  old_note router "---\ntitle: Router\nsource: user\n---\n$(printf 'word %.0s' {1..3000})\n"
+  assert_contains "$(context get "$key")" "word word" "a note below the limit is readable"
+  left_line 1,2,3 "the old note $long" > "$LIST"
+  line_of 'The linter is small today.' > "$WORLD/list"
+  printf '%s\t%s\n' "$long" house > "$MAP"
+  for shown in "leave_out|move $key $LIST" "a name in the mapping|import personal $WORLD/list $MAP"; do
+    read -ra words <<<"${shown#*|}"
+    started=$SECONDS
+    out=$(context "${words[@]}" 2>&1)
+    [ $((SECONDS - started)) -lt 4 ] || fail "${shown%%|*} takes $((SECONDS - started)) seconds"
+    assert_contains "$out" "${shown%%|*} has " "${shown%%|*}: over the limit"
+    assert_contains "$out" "characters; 16000 is the limit" "${shown%%|*}: the limit"
+    assert_not_contains "$out" psk: "${shown%%|*}: the text is shown"
+  done
+  pass "each way in refuses a long text before the secret check, and does not show it"
+}
+
 test_move_and_get_do_not_show_a_secret_of_an_old_note() {
   local key=personal/facts/router out text value key_block key_line key_lines notices
   value=$(new_value)
@@ -567,6 +599,7 @@ test_move_and_get_hide_each_form_that_the_review_names() {
 }
 
 fm_test_run \
+  test_a_long_text_is_refused_before_the_secret_check \
   test_move_and_get_hide_each_form_that_the_review_names \
   test_move_and_get_use_each_form_of_the_secret_rule \
   test_move_keeps_the_reason_of_each_left_out_line \

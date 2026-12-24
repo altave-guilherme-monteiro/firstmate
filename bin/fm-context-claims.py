@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Sequence, Union
 
 MAX_CLAIM_CHARACTERS = 200
+MAX_TEXT_CHARACTERS = 16000
 MIN_CLAIM_WORDS = 3
 UNVERIFIED_DAYS = 30
 TODAY = dt.date.today()
@@ -460,7 +461,13 @@ def secret_in(text: str) -> Optional[str]:
     return next(filter(None, secrets_of(text.split("\n"))), None)
 
 
-def require_clean(name: str, text: str) -> None:
+def require_length(name: str, text: str, limit: int, advice: str = "") -> None:
+    if len(text) > limit:
+        raise Refusal(f"{name} has {len(text)} characters; {limit} is the limit{advice}")
+
+
+def require_clean(name: str, text: str, limit: int = MAX_TEXT_CHARACTERS) -> None:
+    require_length(name, text, limit)
     secret = secret_in(text)
     if secret:
         raise Refusal(f"{name} has a possible secret ({secret}); the text is not shown")
@@ -701,11 +708,9 @@ def checked_evidence(how: str, origin: str, note: str, date: str) -> Evidence:
 
 
 def require_claim_form(kind: Kind, text: str, needs_reason: bool) -> None:
-    require_clean("claim", text)
+    require_clean("claim", text, MAX_CLAIM_CHARACTERS)
     if text != text.strip() or len(words_of(text)) < MIN_CLAIM_WORDS:
         raise Refusal("the claim is not a sentence")
-    if len(text) > MAX_CLAIM_CHARACTERS:
-        raise Refusal(f"the claim has {len(text)} characters; {MAX_CLAIM_CHARACTERS} is the limit")
     if has_two_sentences(text):
         raise Refusal("the claim has two sentences; make two claims")
     if (kind is Kind.QUESTION) != text.endswith("?"):
@@ -762,6 +767,7 @@ def free_id(tenant: Tenant, subject: str, text: str, revived_from: str) -> str:
 
 def declared_different(text: str) -> dict[str, str]:
     declared: dict[str, str] = {}
+    require_length("different", text, MAX_TEXT_CHARACTERS)
     for part in filter(None, (piece.strip() for piece in text.split("|"))):
         require_clean("different", part)
         identifier, _, reason = part.partition(": ")
@@ -1136,9 +1142,11 @@ def read_pieces(
     path: Path, key: str, view: Callable[[list[str]], Iterable[str]] = iter
 ) -> tuple[list[tuple[str, str]], list[str]]:
     try:
-        lines = list(view(path.read_text(encoding="utf-8").split("\n")))
+        text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
         raise Refusal(f"{key} is not UTF-8 text; correct the note first") from error
+    require_length("the note", text, MAX_TEXT_CHARACTERS, "; read the file")
+    lines = list(view(text.split("\n")))
     if lines[0] != "---" or "---" not in lines[1:]:
         raise Refusal(f"no front matter in {key}; correct the note first")
     close = lines.index("---", 1)
@@ -1178,6 +1186,7 @@ def masked(lines: Sequence[str]) -> Iterator[str]:
 
 def command_mask(arguments: Sequence[str]) -> None:
     text = Path(arguments[0]).read_bytes().decode("utf-8", "surrogateescape")
+    require_length("the note", text, MAX_TEXT_CHARACTERS, "; read the file")
     sys.stdout.buffer.write("\n".join(masked(text.split("\n"))).encode("utf-8", "surrogateescape"))
 
 
