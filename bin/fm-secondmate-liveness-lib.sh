@@ -64,6 +64,7 @@ FM_SM_LIVE_LIB_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$FM_SM_LIVE_LIB_DIR/fm-remote-readiness-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$FM_SM_LIVE_LIB_DIR/fm-timeout-lib.sh"
+. "$FM_SM_LIVE_LIB_DIR/fm-secondmate-registry-lib.sh"
 
 # Per-task probe+kill+relaunch serialization. A busy lock means another
 # supervisor (the other sweep, or a racing tick) is mid-episode on this mate;
@@ -75,21 +76,6 @@ fm_sm_live_require_locks() {
   command -v fm_lock_try_acquire >/dev/null 2>&1 && return 0
   # shellcheck source=bin/fm-wake-lib.sh
   . "$FM_SM_LIVE_LIB_DIR/fm-wake-lib.sh"
-}
-
-fm_secondmate_home_path_refusal() {
-  local id=$1 recorded present
-  [ -s "$STATE/.home-path" ] || return 1
-  IFS= read -r recorded < "$STATE/.home-path"
-  present=$(CDPATH='' cd -- "$STATE/.." 2>/dev/null && pwd -P) || present=
-  [ "$recorded" != "$present" ] || return 1
-  if [ ! -s "$STATE/.home-path-pairs" ]; then
-    printf 'the home path changed and the records are not corrected; run bin/fm-home-paths.sh\n'
-  elif [ ! -f "$STATE/.home-path-reported" ] || grep -Fxq -- "$id" "$STATE/.home-path-reported"; then
-    printf 'the home path changed and bin/fm-home-paths.sh reported this lead\n'
-  else
-    return 1
-  fi
 }
 
 fm_secondmate_liveness_lock() {  # <id>
@@ -164,7 +150,7 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
   [ -n "$window" ] || { FM_SM_LIVE_STATUS=silent; return 0; }
   harness=$(fm_meta_get "$meta" harness)
   remote_host=$(fm_meta_get "$meta" remote_host)
-  if [ -z "$remote_host" ] && FM_SM_LIVE_REASON=$(fm_secondmate_home_path_refusal "$id"); then
+  if [ -z "$remote_host" ] && FM_SM_LIVE_REASON=$(fm_secondmate_home_path_refusal "$STATE" "$id"); then
     return 0
   fi
   if [ -n "$remote_host" ]; then

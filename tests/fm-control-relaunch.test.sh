@@ -1634,6 +1634,45 @@ test_turnend_auth_paths_are_owned_by_the_control_adapter() {
   pass "fm-control-lib: one owner resolves each harness's turn-end registry entry, and refuses a malformed token"
 }
 
+add_lead_after_a_refused_path_step() {
+  local dir=$1 id=$2
+  fm_git_worktree "$dir/proj" "$dir/smhome" "$id-branch"
+  mkdir -p "$dir/smhome/state" "$dir/smhome/data" "$dir/smhome/bin"
+  printf '# agents\n' > "$dir/smhome/AGENTS.md"
+  printf '%s\n' "$id" > "$dir/smhome/.fm-secondmate-home"
+  printf '# charter\n' > "$dir/smhome/data/charter.md"
+  printf '%s\n' "window=fmses:fm-$id" "endpoint_task_id=$id" "worktree=$dir/smhome" "project=$dir/smhome" \
+    harness=claude kind=secondmate mode=secondmate yolo=off model=default effort=default "home=$dir/smhome" \
+    > "$dir/home/state/$id.meta"
+  printf '%s' "$dir/smhome" > "$dir/fake/cwd"
+  printf '%s\n' "$dir/old-home" > "$dir/home/state/.home-path"
+}
+
+test_a_lead_relaunch_is_refused_after_a_refused_path_step() {
+  local dir out rc before
+  dir=$(new_case smpath sm8)
+  add_lead_after_a_refused_path_step "$dir" sm8
+  before=$(cksum < "$dir/home/state/sm8.meta")
+  out=$(run_control "$dir" sm8 relaunch); rc=$?
+  expect_code 1 "$rc" "the relaunch of the lead was not refused"$'\n'"$out"
+  assert_contains "$out" "the home path changed" "the refusal has no clear text"
+  assert_equals claude "$(cat "$dir/fake/command")" "the old agent does not run now"
+  assert_no_grep "/exit" "$dir/fake/literal" "the old agent was stopped"
+  assert_equals "$before" "$(cksum < "$dir/home/state/sm8.meta")" "the record of the lead changed"
+
+  printf 'zsh' > "$dir/fake/command"
+  out=$(run_spawn "$dir" sm8 --relaunch); rc=$?
+  expect_code 1 "$rc" "the direct relaunch of the lead was not refused"$'\n'"$out"
+  assert_contains "$out" "error: secondmate sm8 is not started: the home path changed" "the direct refusal has no clear text"
+  assert_equals zsh "$(cat "$dir/fake/command")" "the direct relaunch started an agent"
+
+  printf 'claude' > "$dir/fake/command"
+  (cd "$dir/home" && pwd -P) > "$dir/home/state/.home-path"
+  out=$(run_control "$dir" sm8 relaunch); rc=$?
+  expect_code 0 "$rc" "a relaunch with a correct path was refused"$'\n'"$out"
+  pass "a lead relaunch is refused after a refused path step, before the old agent stops"
+}
+
 test_secondmate_relaunch_picks_up_the_configured_harness_pin() {
   local dir home out rc
   dir=$(new_case smpin sm3)
@@ -3877,6 +3916,7 @@ test_herdr_rebind_failure_from_a_plain_shell_names_the_real_cause
 test_relaunch_reverifies_an_already_in_flight_item_instead_of_rewriting_it
 test_relaunch_moves_a_drifted_item_back_in_flight
 test_away_branch_relaunch_accepts_existing_dispatchable_items
+test_a_lead_relaunch_is_refused_after_a_refused_path_step
 test_worker_type_applies_to_relaunch_only
 test_relaunch_refuses_a_type_before_the_old_agent_stops
 test_relaunch_keeps_and_removes_the_type

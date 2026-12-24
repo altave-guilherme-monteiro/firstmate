@@ -324,6 +324,8 @@ test_sweep_skips_a_lead_that_the_path_step_reported() {
   add_sm_worktree "$w" sm-reported-not "$c1"
   bump_primary "$w" instr
   base=$(primary_head_commit "$w/main")
+  printf '%s\n' "$w/old-home" > "$w/home/state/.home-path"
+  printf '%s\t%s\n' "$w/old-home" "$w/home" > "$w/home/state/.home-path-pairs"
   printf 'sm-reported\n' > "$w/home/state/.home-path-reported"
 
   FM_ROOT="$w/main" FM_HOME="$w/home"
@@ -342,6 +344,43 @@ test_sweep_skips_a_lead_that_the_path_step_reported() {
   sweep_live_secondmate_metas "$w/home/state" "$base" yes >/dev/null
   assert_equals "$base" "$(head_of "$w/sm-reported")" "the lead did not move after the report was gone"
   pass "the sweep skips a lead that the path step reported"
+}
+
+push_config() {
+  FM_HOME="$1/home" FM_ROOT_OVERRIDE="$1/main" "$ROOT/bin/fm-config-push.sh" 2>&1
+}
+
+test_a_refused_path_step_changes_no_lead_home() {
+  local w c1 base out
+  w=$(new_world "refused run")
+  c1=$(head_of "$w/main")
+  add_sm_worktree "$w" sm-old "$c1"
+  bump_primary "$w" instr
+  base=$(primary_head_commit "$w/main")
+  mkdir -p "$w/home/config" "$w/sm-old/config"
+  printf 'codex\n' > "$w/home/config/crew-harness"
+  printf 'claude\n' > "$w/sm-old/config/crew-harness"
+  printf '%s\n' "$w/old-home" > "$w/home/state/.home-path"
+
+  FM_ROOT="$w/main" FM_HOME="$w/home"
+  FF_NUDGE_WINDOWS=""
+  FF_SEEN_HOMES=""
+  sweep_live_secondmate_metas "$w/home/state" "$base" yes > "$w/out" 2>&1
+  out=$(cat "$w/out")
+  assert_equals "$c1" "$(head_of "$w/sm-old")" "the lead moved after a refused path step"
+  assert_contains "$out" "secondmate sm-old: skipped: the home path changed" "the skipped lead is not named"
+  assert_equals "" "$FF_NUDGE_WINDOWS$FF_SEEN_HOMES" "the lead is in the list for messages or settings"
+
+  out=$(push_config "$w") || fail "the settings push failed: $out"
+  assert_contains "$out" "secondmate sm-old: skipped - the home path changed" "the settings push does not name the lead"
+  assert_equals claude "$(cat "$w/sm-old/config/crew-harness")" "the lead has the settings of the copy"
+
+  (cd "$w/home" && pwd -P) > "$w/home/state/.home-path"
+  sweep_live_secondmate_metas "$w/home/state" "$base" yes >/dev/null
+  assert_equals "$base" "$(head_of "$w/sm-old")" "the lead did not move with a correct path"
+  push_config "$w" >/dev/null || fail "the settings push failed with a correct path"
+  assert_equals codex "$(cat "$w/sm-old/config/crew-harness")" "the lead has no new settings with a correct path"
+  pass "a refused path step changes no lead home and gives it no settings"
 }
 
 # --- T8: bootstrap sweeps live homes, nudges only the real instruction change -
@@ -823,6 +862,44 @@ SH
 }
 
 # --- T11: spawn warns when pre-launch sync is skipped ------------------------
+start_lead_by_hand() {
+  PATH="$1/fakebin:$BASE_PATH" TMUX='' \
+    FM_ROOT_OVERRIDE="$1/main" FM_HOME="$1/home" \
+    FM_STATE_OVERRIDE="$1/home/state" FM_DATA_OVERRIDE="$1/home/data" \
+    FM_PROJECTS_OVERRIDE="$1/home/projects" FM_CONFIG_OVERRIDE="$1/home/config" \
+    FM_SPAWN_NO_GUARD=1 \
+    "$ROOT/bin/fm-spawn.sh" sm "$1/sm" codex --secondmate 2>&1
+}
+
+test_spawn_refuses_a_lead_after_a_refused_path_step() {
+  local w c1 before out rc=0
+  w=$(new_world "spawn refused")
+  c1=$(head_of "$w/main")
+  git -C "$w/main" worktree add -q --detach "$w/sm" "$c1"
+  printf 'sm\n' > "$w/sm/.fm-secondmate-home"
+  mkdir -p "$w/sm/data" "$w/sm/config" "$w/home/config" "$w/fakebin"
+  printf 'charter\n' > "$w/sm/data/charter.md"
+  printf 'claude\n' > "$w/sm/config/crew-harness"
+  printf 'codex\n' > "$w/home/config/crew-harness"
+  printf '#!/usr/bin/env bash\ntouch %q\n' "$w/tmux-used" > "$w/fakebin/tmux"
+  chmod +x "$w/fakebin/tmux"
+  bump_primary "$w" instr
+  printf '%s\n' "$w/old-home" > "$w/home/state/.home-path"
+  before=$(cd "$w/sm" && find . -type f -exec cksum {} + | sort)
+
+  out=$(start_lead_by_hand "$w") || rc=$?
+  assert_equals 1 "$rc" "the start of the lead was not refused: $out"
+  assert_contains "$out" "error: secondmate sm is not started: the home path changed" "the refusal has no clear text"
+  assert_equals "$c1" "$(head_of "$w/sm")" "the refused start moved the lead"
+  assert_equals "$before" "$(cd "$w/sm" && find . -type f -exec cksum {} + | sort)" "the refused start wrote in the lead home"
+  assert_absent "$w/tmux-used" "the refused start used the terminal"
+
+  (cd "$w/home" && pwd -P) > "$w/home/state/.home-path"
+  start_lead_by_hand "$w" >/dev/null || true
+  assert_equals "$(head_of "$w/main")" "$(head_of "$w/sm")" "a start with a correct path did not move the lead"
+  pass "a start by hand is refused after a refused path step, before it writes in the lead home"
+}
+
 test_spawn_warns_when_sync_skipped_before_launch() {
   local w c1 before fakebin err
   w=$(new_world spawn-skip)
@@ -1466,6 +1543,7 @@ test_ff_inflight_feature_branch
 test_no_fetch_in_local_path
 test_sweep_nudge_requires_instruction_change
 test_sweep_skips_a_lead_that_the_path_step_reported
+test_a_refused_path_step_changes_no_lead_home
 test_bootstrap_sweep_nudges_only_instruction_change
 test_bootstrap_nudge_send_uses_state_override
 test_bootstrap_nudge_retry_rejects_malformed_marker_id
@@ -1475,6 +1553,7 @@ test_bootstrap_nudge_retry_refuses_changed_home
 test_nudge_retry_uses_fresh_herdr_endpoint_after_respawn
 test_bootstrap_sweep_surfaces_skipped_home
 test_spawn_fast_forwards_before_launch
+test_spawn_refuses_a_lead_after_a_refused_path_step
 test_spawn_warns_when_sync_skipped_before_launch
 test_seed_marker_clean_when_gitignored
 test_seed_marker_converges_existing_home

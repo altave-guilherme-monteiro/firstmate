@@ -31,6 +31,21 @@ SECONDMATE_REGISTRY_ERROR=
 secondmate_registry_lock_path() { printf '%s/.secondmate-registry.lock\n' "$1"; }
 secondmate_reply_lifecycle_lock_path() { printf '%s/.remote-reply-lifecycle-%s.lock\n' "$1" "$2"; }
 
+fm_secondmate_home_path_refusal() {
+  local state=$1 id=$2 recorded present
+  [ -s "$state/.home-path" ] || return 1
+  IFS= read -r recorded < "$state/.home-path"
+  present=$(CDPATH='' cd -- "$state/.." 2>/dev/null && pwd -P) || present=
+  [ "$recorded" != "$present" ] || return 1
+  if [ ! -s "$state/.home-path-pairs" ]; then
+    printf 'the home path changed and the records are not corrected; run bin/fm-home-paths.sh\n'
+  elif [ ! -f "$state/.home-path-reported" ] || grep -Fxq -- "$id" "$state/.home-path-reported"; then
+    printf 'the home path changed and bin/fm-home-paths.sh reported this lead\n'
+  else
+    return 1
+  fi
+}
+
 secondmate_registry_parse_line() {
   local line=$1
   local local_re='^- ([A-Za-z0-9._-]+) - (.+) \(home:[[:space:]]*([^;)]*);[[:space:]]*scope:[[:space:]]*(.*);[[:space:]]*projects:[[:space:]]*([^;)]*);[[:space:]]*added[[:space:]]+([0-9]{4}-[0-9]{2}-[0-9]{2})\)[[:space:]]*$'

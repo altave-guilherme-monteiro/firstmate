@@ -2936,6 +2936,11 @@ else
 fi
 [ -z "$HARNESS_ARG" ] || ARG3=$HARNESS_ARG
 
+if [ "$KIND" = secondmate ] && home_path_refusal=$(fm_secondmate_home_path_refusal "$STATE" "$ID"); then
+  echo "error: secondmate $ID is not started: $home_path_refusal" >&2
+  exit 1
+fi
+
 spawn_treehouse() {
   if [ -n "$SPAWN_TREEHOUSE_ROOT" ]; then
     treehouse --root "$SPAWN_TREEHOUSE_ROOT" "$@"
