@@ -7,7 +7,7 @@ FM_WAKE_DEFAULT_ROOT="$(cd "$FM_WAKE_LIB_DIR/.." && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-${FM_ROOT:-$FM_WAKE_DEFAULT_ROOT}}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-${STATE:-$FM_HOME/state}}"
-if [ -d "$STATE/tenant-git" ]; then
+if [ -d "$STATE/tenant-git" ] || [ -f "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/tenants" ]; then
   . "$FM_WAKE_LIB_DIR/fm-tenant-lib.sh"
   fm_tenant_guard_home "$STATE"
 fi

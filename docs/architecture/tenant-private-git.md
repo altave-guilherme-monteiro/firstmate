@@ -223,20 +223,35 @@ These rules apply to each script outside that works in the copy of a limited tas
 - It runs no Git in a folder inside the copy.
 - It treats each file of the copy as input of the session.
 
-In a home that has a private record, `bin/fm-wake-lib.sh` defines a `git` function that child shell scripts inherit.
-The function gives each `git -C <copy>` call on a limited copy the recorded folders and the three settings.
-The call fails when the record of a limited copy cannot be found.
-Cleanup also sets the three settings in the environment.
+`fm_tenant_guard_home` in `bin/fm-tenant-lib.sh` applies these rules in a home that has tenants or a private record.
+`bin/fm-wake-lib.sh` calls it, and so does each other script outside that needs it.
+It also reads the records of the lead homes that the home records.
 
-These calls do not go through the function:
+The guard does three things:
 
-- A call from a Python program.
-- A call that uses the current folder, or that has an option before `-C`.
-- A call from a script that does not load `bin/fm-wake-lib.sh`, except `bin/fm-review-diff.sh`.
+- It puts conditional includes of `bin/fm-tenant-safe.gitconfig` in the environment.
+  They apply only to a limited copy and to the repositories inside it.
+  Each process that a guarded script starts gets them: `git -C`, `--git-dir`, `GIT_DIR`, a folder change, `gh`, Python, and a helper script.
+- Its `git` function gives each `git -C <copy>` call the recorded folders.
+  The call fails when the record of a limited copy cannot be found.
+- Its `git` function refuses a call that reads files in a repository that a session made, such as a nested repository or a clone in a lead home.
+  No setting can stop a filter of such a repository, so the only safe form is no call.
 
-The build did not examine each script for these forms, so this part of the rules is not complete.
+A cleanup of a limited lead home that holds project clones therefore stops, because it cannot examine them.
 
-The proof shows that the environment stops the nested repository case.
+`bin/fm-tenant-git-audit.py` finds each `git` and `gh` call below `bin/`, and a test runs it.
+A new call fails the test when its script loads no guard and it can read files.
+A new flag or command that removes the settings also fails the test.
+The program holds the list of accepted exceptions, with the reason for each file.
+
+The limits:
+
+- A program that is not a guarded shell script, such as Python or `gh`, gets the settings but no refusal.
+  It must not run in a repository that a session made.
+- `--ignore-submodules=none` on the command line runs a filter of a nested repository.
+- A script that runs outside with the home of a lead, and not from a guarded script of the main home, does not know the record of that lead home.
+- The audit reads text, so it does not find a command name that a variable holds.
+
 The effect of the hooks setting is not proved here.
 A configured filter of the shared config can still run on a file of the session.
 
@@ -257,7 +272,9 @@ These run in the session, so they do not differ between A, B, and C.
 | --- | --- |
 | `bin/fm-tenant-limit.py` | The mounts, the store, the snapshot, the export process |
 | `bin/fm-tenant-lib.sh` | `fm_tenant_collect`, the environment, and the Git call with the recorded folders |
-| `bin/fm-wake-lib.sh` | It defines that Git call for a home with a private record |
+| `bin/fm-wake-lib.sh` | It loads the guard for a home with tenants or a private record |
+| `bin/fm-update.sh`, `bin/fm-fleet-sync.sh`, `bin/fm-stow-cascade.sh`, `bin/fm-architecture-sync.sh`, `bin/fm-pipeline-trace.sh` | They load the guard |
+| `bin/fm-tenant-git-audit.py` | The audit of the calls outside |
 | `bin/fm-teardown.sh` | The order of cleanup above |
 | `bin/fm-review-diff.sh` | Collect before it reads |
 | `bin/fm-pipeline-spend.sh` | The start of the spend window is the start of the private record |

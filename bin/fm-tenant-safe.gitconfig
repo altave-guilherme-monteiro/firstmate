@@ -1,0 +1,7 @@
+[core]
+	fsmonitor = false
+	hooksPath = /dev/null
+[diff]
+	ignoreSubmodules = all
+[log]
+	showSignature = false

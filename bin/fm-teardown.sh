@@ -3199,6 +3199,12 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend>
       restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
       return 1
     }
+    if [ -d "${sub_state:-$STATE}/tenant-git/$expected_id" ]; then
+      fm_tenant_strip_nested_git "$abs_home_path" || {
+        restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
+        return 1
+      }
+    fi
     teardown_treehouse_return "$abs_home_path" "$FM_ROOT" "$label" || {
       echo "error: treehouse return failed for $label $abs_home_path; lease may still be held" >&2
       restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
@@ -3835,6 +3841,9 @@ cleanup_firstmate_home_children() {
         fi
         if [ -n "$child_proj" ] && [ -d "$child_proj" ] && command -v treehouse >/dev/null 2>&1; then
           teardown_scrub_scratch_copy "$child_wt" || return 1
+          if [ -d "$sub_state/tenant-git/$child_id" ]; then
+            fm_tenant_strip_nested_git "$child_wt" || return 1
+          fi
           child_pool_slot=0
           fm_treehouse_pool_slot "$child_proj" "$child_wt" && child_pool_slot=1
           if teardown_treehouse_return "$child_wt" "$child_proj" "child worktree"; then
@@ -4015,6 +4024,13 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != scout ] && [ "$KIND" != secondmate ] &&
   fi
   require_orca_worktree_path_match "$ORCA_WORKTREE_ID" "$WT" || exit 1
   ORCA_PATH_MATCH_VERIFIED=1
+fi
+
+if [ -d "$STATE/tenant-git/$ID" ] && [ "$KIND" = ship ] && [ "$FORCE" != "--force" ] &&
+   { ! teardown_owns_worktree || [ ! -d "$WT" ]; }; then
+  echo "REFUSED: task $ID has a private record and its copy cannot be examined: the copy is absent, or a different task has the slot." >&2
+  echo "The record at $STATE/tenant-git/$ID is kept. Get the captain's explicit OK to discard it, then --force." >&2
+  exit 1
 fi
 
 if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ] && [ ! -d "$STATE/tenant-git/$ID" ]; then
@@ -4326,6 +4342,12 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
 elif [ "$KIND" != secondmate ] && ! teardown_owns_worktree; then
   :
 elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
+  if [ -d "$STATE/tenant-git/$ID" ]; then
+    fm_tenant_strip_nested_git "$WT" || {
+      echo "REFUSED: a nested Git folder in $WT cannot be removed, so the slot does not go back." >&2
+      exit 1
+    }
+  fi
   branch=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
   if [ "$branch" != "HEAD" ]; then
     if git -C "$WT" checkout --detach -q 2>/dev/null; then

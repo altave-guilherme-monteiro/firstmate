@@ -60,6 +60,9 @@ esac
 
 [ "$#" -ge 1 ] || { usage >&2; exit 2; }
 
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "${FM_STATE_OVERRIDE:-${FM_HOME:-$SCRIPT_DIR/..}/state}"
+
 ISSUE_ID=$1
 shift
 

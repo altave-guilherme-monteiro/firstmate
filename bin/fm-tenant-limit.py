@@ -30,7 +30,9 @@ from typing import IO, NoReturn
 
 SCRIPT = Path(__file__).resolve()
 OBJECT_NAME = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?")
-REPORT_LINE = re.compile(rb"none|(?:other-refs|stash|detached-head|staged)(?:,(?:stash|detached-head|staged))*")
+REPORT_LINE = re.compile(
+    rb"none|(?:other-refs|stash|detached-head|staged|nested)(?:,(?:stash|detached-head|staged|nested))*"
+)
 EXPORT_LINE_BYTES = 128
 COLLECT_BYTES = 1 << 30
 COLLECT_MEMORY = 1 << 30
@@ -53,7 +55,17 @@ words=
 ! g rev-parse -q --verify refs/stash >/dev/null || [ -z "$(outside refs/stash)" ] || words="$words,stash"
 g symbolic-ref -q HEAD >/dev/null || [ -z "$(outside HEAD)" ] || words="$words,detached-head"
 g diff --cached --name-only >/tmp/staged
-! g diff --name-only | grep -Fxq -f /tmp/staged || words="$words,staged"
+! g diff --ignore-submodules=all --name-only | grep -Fxq -f /tmp/staged || words="$words,staged"
+examine='d=${1%/.git}
+n() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null --git-dir="$d/.git" --work-tree="$d" "$@"; }
+if s=$(n status --porcelain --untracked-files=normal --ignore-submodules=all) &&
+    h=$(n rev-list -n1 --all --not --remotes); then
+    [ -z "$s$h" ] || echo unsaved
+else
+    echo unreadable
+fi'
+found=$(find "$copy" -mindepth 2 -name .git -prune -exec sh -c "$examine" examine {} \\; 2>/dev/null) || found=unreadable
+[ -z "$found" ] || words="$words,nested"
 words=${words#,}
 printf '%s\\n%s\\n' "$tip" "${words:-none}"
 [ -z "$mine" ] || printf '%s\\n' "$tip" $known | g pack-objects -q --revs --stdout
