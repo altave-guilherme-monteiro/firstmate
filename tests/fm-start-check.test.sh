@@ -492,7 +492,7 @@ tenant_case() {
 
 run_check() {
   FM_HOME="$HOME_DIR" CONFIG="$HOME_DIR/config" DATA="$HOME_DIR/data" SCRIPT_DIR="$ROOT/bin" HOME="$HOME_DIR/user-home" \
-    PATH="$FAKEBIN:$PATH" ID="$2" TENANT=personal START_CHECK_ITEM="${3:-}" START_ERR='' bash -uc '
+    PATH="$FAKEBIN:$PATH" ID="$2" TENANT="${CHECK_TENANT:-personal}" START_CHECK_ITEM="${3:-}" START_ERR='' bash -uc '
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
     . "$SCRIPT_DIR/fm-dod-lib.sh"
     . "$SCRIPT_DIR/fm-item-rule-lib.sh"
@@ -905,5 +905,16 @@ test_a_check_with_a_tenant_shows_the_refusal_of_the_tenant_limit
 test_a_check_without_a_start_check_is_refused
 test_a_batch_check_starts_nothing
 test_a_check_of_a_text_only_worker_type_writes_no_status
+
+test_a_tenant_without_a_search_folder_gets_its_own_reason() {
+  local id=search-other-tenant
+  refusal_case search-other-tenant
+  add_store_notes
+  task_with_contract "$id" '{}'
+  CHECK_TENANT=research assert_search_answer "$id" 'off|the tenant of this start is not work or personal'
+  pass "a tenant without a search folder gets its own reason"
+}
+
+test_a_tenant_without_a_search_folder_gets_its_own_reason
 
 echo "# all fm-start-check tests passed"
