@@ -618,12 +618,13 @@ With the file present, `bin/fm-spawn.sh` does these things:
 
 - It refuses a start without the program of the runtime, before it creates a terminal or a copy.
 - It also refuses a start without one of these programs: `no-mistakes` for the mode `no-mistakes`, `gh` when the mode `no-mistakes` or `direct-PR` publishes to `github.com`, and each name of the line `Start needs:` of the brief.
-  `bin/fm-brief.sh --needs 'docker node'` writes that line. With a tenant, each of these programs must also be on a `tool=` line.
+  `bin/fm-brief.sh --needs 'docker node'` writes that line. A `Start needs:` line in the `# Task` section does not count. With a tenant, each of these programs must also be on a `tool=` line.
   A `gh` without a stored login does not refuse the start: the answer `tools` is then `unknown`.
 - It examines the stored login of the default account when the start names no account.
   A negative result there does not refuse the start: it prints `start check: login unknown:` and the reason.
   A [named account](#worker-account-pin-configclaude-account-configpi-account) without a login is refused, also without this file.
 - It writes the six answers `tenant`, `login`, `tools`, `search`, `memory`, and `place` into the task record as `start_check=`.
+- With `config/fleet-ledger` also present, a refused or delayed start writes the event [`task.start_refused`](fleet-ledger.md#events).
 
 The check does no memory search.
 A new start of a present task does not run the check again.

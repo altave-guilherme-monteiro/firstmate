@@ -454,8 +454,9 @@ The start already has one function that runs at each exit. That function writes 
 
 - `answer` is one of the six names of the record. `exit` separates a refusal (1) from a delay (75).
 - `why` is the first line of the refusal, with 300 characters at most. It is necessary, because one gate has many reasons.
-  For the answer `login`, it is the fixed text `the named account is not signed in` or `the sign-in check did not answer`.
-  The refusal itself names the account folder, and that name can contain an email address.
+  For the answer `login`, it is the fixed text `the named account is not signed in` or `the sign-in check did not answer`, or `unknown`.
+  For the answer `tenant`, it is the fixed text `the tenant limit refused the start`.
+  A refusal of these two answers can name an account folder, and that name can contain an email address.
   Each other reason can contain a private path, as the status texts of the same private file can.
 - The event exists only with `config/start-check` and `config/fleet-ledger`. It then also counts the present refusals of the six answers.
 - A refusal outside the six answers has no event, for example a wrong delivery mode or an absent backlog item.

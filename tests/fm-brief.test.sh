@@ -1694,6 +1694,7 @@ test_needs_line_is_rendered_only_when_set() {
   assert_grep 'Start needs: docker' "$home/data/scouted/brief.md" "the scout brief does not carry the needs line"
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" plain repo --mode direct-PR >/dev/null 2>&1 || fail "plain ship brief failed"
   assert_no_grep 'Start needs' "$home/data/plain/brief.md" "a brief with no --needs must not change"
+  assert_contains "$("$ROOT/bin/fm-brief.sh" --help)" '--needs' "--help does not list --needs"
   out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" bad repo --mode direct-PR --needs '../tool' 2>&1); rc=$?
   expect_code 1 "$rc" "a path is not a program name (got: $out)"
   assert_contains "$out" "'../tool' is not a program name" "the refusal does not name the value"

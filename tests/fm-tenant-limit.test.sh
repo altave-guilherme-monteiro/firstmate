@@ -153,7 +153,7 @@ test_a_needed_program_outside_the_tool_lines_is_refused() {
   cp "$ROOT/tests/fixtures/fm-start-check-program.sh" "$CASE/outside/fm-outside-tool"
   chmod +x "$CASE/outside/fm-outside-tool"
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  printf 'Start needs: fm-outside-tool\n' >> "$HOME_DIR/data/$id/brief.md"
+  printf '# Definition of done\nStart needs: fm-outside-tool\n' >> "$HOME_DIR/data/$id/brief.md"
   out=$(PATH="$CASE/outside:$PATH" FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" \
     fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" "$PROJ" --mode local-only --yolo off --tenant personal); rc=$?
   expect_code 1 "$rc" "a needed program outside the limit must refuse the start: $out"
