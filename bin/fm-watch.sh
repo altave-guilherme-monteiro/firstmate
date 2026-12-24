@@ -658,7 +658,7 @@ inbox_steer_escalate_unavailable() {  # <window> <task> <record>
     return 0
   fi
   fm_wake_append stale "$w" "$reason" || exit 1
-  if ! fm_task_inbox_record_escalated "$STATE" "$task" "$rec"; then
+  if ! fm_task_inbox_record_escalated "$STATE" "$task" "$rec" && ! fm_task_inbox_link "$STATE" "$task" >/dev/null; then
     echo "error: stale wake was queued for $task but its inbox escalation marker could not be written" >&2
     exit 1
   fi
@@ -687,7 +687,16 @@ inbox_steer_busy() {  # <window> <backend> <task> <tail40>
 # being healthy, while an unacknowledged instruction can still be a stuck steer.
 inbox_steer_check() {  # <window> <task>
   local w=$1 task=$2 action verb rec count tail40 reason='' ring_rc backend agent_state
-  local busy_record busy_since busy_age
+  local busy_record busy_since busy_age link reported="$STATE/.inbox-link-$task"
+  if link=$(fm_task_inbox_link "$STATE" "$task"); then
+    [ "$(cat "$reported" 2>/dev/null)" != "$link" ] || return 0
+    reason="stale: $w (steering inbox refused: $link is a symbolic link or a pipe, so no doorbell is typed and no bookkeeping is written; remove it and inspect the worker)"
+    fm_wake_append stale "$w" "$reason" || exit 1
+    printf '%s' "$link" > "$reported" || exit 1
+    wake "$reason"
+    return 0
+  fi
+  [ ! -e "$reported" ] || rm -f "$reported"
   action=$(fm_task_inbox_due_action "$STATE" "$task") || return 0
   verb=${action%% *}
   [ "$verb" != quiet ] || return 0
@@ -779,7 +788,7 @@ inbox_steer_check() {  # <window> <task>
         return 0
       fi
       fm_wake_append stale "$w" "$reason" || exit 1
-      if ! fm_task_inbox_record_escalated "$STATE" "$task" "$rec"; then
+      if ! fm_task_inbox_record_escalated "$STATE" "$task" "$rec" && ! fm_task_inbox_link "$STATE" "$task" >/dev/null; then
         echo "error: stale wake was queued for $task but its inbox escalation marker could not be written" >&2
         exit 1
       fi
