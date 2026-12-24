@@ -5739,7 +5739,8 @@ if [ -n "$WORKER_TYPE" ]; then
     [ "$MODEL_SET" -eq 1 ] || MODEL=$type_model
     [ "$EFFORT_SET" -eq 1 ] || EFFORT=$type_effort
   else
-    WORKER_TYPE_TEXT=$(worker_type_run rules "${WORKER_TYPE%@*}" "$ID") || exit 1
+    [ "$CHECK_ONLY" -eq 1 ] ||
+      WORKER_TYPE_TEXT=$(worker_type_run rules "${WORKER_TYPE%@*}" "$ID") || exit 1
     echo "warning: $HARNESS has no limit of skills, tools, or writes for the worker type $WORKER_TYPE, so its rules are text only" >&2
     [ "$CHECK_ONLY" -eq 1 ] ||
       printf 'working [at=%s]: the worker type %s is text only, because %s has no limit of skills, tools, or writes\n' \

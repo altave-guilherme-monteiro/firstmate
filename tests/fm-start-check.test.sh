@@ -812,6 +812,7 @@ test_a_check_prints_the_record_of_the_start_and_leaves_nothing() {
   local out rc id=check-permitted
   refusal_case check-permitted
   fm_test_spawn_brief "$HOME_DIR" "$id"
+  printf 'Ship branch: fm/%s\nDelivery contract: mode=no-mistakes\n' "$id" >>"$HOME_DIR/data/$id/brief.md"
   check_only "$id"
   expect_code 0 "$CHECK_RC" "--check of a permitted start must succeed: $CHECK_OUT"
   out=$(spawn_ship "$id"); rc=$?
