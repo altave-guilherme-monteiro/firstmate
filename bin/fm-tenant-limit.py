@@ -26,7 +26,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import IO
+from typing import IO, NoReturn
 
 SCRIPT = Path(__file__).resolve()
 OBJECT_NAME = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -1248,6 +1248,14 @@ def command_name(options: argparse.Namespace) -> int:
     return 0
 
 
+def refuse_open_route(tenant: str) -> NoReturn:
+    raise TenantError(
+        f"tenant {tenant}: no session starts in the tenant limit at this time, because a route stays open: a link that "
+        "a session puts into the Git folder of its copy makes Git outside write a file outside the repository. "
+        "The limit starts sessions again when each session has its own Git record."
+    )
+
+
 def command_check(options: argparse.Namespace) -> int:
     if options.mode == "local-only":
         raise TenantError(
@@ -1256,6 +1264,7 @@ def command_check(options: argparse.Namespace) -> int:
         )
     if options.copy:
         linked_git(Path(options.copy))
+    refuse_open_route(options.tenant)
 
 
 def command_run(options: argparse.Namespace) -> int:

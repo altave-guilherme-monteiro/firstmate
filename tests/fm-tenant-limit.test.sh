@@ -113,8 +113,9 @@ test_starts_are_refused() {
 }
 
 test_the_record_keeps_the_tenant() {
-  local out rc
+  local out rc ROOT=$ROOT
   new_case recorded
+  ROOT=$(code_without_the_refusal)
   write_tenants
   out=$(spawn_ship tenant-kept --tenant personal); rc=$?
   expect_code 0 "$rc" "a permitted start should succeed: $out"
@@ -148,23 +149,39 @@ check_task() {
   "$LIMIT" check --tenant personal --mode "$1" --copy "$2" 2>&1
 }
 
-test_a_start_a_relaunch_and_a_promotion_are_accepted_in_the_limit() {
+OPEN_ROUTE="no session starts in the tenant limit"
+
+code_without_the_refusal() {
+  local code="$CASE/code-unrefused"
+  mkdir -p "$code"
+  cp -R "$ROOT/bin" "$ROOT/.agents" "$code/"
+  git -C "$code" init -q
+  git -C "$code" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m code
+  sed -e 's/^    refuse_open_route(options.tenant)$/    return 0/' "$ROOT/bin/fm-tenant-limit.py" > "$code/bin/fm-tenant-limit.py"
+  printf '%s' "$code"
+}
+
+test_no_session_starts_while_a_route_is_open() {
   local out
-  new_case open-start
+  new_case open-route
   write_tenants
-  out=$(spawn_ship tenant-open --tenant personal) || fail "a start in the limit should succeed: $out"
-  out=$(check_task direct-PR "$WT") || fail "a relaunch in the limit must pass the check: $out"
+  assert_refused tenant-route "$OPEN_ROUTE" --tenant personal
+  out=$(check_task direct-PR "$WT") && fail "a relaunch in the limit must be refused"
+  assert_contains "$out" "$OPEN_ROUTE" "the refusal of a relaunch gives no reason"
+  assert_contains "$out" "a link that a session puts into the Git folder" "the refusal does not name the open route"
   fm_write_meta "$HOME_DIR/state/promoted.meta" kind=scout tenant=personal "project=$PROJ" "worktree=$WT"
-  fm_test_spawn_brief "$HOME_DIR" promoted
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" promoted --mode direct-PR --yolo off 2>&1) \
-    || fail "a promotion in the limit should succeed: $out"
-  assert_grep "kind=ship" "$HOME_DIR/state/promoted.meta" "the promotion must change the record"
-  pass "a start, a relaunch, and a promotion are accepted in the limit"
+    && fail "a promotion in the limit must be refused"
+  assert_contains "$out" "$OPEN_ROUTE" "the refusal of a promotion gives no reason"
+  assert_grep "kind=scout" "$HOME_DIR/state/promoted.meta" "a refused promotion must not change the record"
+  pass "no start, relaunch, or promotion in the limit while the link route is open"
 }
 
 test_a_limited_worker_gets_the_git_rules() {
-  local out record rule
+  local out record rule ROOT=$ROOT
+  local code=$ROOT
   new_case git-rules
+  ROOT=$(code_without_the_refusal)
   write_tenants
   out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
   record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
@@ -172,6 +189,7 @@ test_a_limited_worker_gets_the_git_rules() {
     assert_grep "$rule" "$record" "the rules do not name: $rule"
   done
   assert_no_grep 'packed-refs.lock' "$record" "the steps for a read-only Git folder must be gone"
+  ROOT=$code
   new_case no-git-rules
   out=$(spawn_ship plain-task) || fail "a start without the limit should succeed: $out"
   ! grep -rq 'Tenant limit: Git rules' "$HOME_DIR/state" || fail "a session without the limit must not get the rules"
@@ -207,6 +225,8 @@ test_a_copy_with_its_own_git_folder_is_refused_in_the_limit() {
   printf 'agents\n' > "$home/AGENTS.md"
   printf 'charter\n' > "$home/data/charter.md"
   : > "$CASE/launch.log"
+  local ROOT=$ROOT
+  ROOT=$(code_without_the_refusal)
   out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" FM_SKIP_SECONDMATE_SYNC=1 \
     fm_test_run_spawn "$HOME_DIR" "$home" "$FAKEBIN" "$id" "$home" --secondmate 2>&1) \
     && fail "a Scrum Master home with its own .git folder must be refused"
@@ -1243,7 +1263,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_record_keeps_the_tenant
   test_a_limited_session_starts_no_worker
   test_selection_uses_the_record_and_the_scrum_master
-  test_a_start_a_relaunch_and_a_promotion_are_accepted_in_the_limit
+  test_no_session_starts_while_a_route_is_open
   test_a_local_only_task_is_refused_in_the_limit
   test_a_copy_with_its_own_git_folder_is_refused_in_the_limit
   test_a_limited_worker_gets_the_git_rules

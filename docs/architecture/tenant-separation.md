@@ -149,6 +149,8 @@ A child `claude` process that starts through the shim keeps the same limit. A ch
 
 The task record folder contains records of both tenants, and scripts outside execute some of its files.
 The session thus gets a private folder in its place.
+
+At this time the code refuses each start, relaunch, and promotion in the tenant limit, until a security review of the private Git record passes.
 The launcher copies complete status lines, turn ends, and busy events of this task to the real records.
 It writes only the files of its own task.
 
