@@ -276,13 +276,13 @@ test_hook_form() {
     'home.claude.pluginHooks["guard@example-plugins"]: must be an object'
   for at in '.claude.hooks.PreToolUse' '.claude.pluginHooks["guard@example-plugins"].PreToolUse' '.dropped.hooks.Stop'; do
     assert_change home "$at = {}" "home$at: must be a list"
-    assert_change home "$at = [1]" "home$at[0]: must be an object"
-    assert_change home "$at = [{}]" "home$at[0].hooks: is necessary"
-    assert_change home "$at = [{hooks: []}]" "home$at[0].hooks: needs one or more hooks"
-    assert_change home "$at = [{hooks: [1]}]" "home$at[0].hooks[0]: must be an object"
-    assert_change home "$at = [{hooks: [{command: \"c\"}]}]" "home$at[0].hooks[0].type: is necessary"
+    assert_change home "$at = [1]" "home${at}[0]: must be an object"
+    assert_change home "$at = [{}]" "home${at}[0].hooks: is necessary"
+    assert_change home "$at = [{hooks: []}]" "home${at}[0].hooks: needs one or more hooks"
+    assert_change home "$at = [{hooks: [1]}]" "home${at}[0].hooks[0]: must be an object"
+    assert_change home "$at = [{hooks: [{command: \"c\"}]}]" "home${at}[0].hooks[0].type: is necessary"
     assert_change home "$at = [{matcher: 1, hooks: [{type: \"command\"}]}]" \
-      "home$at[0].matcher: must be one line, without control or direction characters"
+      "home${at}[0].matcher: must be one line, without control or direction characters"
   done
   assert_change home '.dropped.hooks["a b"] = []' 'home.dropped.hooks.a b: is not an event name'
   assert_change home '.claude.hooks.Stop = [{matcher: "", hooks: [{type: "a new type", newKey: {n: 1}}]}]' ''
@@ -1171,7 +1171,6 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   guard_plugin 1.0.0 with-file
   local unit='{"hooks":[{"command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh","type":"command"}],"matcher":"Write"}'
   assert_no_build 'drop, in dropped.plugins:  "guard@example"'
-  local shown='{"matcher":"Write","type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}'
   assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PostToolUse, with the complete entry of its hook file:  {\"matcher\":\"Write\",\"type\":\"command\",\"command\":\"log\"}" \
     "the line that keeps the hook"
   assert_not_contains "$OUTPUT" "].PreToolUse:" "a hook before a tool needs no decision"
