@@ -39,8 +39,23 @@ exec '$FAKEBIN/$tool.fake' "\$@"
 SH
     chmod +x "$FAKEBIN/$tool"
   done
+  for tool in no-mistakes gh; do
+    cp "$ROOT/tests/fixtures/fm-start-check-program.sh" "$FAKEBIN/$tool"
+    chmod +x "$FAKEBIN/$tool"
+  done
   : >"$CASE/launch.log"
   : >"$CASE/calls"
+}
+
+publish_to_github() {
+  git clone -q --bare "$PROJ" "$CASE/origin.git"
+  git -C "$PROJ" config remote.origin.url https://github.com/o/r.git
+  git -C "$PROJ" config "url.$CASE/origin.git.insteadOf" https://github.com/o/r.git
+}
+
+brief_needing() {
+  fm_test_spawn_brief "$HOME_DIR" "$1"
+  printf 'Start needs: %s\n' "$2" >>"$HOME_DIR/data/$1/brief.md"
 }
 
 spawn_ship() {
@@ -282,7 +297,7 @@ test_gh_without_a_stored_login_is_unknown_and_starts() {
   new_case gh
   turn_on_start_check
   publish_to_github
-  : >"$CASE/gh-signed-out"
+  : >"$FAKEBIN/gh.signed-out"
   fm_test_spawn_brief "$HOME_DIR" "$id"
   out=$(spawn_ship "$id"); rc=$?
   expect_code 0 "$rc" "gh without a stored login must not refuse: $out"

@@ -404,6 +404,21 @@ fm_forge_valid_for_mode() {  # <forge> <mode> <caller>
   return 0
 }
 
+fm_start_needs_valid() {
+  local caller=$1 name
+  shift
+  [ "$#" -gt 0 ] || {
+    echo "error: $caller: name at least one program" >&2
+    return 1
+  }
+  for name in "$@"; do
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || {
+      echo "error: $caller: '$name' is not a program name" >&2
+      return 1
+    }
+  done
+}
+
 # Closed-set gate for the PR-text posture, shared like fm_forge_valid_for_mode.
 # Only a no-mistakes ship takes manual: direct-PR already leaves the text to the
 # worker and local-only opens no PR. A bound forge is refused too: gerrit has no

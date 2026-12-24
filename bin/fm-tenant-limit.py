@@ -903,6 +903,15 @@ def command_select(options: argparse.Namespace) -> int:
     return 0
 
 
+def command_programs(options: argparse.Namespace) -> int:
+    tenants = load_tenants(Path(options.config))
+    if options.tenant not in tenants:
+        raise TenantError(f"unknown tenant: {options.tenant}")
+    for name in options.names:
+        validate_program(tenants[options.tenant], name)
+    return 0
+
+
 def command_run(options: argparse.Namespace) -> int:
     if sys.orig_argv[0] != options.harness:
         os.execv(sys.executable, [options.harness, "-I", str(SCRIPT), *sys.argv[1:]])
@@ -929,6 +938,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("config", "kind", "id", "requested", "recorded", "harness", "backend", "raw", "account"):
         select_parser.add_argument(f"--{name}", required=True)
     select_parser.set_defaults(run=command_select)
+    programs_parser = commands.add_parser("programs", help="Refuse a program that a tenant cannot run.")
+    for name in ("config", "tenant"):
+        programs_parser.add_argument(f"--{name}", required=True)
+    programs_parser.add_argument("names", nargs="+")
+    programs_parser.set_defaults(run=command_programs)
     run_parser = commands.add_parser("run", help="Run one shell command in the limit.")
     for name in ("config", "tenant", "harness", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"):
         run_parser.add_argument(f"--{name}", required=True)

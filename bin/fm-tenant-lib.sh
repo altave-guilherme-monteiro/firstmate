@@ -20,6 +20,12 @@ fm_tenant_select() {
     --backend "$backend" --raw "$raw" --account "$account"
 }
 
+fm_tenant_programs() {
+  local config=$1 tenant=$2
+  shift 2
+  "$FM_TENANT_LIMIT" programs --config "$config/tenants" --tenant "$tenant" -- "$@"
+}
+
 fm_tenant_refuse_remote() {
   local config=$1 registry=$2 id=$3
   fm_tenant_configured "$config" || return 0

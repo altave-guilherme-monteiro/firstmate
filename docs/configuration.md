@@ -617,12 +617,15 @@ Secondmate homes do not inherit the file.
 With the file present, `bin/fm-spawn.sh` does these things:
 
 - It refuses a start without the program of the runtime, before it creates a terminal or a copy.
+- It also refuses a start without one of these programs: `no-mistakes` for the mode `no-mistakes`, `gh` when the mode `no-mistakes` or `direct-PR` publishes to `github.com`, and each name of the line `Start needs:` of the brief.
+  `bin/fm-brief.sh --needs 'docker node'` writes that line. With a tenant, each of these programs must also be on a `tool=` line.
+  A `gh` without a stored login does not refuse the start: the answer `tools` is then `unknown`.
 - It examines the stored login of the default account when the start names no account.
   A negative result there does not refuse the start: it prints `start check: login unknown:` and the reason.
   A [named account](#worker-account-pin-configclaude-account-configpi-account) without a login is refused, also without this file.
 - It writes the six answers `tenant`, `login`, `tools`, `search`, `memory`, and `place` into the task record as `start_check=`.
 
-The check examines no other program of the task, and it does no memory search.
+The check does no memory search.
 A new start of a present task does not run the check again.
 Delete the file to turn the check off.
 [`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
