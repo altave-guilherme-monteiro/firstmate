@@ -109,7 +109,10 @@ GAP = r"[^\S\n]+"
 LINE_START = r"^[^\S\n]*(?:[-+>][^\S\n]*)?"
 LINE_END = r"[^\S\n]*$"
 NOT_A_PIN_NAME = r"""(?!["'`]?gpio ?\d)"""
-NOT_A_PLACEHOLDER = r"""(?!["']?(?:\$\(|(?:<[^<>\s]*>|\$\{?[A-Za-z_]\w*\}?)["']?(?=[\s.,;)]|$)))"""
+VARIABLE_NAME = r"[a-z_][a-z0-9_]*"
+VARIABLE_WITH_SMALL_LETTER = re.compile(r"\$(?=\{?[A-Za-z0-9_]*[a-z])")
+PLACEHOLDER = rf"(?:<[^<>\s]*>|\$(?:{VARIABLE_NAME}|\{{{VARIABLE_NAME}\}}))"
+NOT_A_PLACEHOLDER = rf"""(?!["']?{PLACEHOLDER}(?=\s|$|["'][.,;)]*(?:\s|$)))"""
 FOLLOW_UP_SECRETS = tuple(
     re.compile(pattern, re.MULTILINE)
     for pattern in (
@@ -411,8 +414,9 @@ def column_lines(rows: Sequence[str]) -> Iterator[int]:
 
 
 def secret_lines(text: str) -> Iterator[int]:
-    written = joined_spaces(without_normal_values(fold(text)))
-    meant = joined_spaces(without_normal_values(DECORATION.sub("", fold(CAMEL_JOINT.sub(" ", text)))))
+    marked = VARIABLE_WITH_SMALL_LETTER.sub("$$", text)
+    written = joined_spaces(without_normal_values(fold(marked)))
+    meant = joined_spaces(without_normal_values(DECORATION.sub("", fold(CAMEL_JOINT.sub(" ", marked)))))
     rows = meant.split("\n")
     return chain(
         matched_lines(NAMED_SECRETS, written),
@@ -459,6 +463,10 @@ def secrets_of(lines: Sequence[str]) -> Iterator[Optional[str]]:
 
 def secret_in(text: str) -> Optional[str]:
     return next(filter(None, secrets_of(text.split("\n"))), None)
+
+
+def shown_key(key: str) -> str:
+    return key if secret_in(key) is None else "the note (its key is not shown)"
 
 
 def require_length(name: str, text: str, limit: int, advice: str = "") -> None:
@@ -677,7 +685,7 @@ def listed_subjects(tenant: Tenant) -> frozenset[str]:
 def require_subject(tenant: Tenant, subject: str) -> None:
     require_clean("subject", subject)
     if subject not in listed_subjects(tenant):
-        raise Refusal(f"the subject is not in the list: {subject}")
+        raise Refusal("the subject is not in the list of this tenant; it is not shown")
 
 
 def current_claims(tenant: Tenant, subject: str) -> list[Claim]:
@@ -1144,11 +1152,11 @@ def read_pieces(
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as error:
-        raise Refusal(f"{key} is not UTF-8 text; correct the note first") from error
+        raise Refusal(f"{shown_key(key)} is not UTF-8 text; correct the note first") from error
     require_length("the note", text, MAX_TEXT_CHARACTERS, "; read the file")
     lines = list(view(text.split("\n")))
     if lines[0] != "---" or "---" not in lines[1:]:
-        raise Refusal(f"no front matter in {key}; correct the note first")
+        raise Refusal(f"no front matter in {shown_key(key)}; correct the note first")
     close = lines.index("---", 1)
     pieces: list[tuple[str, str]] = []
     empty: list[str] = []
@@ -1207,7 +1215,7 @@ def parse_move_line(text: str, key: str, piece_count: int) -> tuple[frozenset[in
         raise Refusal("pieces is a list of piece numbers")
     absent = [number for number in numbers if not 1 <= number <= piece_count]
     if absent:
-        raise Refusal(f"{key} has no piece {absent[0]}")
+        raise Refusal(f"{shown_key(key)} has no piece {absent[0]}")
     rest = {name: value for name, value in data.items() if name != "pieces"}
     if "leave_out" not in rest:
         return frozenset(numbers), claim_line(rest)
@@ -1234,7 +1242,7 @@ def require_committed_note(root: Path, key: str) -> None:
     refuse_links(root, relative)
     untracked = git(root, "ls-files", "--error-unmatch", "--", relative).returncode
     if untracked or git(root, "status", "--porcelain", "--", relative).stdout:
-        raise Refusal(f"{key} has a change without a commit; commit it or remove the change first")
+        raise Refusal(f"{shown_key(key)} has a change without a commit; commit it or remove the change first")
 
 
 def command_move(arguments: Sequence[str]) -> None:
@@ -1252,7 +1260,7 @@ def command_move(arguments: Sequence[str]) -> None:
     named = frozenset().union(*(numbers for _, numbers, _ in lines))
     missing = [f"{number} ({piece[0]})" for number, piece in enumerate(pieces, 1) if number not in named]
     if missing:
-        raise Refusal(f"{key}: pieces without a line: {', '.join(missing)}; nothing changed")
+        raise Refusal(f"{shown_key(key)}: pieces without a line: {', '.join(missing)}; nothing changed")
     tenant = read_tenant(Path(root), name)
     changed: dict[str, Claim] = {}
     outcomes: Counter[str] = Counter()
@@ -1287,7 +1295,8 @@ def command_moved(arguments: Sequence[str]) -> None:
     identifiers = sorted(claim.id for claim in tenant.claims if key in claim.replaced_names)
     if not identifiers:
         raise Refusal("no note for the key; a key has the form <scope>/<folder>/<name>")
-    raise Refusal(f"no note for the key: {key}; moved to {' '.join(f'{name}/{identifier}' for identifier in identifiers)}")
+    moved = " ".join(f"{name}/{identifier}" for identifier in identifiers)
+    raise Refusal(f"no note for the key: {shown_key(key)}; moved to {moved}")
 
 
 def read_mapping(tenant: Tenant, path: Path) -> dict[str, str]:
@@ -1302,7 +1311,7 @@ def read_mapping(tenant: Tenant, path: Path) -> dict[str, str]:
         if not separator or not old_name or subject not in subjects:
             raise Refusal(f"the mapping has a line without a subject of the store: line {number}")
         if mapping.get(old_name, subject) != subject:
-            raise Refusal(f"the mapping gives two subjects for {old_name!r}")
+            raise Refusal(f"the mapping gives two subjects for one name: line {number}; the name is not shown")
         mapping = {**mapping, old_name: subject}
     return mapping
 
@@ -1398,8 +1407,13 @@ def note_keys(root: Path, name: str) -> Iterator[str]:
 def note_counts(root: Path, name: str, words: set[str]) -> dict[str, int]:
     counts = {}
     for key in note_keys(root, name):
-        lines = (root / f"{key}.md").read_text(encoding="utf-8", errors="replace").split("\n")
+        text = (root / f"{key}.md").read_text(encoding="utf-8", errors="replace")
+        lines = text.split("\n")
         if key.split("/")[1] in OLD_FOLDERS:
+            if len(text) > MAX_TEXT_CHARACTERS:
+                print(f"fm-context: {shown_key(key)} has more than {MAX_TEXT_CHARACTERS} characters; "
+                      "the search reads its key only", file=sys.stderr)
+                lines = []
             lines = [line for line, shown in zip(lines, masked(lines)) if line == shown]
         searched = "\n".join([key, *lines]).lower()
         counts[key] = sum(word in searched for word in words)
@@ -1544,8 +1558,11 @@ COMMANDS = {
 def main(arguments: Sequence[str]) -> int:
     try:
         return COMMANDS[arguments[0]](arguments[1:]) or 0
-    except (Refusal, OSError) as error:
+    except Refusal as error:
         print(f"fm-context: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"fm-context: cannot read or write a file ({error.strerror}); its name is not shown", file=sys.stderr)
         return 1
 
 

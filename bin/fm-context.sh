@@ -140,6 +140,10 @@ die() {
   exit 1
 }
 
+die_hidden() {
+  die "$2; the $1 is not shown"
+}
+
 no_store() {
   printf 'fm-context: %s\n' "$*" >&2
   exit "$NO_STORE_STATUS"
@@ -181,7 +185,7 @@ refuse_links() {
   local rest=$1 walked=$STORE
   while [ -n "$rest" ]; do
     walked="$walked/${rest%%/*}"
-    [ ! -L "$walked" ] || die "symbolic link in the store path: ${walked#"$STORE/"}"
+    [ ! -L "$walked" ] || die_hidden key "symbolic link in the store path"
     case "$rest" in
       */*) rest=${rest#*/} ;;
       *) rest="" ;;
@@ -190,10 +194,10 @@ refuse_links() {
 }
 
 resolve_note() {
-  valid_key "$1" || die "invalid key: $1"
+  valid_key "$1" || die_hidden key "invalid key"
   refuse_links "$1.md"
   NOTE_FILE="$STORE/$1.md"
-  [ ! -e "$NOTE_FILE" ] || [ -f "$NOTE_FILE" ] || die "the key is not a note: $1"
+  [ ! -e "$NOTE_FILE" ] || [ -f "$NOTE_FILE" ] || die_hidden key "the key is not a note"
 }
 
 has_front_matter() {
@@ -209,7 +213,7 @@ claims() {
 
 require_claim_tenant() {
   [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || die "a claim needs scope=work or scope=personal in $CONFIG_FILE"
-  [ "$1" = "$SCOPE" ] || die "the tenant is outside the scope '$SCOPE' of this home: $1"
+  [ "$1" = "$SCOPE" ] || die_hidden tenant "the tenant is outside the scope '$SCOPE' of this home"
 }
 
 is_claim_reference() {
@@ -231,7 +235,7 @@ cmd_get() {
   if [ ! -f "$NOTE_FILE" ] && [[ $key =~ $OLD_KEY_PATTERN ]] && [ "${key%%/*}" = "$SCOPE" ]; then
     claims moved "$STORE" "$key" || exit 1
   fi
-  [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
+  [ -f "$NOTE_FILE" ] || die_hidden key "no note for the key"
   local text show=(cat --)
   [[ ! $key =~ $OLD_KEY_PATTERN ]] || show=(claims mask)
   if [ "$#" -eq 1 ]; then
@@ -239,7 +243,7 @@ cmd_get() {
     "${show[@]}" "$NOTE_FILE"
     return
   fi
-  [[ $2 =~ $FIELD_PATTERN ]] || die "invalid field name: $2"
+  [[ $2 =~ $FIELD_PATTERN ]] || die_hidden "field name" "invalid field name"
   text=$("${show[@]}" "$NOTE_FILE") || exit 1
   awk -v name="$2" '
     NR == 1 { if ($0 != "---") exit; next }
@@ -252,13 +256,13 @@ cmd_get() {
       exit
     }
     END { exit !found }
-  ' <<<"$text" || die "no field '$2' in $key"
+  ' <<<"$text" || die_hidden "field name" "no field with this name in the note"
 }
 
 require_scope() {
   [[ $SCOPE =~ ^($TOP_FOLDERS)$ ]] \
     || die "a write needs scope=work, scope=personal or scope=kpi in $CONFIG_FILE"
-  [ "${1%%/*}" = "$SCOPE" ] || die "the key is outside the scope '$SCOPE' of this home: $1"
+  [ "${1%%/*}" = "$SCOPE" ] || die_hidden key "the key is outside the scope '$SCOPE' of this home"
 }
 
 require_valid_pairs() {
@@ -267,13 +271,13 @@ require_valid_pairs() {
     case "$pair" in
       *$'\n'*|*$'\r'*) die "each value must be a single line" ;;
       *=*) ;;
-      *) die "invalid field, expected <field>=<value>: $pair" ;;
+      *) die_hidden argument "invalid field, expected <field>=<value>" ;;
     esac
     name=${pair%%=*}
     value=${pair#*=}
-    [[ $name =~ $FIELD_PATTERN ]] || die "invalid field name: $name"
+    [[ $name =~ $FIELD_PATTERN ]] || die_hidden "field name" "invalid field name"
     case "$name" in
-      state) [[ $value =~ ^($STATES)$ ]] || die "state must be one of ${STATES//|/, }: '$value'" ;;
+      state) [[ $value =~ ^($STATES)$ ]] || die_hidden value "state must be one of ${STATES//|/, }" ;;
       source) source_value=$value ;;
     esac
   done
@@ -320,8 +324,8 @@ current_note() {
 }
 
 commit_note() {
-  git -C "$STORE" add -- "$1.md" \
-    && git -C "$STORE" commit -q --allow-empty -m "set $1" -- "$1.md"
+  git -C "$STORE" add -- "$1.md" >/dev/null 2>&1 \
+    && git -C "$STORE" commit -q --allow-empty -m "set $1" -- "$1.md" >/dev/null 2>&1
 }
 
 restore_note() {
@@ -330,7 +334,7 @@ restore_note() {
   else
     rm -f -- "$NOTE_FILE"
   fi
-  git -C "$STORE" reset -q -- "$1.md"
+  git -C "$STORE" reset -q -- "$1.md" >/dev/null 2>&1
 }
 
 release_write() {
@@ -366,24 +370,24 @@ cmd_set() {
   load_config "${key%%/*}"
   resolve_note "$key"
   require_scope "$key"
-  [[ ! $key =~ $CLAIM_KEY_PATTERN ]] || die "set does not write below claims/; use add: $key"
-  [[ ! $key =~ $OLD_KEY_PATTERN ]] || die "set does not write facts/ or decisions/; use add: $key"
+  [[ ! $key =~ $CLAIM_KEY_PATTERN ]] || die_hidden key "set does not write below claims/; use add"
+  [[ ! $key =~ $OLD_KEY_PATTERN ]] || die_hidden key "set does not write facts/ or decisions/; use add"
   require_valid_pairs "$@"
   lock_store
 
   resolve_note "$key"
   [ ! -f "$NOTE_FILE" ] || has_front_matter "$NOTE_FILE" \
-    || die "no front matter in $key; correct the note first"
-  mkdir -p -- "${NOTE_FILE%/*}" || die "cannot create the folder of $key"
+    || die_hidden key "no front matter in the note; correct the note first"
+  mkdir -p -- "${NOTE_FILE%/*}" 2>/dev/null || die_hidden key "cannot create the folder of the note"
   PAIRS_FILE=$(mktemp "$git_dir/fm-context.XXXXXX") || die "cannot create a temporary file"
-  NEW_FILE=$(mktemp "$NOTE_FILE.tmp.XXXXXX") || die "cannot create a temporary file"
+  NEW_FILE=$(mktemp "$NOTE_FILE.tmp.XXXXXX" 2>/dev/null) || die "cannot create a temporary file"
   if [ -f "$NOTE_FILE" ]; then
     BACKUP_FILE=$(mktemp "$git_dir/fm-context.XXXXXX") || die "cannot create a temporary file"
-    cp -p -- "$NOTE_FILE" "$BACKUP_FILE" || die "cannot save the old note"
+    cp -p -- "$NOTE_FILE" "$BACKUP_FILE" 2>/dev/null || die "cannot save the old note"
   fi
   printf '%s\n' "$@" > "$PAIRS_FILE" || die "cannot write the note"
   current_note | merge_fields "$PAIRS_FILE" > "$NEW_FILE" || die "cannot write the note"
-  _fm_atomic_replace "$NEW_FILE" "$NOTE_FILE" || die "cannot write the note"
+  _fm_atomic_replace "$NEW_FILE" "$NOTE_FILE" 2>/dev/null || die "cannot write the note"
   if ! commit_note "$key"; then
     restore_note "$key"
     die "the commit failed; the store did not change"
@@ -463,11 +467,11 @@ cmd_move() {
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
   load_config "${1%%/*}"
   key=$1
-  [[ $key =~ $OLD_KEY_PATTERN ]] || die "move takes a note below facts/ or decisions/: $key"
+  [[ $key =~ $OLD_KEY_PATTERN ]] || die_hidden key "move takes a note below facts/ or decisions/"
   require_claim_tenant "${key%%/*}"
   [ "$#" -eq 1 ] || lock_store
   resolve_note "$key"
-  [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
+  [ -f "$NOTE_FILE" ] || die_hidden key "no note for the key"
   if [ "$#" -eq 1 ]; then
     claims pieces "$STORE" "$key"
     return
@@ -488,7 +492,7 @@ cmd_list() {
   folder=${1:-}
   load_config "${folder%%/*}"
   if [ -n "$folder" ]; then
-    [[ $folder =~ $FOLDER_PATTERN ]] || die "invalid key: $folder"
+    [[ $folder =~ $FOLDER_PATTERN ]] || die_hidden key "invalid key"
     refuse_links "$folder"
     [ -d "$STORE/$folder" ] || return 0
   fi

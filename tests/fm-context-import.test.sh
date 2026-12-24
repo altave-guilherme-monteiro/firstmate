@@ -365,11 +365,11 @@ test_move_changes_nothing_on_a_refusal() {
     '{"pieces":[2,3,4],"leave_out":"not useful any more","claim":"x"}'
   refused_line "line 2: the line gives a field two times" "a repeated field" \
     '{"pieces":[2,3,4],"pieces":[1],"leave_out":"not useful any more"}'
-  refused_line "line 2: the subject is not in the list: build-tool" "an unknown subject" \
+  refused_line "line 2: the subject is not in the list of this tenant" "an unknown subject" \
     '{"pieces":[2,3,4],"subject":"build-tool","kind":"fact","claim":"The heating uses gas.","how":"told","origin":"user","date":"2026-01-01"}'
   refuses "move takes a note below facts/ or decisions/" "an item" move personal/items/x
   refuses "outside the scope" "the other tenant" move work/facts/x
-  refuses "no note for the key: personal/facts/absent" "an absent note" move personal/facts/absent
+  refuses "no note for the key; the key is not shown" "an absent note" move personal/facts/absent
   printf 'A new line.\n' >> "$STORE/$key.md"
   left_line 1,2,3,4,5 > "$LIST"
   refuses "$key has a change without a commit" "a changed note" move "$key" "$LIST"
@@ -464,7 +464,7 @@ test_set_refuses_facts_and_decisions() {
   local folder
   new_world set-refuses
   for folder in facts decisions; do
-    refuses "set does not write facts/ or decisions/; use add: personal/$folder/x" "set below $folder" \
+    refuses "set does not write facts/ or decisions/; use add; the key is not shown" "set below $folder" \
       set "personal/$folder/x" source=user
   done
   mkdir -p "$STORE/personal/facts"
@@ -520,6 +520,11 @@ test_a_long_text_is_refused_before_the_secret_check() {
     assert_contains "$out" "characters; 16000 is the limit; read the file" "$command: the note over the limit"
     assert_not_contains "$out" psk: "$command: the text is shown"
   done
+  started=$SECONDS
+  out=$(context search personal psk 2>&1)
+  [ $((SECONDS - started)) -lt 4 ] || fail "search takes $((SECONDS - started)) seconds"
+  assert_contains "$out" "more than 16000 characters; the search reads its key only" "search: the note over the limit"
+  assert_not_contains "$out" psk: "search: the text is shown"
   old_note router "---\ntitle: Router\nsource: user\n---\n$(printf 'word %.0s' {1..3000})\n"
   assert_contains "$(context get "$key")" "word word" "a note below the limit is readable"
   left_line 1,2,3 "the old note $long" > "$LIST"

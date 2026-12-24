@@ -383,7 +383,7 @@ test_add_refuses_a_bad_form() {
     note='tool => 1' claim='The packer is fast.'
   refuses "seen needs" "seen without a result" add "$SUBJECT" kind=fact how=seen origin=task:demo/a.log \
     claim='The packer is fast.'
-  refuses "not in the list: tools" "unknown subject" add personal/tools kind=fact how=told origin=user claim='The packer is fast.'
+  refuses "not in the list of this tenant" "unknown subject" add personal/tools kind=fact how=told origin=user claim='The packer is fast.'
   refuses "not in the list" "subject below the list" add "$SUBJECT/x" kind=fact how=told origin=user claim='The packer is fast.'
   refuses "outside the scope 'personal'" "other tenant" add work/build-tools kind=fact how=told origin=user claim='The packer is fast.'
   refuses "date is in the future" "future date" add "$SUBJECT" kind=fact how=told origin=user \
@@ -1223,6 +1223,78 @@ test_add_ends_fast_on_a_long_run_of_spaces() {
   pass "add ends fast on a long run of spaces"
 }
 
+test_add_refuses_a_value_that_only_begins_like_a_placeholder() {
+  local value text
+  value="kq$(random_text 5 0123456789)zm77"
+  new_world secret-not-placeholder
+  for text in "IDENTIFIED BY '\$($value'" "IDENTIFIED BY '\$($value)x'" "IDENTIFIED BY '<name>.$value'" \
+    "IDENTIFIED BY '\$ab.$value'" "IDENTIFIED BY '\$ab,$value'" "IDENTIFIED BY '\$AB.$value'" \
+    "curl -u root:\"\$($value\" host" "curl -u root:<name>.$value host" "curl -u root:<a>;$value host" \
+    "curl -u root:<name>)$value host" "sshpass -p\"\$($value\" ssh host" "sshpass -p\"<name>.$value\" ssh host" \
+    "sshpass -p\"\$ab;$value\" ssh host" "sshpass -p\"\$ab)$value\" ssh host" "sshpass -p\"\$AB)$value\" ssh host" \
+    "sshpass -p \$$value ssh host"; do
+    refuses_secret "not a placeholder: ${text%%"$value"*}" "$value" origin=user "claim=The demo runs $text"
+  done
+  pass "add refuses a value that only begins like a placeholder"
+}
+
+refused_without_the_value() {
+  local value=$1 out
+  shift
+  if out=$(context "$@" 2>&1); then
+    fail "${1} ${2:-}: the command was not refused"
+  fi
+  assert_contains "$out" "fm-context: " "${1}: the refusal"
+  assert_not_contains "$out" "$value" "${1} ${2:-}: the error prints a received value"
+}
+
+test_no_error_prints_a_received_value() {
+  local token long list note=personal/items/plain
+  token="ghp_$(random_text 36 abcdefghijklmnopqrstuvwxyz)"
+  long=$(repeat "$token" 8)
+  new_world refused-values
+  list="$WORLD/list"
+  : > "$list"
+  context set "$note" source=user || fail "cannot make the note"
+  mkdir -p "$STORE/personal/items/$token.md" "$STORE/personal/facts"
+  ln -s "$TMP_ROOT" "$STORE/personal/linked-$token"
+  printf 'no front matter\n' > "$STORE/personal/items/bare-$token.md"
+  printf -- '---\ntitle: Old\n---\nThe body.\n' > "$STORE/personal/facts/old.md"
+  printf 'no front matter\n' > "$STORE/personal/facts/bare-$token.md"
+  git -C "$STORE" add -A && git -C "$STORE" commit -q -m seed
+  refused_without_the_value "$token" move "personal/facts/bare-$token"
+  refused_without_the_value "$token" get "personal/items/absent-$token"
+  refused_without_the_value "$token" get "personal/items/password: $token"
+  refused_without_the_value "$token" get "personal/items/$token"
+  refused_without_the_value "$token" get "personal/linked-$token/x"
+  refused_without_the_value "$token" get "$note" "$token"
+  refused_without_the_value "$token" get "$note" "$token!"
+  refused_without_the_value "$token" move "personal/facts/$token"
+  refused_without_the_value "$token" move "personal/facts/$token" "$list"
+  refused_without_the_value "$token" move "personal/items/$token"
+  refused_without_the_value "$token" move personal/facts/old "$WORLD/$token"
+  refused_without_the_value "$token" set "personal/items/$token!" source=user
+  refused_without_the_value "$token" set "personal/claims/x/$token" source=user
+  refused_without_the_value "$token" set "personal/facts/$token" source=user
+  refused_without_the_value "$token" set "work/items/$token" source=user
+  refused_without_the_value "$token" set "personal/items/bare-$token" source=user
+  refused_without_the_value "$token" set "personal/items/$long" source=user
+  refused_without_the_value "$token" set "$note" "$token"
+  refused_without_the_value "$token" set "$note" "$token!=x" source=user
+  refused_without_the_value "$token" set "$note" "state=$token" source=user
+  refused_without_the_value "$token" list "personal/$token!"
+  refused_without_the_value "$token" list "personal/linked-$token"
+  refused_without_the_value "$token" add "$token/build-tools" kind=fact
+  refused_without_the_value "$token" confirm "$token/00000000" how=told origin=user
+  refused_without_the_value "$token" brief "$token/build-tools"
+  refused_without_the_value "$token" find "$token" word
+  refused_without_the_value "$token" review "$token"
+  refused_without_the_value "$token" import "$token" "$list"
+  refused_without_the_value "$token" import personal "$WORLD/$token"
+  refused_without_the_value "$token" import personal "$list" "$WORLD/$token"
+  pass "no error prints a received value"
+}
+
 test_add_refuses_a_long_text_before_the_secret_check() {
   local long field limit started out
   local -a pairs
@@ -1252,6 +1324,8 @@ test_add_refuses_a_long_text_before_the_secret_check() {
 
 fm_test_run \
   test_add_refuses_a_long_text_before_the_secret_check \
+  test_no_error_prints_a_received_value \
+  test_add_refuses_a_value_that_only_begins_like_a_placeholder \
   test_add_refuses_a_value_after_a_word_for_no_value \
   test_add_refuses_the_forms_of_the_review \
   test_add_ends_fast_on_a_long_run_of_spaces \
