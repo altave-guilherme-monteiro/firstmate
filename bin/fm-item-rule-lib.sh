@@ -26,23 +26,23 @@ fm_item_require_key() {
 }
 
 fm_item_resolve() {
-  local config=$1 given=$2 item=$3 source=$4 other=$5 rule=0
+  local config=$1 given=$2 item=$3 source=$4 known_item=$5 rule=0
   fm_item_rule_on "$config" || rule=$?
   [ "$rule" -ne 2 ] || return 1
   if [ "$given" -eq 1 ]; then
     fm_item_require_key "$item" || return 1
-    if [ -n "$other" ] && [ "$other" != "$item" ]; then
-      echo "error: --item is $item, but $source has item $(fm_item_shown "$other")" >&2
+    if [ -n "$known_item" ] && [ "$known_item" != "$item" ]; then
+      echo "error: --item is $item, but $source has item $(fm_item_shown "$known_item")" >&2
       return 1
     fi
     printf '%s\n' "$item"
     return 0
   fi
   [ "$rule" -eq 0 ] || return 0
-  [ -n "$other" ] || {
+  [ -n "$known_item" ] || {
     echo "error: this home needs an item for each start; pass --item <work or personal>/items/<name>, or put item in contract.json" >&2
     return 1
   }
-  fm_item_require_key "$other" || return 1
-  printf '%s\n' "$other"
+  fm_item_require_key "$known_item" || return 1
+  printf '%s\n' "$known_item"
 }
