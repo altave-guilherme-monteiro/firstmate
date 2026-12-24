@@ -51,6 +51,7 @@ FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "$STATE"
 "$FM_ROOT/bin/fm-guard.sh" || true
 
 usage() {

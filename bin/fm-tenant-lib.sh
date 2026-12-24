@@ -41,6 +41,40 @@ fm_tenant_guard_git() {
   export GIT_CONFIG_COUNT=$count
 }
 
+fm_tenant_record_of() {
+  local copy=$1 meta id project common entry
+  for meta in "$FM_TENANT_STATE"/*.meta; do
+    id=${meta##*/}
+    id=${id%.meta}
+    { [ -d "$FM_TENANT_STATE/tenant-git/$id" ] && grep -Fqx -- "worktree=$copy" "$meta"; } || continue
+    project=$(sed -n 's/^project=//p' "$meta" | tail -1)
+    common=$(command git -C "$project" rev-parse --path-format=absolute --git-common-dir) || return 2
+    for entry in "$common"/worktrees/*/gitdir; do
+      [ "$(cat -- "$entry" 2>/dev/null)" != "$copy/.git" ] || { printf '%s\n' "${entry%/gitdir}"; return 0; }
+    done
+    return 2
+  done
+  return 1
+}
+
+fm_tenant_guard_home() {
+  [ -d "$1/tenant-git" ] || return 0
+  FM_TENANT_STATE=$1
+  git() {
+    local record='' status=0
+    if [ "${1:-}" = -C ]; then record=$(fm_tenant_record_of "${2:-}") || status=$?; fi
+    if [ "$status" -gt 1 ]; then
+      echo "error: tenant limit: the Git record of $2 cannot be found" >&2
+      return 128
+    fi
+    [ -z "$record" ] || set -- -c core.fsmonitor=false -c core.hooksPath=/dev/null -c diff.ignoreSubmodules=all \
+      -C "$2" "--git-dir=$record" "--work-tree=$2" "${@:3}"
+    command git "$@"
+  }
+  export FM_TENANT_STATE
+  export -f git fm_tenant_record_of
+}
+
 fm_tenant_check_task() {
   local tenant=$1 mode=$2 copy=$3
   [ -n "$tenant" ] || return 0

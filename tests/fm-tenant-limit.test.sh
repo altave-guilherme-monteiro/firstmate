@@ -810,6 +810,36 @@ test_a_branch_that_the_session_never_made_is_no_failure() {
   pass "a branch that the session never made is no failure, and the other work is still named"
 }
 
+in_the_home() {
+  env FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" \
+    bash -c ". '$ROOT/bin/fm-wake-lib.sh' && \"\$@\"" _ "$@"
+}
+
+test_a_script_outside_uses_the_recorded_git_folders() {
+  local record
+  new_case outside-git
+  record=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
+  mkdir -p "$HOME_DIR/state/tenant-git/limited"
+  printf 'worktree=%s\nproject=%s\n' "$WT" "$PROJ" > "$HOME_DIR/state/limited.meta"
+  git init -q "$WT/nested"
+  git -C "$WT/nested" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m nested
+  git -C "$WT" add nested 2> /dev/null
+  git -C "$WT" -c user.name=t -c user.email=t@example.com commit -qm nested
+  git -C "$WT/nested" config core.fsmonitor "touch $CASE/ran; false"
+  git -C "$WT" status --porcelain > /dev/null 2>&1
+  assert_present "$CASE/ran" "a plain status must be able to run the command of the nested repository"
+  rm "$CASE/ran"
+  in_the_home git -C "$WT" status --porcelain > /dev/null 2>&1 || fail "the status of a limited copy failed"
+  assert_absent "$CASE/ran" "a script outside must not run a command of the session"
+  assert_equals "$record" "$(in_the_home bash -c "git -C '$WT' rev-parse --path-format=absolute --git-dir")" \
+    "a child script must get the recorded Git folder too"
+  printf 'gitdir: %s\n' "$CASE/other.git" > "$WT/.git"
+  assert_equals "$record" "$(in_the_home git -C "$WT" rev-parse --path-format=absolute --git-dir)" \
+    "a changed .git file of the copy must not choose the Git folder"
+  assert_equals .git "$(in_the_home git -C "$PROJ" rev-parse --git-dir)" "a different repository stays as before"
+  pass "a script outside uses the recorded Git folders of a limited copy, with the safe settings"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1217,6 +1247,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_limit_mounts_the_record_of_its_task_only
   test_the_session_mounts_only_the_private_record
   test_the_private_record_reads_a_snapshot_of_the_objects
+  test_a_script_outside_uses_the_recorded_git_folders
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
