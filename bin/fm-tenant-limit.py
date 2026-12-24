@@ -558,6 +558,7 @@ def export_arguments(folder: Path, worktree: Path, record: Path, common: Path, b
         *("--ro-bind", str(folder / "store"), str(common)),
         *("--ro-bind", str(snapshot), str(snapshot)),
         *("--ro-bind", str(worktree), str(worktree)),
+        *("timeout", "--signal=KILL", str(COLLECT_SECONDS)),
         *("sh", "-c", EXPORT_SCRIPT, "export", str(record), str(worktree), branch),
     ]
 
@@ -571,7 +572,9 @@ def read_export_line(stream: IO[bytes], pattern: re.Pattern[bytes]) -> str:
 
 def refuse_many_files(common: Path, tip: str, quarantine: Mapping[str, str]) -> None:
     command = guarded_command(common, "ls-tree", "-r", "--name-only", tip)
-    with subprocess.Popen(command, stdout=subprocess.PIPE, env=guarded_environment(quarantine)) as listing:
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, env=guarded_environment(quarantine), preexec_fn=limit_memory
+    ) as listing:
         count = sum(1 for _ in itertools.islice(listing.stdout or (), COLLECT_FILES + 1))
         listing.kill()
     if count > COLLECT_FILES:

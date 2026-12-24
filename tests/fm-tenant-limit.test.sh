@@ -840,6 +840,20 @@ test_a_script_outside_uses_the_recorded_git_folders() {
   pass "a script outside uses the recorded Git folders of a limited copy, with the safe settings"
 }
 
+test_a_collect_that_hangs_stops_at_the_time_limit() {
+  local out started
+  prepare_limited slow
+  run_limited "cd $WT && echo x > slow && git add slow && git commit -qm slow && git config filter.slow.clean 'sleep 40; cat' \
+    && echo 'slow filter=slow' > .gitattributes && touch -d 2000-01-01 slow" > /dev/null
+  started=$SECONDS
+  out=$(PATH="$FAKEBIN:$PATH" limit_module 'limit.COLLECT_SECONDS = 3
+limit.collect(Path(sys.argv[3]), Path(sys.argv[4]), "limited", "wt-slow")' \
+    "$HOME_DIR/state/tenant-git/limited" "$WT" 2>&1) && fail "a collect that passes the time limit must be refused"
+  [ $((SECONDS - started)) -lt 30 ] || fail "the collect did not stop at the time limit: $out"
+  assert_contains "$out" export "the refusal gives no reason: $out"
+  pass "a collect that hangs stops at the time limit"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1271,6 +1285,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_review_diff_collects_before_it_reads_the_local_branch
   test_cleanup_collects_before_it_examines_the_work
   test_a_branch_that_the_session_never_made_is_no_failure
+  test_a_collect_that_hangs_stops_at_the_time_limit
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start
