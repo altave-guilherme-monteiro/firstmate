@@ -1044,6 +1044,64 @@ idle_capture() {  # <dir>
   printf '%s\n' "$1/idle.capture"
 }
 
+test_no_write_follows_a_link_in_the_inbox() {
+  local base="$TMP_ROOT/linked" state rec inbox outside name out
+  state="$base/state"; outside="$base/outside"; mkdir -p "$state" "$outside"
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "one")
+  inbox="$state/t1.inbox"
+  for name in .busy-state .retry-ring .ring-state .escalated; do
+    printf 'kept\n' > "$outside/$name"
+    ln -s "$outside/$name" "$inbox/$name"
+  done
+  for name in record_busy record_ring record_escalated mark_retry; do
+    out=$(inbox_lib "$state" "fm_task_inbox_$name" "$state" t1 "$rec" 2>&1) && fail "$name must refuse a link"
+    assert_contains "$out" "is a symbolic link" "$name should say why it refuses"
+  done
+  for name in .busy-state .retry-ring .ring-state .escalated; do
+    assert_equals kept "$(cat "$outside/$name")" "the file behind the link $name"
+    rm "$inbox/$name"
+  done
+  printf '1\n' > "$outside/pid"
+  ln -s "$outside" "$inbox/.seq.lock"
+  inbox_lib "$state" fm_task_inbox_write "$state" t1 "two" > /dev/null || fail "a planted lock link must not stop delivery"
+  assert_present "$outside/pid" "the folder behind the lock link stays as it is"
+  mv "$inbox/handled" "$inbox/handled.kept"
+  ln -s "$outside" "$inbox/handled"
+  out=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "three" 2>&1) && fail "a linked handled/ must be refused"
+  assert_contains "$out" "$inbox/handled is a symbolic link" "the refusal names the path"
+  rm "$inbox/handled"; mv "$inbox" "$base/real.inbox"; ln -s "$base/real.inbox" "$inbox"
+  out=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "four" 2>&1) && fail "a linked inbox must be refused"
+  rm "$inbox"; mv "$base/real.inbox" "$inbox"; ln -s "$state" "$base/state-link"
+  out=$(inbox_lib "$state" fm_task_inbox_write "$base/state-link" t1 "five" 2>&1) && fail "a linked state folder must be refused"
+  assert_equals 2 "$(find "$inbox" -maxdepth 1 -name '*.msg' | wc -l | tr -d ' ')" "a refused write leaves no record"
+  pass "no write of the inbox follows a link"
+}
+
+test_watcher_refuses_a_link_once_and_keeps_monitoring() {
+  local dir state out log pid rec
+  dir=$(setup_watch_case linked-mark)
+  state="$dir/state"; out="$dir/watch.out"; log="$dir/send.log"; : > "$log"
+  rec=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "please continue")
+  age_path "$rec"
+  printf 'kept\n' > "$dir/outside"
+  ln -s "$dir/outside" "$state/t1.inbox/.ring-state"
+  watch_bg "$state" "$dir/fakebin" "$out" \
+    FM_SEND_LOG="$log" FM_FAKE_TMUX_CAPTURE="$(idle_capture "$dir")" FM_TASK_INBOX_RING_MAX=99
+  pid=$!
+  wait_watcher_gone "$pid" || { kill "$pid" 2>/dev/null; fail "a link in the inbox must be reported"; }
+  [ ! -s "$log" ] || fail "no doorbell for a refused inbox:"$'\n'"$(cat "$log")"
+  assert_grep "$state/t1.inbox/.ring-state is a symbolic link" "$state/.wake-queue" "the report names the path"
+  rm -f "$state/.wake-queue" "$state/.watcher-down"
+  watch_bg "$state" "$dir/fakebin" "$out" \
+    FM_SEND_LOG="$log" FM_FAKE_TMUX_CAPTURE="$(idle_capture "$dir")" FM_TASK_INBOX_RING_MAX=99
+  pid=$!
+  sleep 3
+  kill -0 "$pid" 2>/dev/null || fail "the same link stopped the monitor again:"$'\n'"$(cat "$out")"
+  kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+  assert_equals kept "$(cat "$dir/outside")" "the file behind the link"
+  pass "watcher: a link in one inbox is reported once, and the monitor continues"
+}
+
 test_watcher_rerings_idle_pane_quietly() {
   local dir state out log pid rec
   dir=$(setup_watch_case rering)
@@ -1668,6 +1726,8 @@ test_watcher_dead_pane_ignores_stale_busy_state() {
   pass "watcher: dead-pane recovery overrides stale busy state"
 }
 
+test_no_write_follows_a_link_in_the_inbox
+test_watcher_refuses_a_link_once_and_keeps_monitoring
 test_write_is_durable_and_exact
 test_doorbell_is_a_shell_noop
 test_doorbell_rejects_terminal_controls
