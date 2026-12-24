@@ -24,7 +24,7 @@ unset CLAUDECODE CLAUDE_CODE_SESSION_ID HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SES
 CLAUDE_BIN=$(command -v claude)
 MODEL=${FM_PROOF_LIVE_MODEL:-sonnet}
 TMP_ROOT=$(fm_test_tmproot fm-proof-live)
-EXAMINED=price-program
+EXAMINED='price-program'
 
 in_case_home() {
   local drop=()

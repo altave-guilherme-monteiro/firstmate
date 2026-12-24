@@ -476,6 +476,8 @@ The project thus also has no build script.
 - The live test gives each commit to a real reviewer, with a contract that does not name the defect.
   The defect commit must give `fail` with a run that has a failed exit status and no changed file.
   The correct commit must give `pass`, because a reviewer that always reports a failure must not pass the test.
+- A reviewer can know the price without the program. The live test thus adds one line to the program, which prints a receipt for the price.
+  The line is new in each case. The test looks for the receipt in the log of the run, so a status that a reviewer writes by hand does not pass.
 
 ## Present reviewers and the step back
 
