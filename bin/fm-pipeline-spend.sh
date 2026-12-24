@@ -39,7 +39,9 @@
 #     keeps validating. Teardown deletes the branch, so a later task that
 #     reuses the id and branch name starts a fresh reflog and never inherits an
 #     earlier task's runs. With no reflog, every run on the branch counts and
-#     since is null.
+#     since is null. A task with a private Git record (tenant limit) gets its
+#     first local reflog entry only at the collect, so its since is the time of
+#     state/tenant-git/<id>/start-refs, which is written when the record is made.
 # Two live tasks sharing one branch name in one repository would both count
 # its runs; each record lists run ids, so such an overlap stays visible.
 #
