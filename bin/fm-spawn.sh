@@ -2585,6 +2585,10 @@ if [ "$KIND" = secondmate ]; then
     remote_spawn_rc=$?
   fi
   [ "$remote_spawn_rc" -eq 3 ] || exit "$remote_spawn_rc"
+  if home_path_refusal=$(fm_secondmate_home_path_refusal "$STATE" "$ID"); then
+    echo "error: secondmate $ID is not started: $home_path_refusal" >&2
+    exit 1
+  fi
 fi
 # Backend selection (data/fm-backend-design-d7): explicit --backend, else
 # FM_BACKEND env, else config/backend, else runtime auto-detection, else

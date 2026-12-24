@@ -171,7 +171,8 @@ The step of the Orchestrator home thus corrects the lead homes first:
 The step writes the name of each reported lead to `state/.home-path-reported`, one name on each line.
 Bootstrap and the watcher read this file and do not start a local lead that is in it.
 They also start no local lead when the path is different and the step did not run yet, or refused the run.
-The update of the lead homes and the push of the settings use the same rule.
+The update of the lead homes, the push of the settings, and each local start of a lead through `fm-spawn.sh` use the same rule.
+Bootstrap and the watcher keep their own check, because they stop the recorded endpoint before that start.
 In those cases a lead home gets no new commit and no settings, because its record can still name the old lead home.
 A home that was copied before its first start with this version has no recorded path, so the step cannot know that it moved.
 Each run that finds a different path writes the file again, and a run without a reported lead makes it empty.
