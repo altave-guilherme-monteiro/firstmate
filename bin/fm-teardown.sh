@@ -2343,7 +2343,7 @@ nested_repo_commits() {
 }
 
 nested_repo_files() {
-  local repo=$1 staged untracked filemode entries line info path tag mode oid stage executable hashed index=0 changed= own=
+  local repo=$1 staged untracked filemode entries line info path tag mode oid stage executable hashed index=0 changed='' own=''
   local -a paths=() oids=()
   if nested_repo_git "$repo" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     staged=$(nested_repo_git "$repo" diff-index --cached --name-only HEAD -- 2>/dev/null) || return 1
@@ -2402,12 +2402,13 @@ examine_nested_repos() {
   local git_dir project_common markers stored marker repo found work=
   local unexamined="cannot be examined, or the examination took longer than FM_TEARDOWN_NESTED_SECS ($1 s)"
   local -a stores=()
-  git_dir=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null) \
-    && project_common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
-    && NESTED_COPY_ROOT=$(CDPATH='' cd -- "$WT" && pwd -P) \
-    && NESTED_COPY_GIT_DIR=$(CDPATH='' cd -- "$git_dir" && pwd -P) \
-    && markers=$(nested_search "$WT" -name .git -prune -print -o -name HEAD -print) \
-    || { printf '  %s: %s\n' "$WT" "$unexamined"; return 1; }
+  {
+    git_dir=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null) \
+      && project_common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+      && NESTED_COPY_ROOT=$(CDPATH='' cd -- "$WT" && pwd -P) \
+      && NESTED_COPY_GIT_DIR=$(CDPATH='' cd -- "$git_dir" && pwd -P) \
+      && markers=$(nested_search "$WT" -name .git -prune -print -o -name HEAD -print)
+  } || { printf '  %s: %s\n' "$WT" "$unexamined"; return 1; }
   [ ! -d "$git_dir/modules" ] || stores+=("$git_dir/modules")
   while IFS= read -r marker; do
     [[ $marker != */.git ]] || [ "$marker" = "$WT/.git" ] || [ ! -d "$marker/modules" ] || stores+=("$marker/modules")
