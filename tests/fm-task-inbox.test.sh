@@ -1061,10 +1061,31 @@ test_no_write_follows_a_link_in_the_inbox() {
     assert_equals kept "$(cat "$outside/$name")" "the file behind the link $name"
     rm "$inbox/$name"
   done
-  printf '1\n' > "$outside/pid"
-  ln -s "$outside" "$inbox/.seq.lock"
-  inbox_lib "$state" fm_task_inbox_write "$state" t1 "two" > /dev/null || fail "a planted lock link must not stop delivery"
-  assert_present "$outside/pid" "the folder behind the lock link stays as it is"
+  mkdir "$inbox/.seq.lock"
+  printf '%s\n' "$$" > "$inbox/.seq.lock/pid"
+  FM_TASK_INBOX_LOCK_WAIT_SECS=2 inbox_lib "$state" fm_task_inbox_write "$state" t1 "two" > /dev/null \
+    || fail "a lock that the session made in its inbox must not stop delivery"
+  rm -r "$inbox/.seq.lock"
+  printf 'kept\n' > "$outside/victim"
+  python3 -c 'import os, sys
+inbox, victim = sys.argv[1], sys.argv[2]
+open(sys.argv[3], "w").close()
+while True:
+    for name in os.listdir(inbox):
+        if name.startswith(".seq.lock.owner."):
+            for entry in ("pid", "pid-start"):
+                try:
+                    os.symlink(victim, os.path.join(inbox, name, entry))
+                except OSError:
+                    pass' "$inbox" "$outside/victim" "$base/watching" &
+  local session=$!
+  while [ ! -e "$base/watching" ]; do sleep 0.1; done
+  for name in 1 2 3 4 5 6; do
+    inbox_lib "$state" fm_task_inbox_write "$state" t1 "race $name" > /dev/null || true
+  done
+  kill "$session"; wait "$session" 2>/dev/null
+  assert_equals kept "$(cat "$outside/victim")" "a session that waits for the lock of a message"
+  rm -f "$inbox"/.seq.lock* 2>/dev/null
   mv "$inbox/handled" "$inbox/handled.kept"
   ln -s "$outside" "$inbox/handled"
   out=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "three" 2>&1) && fail "a linked handled/ must be refused"
@@ -1073,7 +1094,7 @@ test_no_write_follows_a_link_in_the_inbox() {
   out=$(inbox_lib "$state" fm_task_inbox_write "$state" t1 "four" 2>&1) && fail "a linked inbox must be refused"
   rm "$inbox"; mv "$base/real.inbox" "$inbox"; ln -s "$state" "$base/state-link"
   out=$(inbox_lib "$state" fm_task_inbox_write "$base/state-link" t1 "five" 2>&1) && fail "a linked state folder must be refused"
-  assert_equals 2 "$(find "$inbox" -maxdepth 1 -name '*.msg' | wc -l | tr -d ' ')" "a refused write leaves no record"
+  assert_equals 8 "$(find "$inbox" -maxdepth 1 -name '*.msg' | wc -l | tr -d ' ')" "a refused write leaves no record"
   pass "no write of the inbox follows a link"
 }
 

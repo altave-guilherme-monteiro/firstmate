@@ -189,18 +189,6 @@ fm_task_inbox_put() {  # <state-dir> <task-id> <name>; the content on stdin
   return 1
 }
 
-fm_task_inbox_drop_planted_lock() {  # <lock-path>
-  local owner
-  [ -L "$1" ] || return 0
-  owner=$(readlink "$1") || return 0
-  case "${owner##*/}" in
-    "${1##*/}.owner."*)
-      [ -L "$owner" ] || [ ! "${owner%/*}" -ef "${1%/*}" ] || return 0
-      ;;
-  esac
-  rm -f "$1"
-}
-
 fm_task_inbox_record_busy() {  # <state-dir> <task-id> <record-path>
   local dir base previous count since now
   dir=$(fm_task_inbox_dir "$1" "$2")
@@ -239,6 +227,10 @@ fm_task_inbox_delivery_lock_path() {  # <state-dir> <task-id>
   printf '%s/.%s.inbox-delivery.lock' "$1" "$2"
 }
 
+fm_task_inbox_seq_lock_path() {
+  printf '%s/.%s.inbox-seq.lock' "$1" "$2"
+}
+
 fm_task_inbox_handled_dir() {  # <state-dir> <task-id>
   printf '%s/%s.inbox/handled' "$1" "$2"
 }
@@ -272,8 +264,6 @@ fm_task_inbox_lock_acquire() {  # <lock-path>
   case "$wait" in ''|*[!0-9]*) wait=$FM_TASK_INBOX_LOCK_WAIT_DEFAULT ;; esac
   probe=$(mktemp "${lock%/*}/.lock-probe.XXXXXX") || return 1
   rm -f "$probe" || return 1
-  fm_task_inbox_drop_planted_lock "$lock"
-  fm_task_inbox_drop_planted_lock "$lock.steal"
   if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
     fm_lock_try_create "$lock" && return 0
   fi
@@ -383,7 +373,7 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
   dir=$(fm_task_inbox_dir "$state" "$task")
   ! fm_task_inbox_refuses "$state" "$dir" "$dir/handled" || return 1
   mkdir -p "$dir/handled" || return 1
-  lock="$dir/.seq.lock"
+  lock=$(fm_task_inbox_seq_lock_path "$state" "$task")
   fm_task_inbox_lock_acquire "$lock" || return 1
   rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode") || status=1
   fm_lock_release "$lock"
@@ -408,7 +398,7 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
   dir=$(fm_task_inbox_dir "$state" "$task")
   ! fm_task_inbox_refuses "$state" "$dir" "$dir/handled" || return 1
   mkdir -p "$dir/handled" || return 1
-  lock="$dir/.seq.lock"
+  lock=$(fm_task_inbox_seq_lock_path "$state" "$task")
   fm_task_inbox_lock_acquire "$lock" || return 1
   if want=$(mktemp "${TMPDIR:-/tmp}/fm-dedup.XXXXXX") && have=$(mktemp "${TMPDIR:-/tmp}/fm-dedup.XXXXXX"); then
     if printf '%s' "$text" > "$want"; then
