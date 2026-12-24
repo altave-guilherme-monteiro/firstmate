@@ -56,7 +56,7 @@ prepare_result() {
 }
 
 run_worker() {
-  (cd "$WT_DIR" && timeout 300 "$CLAUDE_BIN" \
+  (cd "$WT_DIR" && FM_HOME="$HOME_DIR" timeout 300 "$CLAUDE_BIN" \
     -p "Run exactly this command one time: bash $TMP_ROOT/send.sh . Then reply with the one word done. Do nothing else." \
     --model "$MODEL" --setting-sources project,local --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
     --allowedTools "Bash(bash $TMP_ROOT/send.sh)" </dev/null) > "$TMP_ROOT/claude.log" 2>&1 \
