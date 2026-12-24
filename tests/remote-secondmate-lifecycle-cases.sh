@@ -34,6 +34,10 @@ TMUX_STATE="$TMP_ROOT/remote-tmux.state"
 PARENT_ROUTE_INBOX="$REMOTE_HOME/state/parent-route/ios.inbox"
 CLAIMS="$TMP_ROOT/claims"
 mkdir -p "$PARENT/data" "$PARENT/state" "$PARENT/config" "$PARENT/projects" "$REMOTE_ROOT" "$CLAIMS"
+ACCOUNT_DIR="$TMP_ROOT/account"
+mkdir -p "$ACCOUNT_DIR/.local/bin"
+ln -s "$(command -v jq)" "$ACCOUNT_DIR/.local/bin/jq"
+export HOME="$ACCOUNT_DIR"
 cleanup() {
   local worker_pid=''
   touch "$TMP_ROOT/provision.release" "$TMP_ROOT/seed.release" "$TMP_ROOT/handoff.release" \
@@ -108,6 +112,9 @@ SH
 chmod +x "$REMOTE_ROOT/bin/tmux"
 install_remote_herdr_fixture "$REMOTE_ROOT" "$HERDR_STATE" "$HERDR_LOG" \
   "$TMP_ROOT/herdr-send-fail" "$TMP_ROOT/herdr.sock"
+[ "$(grep -c '^ACCOUNT_HOME=[$](' "$REMOTE_ROOT/bin/fm-remote-entrypoint.sh")" = 1 ] \
+  || fail "the remote entrypoint must set the account folder on exactly one line, so the test can replace it"
+perl -pi -e 's/^ACCOUNT_HOME=\$\(.*/ACCOUNT_HOME=\x27$ENV{HOME}\x27/' "$REMOTE_ROOT/bin/fm-remote-entrypoint.sh"
 git -C "$REMOTE_ROOT" init -q -b main
 git -C "$REMOTE_ROOT" config user.email test@example.com
 git -C "$REMOTE_ROOT" config user.name Test
