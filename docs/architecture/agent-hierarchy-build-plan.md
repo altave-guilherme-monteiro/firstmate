@@ -120,7 +120,7 @@ These changes are not part of the PR that adds this plan.
 |---|---|---|---|---|
 | D14 | Tracked | D5, D10, D12 | Remove no-mistakes as the default delivery path from `AGENTS.md`, the scripts, and the brief additions. The new default is `direct-PR` with `commit-check`, a security scan, and reviewer proof. [`delivery-path.md`](delivery-path.md) owns the design and the split, and [`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns the reasons. | An unregistered project gets `direct-PR`, and existing runs are complete |
 | D15 | Private | D14 | Change the delivery setting of each registered project. | The registry has no project with the old path |
-| D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. | A start without an item is refused, and a start without a card is permitted |
+| D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. [`item-rule.md`](item-rule.md) owns the design and the split. | A start without an item is refused, and a start without a card is permitted |
 | D17 | Private | D16 | The user approves the related changes in the private user rules. | The private rules and the tracked rules agree |
 
 ## E. Quality review surface
