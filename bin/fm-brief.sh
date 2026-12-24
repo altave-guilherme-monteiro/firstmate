@@ -22,8 +22,8 @@
 # charters still use a single `{TASK}` charter fill. Firstmate may adjust other
 # sections when the task genuinely deviates (e.g. working an existing external
 # PR instead of shipping a new one).
-# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--skill-gate '<spec>'] [--worker-type <type>] [--herdr-lab]
-#        fm-brief.sh <task-id> [<repo-name>] --scout [--base-branch <branch>] [--worker-type <type>] [--examines <task>:<commit|none>:<work>] [--herdr-lab]
+# Usage: fm-brief.sh <task-id> <repo-name> --mode <no-mistakes|direct-PR|local-only> [--branch-prefix <prefix>] [--base-branch <branch>] [--forge <none|gerrit|forgejo|external> [--shape squash]] [--pr <auto|manual>] [--closes <issue>] [--skill-gate '<spec>'] [--worker-type <type>] [--needs '<program> ...'] [--herdr-lab]
+#        fm-brief.sh <task-id> [<repo-name>] --scout [--base-branch <branch>] [--worker-type <type>] [--examines <task>:<commit|none>:<work>] [--needs '<program> ...'] [--herdr-lab]
 #        fm-brief.sh <task-id> --secondmate {<project>...|--no-projects}
 #   --scout writes the scout contract instead: the deliverable is a report at
 #   data/<task-id>/report.md (no branch, no push, no PR) and the worktree is scratch.

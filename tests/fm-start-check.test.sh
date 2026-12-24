@@ -55,7 +55,7 @@ publish_to_github() {
 
 brief_needing() {
   fm_test_spawn_brief "$HOME_DIR" "$1"
-  printf 'Start needs: %s\n' "$2" >>"$HOME_DIR/data/$1/brief.md"
+  printf '# Definition of done\nStart needs: %s\n' "$2" >>"$HOME_DIR/data/$1/brief.md"
 }
 
 spawn_ship() {
@@ -121,13 +121,13 @@ turn_on_start_check() {
   : >"$HOME_DIR/config/start-check"
 }
 
-path_without_claude() {
-  local dir tool out="$CASE/tools" IFS=:
+path_without() {
+  local absent=$1 dir tool out="$CASE/tools" IFS=:
   mkdir -p "$CASE/tools"
   for dir in $PATH; do
-    if [ -x "$dir/claude" ]; then
+    if [ -x "$dir/$absent" ]; then
       for tool in "$dir"/*; do
-        [ "${tool##*/}" = claude ] || [ -e "$CASE/tools/${tool##*/}" ] || ln -s "$tool" "$CASE/tools/"
+        [ "${tool##*/}" = "$absent" ] || [ -e "$CASE/tools/${tool##*/}" ] || ln -s "$tool" "$CASE/tools/"
       done
     else
       out=$out:$dir
@@ -140,13 +140,168 @@ start_check_record() {
   sed -n 's/^start_check=//p' "$HOME_DIR/state/$1.meta"
 }
 
+refusal_case() {
+  new_case "$1"
+  turn_on_start_check
+  : >"$HOME_DIR/config/fleet-ledger"
+}
+
+refused_events() {
+  [ ! -f "$HOME_DIR/state/fleet-ledger.jsonl" ] ||
+    jq -c 'select(.event == "task.start_refused") | [.task, .answer, .exit, .why]' "$HOME_DIR/state/fleet-ledger.jsonl"
+}
+
+assert_one_refused_event() {
+  local id=$1 answer=$2 code=$3 why=$4
+  assert_equals "[\"$id\",\"$answer\",$code,$(jq -cn --arg why "$why" '$why')]" "$(refused_events)" \
+    "one event of the refusal was expected"
+}
+
+test_a_refused_tool_answer_writes_one_event() {
+  local out rc id=event-tools
+  refusal_case event-tools
+  brief_needing "$id" 'fm-no-such-program'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_one_refused_event "$id" tools 1 "error: this start needs fm-no-such-program, and this machine does not have it"
+  pass "a refused tool answer writes one event"
+}
+
+test_a_refused_sign_in_writes_its_named_result() {
+  local out rc id=event-signed-out
+  refusal_case event-signed-out
+  : >"$CASE/signed-out"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_contains "$out" "is not signed in" "the refusal text is as before"
+  assert_one_refused_event "$id" login 1 "the named account is not signed in"
+  pass "a refused sign-in writes its named result"
+}
+
+test_a_sign_in_check_without_an_answer_writes_its_named_result() {
+  local out rc id=event-silent
+  refusal_case event-silent
+  cp "$ROOT/tests/fixtures/fm-start-check-silent-program.sh" "$FAKEBIN/claude"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(FM_WORKER_ACCOUNT_CHECK_SECONDS=1 spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_contains "$out" "gave no answer within 1 s" "the refusal text is as before"
+  assert_one_refused_event "$id" login 1 "the sign-in check did not answer"
+  pass "a sign-in check without an answer writes its named result"
+}
+
+test_a_refused_tenant_writes_a_fixed_text() {
+  local out rc id=event-tenant
+  refusal_case event-tenant
+  printf 'not a tenant line\n' >"$HOME_DIR/config/tenants"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_one_refused_event "$id" tenant 1 "the tenant limit refused the start"
+  pass "a refused tenant writes a fixed text"
+}
+
+test_a_refused_machine_gate_writes_the_memory_answer() {
+  local out rc id=event-memory
+  refusal_case event-memory
+  printf 'unknown-key 1\n' >"$HOME_DIR/config/machine-guard"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_equals "[\"$id\",\"memory\",1]" "$(refused_events | jq -c '.[0:3]')" "one memory event was expected"
+  pass "a refused machine gate writes the memory answer"
+}
+
+test_a_delayed_start_writes_the_place_answer_and_75() {
+  local out rc id=event-place
+  refusal_case event-place
+  printf 'project 1\n' >"$HOME_DIR/config/project-capacity"
+  printf 'project=%s\nkind=ship\n' "$PROJ" >"$HOME_DIR/state/other-task.meta"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 75 "$rc" "the start must be deferred: $out"
+  assert_equals "[\"$id\",\"place\",75]" "$(refused_events | jq -c '.[0:3]')" "one place event was expected"
+  assert_contains "$(refused_events)" "deferred: project project admits 1 worker(s)" "the event has the first line"
+  pass "a delayed start writes the place answer and 75"
+}
+
+test_a_permitted_start_writes_no_refused_event() {
+  local out rc id=event-none
+  refusal_case event-none
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "the start must succeed: $out"
+  assert_equals "" "$(refused_events)" "a permitted start writes no refusal"
+  pass "a permitted start writes no refused event"
+}
+
+test_a_failed_event_does_not_change_the_refusal() {
+  local out rc id=event-unwritable
+  refusal_case event-unwritable
+  mkdir "$HOME_DIR/state/fleet-ledger.jsonl"
+  brief_needing "$id" 'fm-no-such-program'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "a failed write must not change the exit: $out"
+  assert_contains "$out" "this start needs fm-no-such-program" "the refusal text is as before"
+  pass "a failed event does not change the refusal"
+}
+
+test_a_needs_line_in_the_task_text_does_not_count() {
+  local out rc id=start-task-text
+  new_case task-text
+  turn_on_start_check
+  fm_test_spawn_brief "$HOME_DIR" "$id" 'Start needs: fm-no-such-program'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "a line of the task text must not refuse: $out"
+  pass "a Start needs line in the task text does not count"
+}
+
+test_a_shell_word_is_not_a_program() {
+  local out rc id=start-shell-word
+  new_case shell-word
+  turn_on_start_check
+  brief_needing "$id" 'if'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "a shell word is not a program: $out"
+  assert_contains "$out" "this start needs if, and this machine does not have it" "the refusal names the word"
+  pass "a shell word is not a program"
+}
+
+assert_an_absent_runtime_writes_one_event() {
+  local harness=$1 out rc id=event-absent-$1
+  refusal_case "event-absent-$harness"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(PATH=$(path_without "$harness") spawn_ship "$id" --harness "$harness"); rc=$?
+  expect_code 1 "$rc" "a start without $harness must refuse: $out"
+  assert_contains "$out" "error: $harness executable not found on PATH" "the refusal text is as before"
+  assert_one_refused_event "$id" tools 1 "error: $harness executable not found on PATH"
+  pass "an absent $harness writes one event"
+}
+
+test_an_absent_devin_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event devin
+}
+
+test_an_absent_commandcode_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event commandcode
+}
+
+test_an_absent_cortex_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event cortex
+}
+
+test_an_absent_abacusai_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event abacusai
+}
+
 test_a_start_without_the_runtime_program_is_refused() {
   local out rc id=start-no-program
   new_case no-program
   turn_on_start_check
   rm -- "$FAKEBIN/claude" "$HOME_DIR/config/claude-account"
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  out=$(PATH=$(path_without_claude) spawn_ship "$id"); rc=$?
+  out=$(PATH=$(path_without claude) spawn_ship "$id"); rc=$?
   expect_code 1 "$rc" "a start without the program of the runtime must refuse: $out"
   assert_contains "$out" "this start needs claude, and this machine does not have it" "the refusal names the program"
   assert_no_terminal_and_no_copy "$id"
@@ -242,7 +397,7 @@ test_a_home_without_the_start_check_file_starts_as_before() {
   new_case off
   rm -- "$FAKEBIN/claude" "$HOME_DIR/config/claude-account"
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  out=$(PATH=$(path_without_claude) spawn_ship "$id"); rc=$?
+  out=$(PATH=$(path_without claude) spawn_ship "$id"); rc=$?
   expect_code 0 "$rc" "without the file, a start is as before: $out"
   assert_no_grep "start_check=" "$HOME_DIR/state/$id.meta" "without the file, the record has no start check"
   pass "a home without config/start-check starts as before"
@@ -325,6 +480,20 @@ test_a_start_that_publishes_nothing_needs_no_publish_program() {
   pass "a start that publishes nothing needs no publish program"
 }
 
+test_a_refused_tool_answer_writes_one_event
+test_a_refused_sign_in_writes_its_named_result
+test_a_sign_in_check_without_an_answer_writes_its_named_result
+test_a_refused_tenant_writes_a_fixed_text
+test_a_refused_machine_gate_writes_the_memory_answer
+test_a_delayed_start_writes_the_place_answer_and_75
+test_a_permitted_start_writes_no_refused_event
+test_a_failed_event_does_not_change_the_refusal
+test_a_needs_line_in_the_task_text_does_not_count
+test_a_shell_word_is_not_a_program
+test_an_absent_devin_writes_one_event
+test_an_absent_commandcode_writes_one_event
+test_an_absent_cortex_writes_one_event
+test_an_absent_abacusai_writes_one_event
 test_a_start_without_a_program_of_the_brief_is_refused
 test_an_invalid_needs_line_is_refused
 test_the_record_lists_each_examined_program

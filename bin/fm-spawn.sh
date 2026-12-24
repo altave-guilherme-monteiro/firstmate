@@ -1989,8 +1989,37 @@ spawn_orca_reclaim_launch_file() {
   return 1
 }
 
+START_ANSWER=
+START_WHY=
+START_ERR=
+
+start_run() {
+  local status=0
+  [ -n "$START_ERR" ] || { "$@"; return; }
+  "$@" 2>"$START_ERR" || status=$?
+  cat "$START_ERR" >&2
+  [ "$status" -ne 0 ] || : >"$START_ERR"
+  return "$status"
+}
+
+start_say() {
+  printf '%s\n' "$1" >&2
+  [ -z "$START_ERR" ] || printf '%s\n' "$1" >"$START_ERR"
+}
+
+start_event() {
+  local why=$START_WHY
+  [ -n "$why" ] || why=$(grep -m1 -E '^(error|deferred):' "$START_ERR") || why=$(head -n 1 "$START_ERR")
+  FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
+    "$SCRIPT_DIR/fm-fleet-ledger.sh" start_refused "$ID" "$START_ANSWER" "$1" "${why:-no text}" || true
+}
+
 spawn_abort_cleanup() {
   local status=$?
+  if [ -n "$START_ERR" ]; then
+    [ -z "$START_ANSWER" ] || start_event "$status"
+    rm -f "$START_ERR" "$START_ERR.login"
+  fi
   if [ "$RELAUNCH_REPLACEMENT_PENDING" = 1 ] &&
     [ "$SPAWN_META_PUBLISH_STARTED" = 1 ] &&
     [ -n "$SPAWN_META_TMP" ] &&
@@ -2498,12 +2527,14 @@ spawn_refuse_if_away_spend_cap() {
   live=$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-afk-contract.sh" live-workers 2>/dev/null || true)
   case "$live" in
   '' | *[!0-9]*)
-    echo "error: spawn refused - the away-posture record caps concurrent workers at $cap and this home's live ordinary task count could not be read; task $ID stays queued (spend cap: bin/fm-afk-contract.sh)" >&2
+    START_ANSWER=place
+    start_say "error: spawn refused - the away-posture record caps concurrent workers at $cap and this home's live ordinary task count could not be read; task $ID stays queued (spend cap: bin/fm-afk-contract.sh)"
     exit 1
     ;;
   esac
   if [ "$live" -ge "$cap" ]; then
-    echo "error: spawn refused - the away-posture record caps concurrent workers at $cap and $live ordinary task(s) are live in this home; task $ID stays queued for the captain's return or for a worker to finish (spend cap: bin/fm-afk-contract.sh)" >&2
+    START_ANSWER=place
+    start_say "error: spawn refused - the away-posture record caps concurrent workers at $cap and $live ordinary task(s) are live in this home; task $ID stays queued for the captain's return or for a worker to finish (spend cap: bin/fm-afk-contract.sh)"
     exit 1
   fi
 }
@@ -2517,6 +2548,10 @@ spawn_refuse_if_away_spend_cap() {
 # exempt. Checked before any endpoint, worktree, or record
 # exists, so a refusal costs nothing to unwind; rechecked after the task-set
 # lock so two fresh spawns cannot both publish from a stale count.
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
+  [ -e "$CONFIG/start-check" ] && [ -e "$CONFIG/fleet-ledger" ]; then
+  START_ERR=$(mktemp) || START_ERR=
+fi
 spawn_refuse_if_away_spend_cap
 spawn_require_relocated_queued_work() {
   local actor
@@ -3626,7 +3661,7 @@ if [ "$HARNESS" = hermes ]; then
   # shellcheck source=bin/fm-hermes-lib.sh
   . "$SCRIPT_DIR/fm-hermes-lib.sh"
   fm_hermes_managed_check || exit 1
-  HERMES_BIN=$(command -v hermes) || { echo 'error: hermes executable not found on PATH' >&2; exit 1; }
+  HERMES_BIN=$(command -v hermes) || { START_ANSWER=tools; start_say 'error: hermes executable not found on PATH'; exit 1; }
   if [ "$RELAUNCH" -eq 1 ] && [ "$HERMES_PROFILE_SET" -eq 0 ] && [ "$RELAUNCH_PRIOR_HARNESS" = hermes ]; then
     HERMES_PROFILE=$(fm_meta_get "$RELAUNCH_META" hermes_profile)
     HERMES_HOME=$(fm_meta_get "$RELAUNCH_META" hermes_home)
@@ -3638,7 +3673,8 @@ if [ "$HARNESS" = hermes ]; then
   fi
   [ -z "$EFFORT" ] || echo "notice: Hermes reasoning is profile-owned; effort=$EFFORT is recorded but not passed" >&2
   HERMES_PROFILE_HOME=$(fm_hermes_profile_home "$HERMES_BIN" "$HERMES_PROFILE") || exit 1
-  fm_hermes_gateway_check "$HERMES_PROFILE_HOME" "${HERMES_PROFILE:-${HERMES_PROFILE_HOME##*/}}" || exit 1
+  start_run fm_hermes_gateway_check "$HERMES_PROFILE_HOME" "${HERMES_PROFILE:-${HERMES_PROFILE_HOME##*/}}" ||
+    { START_ANSWER=login; START_WHY=unknown; exit 1; }
 fi
 
 # config/crew-exclude-tools (header above): refuse before worker provisioning
@@ -3651,19 +3687,22 @@ fi
 case "$HARNESS" in
 devin)
   DEVIN_BIN=$(command -v devin) || {
-    echo "error: devin executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: devin executable not found on PATH"
     exit 1
   }
   ;;
 commandcode)
   COMMANDCODE_BIN=$(command -v commandcode) || {
-    echo "error: commandcode executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: commandcode executable not found on PATH"
     exit 1
   }
   ;;
 cortex)
   CORTEX_BIN=$(command -v cortex) || {
-    echo "error: cortex executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: cortex executable not found on PATH"
     exit 1
   }
   ;;
@@ -3671,7 +3710,8 @@ abacusai)
   # shellcheck source=bin/fm-abacusai-lib.sh
   . "$SCRIPT_DIR/fm-abacusai-lib.sh"
   ABACUSAI_BIN=$(command -v abacusai) || {
-    echo "error: abacusai executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: abacusai executable not found on PATH"
     exit 1
   }
   ABACUSAI_VERSION=$(fm_abacusai_version "$ABACUSAI_BIN")
@@ -3683,7 +3723,8 @@ abacusai)
   ;;
 pi | pi-signed)
   PI_BIN=$(resolve_pi_executable "$HARNESS") || {
-    echo "error: $HARNESS executable not found on PATH; install it or select a different verified harness" >&2
+    START_ANSWER=tools
+    start_say "error: $HARNESS executable not found on PATH; install it or select a different verified harness"
     exit 1
   }
   PI_TUI_MODE=
@@ -3711,7 +3752,7 @@ cursor)
   # verified owner rather than a bare command lookup. Refusing here keeps a
   # missing install a loud spawn refusal instead of a pane that dies with a
   # command-not-found the supervisor would read as a wedged worker.
-  CURSOR_BIN=$(fm_cursor_resolve_binary) || exit 1
+  CURSOR_BIN=$(start_run fm_cursor_resolve_binary) || { START_ANSWER=tools; exit 1; }
   if [ -n "$MODEL" ] && [ "$MODEL" != default ]; then
     if CURSOR_MODELS=$(fm_cursor_list_models "$CURSOR_BIN"); then
       if ! printf '%s\n' "$CURSOR_MODELS" | fm_cursor_catalog_has_model "$MODEL"; then
@@ -3723,7 +3764,8 @@ cursor)
   ;;
 omp)
   OMP_BIN=$(resolve_pi_executable omp) || {
-    echo "error: omp executable not found on PATH; install Oh My Pi or select a different verified harness" >&2
+    START_ANSWER=tools
+    start_say "error: omp executable not found on PATH; install Oh My Pi or select a different verified harness"
     exit 1
   }
   OMP_WORKER_CFG="$FM_ROOT/.omp/fm-worker-overlay.yml"
@@ -3734,19 +3776,22 @@ omp)
   ;;
 agy)
   AGY_BIN=$(resolve_pi_executable agy) || {
-    echo "error: agy executable not found on PATH; install Antigravity CLI or select a different verified harness" >&2
+    START_ANSWER=tools
+    start_say "error: agy executable not found on PATH; install Antigravity CLI or select a different verified harness"
     exit 1
   }
   ;;
 kiro)
   KIRO_BIN=$(resolve_pi_executable kiro-cli) || {
-    echo "error: kiro-cli executable not found on PATH; install Kiro CLI or select a different verified harness" >&2
+    START_ANSWER=tools
+    start_say "error: kiro-cli executable not found on PATH; install Kiro CLI or select a different verified harness"
     exit 1
   }
   ;;
 polytoken)
   POLYTOKEN_BIN=$(fm_polytoken_binary) || {
-    echo "error: polytoken executable not found; install Polytoken CLI or select a different verified harness" >&2
+    START_ANSWER=tools
+    start_say "error: polytoken executable not found; install Polytoken CLI or select a different verified harness"
     exit 1
   }
   ;;
@@ -3834,7 +3879,13 @@ if [ "$RELAUNCH" -eq 1 ]; then
   WORKER_ACCOUNT_REQUEST=$(fm_worker_account_relaunch_request "$HARNESS" "$CONFIG" "$RELAUNCH_PRIOR_HARNESS" \
     "$(fm_meta_get "$RELAUNCH_META" account)" "$ACCOUNT_ARG" "$WORKER_ACCOUNT_MATE") || exit 1
 fi
-WORKER_ACCOUNT=$(fm_worker_account_select "$HARNESS" "$CONFIG" "$MODEL" "${PI_BIN:-$HARNESS}" "$RAW_COMMAND" "$WORKER_ACCOUNT_MATE" "$WORKER_ACCOUNT_REQUEST") || exit 1
+WORKER_ACCOUNT=$(FM_WORKER_ACCOUNT_RESULT_FILE=${START_ERR:+$START_ERR.login} start_run fm_worker_account_select "$HARNESS" "$CONFIG" "$MODEL" "${PI_BIN:-$HARNESS}" "$RAW_COMMAND" "$WORKER_ACCOUNT_MATE" "$WORKER_ACCOUNT_REQUEST") || {
+  if [ -n "$START_ERR" ] && [ -s "$START_ERR.login" ]; then
+    START_ANSWER=login
+    START_WHY=$(cat "$START_ERR.login")
+  fi
+  exit 1
+}
 WORKER_ACCOUNT_DECLARED=${WORKER_ACCOUNT%%$'\t'*}
 WORKER_ACCOUNT_ROOT=${WORKER_ACCOUNT#*$'\t'}
 WORKER_ACCOUNT_PROVIDER=${WORKER_ACCOUNT_ROOT#*$'\t'}
@@ -3875,7 +3926,8 @@ if [ -n "$WORKER_ACCOUNT" ] && [ "$HARNESS" = claude ]; then
 fi
 TENANT_RECORDED=
 [ "$RELAUNCH" -eq 0 ] || TENANT_RECORDED=$(fm_meta_get "$RELAUNCH_META" tenant)
-TENANT=$(fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}") || exit 1
+TENANT=$(start_run fm_tenant_select "$CONFIG" "$KIND" "$ID" "$TENANT_ARG" "$TENANT_RECORDED" "$HARNESS" "$BACKEND" "$RAW_LAUNCH" "${CLAUDE_CONFIG_DIR:-}") ||
+  { START_ANSWER=tenant; exit 1; }
 fm_tenant_check_task "$TENANT" "$MODE" "${RELAUNCH_WT:-}" || exit 1
 
 START_CHECK_ON=0
@@ -3918,15 +3970,18 @@ start_check_login() {
 }
 
 start_check_needs() {
-  local brief="$DATA/$ID/brief.md" count
+  local brief="$DATA/$ID/brief.md" count in_task lines
   local -a names=()
-  count=$(grep -c '^Start needs:' "$brief") || [ "$count" = 0 ] || return 1
-  [ "$count" -ne 0 ] || return 0
+  [ -r "$brief" ] || return 1
+  in_task=$(fm_brief_heading_body "$brief" '# Task' | grep -c '^Start needs:')
+  lines=$(grep '^Start needs:' "$brief" | tail -n "+$((in_task + 1))")
+  [ -n "$lines" ] || return 0
+  count=$(printf '%s\n' "$lines" | wc -l | tr -d ' ')
   [ "$count" -eq 1 ] || {
     echo "error: $brief has $count 'Start needs:' lines; keep one" >&2
     return 1
   }
-  read -r -a names <<<"$(sed -n 's/^Start needs://p' "$brief")"
+  read -r -a names <<<"${lines#Start needs:}"
   fm_start_needs_valid "$brief" ${names[@]+"${names[@]}"} || return 1
   printf '%s\n' "${names[@]}"
 }
@@ -3944,7 +3999,7 @@ start_check_tools() {
     programs+=("$name")
   done
   for name in ${programs[@]+"${programs[@]}"}; do
-    command -v "$name" >/dev/null 2>&1 || {
+    type -P "$name" >/dev/null || {
       echo "error: this start needs $name, and this machine does not have it" >&2
       return 1
     }
@@ -3967,7 +4022,8 @@ START_CHECK_TOOLS=
 START_CHECK_LOGIN='unknown|a raw launch command names its own account'
 if [ "$START_CHECK_ON" -eq 1 ] && [ "$RAW_LAUNCH" = 0 ]; then
   start_check_program_present || {
-    echo "error: this start needs $(start_check_program), and this machine does not have it" >&2
+    START_ANSWER=tools
+    start_say "error: this start needs $(start_check_program), and this machine does not have it"
     exit 1
   }
   START_CHECK_LOGIN=$(start_check_login)
@@ -4381,7 +4437,7 @@ effort_flag_for_harness() {
 
 case "$LAUNCH" in
 *__MUSEBIN__*)
-  MUSE_BIN=$(resolve_muse_binary) || exit 1
+  MUSE_BIN=$(start_run resolve_muse_binary) || { START_ANSWER=tools; exit 1; }
   MUSE_CONFIG_HOME=$(resolve_directory_input XDG_CONFIG_HOME "${XDG_CONFIG_HOME:-${HOME:-}/.config}") || exit 1
   MUSE_DATA_HOME=$(resolve_directory_input XDG_DATA_HOME "${XDG_DATA_HOME:-${HOME:-}/.local/share}") || exit 1
   MUSE_AUTH_FILE="$MUSE_CONFIG_HOME/muse/auth.json"
@@ -4391,6 +4447,8 @@ case "$LAUNCH" in
     else
       echo "error: muse has no worker-reachable credential; META_API_KEY cannot be proven present in the $BACKEND worker environment and '$MUSE_AUTH_FILE' is absent or empty. Store the fleet credential with 'muse login' or 'muse auth set --api-key-stdin'." >&2
     fi
+    START_ANSWER=login
+    START_WHY=not-signed-in
     exit 1
   fi
   LAUNCH=${LAUNCH//__MUSEBIN__/$(shell_quote "$MUSE_BIN")}
@@ -4401,7 +4459,7 @@ esac
 
 case "$LAUNCH" in
 *__KIMIBIN__*)
-  KIMI_BIN=$(resolve_kimi_binary) || exit 1
+  KIMI_BIN=$(start_run resolve_kimi_binary) || { START_ANSWER=tools; exit 1; }
   LAUNCH=${LAUNCH//__KIMIBIN__/$(shell_quote "$KIMI_BIN")}
   fm_backend_visible_capture_supported "$BACKEND" || {
     echo "error: refusing Kimi spawn because backend '$BACKEND' has no verified viewport-bounded capture; Kimi 2.0.0 gates a fresh worktree on a trust dialog that can only be answered and confirmed cleared from a scrollback-free read of the live pane" >&2
@@ -4418,7 +4476,7 @@ esac
 
 case "$LAUNCH" in
 *__ROVOBIN__*)
-  ROVO_BIN=$(resolve_rovo_binary) || exit 1
+  ROVO_BIN=$(start_run resolve_rovo_binary) || { START_ANSWER=tools; exit 1; }
   LAUNCH=${LAUNCH//__ROVOBIN__/$(shell_quote "$ROVO_BIN")}
   ;;
 esac
@@ -4725,7 +4783,7 @@ else
   BRIEF="$DATA/$ID/brief.md"
 fi
 if [ "$START_CHECK_ON" -eq 1 ]; then
-  START_CHECK_TOOLS=$(start_check_tools) || exit 1
+  START_CHECK_TOOLS=$(start_run start_check_tools) || { START_ANSWER=tools; exit 1; }
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   git -C "$PROJ_ABS" rev-parse --git-dir >/dev/null 2>&1 &&
@@ -4743,11 +4801,13 @@ SPAWN_PROJECT_CAPACITY=
 SPAWN_PROJECT_CAPACITY_ANY=
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; then
   SPAWN_CAPACITY_CONFIG=$(fm_project_capacity_config_dir "$FM_HOME" "$CONFIG") || {
-    echo "error: could not resolve the root Firstmate home that declares project capacity for $PROJ_ABS" >&2
+    START_ANSWER=place
+    start_say "error: could not resolve the root Firstmate home that declares project capacity for $PROJ_ABS"
     exit 1
   }
   if ! fm_project_capacity_lookup "$SPAWN_CAPACITY_CONFIG" "$(basename "$PROJ_ABS")"; then
-    echo "error: spawn refused: the project capacity declaration is unreadable ($FM_PROJECT_CAPACITY_ERROR); fix it so the captain's worker limits are known (docs/configuration.md \"Project capacity\")" >&2
+    START_ANSWER=place
+    start_say "error: spawn refused: the project capacity declaration is unreadable ($FM_PROJECT_CAPACITY_ERROR); fix it so the captain's worker limits are known (docs/configuration.md \"Project capacity\")"
     exit 1
   fi
   SPAWN_PROJECT_CAPACITY=$FM_PROJECT_CAPACITY
@@ -4777,11 +4837,13 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
 fi
 if [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
   if ! fm_project_capacity_occupants "$SPAWN_TREEHOUSE_PROJECT_LOCK" "$PROJ_ABS" "$STATE" "$ID"; then
-    echo "error: spawn refused: project $(basename "$PROJ_ABS") declares a capacity of $SPAWN_PROJECT_CAPACITY, but this machine's task records cannot all be read to count it ($FM_PROJECT_CAPACITY_ERROR)" >&2
+    START_ANSWER=place
+    start_say "error: spawn refused: project $(basename "$PROJ_ABS") declares a capacity of $SPAWN_PROJECT_CAPACITY, but this machine's task records cannot all be read to count it ($FM_PROJECT_CAPACITY_ERROR)"
     exit 1
   fi
   if [ "$FM_PROJECT_CAPACITY_OCCUPANTS" -ge "$SPAWN_PROJECT_CAPACITY" ]; then
-    echo "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up" >&2
+    START_ANSWER=place
+    start_say "deferred: project $(basename "$PROJ_ABS") admits $SPAWN_PROJECT_CAPACITY worker(s) at once on this machine ($FM_PROJECT_CAPACITY_FILE) and $FM_PROJECT_CAPACITY_OCCUPANTS already hold a place ($FM_PROJECT_CAPACITY_OCCUPANT_IDS); task $ID was not launched and its backlog item stays queued - dispatch it again once one of them records its ready PR or is cleaned up"
     exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
   fi
 fi
@@ -4795,21 +4857,21 @@ if [ "$KIND" = secondmate ]; then
 fi
 if [ "$BACKEND" = hc ] && [ "$RELAUNCH" -eq 0 ]; then
   SPAWN_LIMITS_RC=0
-  fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE" || SPAWN_LIMITS_RC=$?
+  start_run fm_resource_limits_admit "$SPAWN_LIMITS_HOME" "$SPAWN_LIMITS_CONFIG" "$SPAWN_LIMITS_ROLE" || SPAWN_LIMITS_RC=$?
   case "$SPAWN_LIMITS_RC" in
     0) ;;
-    75) echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once the slice has free memory" >&2; exit 75 ;;
-    *) exit 1 ;;
+    75) START_ANSWER=memory; echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once the slice has free memory" >&2; exit 75 ;;
+    *) START_ANSWER=memory; exit 1 ;;
   esac
 fi
 if [ "$RELAUNCH" -eq 0 ]; then
   SPAWN_MACHINE_RC=0
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
-    "$SCRIPT_DIR/fm-capacity.sh" --machine-gate </dev/null || SPAWN_MACHINE_RC=$?
+    start_run "$SCRIPT_DIR/fm-capacity.sh" --machine-gate </dev/null || SPAWN_MACHINE_RC=$?
   case "$SPAWN_MACHINE_RC" in
     0) ;;
-    75) echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once this machine is above its warning levels" >&2; exit 75 ;;
-    *) exit 1 ;;
+    75) START_ANSWER=memory; echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once this machine is above its warning levels" >&2; exit 75 ;;
+    *) START_ANSWER=memory; exit 1 ;;
   esac
 fi
 SPAWN_MACHINE_CONFIG=$(fm_project_capacity_config_dir "$FM_HOME" "$CONFIG") || {
@@ -4834,20 +4896,23 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ -e "$CONFIG/lane-capa
   }
   SPAWN_LANE_ADMISSION_LOCK="$SPAWN_LANE_ROOT/state/.lane-admission.lock"
   if ! fm_lock_acquire_wait_max "$SPAWN_LANE_ADMISSION_LOCK" 120; then
-    echo "deferred: another spawn on this machine held the lane admission lock for 120 s; task $ID was not launched and its backlog item stays queued - dispatch it again" >&2
+    START_ANSWER=place
+    start_say "deferred: another spawn on this machine held the lane admission lock for 120 s; task $ID was not launched and its backlog item stays queued - dispatch it again"
     exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
   fi
   SPAWN_LANE_ADMISSION_LOCK_HELD=1
   SPAWN_LANE_RC=0
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
-    "$SCRIPT_DIR/fm-capacity.sh" --spawn-gate </dev/null || SPAWN_LANE_RC=$?
+    start_run "$SCRIPT_DIR/fm-capacity.sh" --spawn-gate </dev/null || SPAWN_LANE_RC=$?
   case "$SPAWN_LANE_RC" in
     0) ;;
     75)
+      START_ANSWER=place
       echo "deferred: task $ID was not launched and its backlog item stays queued - dispatch it again once this machine's lane capacity admits another lane" >&2
       exit "$FM_PROJECT_CAPACITY_DEFER_EXIT"
       ;;
     *)
+      START_ANSWER=place
       echo "error: spawn refused: this home's lane capacity cannot be read (bin/fm-capacity.sh --spawn-gate exited $SPAWN_LANE_RC); fix config/lane-capacity so the captain's limits are known (docs/configuration.md \"Lane capacity\")" >&2
       exit 1
       ;;

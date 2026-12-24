@@ -43,7 +43,9 @@ For the answer `login`, the caller gives the name of the result of the sign-in c
 `why` is then `the named account is not signed in` or `the sign-in check did not answer`, and `unknown` for any other value.
 The texts of the other four answers can contain a private path, as status texts can.
 A new attempt that is refused again writes a new event.
-`bin/fm-spawn.sh` does not write this event at this time.
+`bin/fm-spawn.sh` writes the event for a fresh ship or scout start.
+The answer `login` has an event only when a sign-in check refuses, not for an incorrect account setting.
+A refusal of the `hermes` gateway check is a `login` event with `unknown`.
 
 `task.dispatched` members: `kind` is `ship`, `scout`, or `secondmate`; `project` is the project directory name, or `null` for a remote second mate; `harness` names the agent tool; `model` is the requested model, or `null` for the tool's default.
 
