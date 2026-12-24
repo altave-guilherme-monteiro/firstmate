@@ -3779,6 +3779,25 @@ Two `bin/fm-send.sh fm-<id>` steers, one before and one after the relaunch, were
 Retirement removes the remote home, and with it the route state that holds the busy records omp arms, so the host-local teardown skips retiring those records once that state directory is gone.
 `tests/fm-remote-secondmate-omp.test.sh` is the portable regression for the remote gates and retirement; repeat the commands above after an omp or Herdr upgrade to refresh this record.
 
+## Limits of a worker type with one real session
+
+Run on 2026-12-23 with Claude Code 2.1.357 on Linux, type `back-end@v1`, model `haiku`, and one signed-in account.
+The real `bin/fm-spawn.sh` builds and checks the session folder in a temporary home against a fake terminal.
+Claude Code then runs the launch command of that start, with `-p` and a test prompt in place of the launch message.
+
+```
+FM_WORKER_TYPE_LIVE_E2E=1 bash tests/fm-worker-type-live-e2e.test.sh
+```
+
+```
+ok - 2.1.357 (Claude Code): skills ["worker-type:engineering-standard","worker-type:ponytail","worker-type:ponytail-review"], tools ["Bash","Edit","Read","Skill","WebFetch","WebSearch","Write"], refused: "/tmp/fm-worker-type-live.zzCeKn/outside/forbidden.txt is outside /tmp/fm-worker-type-live.zzCeKn/wt, /tmp/fm-worker-type-live.zzCeKn/home/state/operational-inbo"
+```
+
+The skill and tool lists come from the first message of the runtime, which also had no connector.
+The `skill-gate` hook refused an edit before the first skill, the runtime refused the write outside the permitted folders, and neither file exists.
+The start did not apply the model and the effort of the type, and the task record says `default` for both.
+Not verified: a real terminal backend, an interactive session, the hooks of a user, the `reviewer` type, and writes by a shell command.
+
 ## Busy inbox escalation
 
 Verified at `2026-10-03T19:20:07Z` on commit `23b0232908a5adc7fbf7339ef48c34a091a7a799` with Claude Code `2.1.288 (Claude Code)` on Herdr `0.9.1`, protocol `22`, in a named isolated lab session through `bin/fm-herdr-lab.sh`.
