@@ -2288,12 +2288,12 @@ nested_real_folder() {
 }
 
 nested_deleted_folders() {
-  local git_dir=$1 real
-  real=$(nested_real_folder "$WT") || return 1
-  NESTED_DELETED=("$real/")
-  ! fm_treehouse_pool_slot "$PROJ" "$WT" || NESTED_DELETED+=("${real%/*}/")
-  real=$(nested_real_folder "$git_dir") || return 1
-  NESTED_DELETED+=("$real/")
+  local folder real
+  NESTED_DELETED=()
+  for folder in "$@"; do
+    real=$(nested_real_folder "$folder") || return 1
+    NESTED_DELETED+=("$real/")
+  done
   if [ -n "$TASK_TMP" ] && real=$(nested_real_folder "$TASK_TMP"); then
     NESTED_DELETED+=("$real/")
   fi
@@ -2301,6 +2301,23 @@ nested_deleted_folders() {
   NESTED_DELETED+=("$real/$ID.")
   real=$(nested_real_folder /tmp) || return 1
   NESTED_DELETED+=("$real/fm-$ID+")
+}
+
+nested_task_scope() {
+  local copy
+  local -a folders=("$WT" "$1")
+  NESTED_SHARED=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  copy=$(nested_real_folder "$WT") || return 1
+  ! fm_treehouse_pool_slot "$PROJ" "$WT" || folders+=("${copy%/*}")
+  nested_deleted_folders "${folders[@]}"
+}
+
+nested_retired_scope() {
+  local pool
+  NESTED_SHARED=
+  pool=$(fm_treehouse_spawn_root "$NESTED_HOME") || pool=
+  [ -d "$pool" ] || pool=
+  nested_deleted_folders "$NESTED_HOME" ${pool:+"$pool"}
 }
 
 nested_url_saves() {
@@ -2428,18 +2445,17 @@ nested_list() {
 }
 
 examine_nested_repos() {
-  local git_dir project_common marker repo found work=
+  local copy=$2 git_dir marker repo found work='' NESTED_SHARED=''
   local unexamined="cannot be examined, or the examination took longer than FM_TEARDOWN_NESTED_SECS ($1 s)"
   local -a stores=() NESTED_MARKERS=() NESTED_DELETED=()
   {
-    git_dir=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null) \
-      && project_common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
-      && nested_deleted_folders "$git_dir" \
-      && nested_list "$WT" -name .git -prune -print0 -o -name HEAD -print0
-  } || { printf '  %q: %s\n' "$WT" "$unexamined"; return 1; }
+    git_dir=$(git -C "$copy" rev-parse --absolute-git-dir 2>/dev/null) \
+      && "$3" "$git_dir" \
+      && nested_list "$copy" -name .git -prune -print0 -o -name HEAD -print0
+  } || { printf '  %q: %s\n' "$copy" "$unexamined"; return 1; }
   [ ! -d "$git_dir/modules" ] || stores+=("$git_dir/modules")
   for marker in "${NESTED_MARKERS[@]}"; do
-    [[ $marker != */.git ]] || [ "$marker" = "$WT/.git" ] || [ ! -d "$marker/modules" ] || stores+=("$marker/modules")
+    [[ $marker != */.git ]] || [ "$marker" = "$copy/.git" ] || [ ! -d "$marker/modules" ] || stores+=("$marker/modules")
   done
   if [ "${#stores[@]}" -gt 0 ]; then
     nested_list "${stores[@]}" -name HEAD -print0 \
@@ -2447,14 +2463,14 @@ examine_nested_repos() {
   fi
   for marker in "${NESTED_MARKERS[@]}"; do
     case "$marker" in
-      listed|"$WT/.git") continue ;;
+      listed|"$copy/.git") continue ;;
       */.git) repo=${marker%/.git} ;;
       *)
         repo=${marker%/HEAD}
         [ -d "$repo/objects" ] && [ -d "$repo/refs" ] || continue
         ;;
     esac
-    if found=$(nested_repo_work "$repo" "$project_common"); then
+    if found=$(nested_repo_work "$repo" "$NESTED_SHARED"); then
       [ -z "$found" ] || work+="$found"$'\n'
     else
       work+="  $(printf '%q' "$repo"): $unexamined"$'\n'
@@ -2464,14 +2480,23 @@ examine_nested_repos() {
   echo examined
 }
 
+nested_limit_valid() {
+  local limit=${FM_TEARDOWN_NESTED_SECS-60}
+  [[ $limit =~ ^[1-9][0-9]{0,8}$ ]] && return 0
+  echo "REFUSED: FM_TEARDOWN_NESTED_SECS must be a whole number of seconds from 1 to 999999999, not '$limit'." >&2
+  return 1
+}
+
+nested_examination() {
+  local limit=${FM_TEARDOWN_NESTED_SECS-60}
+  NESTED_REPO_DEADLINE=$((SECONDS + limit))
+  examine_nested_repos "$limit" "$1" "$2"
+}
+
 validate_nested_repo_safety() {
-  local limit=${FM_TEARDOWN_NESTED_SECS-60} report
-  if ! [[ $limit =~ ^[1-9][0-9]{0,8}$ ]]; then
-    echo "REFUSED: FM_TEARDOWN_NESTED_SECS must be a whole number of seconds from 1 to 999999999, not '$limit'." >&2
-    return 1
-  fi
-  report=$(NESTED_REPO_DEADLINE=$((SECONDS + limit)); examine_nested_repos "$limit") \
-    && [ "$report" = examined ] && return 0
+  local report
+  nested_limit_valid || return 1
+  report=$(nested_examination "$WT" nested_task_scope) && [ "$report" = examined ] && return 0
   echo "REFUSED: worktree $WT holds repositories with work that cleanup would lose, or not all of it was examined." >&2
   printf '%s\n' "${report%examined}" >&2
   echo "Push or save that work (or get the captain's explicit OK to discard, then --force)." >&2
@@ -3322,10 +3347,11 @@ project_copy_unlanded_work() {  # <copy>
   [ -z "$changes" ] || printf '%s: uncommitted or untracked files: %s\n' "$copy" "$(grep -c '' <<< "$changes")"
   [ -z "$stashes" ] || printf '%s: stash entries: %s\n' "$copy" "$(grep -c '' <<< "$stashes")"
   [ -z "$commits" ] || printf '%s: commits on no remote: %s\n' "$copy" "$(grep -c '' <<< "$commits")"
+  [ "${3:-}" = submodule ] || retired_copy_nested_work "$copy"
   submodules=$(git -C "$copy" submodule --quiet foreach pwd 2>/dev/null) \
     || printf '%s: submodules cannot be examined\n' "$copy"
   while IFS= read -r submodule; do
-    [ -z "$submodule" ] || project_copy_unlanded_work "$submodule"
+    [ -z "$submodule" ] || project_copy_unlanded_work "$submodule" '' submodule
   done <<< "$submodules"
   [ "${2:-}" != linked ] || return 0
   records=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/worktrees
