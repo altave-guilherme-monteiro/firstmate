@@ -391,6 +391,78 @@ def git_path(worktree: Path, name: str) -> Path:
     return Path(result.stdout.strip())
 
 
+def git_output(git_dir: Path, *arguments: str) -> str:
+    command = ["git", "--git-dir", str(git_dir), *arguments]
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment)
+    if result.returncode != 0:
+        raise TenantError(f"the Git command '{arguments[0]}' failed in {git_dir}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def refuse_shared_objects(common: Path) -> None:
+    if (common / "objects" / "info" / "alternates").exists():
+        raise TenantError(f"{common} has alternates, and a tenant start does not support that")
+    names = git_output(common, "config", "--name-only", "--list").split()
+    if any(name == "extensions.partialclone" or name.endswith(".promisor") for name in names):
+        raise TenantError(f"{common} is a partial clone, and a tenant start does not support that")
+
+
+def link_or_copy(source: str, target: str) -> None:
+    try:
+        os.link(source, target, follow_symlinks=False)
+    except OSError:
+        shutil.copy2(source, target, follow_symlinks=False)
+
+
+def take_snapshot(shared: Path, snapshot: Path) -> None:
+    shutil.rmtree(snapshot, ignore_errors=True)
+    shutil.copytree(
+        shared, snapshot, symlinks=True, ignore=shutil.ignore_patterns("tmp_*"), copy_function=link_or_copy
+    )
+
+
+def copy_entries(source: Path, target: Path, names: Sequence[str]) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        if (source / name).is_dir():
+            shutil.copytree(source / name, target / name, symlinks=True)
+        elif os.path.lexists(source / name):
+            shutil.copy2(source / name, target / name, follow_symlinks=False)
+
+
+def complete_record(common: Path, record: Path, folder: Path) -> None:
+    store = folder / "store"
+    own = store / record.relative_to(common)
+    copy_entries(common, store, ("HEAD", "config", "packed-refs", "shallow", "info", "refs"))
+    copy_entries(record, own, ("HEAD", "index", "commondir", "gitdir", "config.worktree"))
+    (store / "objects" / "info").mkdir(parents=True)
+    (store / "objects" / "info" / "alternates").write_text(f"{folder / 'objects'}\n", encoding="utf-8")
+    for attempt in (1, 2):
+        take_snapshot(common / "objects", folder / "objects")
+        try:
+            git_output(own, "rev-list", "--objects", "--quiet", "--all", "--indexed-objects", "HEAD")
+            return
+        except TenantError:
+            if attempt == 2:
+                raise
+
+
+def private_record(folder: Path, worktree: Path) -> Path:
+    staging = folder.with_name(f".{folder.name}.new")
+    shutil.rmtree(staging, ignore_errors=True)
+    if folder.is_dir():
+        return folder
+    record, common = linked_git(worktree)
+    refuse_shared_objects(common)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    staging.mkdir()
+    complete_record(common, record, staging)
+    (staging / "store" / "objects" / "info" / "alternates").write_text(f"{folder / 'objects'}\n", encoding="utf-8")
+    staging.rename(folder)
+    return folder
+
+
 def linked_git(copy: Path) -> tuple[Path, Path]:
     own, common = git_path(copy, "--git-dir"), git_path(copy, "--git-common-dir")
     if own == common:

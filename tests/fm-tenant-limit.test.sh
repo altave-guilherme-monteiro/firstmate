@@ -741,6 +741,47 @@ test_the_limit_closes_the_routes_to_outside() {
   pass "a session cannot open a route from Git outside to another folder"
 }
 
+make_record() {
+  limit_module 'print(limit.private_record(Path(sys.argv[3]), Path(sys.argv[4])))' "$HOME_DIR/state/tenant-git/$1" "$2"
+}
+
+test_the_private_record_reads_a_snapshot_of_the_objects() {
+  local folder common name tip out
+  new_case record
+  git -C "$WT" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m gone
+  tip=$(git -C "$WT" rev-parse HEAD)
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  : > "$common/objects/pack/tmp_pack_running"
+  mkdir -p "$HOME_DIR/state/tenant-git/.task.new/left"
+  out=$(make_record task "$WT") || fail "the record cannot be made: $out"
+  folder="$HOME_DIR/state/tenant-git/task"
+  assert_absent "$HOME_DIR/state/tenant-git/.task.new" "a folder of a stopped start must go away"
+  assert_absent "$folder/objects/pack/tmp_pack_running" "a file of a running Git command is not part of the snapshot"
+  assert_grep "$folder/objects" "$folder/store/objects/info/alternates" "the store must read the snapshot"
+  assert_equals "$tip" "$(git --git-dir="$folder/store/worktrees/$(basename "$(git -C "$WT" rev-parse --git-dir)")" rev-parse HEAD)" \
+    "the store must hold the record of the copy at the same place"
+  name=${tip:0:2}/${tip:2}
+  [ "$folder/objects/$name" -ef "$common/objects/$name" ] || fail "the snapshot must hold a hard link of each object"
+  git -C "$WT" checkout -q --detach HEAD~1
+  git -C "$WT" branch -qD wt-record
+  git -C "$WT" reflog expire --expire=now --all
+  git -C "$WT" gc -q --prune=now
+  git --git-dir="$folder/store" rev-list --objects "$tip" > /dev/null \
+    || fail "gc outside must not break the private record"
+  : > "$folder/store/kept-marker"
+  make_record task "$WT" > /dev/null || fail "a second start must use the record"
+  assert_present "$folder/store/kept-marker" "a second start must not make the record again"
+  printf '%s\n' "$CASE/notes" > "$common/objects/info/alternates"
+  out=$(make_record other "$WT" 2>&1) && fail "a shared repository with alternates must be refused"
+  assert_contains "$out" "alternates" "the refusal gives no reason"
+  rm "$common/objects/info/alternates"
+  git -C "$WT" config remote.origin.promisor true
+  out=$(make_record other "$WT" 2>&1) && fail "a partial clone must be refused"
+  assert_contains "$out" "partial clone" "the refusal gives no reason"
+  assert_absent "$HOME_DIR/state/tenant-git/other" "a refused start must leave no record"
+  pass "the private record reads a snapshot with hard links that gc outside does not break"
+}
+
 test_the_limit_keeps_the_git_programs_closed() {
   local out common own
   prepare_limited git-closed
@@ -1129,6 +1170,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_limit_mounts_the_record_of_its_task_only
   test_the_git_folder_is_read_only_except_the_commit_parts
   test_the_git_routes_to_outside_are_closed
+  test_the_private_record_reads_a_snapshot_of_the_objects
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant
