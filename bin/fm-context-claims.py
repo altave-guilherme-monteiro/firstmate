@@ -38,6 +38,10 @@ LONG_WORD_LETTERS = 5
 MIN_STEM_LETTERS = 4
 MIN_REASON_WORDS = 3
 READ_ATTEMPTS = 3
+SEARCH_LIMIT = 6
+OLD_FOLDERS = frozenset({"facts", "decisions"})
+SEARCH_WORD = re.compile(r"[a-z0-9]{4,}")
+KEY_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 STOP_WORDS = frozenset(
     "a an the is are was were be been of in on at to for from by with and or as it its this that these those has "
     "have had do does did will can must may which who what "
@@ -1300,13 +1304,51 @@ def command_brief(arguments: Sequence[str]) -> None:
     print("\n".join([header, *claim_lines, *notes]))
 
 
+def claim_overlap(wanted: set[str], claim: Claim) -> int:
+    return len(wanted & set(content_words(f"{claim.text} {claim.subject.replace('-', ' ')}")))
+
+
+def note_keys(root: Path, name: str) -> Iterator[str]:
+    top = root / name
+    for folder, folders, files in os.walk(top):
+        if Path(folder) == top and "claims" in folders:
+            folders.remove("claims")
+        for file in files:
+            path = Path(folder, file)
+            key = path.relative_to(root).as_posix().removesuffix(".md")
+            if file.endswith(".md") and not path.is_symlink() and all(map(KEY_SEGMENT.fullmatch, key.split("/"))):
+                yield key
+
+
+def note_counts(root: Path, name: str, words: set[str]) -> dict[str, int]:
+    counts = {}
+    for key in note_keys(root, name):
+        lines = (root / f"{key}.md").read_text(encoding="utf-8", errors="replace").split("\n")
+        if key.split("/")[1] in OLD_FOLDERS:
+            lines = [line for line, shown in zip(lines, masked(lines)) if line == shown]
+        searched = "\n".join([key, *lines]).lower()
+        counts[key] = sum(word in searched for word in words)
+    return counts
+
+
+def command_search(arguments: Sequence[str]) -> None:
+    root, name, with_claims, text = arguments
+    counts = note_counts(Path(root), name, set(SEARCH_WORD.findall(text.lower())))
+    if with_claims == "yes":
+        wanted = set(content_words(text))
+        found = find_claims(read_tenant(Path(root), name), text, False)[0]
+        counts.update({claim.key: claim_overlap(wanted, claim) for claim in found})
+    ranked = sorted((key for key, count in counts.items() if count), key=lambda key: (-counts[key], key))
+    print("".join(f"{key}\n" for key in ranked[:SEARCH_LIMIT]), end="")
+
+
 def find_claims(tenant: Tenant, question: str, with_replaced: bool) -> tuple[list[Claim], int]:
     wanted = set(content_words(question))
     ranked: list[tuple[int, int, str, Claim]] = []
     hidden = 0
     for claim in tenant.claims:
         level = claim_level(tenant, claim)
-        common = len(wanted & set(content_words(f"{claim.text} {claim.subject.replace('-', ' ')}")))
+        common = claim_overlap(wanted, claim)
         if not common or (level is Level.REPLACED and not with_replaced):
             continue
         if level is Level.UNVERIFIED and is_past_review(claim) and not with_replaced:
@@ -1411,6 +1453,7 @@ COMMANDS = {
     "replace": command_replace,
     "brief": command_brief,
     "find": command_find,
+    "search": command_search,
     "review": command_review,
     "import": command_import,
     "mask": command_mask,

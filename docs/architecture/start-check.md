@@ -279,8 +279,15 @@ It cannot know these facts:
 
 The store is task B2, and the contract at the start is task K7. Neither one exists now.
 Without `config/context-store`, or without a contract, the answer is `off`, and no search runs.
-A lead home that works for two tenants needs two stores, but the present file names one store.
-The [second open question](#open-questions) has the options.
+A lead home that works for two tenants needs two stores.
+The [second open question](#open-questions) is decided: `config/context-store` has one line for each tenant, `path.work=` and `path.personal=`.
+`path=` stays the store of each tenant that has no line of its own.
+A command that names a tenant uses the store of that tenant.
+
+`search` takes notes and current claims from the store of the tenant:
+
+- A claim matches as in `find`, so a replaced claim gives no key, and only a whole word counts.
+- A claim gives a key only for the tenant of the `scope=` line, because `get` and `list` show no claim of the other tenant.
 `search` ends with its own exit status when the store has no top folder of the tenant. The answer is then `off`.
 Zero results in a store that has the folder is the answer `yes`.
 
@@ -549,7 +556,7 @@ The step that turns the check on needs one home and one real start. It is a priv
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | 1 | Does `unknown` permit a start? | a. Permit it with a report. b. Refuse it. c. Let the home select it. | a. Most runtimes have no tested command, so b stops all their starts. c adds a setting before a home needs it. |
-| 2 | How does a lead home with two tenants name two stores? | a. One line for each tenant in `config/context-store`. b. One store path in each section of `config/tenants`. c. One lead home for each tenant. | a. The file already owns the store. b mixes the search with the limit. c doubles the number of leads. S6 needs this decision, because `load_config` refuses an unknown line now. |
+| 2 | How does a lead home with two tenants name two stores? | a. One line for each tenant in `config/context-store`. b. One store path in each section of `config/tenants`. c. One lead home for each tenant. | Decided: a. The file already owns the store. b mixes the search with the limit. c doubles the number of leads. |
 | 3 | Is D8 complete before the memory search is active? | a. D8 is complete after S5 and S8, and S7 follows K7. b. D8 waits for S7. | a. D9 needs the other answers, and K7 waits for C1. The plan row then names S7 as open. |
 | 4 | Is a section in `config/tenants` sufficient as the permission of a machine? | a. Yes. b. Add a line with the machine name to each section. | a. Each section has absolute paths that must exist, so a copied file normally fails. D9 can add b if one file goes to many machines. |
 
