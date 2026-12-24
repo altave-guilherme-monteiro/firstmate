@@ -5536,6 +5536,9 @@ fi
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   BRIEF="$DATA/$ID/launch-brief.md"
   BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
+  set -C
+  exec 3>"$BRIEF_TMP" || { echo "error: could not make the new file $BRIEF_TMP" >&2; exit 1; }
+  set +C
   {
     fm_brief_worker_role "$STATE" "$ID" "$FM_ROOT" &&
       printf '\n' &&
@@ -5550,11 +5553,12 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
       if [ -n "$WORKER_TYPE_TEXT" ]; then
         printf '\n%s\n' "$WORKER_TYPE_TEXT"
       fi
-  } >"$BRIEF_TMP" || {
+  } >&3 || {
     rm -f -- "$BRIEF_TMP"
     echo "error: could not render current launch contract for $SOURCE_BRIEF" >&2
     exit 1
   }
+  exec 3>&-
   if ! mv "$BRIEF_TMP" "$BRIEF"; then
     rm -f -- "$BRIEF_TMP"
     echo "error: could not publish current launch contract for $SOURCE_BRIEF" >&2
