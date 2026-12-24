@@ -163,7 +163,6 @@ class Mount:
     source: Path
     target: Path
     access: Access
-    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -434,7 +433,7 @@ def copy_entries(source: Path, target: Path, names: Sequence[str]) -> None:
 def complete_record(common: Path, record: Path, folder: Path) -> None:
     store = folder / "store"
     own = store / record.relative_to(common)
-    copy_entries(common, store, ("HEAD", "config", "packed-refs", "shallow", "info", "refs"))
+    copy_entries(common, store, ("HEAD", "config", "packed-refs", "shallow", "info", "refs", "hooks"))
     copy_entries(record, own, ("HEAD", "index", "commondir", "gitdir", "config.worktree"))
     (store / "objects" / "info").mkdir(parents=True)
     (store / "objects" / "info" / "alternates").write_text(f"{folder / 'objects'}\n", encoding="utf-8")
@@ -448,12 +447,13 @@ def complete_record(common: Path, record: Path, folder: Path) -> None:
                 raise
 
 
-def private_record(folder: Path, worktree: Path) -> Path:
+def private_record(folder: Path, record: Path, common: Path) -> Path:
     staging = folder.with_name(f".{folder.name}.new")
     shutil.rmtree(staging, ignore_errors=True)
     if folder.is_dir():
+        if not (folder / "store" / record.relative_to(common)).is_dir():
+            raise TenantError(f"{folder} does not hold the Git record of this copy")
         return folder
-    record, common = linked_git(worktree)
     refuse_shared_objects(common)
     folder.parent.mkdir(parents=True, exist_ok=True)
     staging.mkdir()
@@ -473,42 +473,13 @@ def linked_git(copy: Path) -> tuple[Path, Path]:
     return own, common
 
 
-def git_mounts(worktree: Path) -> tuple[Mount, ...]:
-    own, common = linked_git(worktree)
-    writable = (common / "objects", common / "refs", own)
-    logs = (common / "logs", own / "logs")
-    protected = (
-        common,
-        common / "objects" / "info",
-        common / "refs" / "replace",
-        *(own / name for name in ("commondir", "gitdir", "config.worktree", "modules")),
-    )
-    pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
+def git_mounts(folder: Path, worktree: Path, common: Path) -> tuple[Mount, ...]:
+    snapshot, pointer = folder / "objects", worktree / ".git"
     return (
-        *(Mount(path, path, Access.WRITE) for path in writable),
-        *(Mount(path, path, Access.WRITE, private=True) for path in logs),
-        *(Mount(path, path, Access.READ) for path in (*protected, *pointer)),
+        Mount(folder / "store", common, Access.WRITE),
+        Mount(snapshot, snapshot, Access.READ),
+        Mount(pointer, pointer, Access.READ),
     )
-
-
-def private_sources(git: Sequence[Mount], private: Path) -> Iterator[Mount]:
-    for number, mount in enumerate(git):
-        if not mount.private:
-            yield mount
-            continue
-        folder = private / f"log.{number}"
-        folder.mkdir(mode=0o700)
-        yield Mount(folder, mount.target, mount.access)
-
-
-def make_git_places(git: Sequence[Mount]) -> None:
-    for path in (mount.source for mount in git):
-        if os.path.lexists(path):
-            continue
-        if path.name == "config.worktree":
-            path.touch(exist_ok=False)
-        else:
-            path.mkdir()
 
 
 def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
@@ -586,7 +557,7 @@ def tool_policy(tenant: Tenant) -> str:
 def limit_arguments(
     tenant: Tenant, task: Task, git: Sequence[Mount], private: Path, command: str
 ) -> tuple[list[str], tuple[int, ...]]:
-    mounts = ordered((*tenant_mounts(tenant), *private_sources(git, private), *task_mounts(task, private)))
+    mounts = ordered((*tenant_mounts(tenant), *git, *task_mounts(task, private)))
     descriptors = tuple(open_without_links(mount.source) for mount in mounts)
     arguments = [find_bwrap(), "--unshare-all", "--die-with-parent", *system_arguments()]
     arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]
@@ -1106,11 +1077,13 @@ def command_run(options: argparse.Namespace) -> int:
     probe_host()
     tenant, task = tenants[options.tenant], task_from(options)
     refuse_links(task.worktree / ".git")
-    git = git_mounts(task.worktree)
+    record, common = linked_git(task.worktree)
+    folder = task.state / "tenant-git" / task.identifier
+    git = git_mounts(folder, task.worktree, common)
     typed = os.path.lexists(session_folder(task))
     copied = type_sources(Path(options.config).with_name("worker-types.json")) if typed else ()
-    validate_task(tenants, tenant, task, git, copied)
-    make_git_places(git)
+    validate_task(tenants, tenant, task, git, (*copied, common))
+    private_record(folder, record, common)
     if typed:
         refuse_hidden_hooks(tenant, task, git)
     return run_limited(tenant, task, git, options.command, options.harness)

@@ -185,10 +185,10 @@ test_a_limited_worker_gets_the_git_rules() {
   write_tenants
   out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
   record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
-  for rule in 'Do not delete a branch or a tag' 'git fetch --prune' "rm -f \"\$(git rev-parse --git-path CHERRY_PICK_HEAD)\"" \
-    'git rev-parse --git-path rebase-merge' 'packed-refs.lock' 'git push origin HEAD:refs/heads/' 'git submodule'; do
+  for rule in 'Only the branch of this task comes back' 'commits on that branch' 'a stash entry, and a detached HEAD'; do
     assert_grep "$rule" "$record" "the rules do not name: $rule"
   done
+  assert_no_grep 'packed-refs.lock' "$record" "the steps for a read-only Git folder must be gone"
   ROOT=$code
   new_case no-git-rules
   out=$(spawn_ship plain-task) || fail "a start without the limit should succeed: $out"
@@ -369,7 +369,7 @@ test_the_limit_permits_its_own_tenant() {
     echo login > $CASE/personal/account/state && echo account-write
     echo x > $WT/file && git -C $WT add file && git -C $WT -c user.name=t -c user.email=t@example.com commit -qm x && echo commit-made
     echo x > $CASE/personal/credential || echo read-only-kept
-    git -C $WT config core.fsmonitor evil || echo git-config-kept
+    git -C $WT config core.fsmonitor evil && echo git-config-private
     echo report > $HOME_DIR/data/limited/report.md && echo report-written
     printf 'path=$CASE/store-personal\nscope=personal\n' > $CASE/scratch/context-store
     FM_HOME=$HOME_DIR FM_CONFIG_OVERRIDE=$CASE/scratch $ROOT/bin/fm-context.sh set personal/items/new source=test && echo context-written")
@@ -380,7 +380,8 @@ test_the_limit_permits_its_own_tenant() {
   assert_contains "$out" account-write "the account folder should be writable: $out"
   assert_contains "$out" commit-made "a commit should succeed: $out"
   assert_contains "$out" read-only-kept "a read= path must stay read-only"
-  assert_contains "$out" git-config-kept "the Git configuration must stay read-only"
+  assert_contains "$out" git-config-private "the session should write its own Git configuration: $out"
+  ! git -C "$WT" config --get core.fsmonitor > /dev/null || fail "the shared Git configuration must not change"
   assert_contains "$out" report-written "the task folder should be writable"
   assert_contains "$out" context-written "the context tool should write to the own repository: $out"
   assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd 2>/dev/null')" "$CASE" "no mount descriptor may stay open in the session"
@@ -651,98 +652,47 @@ test_a_linked_credential_path_is_refused() {
   pass "a start with a linked account folder is refused"
 }
 
-test_a_session_cannot_make_a_link_on_a_git_start_path() {
-  local out own
-  prepare_limited session-link
-  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  out=$(run_limited "ln -sfn $CASE/work/credential $own/config.worktree || echo link-refused")
-  assert_contains "$out" link-refused "the session must not replace a Git start path: $out"
-  [ -f "$own/config.worktree" ] && [ ! -L "$own/config.worktree" ] || fail "config.worktree must stay a file"
-  pass "a session cannot make a link on a Git start path"
-}
-
-git_access() {
-  limit_module 'git = limit.git_mounts(Path(sys.argv[3]))
-for name in sys.argv[4:]:
-    mounts = [mount for mount in limit.ordered(git) if Path(name).is_relative_to(mount.target)]
-    print(mounts[-1].access.name if mounts else "NONE", name)' "$@"
-}
-
-test_the_git_folder_is_read_only_except_the_commit_parts() {
-  local common own out path closed open
-  new_case git-parts
+test_the_session_mounts_only_the_private_record() {
+  local common out
+  new_case git-mounts
   common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  mkdir -p "$common/modules/sub/hooks" "$common/modules/sub/modules/inner/hooks"
-  printf '[core]\n' > "$common/modules/sub/config"
-  rm -r "$common/hooks" "$common/logs"
-  closed=("$common/modules/sub/hooks/post-checkout" "$common/modules/sub/config"
-    "$common/modules/sub/modules/inner/hooks/post-checkout" "$common/modules/new/config" "$common/hooks/pre-commit"
-    "$common/config" "$common/info/attributes" "$common/packed-refs" "$own/config.worktree"
-    "$own/modules/sub/hooks/post-checkout" "$own/commondir" "$own/gitdir")
-  open=("$common/objects/aa" "$common/refs/heads/x" "$common/logs/HEAD" "$own/index" "$own/HEAD")
-  out=$(git_access "$WT" "${closed[@]}" "${open[@]}") || fail "the Git parts cannot be listed: $out"
-  for path in "${closed[@]}"; do assert_contains "$out" "READ $path" "this part must be read-only: $out"; done
-  for path in "${open[@]}"; do assert_contains "$out" "WRITE $path" "a commit needs this part: $out"; done
-  limit_module 'limit.make_git_places(limit.git_mounts(Path(sys.argv[3])))' "$WT" || fail "the absent parts were not made"
-  [ -f "$own/config.worktree" ] && [ ! -s "$own/config.worktree" ] || fail "an absent config.worktree needs an empty file"
-  [ -d "$own/modules" ] && [ -d "$common/logs" ] || fail "an absent part needs an empty folder"
-  assert_absent "$common/hooks" "a part of a read-only folder needs no place"
-  pass "only the parts of a commit are writable in the Git folder, and an absent part cannot be made"
+  out=$(limit_module 'for mount in limit.git_mounts(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5])):
+    print(mount.access.name, mount.source, mount.target)' "$CASE/folder" "$WT" "$common" 2>&1) \
+    || fail "no Git mounts: $out"
+  assert_equals "WRITE $CASE/folder/store $common
+READ $CASE/folder/objects $CASE/folder/objects
+READ $WT/.git $WT/.git" "$out" "the session gets the private store in place of the shared folder, and no other part"
+  pass "the session mounts only its private record and the read-only snapshot"
 }
 
-test_the_git_routes_to_outside_are_closed() {
-  local common own out path
-  new_case git-routes
+test_a_session_writes_only_its_private_record() {
+  local out common before config store
+  prepare_limited git-private-live
   common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  rm -r "$common/logs"
-  out=$(git_access "$WT" "$common/objects/info/alternates" "$common/objects/info/http-alternates" \
-    "$common/refs/replace/abc") || fail "the Git parts cannot be listed: $out"
-  for path in "$common/objects/info/alternates" "$common/objects/info/http-alternates" "$common/refs/replace/abc"; do
-    assert_contains "$out" "READ $path" "this route must be read-only: $out"
-  done
-  out=$(limit_module 'git = limit.git_mounts(Path(sys.argv[3]))
-limit.make_git_places(git)
-private = Path(sys.argv[4])
-private.mkdir()
-for mount in limit.private_sources(git, private):
-    if mount.source.is_relative_to(private):
-        print("PRIVATE", mount.access.name, mount.target)' "$WT" "$CASE/private") || fail "no private log folders: $out"
-  assert_contains "$out" "PRIVATE WRITE $common/logs" "the session needs a private copy of the shared logs: $out"
-  assert_contains "$out" "PRIVATE WRITE $own/logs" "the session needs a private copy of its own logs: $out"
-  [ -d "$common/logs" ] && [ -d "$common/refs/replace" ] && [ -d "$common/objects/info" ] \
-    || fail "each place must exist before the start"
-  pass "private logs, no replace reference, and no alternate object folder"
-}
-
-test_the_limit_closes_the_routes_to_outside() {
-  local out common own
-  prepare_limited git-routes-live
-  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  out=$(run_limited "for path in $common/objects/info/alternates $common/objects/info/http-alternates \
-    $common/refs/replace/x $own/commondir $own/gitdir; do
-    echo x > \$path || echo kept:\$path
-  done
-  mv $common/objects/info $common/objects/moved || echo info-kept
+  before=$(git -C "$WT" rev-parse HEAD)
+  config=$(cksum < "$common/config")
+  out=$(run_limited "echo x > $WT/.git || echo kept:pointer
   git -C $WT commit -q --allow-empty -m one && echo committed
-  mkdir -p $common/logs/refs/heads
-  ln -sfn $CASE/work/credential $common/logs/refs/heads/evil
-  ln -sfn $CASE/work/credential $own/logs/HEAD")
-  for path in "$common/objects/info/alternates" "$common/objects/info/http-alternates" "$common/refs/replace/x" \
-    "$own/commondir" "$own/gitdir"; do
-    assert_contains "$out" "kept:$path" "this route must stay closed: $out"
-  done
-  assert_contains "$out" info-kept "the folder of the alternates must not move: $out"
-  assert_contains "$out" committed "a commit does not need the old logs: $out"
-  assert_absent "$common/logs/refs/heads/evil" "a link of the session got to the shared logs"
-  [ ! -L "$own/logs/HEAD" ] || fail "a link of the session got to the logs of its record"
-  pass "a session cannot open a route from Git outside to another folder"
+  git -C $WT branch side && echo branched
+  echo x > $common/hooks/post-checkout
+  echo '[alias]' >> $common/config
+  ln -sfn $CASE/work/credential $common/logs/HEAD")
+  assert_contains "$out" "kept:pointer" "the .git file of the copy must stay read-only: $out"
+  assert_contains "$out" committed "a commit must work in the private record: $out"
+  assert_contains "$out" branched "a branch must work in the private record: $out"
+  assert_equals "$before" "$(git -C "$WT" rev-parse wt-git-private-live)" "the shared branch must not move"
+  assert_equals "$config" "$(cksum < "$common/config")" "the shared configuration must not change"
+  assert_absent "$common/refs/heads/side" "a branch of the session got to the shared repository"
+  assert_absent "$common/hooks/post-checkout" "a hook of the session got to the shared repository"
+  [ ! -L "$common/logs/HEAD" ] || fail "a link of the session got to the shared repository"
+  store="$HOME_DIR/state/tenant-git/limited/store"
+  [ "$(git --git-dir="$store" rev-parse wt-git-private-live)" != "$before" ] || fail "the commit is not in the record"
+  pass "a session writes only its private record, and the shared repository does not change"
 }
 
 make_record() {
-  limit_module 'print(limit.private_record(Path(sys.argv[3]), Path(sys.argv[4])))' "$HOME_DIR/state/tenant-git/$1" "$2"
+  limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
+    "$HOME_DIR/state/tenant-git/$1" "$2"
 }
 
 test_the_private_record_reads_a_snapshot_of_the_objects() {
@@ -782,32 +732,8 @@ test_the_private_record_reads_a_snapshot_of_the_objects() {
   pass "the private record reads a snapshot with hard links that gc outside does not break"
 }
 
-test_the_limit_keeps_the_git_programs_closed() {
-  local out common own
-  prepare_limited git-closed
-  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  own=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  mkdir -p "$common/modules/sub/hooks"
-  printf '[core]\n' > "$common/modules/sub/config"
-  rm -r "$common/hooks"
-  out=$(run_limited "for path in $common/modules/sub/hooks/post-checkout $common/modules/sub/config \
-    $common/hooks/pre-commit $common/config $own/config.worktree $own/modules/sub; do
-    echo x >> \$path || echo kept:\$path
-  done
-  mkdir $common/modules/new $common/hooks || echo no-new-folder")
-  assert_contains "$out" "kept:$common/modules/sub/hooks/post-checkout" "a submodule hook must stay closed: $out"
-  assert_contains "$out" "kept:$common/modules/sub/config" "a submodule config must stay closed: $out"
-  assert_contains "$out" "kept:$common/config" "the config must stay closed: $out"
-  assert_contains "$out" no-new-folder "a new submodule folder or hooks folder must not be possible: $out"
-  assert_absent "$common/modules/new" "a session made a submodule folder"
-  assert_absent "$common/hooks" "a session made the hooks folder"
-  [ ! -s "$own/config.worktree" ] || fail "a session wrote config.worktree"
-  assert_absent "$own/modules/sub" "a session made a submodule in its own record"
-  pass "a session cannot write a Git hook or a Git configuration"
-}
-
 test_normal_git_work_runs_in_the_limit() {
-  local out remote head
+  local out remote head record
   prepare_limited git-work
   remote="$CASE/scratch/origin.git"
   git init -q --bare "$remote"
@@ -825,9 +751,10 @@ test_normal_git_work_runs_in_the_limit() {
     git rebase -q origin/base; echo rebased
     git push -q origin HEAD:refs/heads/fm/new; echo pushed") || fail "normal Git work must run in the limit: $out"
   assert_contains "$out" pushed "normal Git work must run in the limit: $out"
-  head=$(git -C "$WT" rev-parse HEAD)
+  record="$HOME_DIR/state/tenant-git/limited/store/worktrees/$(basename "$(git -C "$WT" rev-parse --git-dir)")"
+  head=$(git --git-dir="$record" rev-parse HEAD)
   [ "$(git -C "$remote" rev-parse refs/heads/fm/new)" = "$head" ] || fail "the push did not arrive"
-  git -C "$WT" merge-base --is-ancestor origin/base HEAD || fail "the rebase did not put the work on the new base"
+  git --git-dir="$record" merge-base --is-ancestor origin/base HEAD || fail "the rebase did not put the work on the new base"
   pass "a commit, a new branch, a fetch, a rebase, and a push run in the limit with packed refs"
 }
 
@@ -1168,8 +1095,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_an_accepted_hook_form_starts_in_the_limit
   test_each_other_hook_form_refuses_the_start
   test_the_limit_mounts_the_record_of_its_task_only
-  test_the_git_folder_is_read_only_except_the_commit_parts
-  test_the_git_routes_to_outside_are_closed
+  test_the_session_mounts_only_the_private_record
   test_the_private_record_reads_a_snapshot_of_the_objects
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
@@ -1188,9 +1114,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_a_dangling_start_link_is_refused
   test_a_link_in_a_parent_folder_is_refused
   test_linked_code_is_refused
-  test_a_session_cannot_make_a_link_on_a_git_start_path
-  test_the_limit_keeps_the_git_programs_closed
-  test_the_limit_closes_the_routes_to_outside
+  test_a_session_writes_only_its_private_record
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start

@@ -39,23 +39,9 @@ fm_tenant_launch_message() {
   cat <<'RULES'
 
 Tenant limit: Git rules for this session
-The common Git folder is read-only in this session. Some Git commands cannot write there.
-1. Do not delete a branch or a tag. Do not run git fetch --prune or git remote prune.
-   If one of these is necessary, report it to the lead.
-2. After a conflict in a rebase or a cherry-pick, Git cannot remove CHERRY_PICK_HEAD.
-   First finish the operation with --continue, --skip, or --abort, with exit status 0.
-   Then make sure that these two paths are absent:
-     git rev-parse --git-path rebase-merge
-     git rev-parse --git-path sequencer
-   Make sure that git diff --name-only --diff-filter=U prints nothing.
-   Only then run: rm -f "$(git rev-parse --git-path CHERRY_PICK_HEAD)"
-3. git rebase, git stash, git reset, and git checkout can print an error about packed-refs.lock.
-   This message is expected when the command completes with exit status 0.
-   Confirm with git status and git log that the branch, the commit, and the files are correct.
-4. Push without -u, in this form: git push origin HEAD:refs/heads/<branch>
-   The branch then has no upstream, so give gh pr create the option --head <branch>.
-5. Do not run git submodule init, add, or update. If a submodule is necessary, report it to the lead.
-6. Keep work in commits, not in git stash. The Git logs of this session end with the session.
+This session has its own Git record. Only the branch of this task comes back to the repository.
+Put all your work in commits on that branch.
+A different branch, a stash entry, and a detached HEAD do not come back.
 RULES
 }
 

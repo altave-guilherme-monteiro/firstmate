@@ -37,7 +37,7 @@ The data folder of the task is not a correct place, because the session writes i
 The launcher makes the folder one time, under a temporary name, and then renames it.
 Thus a launcher that stops in the middle leaves no part of it under the real name.
 The next start or cleanup of the task removes a folder that still has the temporary name, because its links keep disk space.
-In the store it writes a copy of `config`, `HEAD`, the refs, and the record of the copy with `HEAD` and `index`.
+In the store it writes a copy of `config`, `hooks`, `HEAD`, the refs, and the record of the copy with `HEAD` and `index`.
 It writes `objects/info/alternates`, which names the place where the limit mounts the snapshot.
 After the first session starts, no program outside opens a file in the store.
 
