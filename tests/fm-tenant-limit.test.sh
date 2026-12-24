@@ -794,6 +794,22 @@ test_cleanup_collects_before_it_examines_the_work() {
   pass "cleanup collects first, keeps the record on a refusal, and removes it when it finishes"
 }
 
+test_a_branch_that_the_session_never_made_is_no_failure() {
+  local out common zero
+  prepare_limited absent
+  zero=$(printf '%040d' 0)
+  run_limited true > /dev/null
+  out=$(collect fm/never-made) || fail "a collect without the branch must pass: $out"
+  assert_equals "$zero none" "$out" "no branch and no work must report nothing"
+  run_limited "git -C $WT switch -q --detach && git -C $WT commit -q --allow-empty -m loose" > /dev/null
+  out=$(collect fm/never-made) || fail "a collect without the branch must pass: $out"
+  assert_equals "$zero detached-head" "$out" "work outside the branch must be named"
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  assert_absent "$common/refs/heads/fm/never-made" "a collect must not make the branch"
+  assert_equals "" "$(find "$common" -name 'tenant-quarantine*')" "the collect must leave no quarantine folder"
+  pass "a branch that the session never made is no failure, and the other work is still named"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1223,6 +1239,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_session_end_collects_and_a_refused_collect_leaves_nothing
   test_the_review_diff_collects_before_it_reads_the_local_branch
   test_cleanup_collects_before_it_examines_the_work
+  test_a_branch_that_the_session_never_made_is_no_failure
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start

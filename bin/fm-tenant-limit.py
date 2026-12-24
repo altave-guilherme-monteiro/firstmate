@@ -40,9 +40,14 @@ EXPORT_SCRIPT = """
 set -eu
 record=$1 copy=$2 branch=$3
 g() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null --git-dir="$record" --work-tree="$copy" "$@"; }
-tip=$(g rev-parse --verify "refs/heads/$branch^{commit}")
+if g rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
+    tip=$(g rev-parse --verify "refs/heads/$branch^{commit}")
+    mine=^refs/heads/$branch
+else
+    tip=$(printf '%040d' 0) mine=
+fi
 known=$(g cat-file --batch-check='%(objectname) %(objecttype)' | awk '$2 == "commit" { print "^" $1 }')
-outside() { printf '%s\\n' "^refs/heads/$branch" $known | g rev-list -n1 "$@" --stdin; }
+outside() { printf '%s\\n' $mine $known | g rev-list -n1 "$@" --stdin; }
 words=
 [ -z "$(outside --branches --tags)" ] || words="$words,other-refs"
 ! g rev-parse -q --verify refs/stash >/dev/null || [ -z "$(outside refs/stash)" ] || words="$words,stash"
@@ -51,7 +56,7 @@ g diff --cached --name-only >/tmp/staged
 ! g diff --name-only | grep -Fxq -f /tmp/staged || words="$words,staged"
 words=${words#,}
 printf '%s\\n%s\\n' "$tip" "${words:-none}"
-printf '%s\\n' "$tip" $known | g pack-objects -q --revs --stdout
+[ -z "$mine" ] || printf '%s\\n' "$tip" $known | g pack-objects -q --revs --stdout
 """
 TENANT_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
@@ -583,6 +588,8 @@ def import_export(arguments: list[str], common: Path, quarantine: Mapping[str, s
             export.stdin.close()
             tip = read_export_line(export.stdout, OBJECT_NAME)
             report = read_export_line(export.stdout, REPORT_LINE)
+            if not tip.strip("0"):
+                return tip, report
             index = guarded_command(common, "index-pack", "--stdin", "--strict", f"--max-input-size={COLLECT_BYTES}")
             subprocess.run(
                 index,
@@ -618,6 +625,8 @@ def collect(folder: Path, worktree: Path, identifier: str, branch: str) -> str:
         try:
             arguments = export_arguments(folder, worktree, record, common, branch)
             tip, report = import_export(arguments, common, quarantine)
+            if not tip.strip("0"):
+                return f"{tip} {report}"
             for packed in sorted((holding / "pack").iterdir(), key=lambda path: path.suffix == ".idx"):
                 os.replace(packed, common / "objects" / "pack" / packed.name)
             git_output(common, "update-ref", f"refs/heads/{branch}", tip, expected or "0" * len(tip))
