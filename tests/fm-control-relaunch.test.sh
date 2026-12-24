@@ -3674,8 +3674,13 @@ test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops(
   cp "$dir/meta-own" "$dir/home/state/$id.meta"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
   printf '%s\n' "$id" > "$dir/own/.fm-secondmate-home"
+  mkdir -p "$dir/own/state"
   grep -v '^kind=\|^mode=' "$dir/meta-own" > "$dir/home/state/$id.meta"
   printf 'kind=secondmate\nmode=secondmate\nhome=%s\n' "$dir/own" >> "$dir/home/state/$id.meta"
+  printf 'scrum_master=%s\n' "$id" >> "$dir/home/config/tenants"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
+  grep -v '^tenant=' "$dir/home/state/$id.meta" > "$dir/meta-unrecorded"
+  cp "$dir/meta-unrecorded" "$dir/home/state/$id.meta"
   assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
   pass "fm-control relaunch: a task that cannot end in the limit refuses before the old agent stops"
 }

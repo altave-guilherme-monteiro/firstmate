@@ -20,6 +20,12 @@ fm_tenant_select() {
     --backend "$backend" --raw "$raw" --account "$account"
 }
 
+fm_tenant_of_task() {
+  local config=$1 kind=$2 id=$3 recorded=$4
+  fm_tenant_configured "$config" || [ -n "$recorded" ] || return 0
+  "$FM_TENANT_LIMIT" name --config "$config/tenants" --kind "$kind" --id "$id" --recorded "$recorded"
+}
+
 fm_tenant_check_task() {
   local tenant=$1 mode=$2 copy=$3
   [ -n "$tenant" ] || return 0

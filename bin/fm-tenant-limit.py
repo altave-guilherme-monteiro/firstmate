@@ -1000,6 +1000,12 @@ def command_select(options: argparse.Namespace) -> int:
     return 0
 
 
+def command_name(options: argparse.Namespace) -> int:
+    tenants = load_tenants(Path(options.config))
+    print(select_tenant(tenants, options.kind, options.id, "", options.recorded))
+    return 0
+
+
 def refuse_open_route(tenant: str) -> NoReturn:
     raise TenantError(
         f"tenant {tenant}: no session starts in the tenant limit at this time, because a route stays open: a link that "
@@ -1050,6 +1056,10 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("config", "kind", "id", "requested", "recorded", "harness", "backend", "raw", "account"):
         select_parser.add_argument(f"--{name}", required=True)
     select_parser.set_defaults(run=command_select)
+    name_parser = commands.add_parser("name", help="Print the tenant of a task record.")
+    for name in ("config", "kind", "id", "recorded"):
+        name_parser.add_argument(f"--{name}", required=True)
+    name_parser.set_defaults(run=command_name)
     check_parser = commands.add_parser("check", help="Refuse a task that cannot end in the limit.")
     for name in ("tenant", "mode", "copy"):
         check_parser.add_argument(f"--{name}", required=True)
