@@ -8,6 +8,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 
+. "${SCRIPT_DIR%/bin}/bin/fm-item-rule-lib.sh"
+
 usage() {
   cat <<'USAGE'
 fm-board-report.sh - read-only board-vs-fleet divergence report.
@@ -17,8 +19,9 @@ a home without a tracker sees zero output from this script. When configured,
 it runs fm-youtrack.sh queries once and reports, per configured query, how
 many matching issues are In Progress and how many are waiting on the
 captain, followed by a DIVERGENCE section covering both directions: a local
-backlog item with no issue reference, and a board issue that is In Progress
-with no matching local task. A read failure (bad token, unreachable host,
+backlog item with no issue reference (not with config/item-rule, where an
+issue is optional), and a board issue that is In Progress with no matching
+local task. A read failure (bad token, unreachable host,
 every configured query failing) is reported as a read failure, distinct from
 a genuinely empty result. Makes no write calls to the tracker.
 USAGE
@@ -62,7 +65,7 @@ printf '%s\n' "$QUERIES" | awk -F'\t' 'tolower($3) ~ /progress/ { printf "BOARD 
 printf '%s\n' "$QUERIES" | awk -F'\t' 'tolower($3) ~ /captain|waiting|review/ { printf "BOARD waiting on captain: %s (%s) %s\n", $1, $4, $5 }'
 
 BACKLOG="$DATA/backlog.md"
-if [ -f "$BACKLOG" ] && [ ! -L "$BACKLOG" ]; then
+if [ -f "$BACKLOG" ] && [ ! -L "$BACKLOG" ] && ! fm_item_rule_on "$CONFIG"; then
   awk '
     /^##[[:space:]]+/ {
       heading=$0

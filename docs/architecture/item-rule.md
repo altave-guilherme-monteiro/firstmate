@@ -1,6 +1,6 @@
 # Item rule
 
-Status: accepted on 2026-12-24. I1 and I2 are built. The rule is off in each home until D17.
+Status: accepted on 2026-12-24. I1, I2, and I3 are built. The rule is off in each home until D17.
 This document is the design of task D16 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the rule "no item, no work" and how a start enforces it.
 [`agent-hierarchy.md`](agent-hierarchy.md#internal-tracker---planned) owns what an item and a task are.

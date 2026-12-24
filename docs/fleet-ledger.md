@@ -20,7 +20,7 @@ Every record carries these members:
 | ------- | --------------------------------------------------------- |
 | `v`     | Record format version, currently `1`                      |
 | `ts`    | Unix time in seconds when the record was written          |
-| `event` | One of the six event names below                          |
+| `event` | One of the seven event names below                        |
 | `task`  | The firstmate task id the record is about                 |
 
 Readers must ignore members and events they do not recognize, so later versions can add them without breaking existing readers.
@@ -35,6 +35,15 @@ Readers must ignore members and events they do not recognize, so later versions 
 | `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
 | `task.finished`    | [the task summary](#taskfinished-members)      | A ship or scout task is cleaned up, immediately before `task.cleaned_up`. |
 | `task.cleaned_up`  | none                                           | The task's worker and local copy were removed. |
+| `task.start_refused` | `answer`, `exit`, `why`                      | The start check refuses or delays a start, so the task has no record. Written only while `config/start-check` also exists. |
+
+`task.start_refused` members: `answer` is `tenant`, `login`, `tools`, `search`, `memory`, or `place`, the name of the answer of the [start check](architecture/start-check.md#record-of-a-start); `exit` is `1` for a refusal and `75` for a delay; `why` is the first line of the refusal, with 300 characters at most.
+For the answer `tenant`, `why` is `the tenant limit refused the start`, because the refusal can name an account folder.
+For the answer `login`, the caller gives the name of the result of the sign-in check: `not-signed-in` or `no-answer`.
+`why` is then `the named account is not signed in` or `the sign-in check did not answer`, and `unknown` for any other value.
+The texts of the other four answers can contain a private path, as status texts can.
+A new attempt that is refused again writes a new event.
+`bin/fm-spawn.sh` does not write this event at this time.
 
 `task.dispatched` members: `kind` is `ship`, `scout`, or `secondmate`; `project` is the project directory name, or `null` for a remote second mate; `harness` names the agent tool; `model` is the requested model, or `null` for the tool's default.
 
@@ -53,7 +62,7 @@ Every member is present, and `null` means that the value is not known.
 | --------- | ----- | ----------------- |
 | `type`    | The worker type, `<type>@v<number>`, from the task record or else the worker contract | No type was given |
 | `tenant`  | Letters, digits, and hyphens, from the task record or else the worker contract | No tenant was given |
-| `item`    | The work item of the worker contract, one line of 200 characters at most without an email address | The task has no item |
+| `item`    | The work item of the worker contract or else the task record, one line of 200 characters at most without an email address | The task has no item |
 | `effort`  | The effort of the last start | The tool used its own default |
 | `machine` | The host name up to the first dot | The host name has an incorrect form |
 | `account` | The [label](configuration.md#account-labels-configaccount-labels) of the account of the recorded [sessions](#sessions-and-tokens), or without a recorded session of the account in the task record | No single label for all of them, or no recorded session and no pinned account |

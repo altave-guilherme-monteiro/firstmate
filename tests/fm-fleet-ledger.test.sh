@@ -186,6 +186,24 @@ test_task_finished_prefers_the_task_record() {
   pass "task.finished takes the task record before the contract, and reads a proof"
 }
 
+test_task_finished_takes_the_item_of_the_record_without_one_in_the_contract() {
+  local name record filter expected
+  while IFS='~' read -r name record filter expected; do
+    finished_case "$name"
+    task_record kind=ship "item=$record"
+    [ "$filter" = no-contract ] || contract_file "$filter"
+    clean_up
+    assert_equals "$expected" "$(finished .item)" "$name"
+  done <<'CASES'
+item-record-only~personal/items/b~no-contract~"personal/items/b"
+item-not-in-contract~personal/items/b~del(.item)~"personal/items/b"
+item-other-contract~personal/items/b~.worker = "other"~"personal/items/b"
+item-in-contract~personal/items/b~.~"work/items/a"
+item-incorrect-record~ask someone@example.com~no-contract~null
+CASES
+  pass "task.finished takes the item of the task record when the contract has none"
+}
+
 test_task_finished_takes_a_result_only_from_a_current_message_of_the_task() {
   local name filter expected
   while IFS='~' read -r name filter expected; do
@@ -318,6 +336,71 @@ test_an_event_after_a_torn_line_starts_on_its_own_line() {
   assert_equals $'task.finished\ntask.cleaned_up' \
     "$(tail -n +2 "$HOME_DIR/state/fleet-ledger.jsonl" | jq -r .event)" "the events after a torn line"
   pass "an event after a torn line starts on its own line"
+}
+
+refused() {
+  in_home "$ROOT/bin/fm-fleet-ledger.sh" start_refused "$TASK" "$@"
+}
+
+refused_case() {
+  local name=$1 ledger=$2 check=$3
+  make_case "$name" "$ledger"
+  [ "$check" = off ] || : > "$HOME_DIR/config/start-check"
+}
+
+assert_usage_error() {
+  local status=0
+  refused "$@" 2>/dev/null || status=$?
+  [ "$status" -eq 2 ] || fail "'$*' must be a usage error, got $status"
+}
+
+test_a_refused_start_writes_one_event() {
+  refused_case refused on on
+  refused memory 75 "deferred: little memory
+a second line" || fail "start_refused failed"
+  [ "$(ledger_rows '[.event, .task, .answer, .exit, .why]')" = \
+    "[\"task.start_refused\",\"$TASK\",\"memory\",75,\"deferred: little memory\"]" ] ||
+    fail "one event with the first line was expected: $(ledger_rows .)"
+  : > "$HOME_DIR/state/fleet-ledger.jsonl"
+  refused tools 1 "$(printf 'x%.0s' $(seq 400))" || fail "start_refused failed"
+  [ "$(ledger_rows '.why | length')" = 300 ] || fail "the reason must have 300 characters at most"
+  pass "a refused start writes one event with the answer, the exit, and the first line"
+}
+
+test_a_refused_login_has_only_a_fixed_text() {
+  refused_case refused-login on on
+  local why
+  for why in not-signed-in no-answer 'error: /accounts/person@example.com gave no answer within 30 s'; do
+    refused login 1 "$why" || fail "start_refused failed for $why"
+  done
+  [ "$(ledger_rows .why)" = '"the named account is not signed in"
+"the sign-in check did not answer"
+"unknown"' ] || fail "a login event must have the text of its named result: $(ledger_rows .)"
+  pass "a refused login writes no account name, and an unknown result stays unknown"
+}
+
+test_a_refused_tenant_writes_no_account_folder() {
+  refused_case refused-tenant on on
+  refused tenant 1 'error: tenant limit: tenant work: the account folder /accounts/person@example.com is on no write= line' ||
+    fail "start_refused failed"
+  [ "$(ledger_rows .why)" = '"the tenant limit refused the start"' ] ||
+    fail "a tenant event must have a fixed text: $(ledger_rows .)"
+  pass "a refused tenant writes no account folder"
+}
+
+test_a_refused_start_writes_nothing_when_off_or_incorrect() {
+  refused_case refused-off off on
+  refused tools 1 why || fail "start_refused without the ledger must succeed"
+  [ ! -e "$HOME_DIR/state/fleet-ledger.jsonl" ] || fail "no flag, no event"
+  refused_case refused-unchecked on off
+  refused tools 1 why || fail "start_refused without the start check must succeed"
+  [ ! -e "$HOME_DIR/state/fleet-ledger.jsonl" ] || fail "no start check, no event"
+  : > "$HOME_DIR/config/start-check"
+  assert_usage_error delivery 1 why
+  assert_usage_error tools 2 why
+  assert_usage_error tools 1 ''
+  [ ! -e "$HOME_DIR/state/fleet-ledger.jsonl" ] || fail "a usage error writes no event"
+  pass "a refused start writes no event when off or incorrect"
 }
 
 test_a_lead_gets_no_task_finished() {
@@ -838,6 +921,7 @@ test_flag_off_writes_nothing
 test_task_finished_records_each_field
 test_task_finished_is_null_without_sources
 test_task_finished_prefers_the_task_record
+test_task_finished_takes_the_item_of_the_record_without_one_in_the_contract
 test_task_finished_takes_a_result_only_from_a_current_message_of_the_task
 test_task_finished_refuses_incorrect_values
 test_a_damaged_source_does_not_stop_the_cleanup
@@ -846,6 +930,10 @@ test_a_read_that_does_not_end_stops_at_the_limit
 test_a_result_from_before_the_last_start_is_not_used
 test_zero_bytes_in_the_record_do_not_hide_the_last_start
 test_an_event_after_a_torn_line_starts_on_its_own_line
+test_a_refused_start_writes_one_event
+test_a_refused_login_has_only_a_fixed_text
+test_a_refused_tenant_writes_no_account_folder
+test_a_refused_start_writes_nothing_when_off_or_incorrect
 test_a_lead_gets_no_task_finished
 test_a_failed_finished_event_does_not_stop_the_cleanup
 test_task_finished_sums_the_tokens_of_the_sessions
