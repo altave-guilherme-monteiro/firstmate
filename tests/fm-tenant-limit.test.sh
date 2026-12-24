@@ -770,6 +770,15 @@ test_the_system_limit_is_refused_where_it_cannot_work() {
   assert_no_system_limit "overlaps" --write "$HOME_DIR"
   assert_no_system_limit "overlaps" --write "$ACCOUNT_DIR/skills"
   assert_no_system_limit "overlaps" --write "$ROOT/bin"
+  for opened in /run /tmp "$HOME" "$(dirname "$HOME")" /; do
+    assert_no_system_limit "systemLimit.write: " --write "$opened"
+  done
+  mkdir -p "$CASE/launch/inner"
+  for opened in "$WT" "$(git -C "$WT" rev-parse --path-format=absolute --git-dir)" "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" "$CASE/launch/inner"; do
+    out=$(run_writes true --write "$opened") && fail "a start with the writable folder $opened must be refused"
+    assert_contains "$out" "which the limit keeps closed" "the refusal of $opened should give its reason: $out"
+  done
+  assert_absent "$ACCOUNT_DIR/projects" "a refused start changes nothing"
   ln -s "$CASE/build" "$ACCOUNT_DIR/session-env"
   assert_no_system_limit "is a symbolic link"
   rm "$ACCOUNT_DIR/session-env"

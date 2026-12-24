@@ -968,14 +968,21 @@ def own_account(value: str) -> Path:
     return account
 
 
+def refuse_opened(folders: Sequence[Path], closed: Sequence[Path]) -> None:
+    for folder in folders:
+        for other in closed:
+            if related(folder, other):
+                raise TenantError(f"systemLimit.write: {folder} overlaps {other}, which the limit keeps closed")
+
+
 def extra_folders(values: Sequence[str], kept: Sequence[Path]) -> tuple[Path, ...]:
     folders = tuple(parse_path(value, "systemLimit.write") for value in values)
     for folder in folders:
         if not folder.is_dir():
             raise TenantError(f"systemLimit.write: not a folder: {folder}")
-        for other in kept:
-            if related(folder, other):
-                raise TenantError(f"systemLimit.write: {folder} overlaps {other}, which the limit keeps closed")
+        if folder == Path("/tmp"):
+            raise TenantError("systemLimit.write: /tmp is a new folder in the limit, so it cannot be listed")
+    refuse_opened(folders, kept)
     return folders
 
 
@@ -984,7 +991,7 @@ def validate_writes(options: argparse.Namespace) -> tuple[Path, tuple[Path, ...]
         raise TenantError("a type that writes the copy needs the Git rule of this limit, which is not built")
     account = own_account(options.account)
     kept = (absolute(options.state), absolute(options.data), absolute(options.code), absolute(options.config), account)
-    folders = extra_folders(options.write, kept)
+    folders = extra_folders(options.write, (*kept, Path("/run"), home_directory() / ".ssh"))
     probe_writes()
     return account, folders
 
@@ -1127,6 +1134,8 @@ def command_run_writes(options: argparse.Namespace) -> int:
     account, folders = validate_writes(options)
     task = task_from(options)
     refuse_links(task.worktree / ".git")
+    git = (git_path(task.worktree, "--git-dir"), git_path(task.worktree, "--git-common-dir"))
+    refuse_opened(folders, (task.worktree, *git, task.launch_dir))
     return run_writes(task, account, folders, options)
 
 

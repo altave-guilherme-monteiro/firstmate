@@ -2678,6 +2678,7 @@ A type that must not write the copy is refused on such a runtime.
 
 The field `"systemLimit": {"write": []}` turns on a system limit for the writes of each typed worker.
 Without the field, the limit is off.
+A task without a type starts without the limit, also when the field is there.
 `write` is a list of more folders that a session can write, each with an absolute path.
 With the limit, all files are read-only, except the folders of the task, those folders, and some parts of the account folder.
 `/tmp` and `/run` are new and empty, and the network stays.
@@ -2689,7 +2690,8 @@ The start is refused before a terminal exists in these cases:
 - The worker runtime is not Claude Code, or the backend is not `tmux`.
 - The account folder is the default folder.
 - The task has the delivery mode `no-mistakes`.
-- A folder of `write` holds or is in the home records, the code, or the account folder.
+- A folder of `write` holds or is in the home records, the code, the account folder, `/run`, or `~/.ssh`, or it is `/tmp` or the home folder of the user.
+- A folder of `write` holds or is in the copy, its Git folders, or the launch folder; this refusal comes after the terminal exists.
 - The host has no `bwrap`, its `bwrap` has special rights, or it can make no user namespace.
 
 A limited session cannot renew its login.
