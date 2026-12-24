@@ -116,7 +116,28 @@ EXIT_SECONDS = 5
 SIGNAL_CODE_BASE = 128
 BUSY_SECONDS = 30
 BUSY_EVENTS = "tenant-busy-events"
-BUSY_SHIM = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {target}\n"
+BUSY_SHIM = r"""line=$*
+case "$record:$line" in
+  "1:"*" --source claude-hook --event user-prompt-submit" | "1:"*" --source claude-hook --event session-end")
+    STATE=$2
+    . "$code/bin/fm-session-lock-lib.sh" >/dev/null 2>&1
+    . "$code/bin/fm-wake-lib.sh" >/dev/null 2>&1
+    path=$("$python" -I -c 'import json, sys; print(json.load(sys.stdin)["transcript_path"])' 2>/dev/null)
+    process=unknown
+    if identity=$(fm_pid_identity "$(fm_harness_ancestry_pids | head -n 1)"); then
+      process=$(printf '%s' "$identity" | cksum)
+      process=${process%% *}
+    fi
+    [ -z "$path" ] || line="$line"$'\t'"$process"$'\t'"$path"
+    ;;
+esac
+printf '%s\n' "$line" >> "$target"
+"""
+SESSION_EVENTS = ("user-prompt-submit", "session-end")
+SESSION_PATTERN = re.compile(r"(/[^\x00\t\n]*)/projects/[^\x00\t\n/]+/[^\x00\t\n/]+\.jsonl")
+PROCESS_PATTERN = re.compile(r"[0-9]+|unknown")
+SESSION_LIST_MAX_BYTES = 262144
+SESSION_LIST_MAX_LINES = 1000
 
 
 class TenantError(Exception):
@@ -606,9 +627,24 @@ def busy_arguments(line: str, task: Task) -> list[str]:
     return words if all(TOKEN_PATTERN.fullmatch(words[place]) for place in (5, 7, 9)) else []
 
 
+def add_once(path: Path, line: str) -> None:
+    descriptor = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(descriptor, "r+b") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            return
+        entry = line.encode()
+        content = stream.read(SESSION_LIST_MAX_BYTES + 1)
+        above = len(content) > SESSION_LIST_MAX_BYTES or content.count(b"\n") > SESSION_LIST_MAX_LINES
+        if not above and entry not in content.split(b"\n"):
+            stream.write(entry + b"\n")
+
+
 class StatusRelay:
-    def __init__(self, task: Task, private: Path) -> None:
+    def __init__(self, task: Task, private: Path, tenant: Tenant, ledger: Path, account: str) -> None:
         self.task = task
+        self.tenant = tenant
+        self.account = account and os.path.normpath(account)
+        self.ledger = ledger
         self.inside = private / "state"
         self.offsets = {name: 0 for name in (self.status_name, BUSY_EVENTS)}
         self.turn = 0
@@ -631,10 +667,31 @@ class StatusRelay:
 
     def copy_busy(self) -> None:
         for line in self.take(BUSY_EVENTS):
-            arguments = busy_arguments(line, self.task)
+            event, _, session = line.partition("\t")
+            arguments = busy_arguments(event, self.task)
             if arguments:
                 script = str(self.task.code / "bin/fm-busy-event.sh")
-                subprocess.run([script, *arguments], capture_output=True, timeout=BUSY_SECONDS, check=False)
+                applied = subprocess.run(
+                    [script, *arguments], stdin=subprocess.DEVNULL, capture_output=True, timeout=BUSY_SECONDS, check=False
+                )
+                if applied.returncode == 0 and session and arguments[7] == "claude-hook" and arguments[9] in SESSION_EVENTS:
+                    self.record_session(arguments[9], session)
+
+    def record_session(self, event: str, session: str) -> None:
+        process, _, path = session.partition("\t")
+        found = SESSION_PATTERN.fullmatch(path)
+        if not (found and PROCESS_PATTERN.fullmatch(process) and os.path.normpath(path) == path and self.ledger.exists()):
+            return
+        if found[1] != self.account:
+            report("the session is not recorded: its path is not in the account folder of this worker")
+            return
+        try:
+            validate_account(self.tenant, found[1])
+            refuse_links(Path(path))
+            if event != "session-end" or Path(path).is_file():
+                add_once(self.task.state / f"{self.task.identifier}.sessions", f"{process}\t{path}")
+        except (OSError, TenantError) as error:
+            report(f"the session is not recorded: {error}")
 
     def copy_turn(self) -> None:
         name = f"{self.task.identifier}.turn-ended"
@@ -684,7 +741,13 @@ def write_tool_shim(folder: Path, harness: str) -> None:
     write_private(folder / harness, text, 0o500)
 
 
-def prepare_private(task: Task, tenant: Tenant, harness: str) -> Path:
+def busy_shim(task: Task, ledger: Path) -> str:
+    words = {"target": str(task.state / BUSY_EVENTS), "code": str(task.code), "python": INNER_PYTHON}
+    settings = "".join(f"{name}={shlex.quote(word)}\n" for name, word in words.items())
+    return f"#!/bin/bash\n{settings}record={int(ledger.exists())}\n{BUSY_SHIM}"
+
+
+def prepare_private(task: Task, tenant: Tenant, harness: str, ledger: Path) -> Path:
     private = task.launch_dir / f"tenant.{os.getpid()}"
     for folder in (private, private / "net", private / "state", private / "state/operational-inbox"):
         folder.mkdir(mode=0o700)
@@ -692,7 +755,7 @@ def prepare_private(task: Task, tenant: Tenant, harness: str) -> Path:
     write_private(private / "policy.json", tool_policy(tenant), 0o400)
     write_git_identity(private / "net" / INNER_GIT_CONFIG.name)
     write_tool_shim(private / "net" / SHIM_DIR, harness)
-    write_private(private / "busy-shim", BUSY_SHIM.format(target=shlex.quote(str(task.state / BUSY_EVENTS))), 0o500)
+    write_private(private / "busy-shim", busy_shim(task, ledger), 0o500)
     return private
 
 
@@ -770,9 +833,10 @@ def bind_in(server: socket.socket, folder: Path) -> None:
         os.close(descriptor)
 
 
-def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], command: str, harness: str) -> int:
-    private = prepare_private(task, tenant, harness)
-    relay = StatusRelay(task, private)
+def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], options: argparse.Namespace) -> int:
+    command, harness, ledger = options.command, options.harness, Path(options.config).with_name("fleet-ledger")
+    private = prepare_private(task, tenant, harness, ledger)
+    relay = StatusRelay(task, private, tenant, ledger, options.account)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         try:
             bind_in(server, private / "net")
@@ -850,7 +914,7 @@ def command_run(options: argparse.Namespace) -> int:
     refuse_links(task.worktree / ".git")
     git = git_mounts(task.worktree)
     validate_task(tenants, tenant, task, git)
-    return run_limited(tenant, task, git, options.command, options.harness)
+    return run_limited(tenant, task, git, options)
 
 
 def command_inner(options: argparse.Namespace) -> int:
@@ -869,6 +933,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("config", "tenant", "harness", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"):
         run_parser.add_argument(f"--{name}", required=True)
     run_parser.add_argument("--visible", action="append", default=[], help="One more file that the session can read.")
+    run_parser.add_argument("--account", default="", help="The account folder of this worker.")
     run_parser.add_argument("command")
     run_parser.set_defaults(run=command_run)
     inner_parser = commands.add_parser("inner", help="Internal: the first process in the limit.")

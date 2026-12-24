@@ -13,6 +13,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [context store](#context-store-configcontext-store), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
+| Checks before a worker start | [Start check](#start-check-configstart-check) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
@@ -608,6 +609,26 @@ The host needs `bwrap` (package `bubblewrap`) and `/usr/bin/python3`.
 In the limit, Git needs HTTPS, and local servers and the terminal tool are not available.
 Secondmate homes inherit the file, because a lead starts workers for both tenants.
 [`bin/fm-tenant-limit.py`](../bin/fm-tenant-limit.py) owns the checks and the limit.
+
+## Start check (config/start-check)
+
+The optional local, gitignored `config/start-check` turns on the start check for the ship and scout starts of this home.
+Only the presence of the file counts.
+Without the file, each start is unchanged.
+Secondmate homes do not inherit the file.
+
+With the file present, `bin/fm-spawn.sh` does these things:
+
+- It refuses a start without the program of the runtime, before it creates a terminal or a copy.
+- It examines the stored login of the default account when the start names no account.
+  A negative result there does not refuse the start: it prints `start check: login unknown:` and the reason.
+  A [named account](#worker-account-pin-configclaude-account-configpi-account) without a login is refused, also without this file.
+- It writes the six answers `tenant`, `login`, `tools`, `search`, `memory`, and `place` into the task record as `start_check=`.
+
+The check examines no other program of the task, and it does no memory search.
+A new start of a present task does not run the check again.
+Delete the file to turn the check off.
+[`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
 
 ## Backlog backend (.tasks.toml / config/backlog-backend)
 
@@ -1497,8 +1518,21 @@ With the file absent nothing changes.
   The lead can still work there, so examine the other computer and the network, and do not start the lead on this computer.
 - A stopped lead on `cursor` or `agy` shows as `down`, but no wake comes, because the watcher cannot start it again.
 - `state/uptime/` holds the daily files, `planned-<name>` for each planned stop, and `alarm-<name>` for each sent alarm.
-  Only `bin/fm-uptime.sh` writes there, so use its `planned` command and never edit a file. The removal of a lead also removes its two marks.
-- No script removes old files of `state/uptime/` now. One lead adds about 50 KB each day, and the reader uses the newest eight files.
+  Only `bin/fm-uptime.sh` and `bin/fm-kpi-note.sh` write there, so use `bin/fm-uptime.sh planned` and never edit a file. The removal of a lead also removes its two marks.
+- One lead adds about 50 KB each day to `state/uptime/`, and the reader uses the newest eight files.
+  The daily note removes files that are more than eight days old. Without the daily note, no script removes them.
+
+The daily KPI note is on only when [`config/context-store`](#context-store-configcontext-store) of the same home also has the line `scope=kpi`.
+
+- After 00:10 local time, the watcher starts `bin/fm-kpi-note.sh daily`. It writes the note `kpi/<date>` of the day before, and of each missed day, seven at most.
+- The note collects the numbers of this home and of each registered lead home.
+  A home gives the numbers of its tasks only with `config/fleet-ledger`.
+- Agent names, machine names, [account labels](#account-labels-configaccount-labels), and skill names go into the note.
+  Do not use the name of a client or a person in them.
+- A value without a source is `unknown`, with the reason. Each value also tells how many homes and records gave no value.
+- `bin/fm-kpi-note.sh write <date>` writes one note again. An `unknown` value, or a value from fewer homes, never replaces a known one.
+  In a note that did not exist, the open decisions are `unknown` when the day ended more than 24 hours ago.
+- `state/uptime/last-note` holds the last completed day, and `note-tried` and `note-failed` hold the last start and the day of the last failure wake.
 
 [`architecture/uptime-signal.md`](architecture/uptime-signal.md) owns the rule for each state and the reasons.
 
@@ -2611,6 +2645,37 @@ The map is home-local and is not inherited by secondmate homes.
 When the file is absent, routing falls back to registry entries that name the site, and treats a site only a project's own docs mention as unconfirmed evidence.
 A malformed line or an unregistered project is an error rather than a guess, and two projects sharing the deciding entry are reported as ambiguous.
 Snapshots and their metadata live under `<home>/.lavish/snapshots/`; `bin/fm-lavish-url.sh` owns the matching order, the snapshot record, and the routing output.
+
+## Worker types (config/worker-types.json)
+
+The optional local, gitignored `config/worker-types.json` turns on worker types.
+A worker type gives a ship or scout its own skills, tools, rules, and write limit.
+Without the file, each start is unchanged, and `--worker-type` is refused.
+A lead home does not inherit it.
+Only the user turns worker types on, in each home, when they write this file.
+A type is no protection for the shell before task T8 of the design.
+A typed session keeps each deny rule and ask rule of the user.
+It keeps each hook of the user that runs before a tool, unless the file selects that one hook by name or place.
+When the user settings have an `env` block, the start is refused until `dropped.env` lists each key name; no value goes into the session.
+[`architecture/worker-types.md`](architecture/worker-types.md) owns the design and the form of the file.
+
+`bin/fm-spawn.sh` and `bin/fm-control.sh <task> relaunch` take the type from these sources, in this order:
+
+1. `--worker-type <type>`, or `--worker-type none`.
+2. The field `type` of the task contract.
+3. The line `worker_type=<type>@v<number>` of the task record.
+
+Only the contract type `worker@v1` and an absent contract type mean no type.
+Each other contract type needs a type folder, and it refuses a different option.
+`--worker-type none` removes the type from the task record and reports that in the status file.
+A later relaunch without the option takes the contract type again.
+When the home has no file and the task record has a type, the task starts without it and reports that.
+
+A start with a type is refused before a terminal exists in these cases: a lead, a tenant, `backend=t3code`, a raw launch command, or a `Skill gate:` line in the instructions.
+A relaunch examines the type before it stops the present agent.
+A worker runtime other than Claude Code has no limit, so it gets the rules as text.
+The task record then keeps `worker_type_limits=text`.
+A type that must not write the copy is refused on such a runtime.
 
 ## Worker contract (config/worker-contract)
 

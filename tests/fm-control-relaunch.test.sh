@@ -31,6 +31,7 @@ set -u
 . "$ROOT/bin/fm-tasks-axi-lib.sh"
 # shellcheck source=tests/rex-fake-fixture.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rex-fake-fixture.sh"
+. "$ROOT/tests/fixtures/fm-fake-claude-lists.sh"
 
 CONTROL="$ROOT/bin/fm-control.sh"
 SPAWN="$ROOT/bin/fm-spawn.sh"
@@ -3629,6 +3630,88 @@ test_away_branch_relaunch_accepts_existing_dispatchable_items() {
   pass "away supervision relaunches existing In-flight and queued items under the saturated fresh-spawn spend cap"
 }
 
+add_typed_ship_task() {
+  local dir=$1 id=$2 name
+  add_ship_task "$dir" "$id" claude
+  echo 'worker_type=back-end@v1' >> "$dir/home/state/$id.meta"
+  mkdir -p "$dir/home/config" "$dir/work" "$dir/asked" "$dir/skills"
+  : > "$dir/work/.credentials.json"
+  printf '%s\n' "$dir/work" > "$dir/home/config/claude-account"
+  for name in ponytail ponytail-review; do
+    mkdir -p "$dir/skills/$name"
+    printf -- '---\nname: %s\n---\ntext\n' "$name" > "$dir/skills/$name/SKILL.md"
+  done
+  jq -n --arg skills "$dir/skills" '{schema: "fm-worker-home.v1",
+    skills: (["ponytail", "ponytail-review"] | map({key: ., value: "\($skills)/\(.)"}) | from_entries)}' \
+    > "$dir/home/config/worker-types.json"
+  printf '[]\n' > "$dir/asked/plugins.json"
+  fm_test_fake_claude_lists "$dir/asked/claude-lists"
+  cat > "$dir/fakebin/claude" <<SH
+if [ "\${1:-}" = auth ]; then [ -f "\${CLAUDE_CONFIG_DIR:-\$HOME/.claude}/.credentials.json" ]; exit; fi
+export FAKE='$dir/asked'
+. '$dir/asked/claude-lists'
+SH
+  chmod +x "$dir/fakebin/claude"
+}
+
+assert_type_refusal_keeps_the_agent() {
+  local dir=$1 id=$2 needle=$3 out rc
+  shift 3
+  cp "$dir/home/state/$id.meta" "$dir/meta-before"
+  out=$(run_control "$dir" "$id" relaunch --note "typed" "$@"); rc=$?
+  expect_code 1 "$rc" "$id: the relaunch must be refused: $out"
+  assert_contains "$out" "$needle" "$id: the refusal gives no reason"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "$id: the refusal came after the old agent stopped"
+  [ ! -s "$dir/fake/literal" ] || fail "$id: the refusal came after lifecycle input"
+  cmp -s "$dir/meta-before" "$dir/home/state/$id.meta" || fail "$id: a refused relaunch changed the task record"
+}
+
+test_relaunch_refuses_a_type_before_the_old_agent_stops() {
+  local dir id=rl-type-refused
+  dir=$(new_case type-refused "$id")
+  add_typed_ship_task "$dir" "$id"
+  printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"only-in-this-account"}]}]}}' \
+    > "$dir/work/settings.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has no decision for 1 entry"
+  printf '{' > "$dir/work/settings.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "a source of the user is damaged or not readable"
+  rm "$dir/work/settings.json"
+  jq -n '{type: "back-end@v1"}' > "$dir/home/data/$id/contract.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "the contract of this task has the type back-end" \
+    --worker-type reviewer
+  rm "$dir/home/data/$id/contract.json"
+  echo 'tenant=personal' >> "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "cannot be used with a tenant"
+  pass "fm-control relaunch: a type that cannot start refuses before the old agent stops"
+}
+
+test_relaunch_keeps_and_removes_the_type() {
+  local dir out rc id=rl-type-kept
+  dir=$(new_case type-kept "$id")
+  add_typed_ship_task "$dir" "$id"
+  out=$(run_control "$dir" "$id" relaunch --note "keep the type"); rc=$?
+  expect_code 0 "$rc" "a relaunch of a typed task must succeed"$'\n'"$out"
+  [ "$(meta_field "$dir" "$id" worker_type)" = back-end@v1 ] || fail "the relaunch lost the type"
+  assert_contains "$(cat "$dir/fake/literal")" "--setting-sources" "the replacement has no options of the type"
+  out=$(run_control "$dir" "$id" relaunch --note "remove the type" --worker-type none); rc=$?
+  expect_code 0 "$rc" "a relaunch that removes the type must succeed"$'\n'"$out"
+  [ -z "$(meta_field "$dir" "$id" worker_type)" ] || fail "none did not remove the type"
+  assert_absent "$dir/home/state/$id.worker-type" "none left the session folder"
+  [ "$(grep -c 'because of --worker-type none' "$dir/home/state/$id.status")" = 1 ] \
+    || fail "the step back is not reported one time"
+  pass "fm-control relaunch: the recorded type stays, and none removes it"
+}
+
+test_worker_type_applies_to_relaunch_only() {
+  local dir out rc id=rl-type-verb
+  dir=$(new_case type-verb "$id")
+  add_ship_task "$dir" "$id" claude
+  out=$(run_control "$dir" "$id" interrupt --worker-type back-end); rc=$?
+  expect_code 1 "$rc" "--worker-type with interrupt must be refused: $out"
+  assert_contains "$out" "--worker-type applies to 'relaunch' only" "the refusal of --worker-type gives no reason"
+  pass "fm-control: --worker-type applies to relaunch only"
+}
+
 test_exit_and_relaunch_remove_the_dialog_file() {
   local dir out rc
   dir=$(new_case dialog-file-exit rl70)
@@ -3792,3 +3875,6 @@ test_herdr_rebind_failure_from_a_plain_shell_names_the_real_cause
 test_relaunch_reverifies_an_already_in_flight_item_instead_of_rewriting_it
 test_relaunch_moves_a_drifted_item_back_in_flight
 test_away_branch_relaunch_accepts_existing_dispatchable_items
+test_worker_type_applies_to_relaunch_only
+test_relaunch_refuses_a_type_before_the_old_agent_stops
+test_relaunch_keeps_and_removes_the_type

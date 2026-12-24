@@ -39,6 +39,7 @@ fm_tenant_wrap() {
   wrapped="$wrapped --state $(shell_quote "$state") --data $(shell_quote "$data")"
   wrapped="$wrapped --worktree $(shell_quote "$worktree") --code $(shell_quote "$code")"
   wrapped="$wrapped --scratch $(shell_quote "$scratch") --launch-dir $(shell_quote "$launch_dir")"
+  wrapped="$wrapped --account $(shell_quote "${CLAUDE_CONFIG_DIR:-}")"
   for path in "$@"; do
     { [ ! -e "$path" ] && [ ! -L "$path" ]; } || wrapped="$wrapped --visible $(shell_quote "$path")"
   done

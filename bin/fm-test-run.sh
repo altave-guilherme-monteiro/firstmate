@@ -486,7 +486,7 @@ family_for_basename() {
     fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
     fm-busy-state.test.sh|fm-capacity.test.sh|fm-capacity-auto.test.sh|fm-lane-vitals.test.sh|\
     fm-machine-guard.test.sh|fm-skill-gate.test.sh|fm-early-stop.test.sh|fm-home-paths.test.sh|\
-    fm-uptime.test.sh|\
+    fm-uptime.test.sh|fm-kpi-note.test.sh|\
     fm-classify-corr-token.test.sh|\
     fm-claude-account-quota.test.sh|fm-codex-account-quota.test.sh|\
     fm-claude-stop-autoarm.test.sh|fm-cursor-harness.test.sh|\
@@ -1475,6 +1475,10 @@ families_for_changed_path() {
     bin/fm-uptime.sh|tests/fixtures/uptime/*)
       printf '%s\n' "__script__:fm-uptime.test.sh"
       ;;
+    bin/fm-kpi-note.sh|bin/fm-kpi-note.jq|tests/fixtures/kpi-note/*)
+      printf '%s\n' "__script__:fm-kpi-note.test.sh"
+      printf '%s\n' "__script__:fm-uptime.test.sh"
+      ;;
     bin/fm-early-stop.sh)
       printf '%s\n' "__script__:fm-early-stop.test.sh"
       ;;
@@ -1681,6 +1685,11 @@ families_for_changed_path() {
       ;;
     tests/fixtures/fm-prepared-defect.sh)
       printf '%s\n' "__script__:fm-proof.test.sh"
+      ;;
+    tests/fixtures/fm-fake-claude-lists.sh)
+      printf '%s\n' "__script__:fm-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-spawn-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-control-relaunch.test.sh"
       ;;
     .agents/skills/quota-array-dispatch/SKILL.md)
       printf '%s\n' pure-contract-unit
