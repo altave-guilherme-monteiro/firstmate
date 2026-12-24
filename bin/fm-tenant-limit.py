@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import fcntl
 import ipaddress
 import json
@@ -18,6 +19,7 @@ import subprocess
 import sys
 import termios
 import threading
+import time
 import tty
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
@@ -138,6 +140,9 @@ SESSION_PATTERN = re.compile(r"(/[^\x00\t\n]*)/projects/[^\x00\t\n/]+/[^\x00\t\n
 PROCESS_PATTERN = re.compile(r"[0-9]+|unknown")
 SESSION_LIST_MAX_BYTES = 262144
 SESSION_LIST_MAX_LINES = 1000
+PR_SET_CHILD_SUBREAPER = 36
+DRAIN_SECONDS = 1
+POLL_SECONDS = 0.2
 TENANT_LIMIT = "tenant limit"
 WRITES_LIMIT = "system limit"
 FRESH_DIRS = (Path("/tmp"), Path("/run"))
@@ -724,9 +729,10 @@ class StatusRelay:
         while not self.stopped.wait(RELAY_SECONDS):
             self.copy_all()
 
-    def stop(self) -> None:
+    def stop(self, before_last_copy: Callable[[], None] = lambda: None) -> None:
         self.stopped.set()
         self.thread.join()
+        before_last_copy()
         self.copy_all()
 
 
@@ -778,10 +784,15 @@ def write_all(descriptor: int, data: bytes) -> None:
         data = data[os.write(descriptor, data):]
 
 
-def relay_terminal(master: int) -> None:
+def relay_terminal(master: int, child: subprocess.Popen[bytes]) -> None:
     sources = [sys.stdin.fileno(), master]
+    drain_end = None
     while True:
-        ready, _, _ = select.select(sources, [], [])
+        if drain_end is None and child.poll() is not None:
+            drain_end = time.monotonic() + DRAIN_SECONDS
+        ready, _, _ = select.select(sources, [], [], POLL_SECONDS)
+        if drain_end is not None and (master not in ready or time.monotonic() > drain_end):
+            return
         if master in ready:
             try:
                 data = os.read(master, BUFFER_SIZE)
@@ -812,7 +823,7 @@ def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str], de
     saved = termios.tcgetattr(outer)
     try:
         tty.setraw(outer)
-        relay_terminal(master)
+        relay_terminal(master, child)
     finally:
         code = finish(child)
         termios.tcsetattr(outer, termios.TCSADRAIN, saved)
@@ -833,6 +844,31 @@ def finish(child: subprocess.Popen[bytes]) -> int:
         child.kill()
         code = child.wait()
     return code if code >= 0 else SIGNAL_CODE_BASE - code
+
+
+def adopt_lost_processes() -> None:
+    if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise TenantError("the host cannot give the limit the processes that a session leaves, so it cannot end them")
+
+
+def child_processes(parent: int) -> list[int]:
+    found = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with suppress(OSError):
+                if int((entry / "stat").read_text(errors="replace").rpartition(")")[2].split()[1]) == parent:
+                    found.append(int(entry.name))
+    return found
+
+
+def end_processes() -> None:
+    while children := child_processes(os.getpid()):
+        for child in children:
+            with suppress(ProcessLookupError):
+                os.kill(child, signal.SIGKILL)
+        for child in children:
+            with suppress(ChildProcessError):
+                os.waitpid(child, 0)
 
 
 def bind_in(server: socket.socket, folder: Path) -> None:
@@ -1098,6 +1134,7 @@ def report_made(task: Task, made: set[str]) -> None:
 def run_writes(task: Task, account: Path, folders: Sequence[Path], options: argparse.Namespace) -> int:
     ledger = Path(options.config) / "fleet-ledger"
     sockets = terminal_sockets(os.environ)
+    adopt_lost_processes()
     make_account_places(account)
     before = unclosed_paths(task, account)
     private = prepare_writes(task, ledger)
@@ -1107,13 +1144,16 @@ def run_writes(task: Task, account: Path, folders: Sequence[Path], options: argp
     try:
         arguments, descriptors = writes_arguments(task, writes_mounts(task, private, account, folders), sockets, options.command)
         relay.thread.start()
-        code = run_command(arguments, writes_environment(os.environ, task.scratch), descriptors)
-        relay.stop()
+        try:
+            code = run_command(arguments, writes_environment(os.environ, task.scratch), descriptors)
+        finally:
+            relay.stop(end_processes)
         made = unclosed_paths(task, account) - before
         if made:
             report_made(task, made)
         return code
     finally:
+        end_processes()
         shutil.rmtree(private, ignore_errors=True)
 
 

@@ -828,6 +828,31 @@ test_the_system_limit_gives_the_session_its_list() {
   pass "a limited session gets its list, and nothing else changes"
 }
 
+test_the_end_of_a_limited_session_ends_each_process() {
+  local out command started
+  prepare_writes ended
+  cp "$ROOT/tests/fixtures/fm-open-bwrap.sh" "$FAKEBIN/bwrap"
+  command="setsid sh -c 'sleep 4; ln -s /etc/hostname $ACCOUNT_DIR/projects/late' </dev/null >/dev/null 2>&1 &
+    setsid sleep 30 &
+    echo ended-first"
+  started=$SECONDS
+  out=$(run_writes "$command") || fail "the session should end normally: $out"
+  assert_contains "$out" ended-first "the session ran"
+  [ $((SECONDS - started)) -lt 15 ] || fail "a background process held the launcher for $((SECONDS - started)) seconds"
+  sleep 5
+  assert_absent "$ACCOUNT_DIR/projects/late" "a process of the session continued after its end"
+  started=$SECONDS
+  out=$(env TMUX="$CASE/tmux.sock,1,0" PATH="$FAKEBIN:$PATH" timeout 25 python3 -I -c \
+    'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' \
+    "$LIMIT" run-writes --harness claude --copy read --kind scout --id limited \
+    --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch" --account "$ACCOUNT_DIR" \
+    -- "setsid sleep 30 & echo in-terminal" < /dev/null 2>&1) || fail "the session in a terminal should end: $out"
+  assert_contains "$out" in-terminal "the session in a terminal ran"
+  [ $((SECONDS - started)) -lt 15 ] || fail "a process that keeps the terminal held the launcher"
+  pass "the end of a limited session ends each of its processes"
+}
+
 test_the_system_limit_holds_in_bwrap() {
   local out script outside
   prepare_writes bwrap-writes
@@ -904,6 +929,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_start_gives_the_account_folder_to_the_limit
   test_the_system_limit_is_refused_where_it_cannot_work
   test_the_system_limit_gives_the_session_its_list
+test_the_end_of_a_limited_session_ends_each_process
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_system_limit_holds_in_bwrap

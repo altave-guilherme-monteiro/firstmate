@@ -592,6 +592,7 @@ This section comes from reading, and the mode with `bwrap` is **not tested**.
 - The start reads the path of the terminal socket from the terminal variables, and it mounts over that socket.
   It refuses the mode when it cannot find the socket.
 - The terminal relay of the tenant limit stays, so the session cannot push input into the terminal.
+- The process list stays, so the launcher takes over each process that loses its parent, and it stops all of them when the session ends.
 
 | Path | Rule in the mode |
 |---|---|
