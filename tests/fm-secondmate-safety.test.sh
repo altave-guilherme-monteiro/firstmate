@@ -2653,6 +2653,80 @@ test_retirement_skips_no_linked_copy_without_a_word() {
   pass "a retirement skips no linked copy without a word"
 }
 
+clone_inside_a_copy() {
+  git clone -q "$2" "$1/vendor/nested" || fail "could not clone inside $1"
+  printf 'vendor/\n' >> "$3/.git/info/exclude"
+}
+
+commit_saved_only_in() {
+  git init -q --bare "$2"
+  lead_git -C "$1" commit -q --allow-empty -m local
+  git -C "$1" remote add aside "$2"
+  git -C "$1" push -q aside HEAD:refs/heads/only
+  git -C "$1" fetch -q aside
+}
+
+test_retirement_examines_the_repositories_inside_a_copy() {
+  local label=$1 root alpha nested line out expected
+  if [ "$label" = stored ]; then
+    make_submodule_lead "inner-$label"
+  else
+    make_standalone_lead "inner-$label"
+  fi
+  root="$TMP_ROOT/unlanded-inner-$label"
+  alpha="$LEAD_SUB/projects/alpha"
+  : > "$LEAD_PARENT/tmux.log"
+  nested="$alpha/vendor/nested"
+  expected="projects/alpha/vendor/nested: commits on no remote"
+  case "$label" in
+    stored)
+      lead_git -C "$alpha/library" commit -q --allow-empty -m local
+      git -C "$alpha" submodule --quiet deinit -f library || fail "$label: could not deinit"
+      expected="projects/alpha/.git/modules/library: commits on no remote"
+      ;;
+    bare)
+      clone_inside_a_copy "$alpha" "$root/beta.git" "$alpha"
+      git init -q --bare "$alpha/vendor/kept.git"
+      lead_git -C "$nested" commit -q --allow-empty -m local
+      git -C "$nested" push -q "$alpha/vendor/kept.git" HEAD:refs/heads/only
+      expected="projects/alpha/vendor/kept.git: commits on no remote"
+      ;;
+    linked)
+      git -C "$alpha" worktree add -q "$root/pool/one" || fail "$label: could not add the linked copy"
+      nested="$root/pool/one/vendor/nested"
+      clone_inside_a_copy "$root/pool/one" "$root/beta.git" "$alpha"
+      lead_git -C "$nested" commit -q --allow-empty -m local
+      expected="pool/one/vendor/nested: commits on no remote"
+      ;;
+    *)
+      clone_inside_a_copy "$alpha" "$root/beta.git" "$alpha"
+      case "$label" in
+        commit) lead_git -C "$nested" commit -q --allow-empty -m local ;;
+        untracked) echo new > "$nested/new.txt"; expected="projects/alpha/vendor/nested: untracked files: new.txt" ;;
+        home-remote) commit_saved_only_in "$nested" "$LEAD_SUB/aside.git" ;;
+        pool-remote)
+          printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$LEAD_PARENT" \
+            > "$LEAD_SUB/.fm-secondmate-parent"
+          line=$(cd "$LEAD_SUB" && pwd -P)
+          line=$(printf '%s' "$line" | git hash-object --stdin)
+          mkdir -p "$root/trees/fm-secondmate/$line"
+          commit_saved_only_in "$nested" "$root/trees/fm-secondmate/$line/aside.git"
+          ;;
+      esac
+      ;;
+  esac
+  case "$label" in
+    clean)
+      out=$(retire_standalone_lead) || fail "inner-$label: the retirement must proceed: $out"
+      [ ! -d "$LEAD_SUB" ] || fail "inner-$label: the home was not removed"
+      ;;
+    pool-remote) TREEHOUSE_ROOT="$root/trees" assert_retirement_refused "inner-$label" "$expected" ;;
+    limit) FM_TEARDOWN_NESTED_SECS=abc assert_retirement_refused "inner-$label" "FM_TEARDOWN_NESTED_SECS must be" ;;
+    *) assert_retirement_refused "inner-$label" "$expected" ;;
+  esac
+  pass "inner-$label: a retirement examines the repositories inside a copy"
+}
+
 test_secondmate_force_teardown_discards_child_work() {
   local home subhome childproj childwt fakebin log
   home="$TMP_ROOT/force-teardown-home"
@@ -3830,6 +3904,11 @@ test_retirement_of_landed_or_forced_standalone_homes_is_unchanged
 test_retirement_examines_the_submodules_of_a_project_copy
 test_retirement_examines_the_linked_copies_of_a_project_copy
 test_retirement_skips_no_linked_copy_without_a_word
+inner_red=''
+for inner_label in clean commit untracked bare stored linked home-remote pool-remote limit; do
+  ( test_retirement_examines_the_repositories_inside_a_copy "$inner_label" ) || inner_red="$inner_red $inner_label"
+done
+[ -z "$inner_red" ] || fail "repositories inside a retired lead's copies:$inner_red"
 test_secondmate_force_teardown_discards_child_work
 test_secondmate_force_teardown_refuses_duplicated_child_slot
 test_secondmate_force_teardown_preserves_child_on_unproven_lock
