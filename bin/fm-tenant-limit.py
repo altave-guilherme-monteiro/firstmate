@@ -4,10 +4,12 @@ from __future__ import annotations
 import argparse
 import fcntl
 import ipaddress
+import itertools
 import json
 import os
 import pwd
 import re
+import resource
 import select
 import shlex
 import shutil
@@ -24,9 +26,33 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import NoReturn
+from typing import IO, NoReturn
 
 SCRIPT = Path(__file__).resolve()
+OBJECT_NAME = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+REPORT_LINE = re.compile(rb"none|(?:other-refs|stash|detached-head|staged)(?:,(?:stash|detached-head|staged))*")
+EXPORT_LINE_BYTES = 128
+COLLECT_BYTES = 1 << 30
+COLLECT_MEMORY = 1 << 30
+COLLECT_SECONDS = 600
+COLLECT_FILES = 200_000
+EXPORT_SCRIPT = """
+set -eu
+record=$1 copy=$2 branch=$3
+g() { git -c core.fsmonitor=false -c core.hooksPath=/dev/null --git-dir="$record" --work-tree="$copy" "$@"; }
+tip=$(g rev-parse --verify "refs/heads/$branch^{commit}")
+known=$(g cat-file --batch-check='%(objectname) %(objecttype)' | awk '$2 == "commit" { print "^" $1 }')
+outside() { printf '%s\\n' "^refs/heads/$branch" $known | g rev-list -n1 "$@" --stdin; }
+words=
+[ -z "$(outside --branches --tags)" ] || words="$words,other-refs"
+! g rev-parse -q --verify refs/stash >/dev/null || [ -z "$(outside refs/stash)" ] || words="$words,stash"
+g symbolic-ref -q HEAD >/dev/null || [ -z "$(outside HEAD)" ] || words="$words,detached-head"
+g diff --cached --name-only >/tmp/staged
+! g diff --name-only | grep -Fxq -f /tmp/staged || words="$words,staged"
+words=${words#,}
+printf '%s\\n%s\\n' "$tip" "${words:-none}"
+printf '%s\\n' "$tip" $known | g pack-objects -q --revs --stdout
+"""
 TENANT_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 SERVER_PATTERN = re.compile(r"[A-Za-z0-9_-]+|https://[A-Za-z0-9.-]+/[A-Za-z0-9._/*-]*")
@@ -390,12 +416,33 @@ def git_path(worktree: Path, name: str) -> Path:
     return Path(result.stdout.strip())
 
 
-def git_output(git_dir: Path, *arguments: str) -> str:
-    command = ["git", "--git-dir", str(git_dir), *arguments]
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    result = subprocess.run(command, capture_output=True, text=True, check=False, env=environment)
+def guarded_command(git_dir: Path, *arguments: str) -> list[str]:
+    settings = ("core.fsmonitor=false", "core.hooksPath=/dev/null", "core.bigFileThreshold=1m", "core.packedGitLimit=256m")
+    options = [word for setting in settings for word in ("-c", setting)]
+    return ["git", *options, "--git-dir", str(git_dir), *arguments]
+
+
+def guarded_environment(extra: Mapping[str, str]) -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")} | dict(extra)
+
+
+def limit_memory() -> None:
+    resource.setrlimit(resource.RLIMIT_AS, (COLLECT_MEMORY, COLLECT_MEMORY))
+
+
+def git_output(git_dir: Path, *arguments: str, extra: Mapping[str, str] | None = None) -> str:
+    result = subprocess.run(
+        guarded_command(git_dir, *arguments),
+        capture_output=True,
+        text=True,
+        check=False,
+        env=guarded_environment(extra or {}),
+        timeout=COLLECT_SECONDS,
+        preexec_fn=limit_memory,
+    )
     if result.returncode != 0:
-        raise TenantError(f"the Git command '{arguments[0]}' failed in {git_dir}: {result.stderr.strip()}")
+        name = next((word for word in arguments if not word.startswith("-")), arguments[0])
+        raise TenantError(f"the Git command '{name}' failed in {git_dir}: {result.stderr.strip()}")
     return result.stdout
 
 
@@ -458,9 +505,134 @@ def private_record(folder: Path, record: Path, common: Path) -> Path:
     folder.parent.mkdir(parents=True, exist_ok=True)
     staging.mkdir()
     complete_record(common, record, staging)
+    started = git_output(common, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads")
+    (staging / "start-refs").write_text(started, encoding="utf-8")
     (staging / "store" / "objects" / "info" / "alternates").write_text(f"{folder / 'objects'}\n", encoding="utf-8")
     staging.rename(folder)
     return folder
+
+
+def refuse_branch(common: Path, worktree: Path, branch: str) -> None:
+    git_output(common, "check-ref-format", f"refs/heads/{branch}")
+    remote = common / "refs" / "remotes" / "origin" / "HEAD"
+    named = remote.read_text(encoding="utf-8").split("refs/remotes/origin/")[-1].strip() if remote.is_file() else ""
+    if branch in {"main", "master", named}:
+        raise TenantError(f"{branch} is a default branch, and a collect does not move it")
+    for block in git_output(common, "worktree", "list", "--porcelain").split("\n\n"):
+        lines = block.splitlines()
+        if f"branch refs/heads/{branch}" in lines and Path(lines[0].removeprefix("worktree ")) != worktree:
+            raise TenantError(f"a different copy has the branch {branch}: {lines[0].removeprefix('worktree ')}")
+
+
+def expected_value(folder: Path, common: Path, branch: str) -> str:
+    accepted = folder / "accepted"
+    if accepted.is_file():
+        expected = accepted.read_text(encoding="utf-8").strip()
+    else:
+        started = (folder / "start-refs").read_text(encoding="utf-8").splitlines()
+        expected = dict(line.split(" ", 1) for line in started).get(branch, "")
+    current = git_output(common, "for-each-ref", "--format=%(objectname)", f"refs/heads/{branch}").strip()
+    if current != expected:
+        raise TenantError(f"a different process moved the branch {branch}, so the collect does not change it")
+    return expected
+
+
+def export_arguments(folder: Path, worktree: Path, record: Path, common: Path, branch: str) -> list[str]:
+    snapshot = folder / "objects"
+    return [
+        find_bwrap(),
+        "--unshare-all",
+        "--die-with-parent",
+        "--new-session",
+        "--clearenv",
+        "--setenv",
+        "PATH",
+        "/usr/bin:/bin",
+        *system_arguments(),
+        *("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"),
+        *("--ro-bind", str(folder / "store"), str(common)),
+        *("--ro-bind", str(snapshot), str(snapshot)),
+        *("--ro-bind", str(worktree), str(worktree)),
+        *("sh", "-c", EXPORT_SCRIPT, "export", str(record), str(worktree), branch),
+    ]
+
+
+def read_export_line(stream: IO[bytes], pattern: re.Pattern[bytes]) -> str:
+    line = stream.readline(EXPORT_LINE_BYTES)
+    if not line.endswith(b"\n") or not pattern.fullmatch(line[:-1]):
+        raise TenantError("the export from the private record does not have the expected form")
+    return line[:-1].decode("ascii")
+
+
+def refuse_many_files(common: Path, tip: str, quarantine: Mapping[str, str]) -> None:
+    command = guarded_command(common, "ls-tree", "-r", "--name-only", tip)
+    with subprocess.Popen(command, stdout=subprocess.PIPE, env=guarded_environment(quarantine)) as listing:
+        count = sum(1 for _ in itertools.islice(listing.stdout or (), COLLECT_FILES + 1))
+        listing.kill()
+    if count > COLLECT_FILES:
+        raise TenantError(f"the tip has more than {COLLECT_FILES} files, so the collect does not accept it")
+
+
+def import_export(arguments: list[str], common: Path, quarantine: Mapping[str, str]) -> tuple[str, str]:
+    known = git_output(common, "for-each-ref", "--format=%(objectname)")
+    with subprocess.Popen(
+        arguments, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, preexec_fn=limit_memory
+    ) as export:
+        try:
+            export.stdin.write(known.encode("ascii"))
+            export.stdin.close()
+            tip = read_export_line(export.stdout, OBJECT_NAME)
+            report = read_export_line(export.stdout, REPORT_LINE)
+            index = guarded_command(common, "index-pack", "--stdin", "--strict", f"--max-input-size={COLLECT_BYTES}")
+            subprocess.run(
+                index,
+                stdin=export.stdout,
+                stdout=subprocess.DEVNULL,
+                check=True,
+                env=guarded_environment(quarantine),
+                timeout=COLLECT_SECONDS,
+                preexec_fn=limit_memory,
+            )
+            if export.wait(timeout=COLLECT_SECONDS) != 0:
+                raise TenantError("the export from the private record failed")
+        finally:
+            export.kill()
+    git_output(common, "rev-list", "--objects", "--quiet", tip, "--not", "--all", extra=quarantine)
+    refuse_many_files(common, tip, quarantine)
+    return tip, report
+
+
+def collect(folder: Path, worktree: Path, identifier: str, branch: str) -> str:
+    record, common = linked_git(worktree)
+    with (folder / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        refuse_branch(common, worktree, branch)
+        expected = expected_value(folder, common, branch)
+        holding = common / f"tenant-quarantine.{identifier}"
+        shutil.rmtree(holding, ignore_errors=True)
+        (holding / "pack").mkdir(parents=True)
+        quarantine = {
+            "GIT_OBJECT_DIRECTORY": str(holding),
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(common / "objects"),
+        }
+        try:
+            arguments = export_arguments(folder, worktree, record, common, branch)
+            tip, report = import_export(arguments, common, quarantine)
+            for packed in sorted((holding / "pack").iterdir(), key=lambda path: path.suffix == ".idx"):
+                os.replace(packed, common / "objects" / "pack" / packed.name)
+            git_output(common, "update-ref", f"refs/heads/{branch}", tip, expected or "0" * len(tip))
+        finally:
+            shutil.rmtree(holding, ignore_errors=True)
+        (folder / "accepted").write_text(f"{tip}\n", encoding="utf-8")
+        git_output(record, f"--work-tree={worktree}", "symbolic-ref", "HEAD", f"refs/heads/{branch}")
+        git_output(record, f"--work-tree={worktree}", "read-tree", tip)
+    return f"{tip} {report}"
+
+
+def command_collect(options: argparse.Namespace) -> int:
+    folder = absolute(options.state) / "tenant-git" / options.id
+    print(collect(folder, absolute(options.worktree), options.id, options.branch))
+    return 0
 
 
 def linked_git(copy: Path) -> tuple[Path, Path]:
@@ -1115,6 +1287,10 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--visible", action="append", default=[], help="One more file that the session can read.")
     run_parser.add_argument("command")
     run_parser.set_defaults(run=command_run)
+    collect_parser = commands.add_parser("collect", help="Bring the branch of a task back from its private record.")
+    for name in ("state", "id", "worktree", "branch"):
+        collect_parser.add_argument(f"--{name}", required=True)
+    collect_parser.set_defaults(run=command_collect)
     inner_parser = commands.add_parser("inner", help="Internal: the first process in the limit.")
     inner_parser.add_argument("--mounted", action="append", default=[], help="Device, file number, and path of a mount.")
     inner_parser.add_argument("command")

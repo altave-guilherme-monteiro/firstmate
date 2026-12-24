@@ -690,6 +690,40 @@ test_a_session_writes_only_its_private_record() {
   pass "a session writes only its private record, and the shared repository does not change"
 }
 
+collect() {
+  env PATH="$FAKEBIN:$PATH" "$LIMIT" collect --state "$HOME_DIR/state" --id limited --worktree "$WT" --branch "$1" 2>&1
+}
+
+test_the_collect_brings_only_the_branch_back() {
+  local out branch=wt-collect tip other
+  prepare_limited collect
+  out=$(run_limited "echo one > $WT/one && git -C $WT add one && git -C $WT commit -qm one && git -C $WT branch side && echo done") \
+    || fail "the session failed: $out"
+  out=$(collect "$branch") || fail "the collect failed: $out"
+  tip=$(git --git-dir="$HOME_DIR/state/tenant-git/limited/store" rev-parse "$branch")
+  assert_equals "$tip none" "$out" "the collect gives the tip and the report"
+  assert_equals "$tip" "$(git -C "$WT" rev-parse "$branch")" "the branch must come back"
+  assert_equals "" "$(git -C "$WT" status --porcelain)" "the record of the copy must show the new commit as clean"
+  ! git -C "$WT" rev-parse -q --verify refs/heads/side > /dev/null || fail "only the branch of the task comes back"
+  git -C "$WT" fsck --connectivity-only > /dev/null 2>&1 || fail "the shared repository must stay complete"
+  out=$(collect "$branch") || fail "a second collect with no new work must pass: $out"
+  run_limited "git -C $WT commit -q --amend -m amended" > /dev/null
+  out=$(collect "$branch") || fail "an amended commit must come back: $out"
+  run_limited "git -C $WT branch side2 && git -C $WT commit -q --allow-empty -m two && echo two > $WT/one && git -C $WT stash -q" > /dev/null
+  out=$(collect "$branch") || fail "the collect failed: $out"
+  assert_contains "$out" stash "the report must name a stash entry: $out"
+  other=$(git -C "$WT" -c user.name=t -c user.email=t@example.com commit-tree -m other "$branch^{tree}")
+  git -C "$WT" update-ref "refs/heads/$branch" "$other"
+  run_limited "git -C $WT commit -q --allow-empty -m three" > /dev/null
+  out=$(collect "$branch") && fail "a branch that a different process moved must be refused"
+  assert_equals "$other" "$(git -C "$WT" rev-parse "$branch")" "a refused collect must not move the branch"
+  assert_equals "" "$(find "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" -name 'tenant-quarantine*')" \
+    "a refused collect must leave no quarantine folder"
+  out=$(collect main) && fail "the default branch must be refused"
+  assert_contains "$out" "default branch" "the refusal gives no reason: $out"
+  pass "the collect brings back only the branch of the task, with the expected old value"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1115,6 +1149,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_a_link_in_a_parent_folder_is_refused
   test_linked_code_is_refused
   test_a_session_writes_only_its_private_record
+  test_the_collect_brings_only_the_branch_back
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start
