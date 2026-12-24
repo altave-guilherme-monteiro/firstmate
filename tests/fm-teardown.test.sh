@@ -6488,6 +6488,12 @@ test_a_local_remote_counts_only_when_its_data_stays() {
       aside="$case_dir/link/../aside.git"
       ;;
     broken) git init -q --bare "$aside" ;;
+    percent)
+      git init -q --bare "$case_dir/%61b.git"
+      git init -q --bare "$case_dir/tasktmp/ab.git"
+      ln -s "$case_dir/tasktmp/ab.git" "$case_dir/ab.git"
+      aside="file://$case_dir/%61b.git"
+      ;;
   esac
   git -C "$inner" remote add aside "$aside"
   git -C "$inner" push -q aside HEAD:refs/heads/second
@@ -6530,7 +6536,7 @@ done
 for inside_label in task-temp state launch pool-slot; do
   run_inside_case test_a_remote_in_a_folder_that_cleanup_deletes_does_not_save "$inside_label"
 done
-for inside_label in kept-git-file kept-linked git-file linked alternates objects-link parent broken; do
+for inside_label in kept-git-file kept-linked git-file linked alternates objects-link parent broken percent; do
   run_inside_case test_a_local_remote_counts_only_when_its_data_stays "$inside_label"
 done
 [ -z "$inside_red" ] || fail "red cases for repositories inside the copy:$inside_red"
