@@ -3934,6 +3934,64 @@ START_CHECK_ON=0
 if [ -e "$CONFIG/start-check" ] && [ "$KIND" != secondmate ] && [ "$RELAUNCH" -eq 0 ]; then
   START_CHECK_ON=1
 fi
+START_SEARCH_LIMIT_SECS=10
+START_CHECK_CONTRACT=
+START_CHECK_ITEM=
+START_CHECK_SEARCH=
+
+start_check_contract() {
+  local file="$DATA/$ID/contract.json" contract
+  [ -f "$file" ] && fm_contract_target_ok "$file" 2>/dev/null &&
+    contract=$(cat -- "$file") && fm_contract_checked "$contract" "$ID" 2>/dev/null
+}
+
+start_check_item_tenant() {
+  local folder=${START_CHECK_ITEM%%/*}
+  [ -n "$TENANT" ] && [ "$folder" != "$TENANT" ] || return 0
+  case "$folder" in
+    work | personal) ;;
+    *) return 0 ;;
+  esac
+  start_say "error: item $(fm_item_shown "$START_CHECK_ITEM") belongs to tenant $folder, but this start has --tenant $TENANT"
+  return 1
+}
+
+start_check_search() {
+  local tenant=$TENANT goal keys refusal status=0
+  [ -e "$CONFIG/context-store" ] || { printf 'off|this home has no context store\n'; return 0; }
+  [ -n "$START_CHECK_CONTRACT" ] || { printf 'off|this task has no contract\n'; return 0; }
+  [ -n "$tenant" ] || tenant=${START_CHECK_ITEM%%/*}
+  case "$tenant" in
+    work | personal) ;;
+    *) printf 'off|this start has no tenant and no item\n'; return 0 ;;
+  esac
+  goal=$(jq -r '.task.goal' <<<"$START_CHECK_CONTRACT") || return 1
+  keys=$(FM_HOME=$FM_HOME FM_CONFIG_OVERRIDE=$CONFIG \
+    fm_run_timed "$START_SEARCH_LIMIT_SECS" "$SCRIPT_DIR/fm-context.sh" search "$tenant" "$goal") || status=$?
+  case "$status" in
+    0) ;;
+    3) printf 'off|the context store has no folder of this tenant\n'; return 0 ;;
+    *) printf 'unknown|the memory search did not answer\n'; return 0 ;;
+  esac
+  refusal=$(jq -r --arg keys "$keys" '
+    (($keys | split("\n") | map(select(. != ""))) - ((.memory // {}) | keys)) as $missing
+    | select($missing != [])
+    | ($missing | length) as $count
+    | "error: the memory search gives \($count) result\(if $count == 1 then "" else "s" end) without an answer in contract.json: \($missing | join(" "))"
+  ' <<<"$START_CHECK_CONTRACT") || return 1
+  [ -z "$refusal" ] || { printf '%s\n' "$refusal" >&2; return 1; }
+  printf 'yes\n'
+}
+
+if [ "$START_CHECK_ON" -eq 1 ]; then
+  START_CHECK_CONTRACT=$(start_check_contract) || START_CHECK_CONTRACT=
+  if [ "$ITEM_SET" -eq 1 ]; then
+    START_CHECK_ITEM=$ITEM_ARG
+  elif [ -n "$START_CHECK_CONTRACT" ]; then
+    START_CHECK_ITEM=$(jq -r '.item // empty' <<<"$START_CHECK_CONTRACT") || exit 1
+  fi
+  start_check_item_tenant || { START_ANSWER=tenant; exit 1; }
+fi
 
 start_check_program() {
   case "$HARNESS" in
@@ -4784,6 +4842,8 @@ else
 fi
 if [ "$START_CHECK_ON" -eq 1 ]; then
   START_CHECK_TOOLS=$(start_run start_check_tools) || { START_ANSWER=tools; exit 1; }
+  START_CHECK_SEARCH=$(start_check_search) ||
+    { START_ANSWER=search; START_WHY='the memory search has results without an answer'; exit 1; }
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   git -C "$PROJ_ABS" rev-parse --git-dir >/dev/null 2>&1 &&
@@ -4942,7 +5002,7 @@ start_check_record() {
   [ -z "$TENANT" ] || tenant=yes
   jq -cn --argjson at "$(date +%s)" --argjson tools "$START_CHECK_TOOLS" \
     --arg tenant "$tenant" --arg login "$START_CHECK_LOGIN" \
-    --arg search 'off|this start has no memory search' \
+    --arg search "$START_CHECK_SEARCH" \
     --arg memory "$(start_check_memory)" --arg place "$(start_check_place)" '
     def answer: split("|") | if .[1] then {state: .[0], why: .[1]} else {state: .[0]} end;
     {schema: "fm-start-check.v1", at: $at, answers: {

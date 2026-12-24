@@ -480,6 +480,217 @@ test_a_start_that_publishes_nothing_needs_no_publish_program() {
   pass "a start that publishes nothing needs no publish program"
 }
 
+SEARCH_GOAL='repair the zebrafile lockfile'
+
+tenant_case() {
+  refusal_case "$1"
+  cp "$ROOT/tests/fixtures/fm-open-bwrap.sh" "$FAKEBIN/bwrap"
+  chmod +x "$FAKEBIN/bwrap"
+  printf '%s\n' '[personal]' 'scrum_master=personal-scrum-master' "write=$CASE/account" "tool=$FAKEBIN" \
+    >"$HOME_DIR/config/tenants"
+}
+
+add_note() {
+  mkdir -p "$(dirname "$CASE/store/$1.md")"
+  printf '%s\n' "$2" >"$CASE/store/$1.md"
+}
+
+make_store() {
+  mkdir -p "$CASE/store"
+  git -C "$CASE/store" init -q
+  printf 'path=%s\nscope=personal\n' "$CASE/store" >"$HOME_DIR/config/context-store"
+}
+
+add_store_notes() {
+  make_store
+  add_note personal/items/old-repair 'repair of the zebrafile'
+  add_note personal/facts/lockfile 'the lockfile'
+  add_note personal/facts/zebrafile 'the zebrafile'
+  add_note work/facts/zebrafile 'repair the zebrafile lockfile'
+}
+
+store_case() {
+  tenant_case "$1"
+  add_store_notes
+}
+
+task_with_contract() {
+  local id=$1 memory=$2 item=${3:-}
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  jq -n --arg worker "$id" --arg goal "$SEARCH_GOAL" --argjson memory "$memory" --arg item "$item" \
+    '{schema: "fm-contract.v1", version: 1, worker: $worker, type: "back-end@v1",
+      task: {goal: $goal, source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"},
+      delivery: "pr", memory: $memory} + (if $item == "" then {} else {item: $item} end)' \
+    >"$HOME_DIR/data/$id/contract.json"
+}
+
+assert_search_state() {
+  local id=$1 state=$2 record
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e --arg state "$state" \
+    '.answers.search | .state == $state and ((.why // "" | length > 0) == ($state != "yes"))' >/dev/null ||
+    fail "the search answer must be $state: $record"
+}
+
+assert_started_with_search() {
+  local id=$1 state=$2 out rc
+  out=$(spawn_ship "$id" --tenant personal); rc=$?
+  expect_code 0 "$rc" "the start must succeed: $out"
+  assert_search_state "$id" "$state"
+  STARTED=$out
+}
+
+test_a_result_without_an_answer_refuses_the_start() {
+  local out rc id=search-missing text
+  store_case search-missing
+  task_with_contract "$id" '{"personal/items/old-repair": "used"}'
+  text='error: the memory search gives 2 results without an answer in contract.json: personal/facts/lockfile personal/facts/zebrafile'
+  out=$(spawn_ship "$id" --tenant personal); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_contains "$out" "$text" "the refusal must name each result without an answer"
+  assert_no_terminal_and_no_copy "$id"
+  assert_absent "$HOME_DIR/data/$id/launch-brief.md" "a refused start writes no launch brief"
+  assert_one_refused_event "$id" search 1 'the memory search has results without an answer'
+  assert_not_contains "$(refused_events)" "lockfile" "the event must hold no name or text of a note"
+  pass "a result without an answer refuses the start"
+}
+
+test_without_a_tenant_file_the_search_uses_the_folder_of_the_item() {
+  local out rc id=search-item-folder
+  refusal_case search-item-folder
+  add_store_notes
+  task_with_contract "$id" '{"personal/items/old-repair": "used"}' personal/items/a
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_contains "$out" \
+    'error: the memory search gives 2 results without an answer in contract.json: personal/facts/lockfile personal/facts/zebrafile' \
+    "the search must use the folder of the item"
+  assert_no_terminal_and_no_copy "$id"
+  pass "without config/tenants the search uses the folder of the item"
+}
+
+test_without_a_tenant_and_without_an_item_the_search_is_off() {
+  local out rc id=search-no-item record
+  refusal_case search-no-item
+  add_store_notes
+  task_with_contract "$id" '{}'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "the start must succeed: $out"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" |
+    jq -e '.answers.search == {state: "off", why: "this start has no tenant and no item"}' >/dev/null ||
+    fail "the search must be off without a tenant and an item: $record"
+  pass "without a tenant and without an item the search is off"
+}
+
+test_answers_for_all_results_permit_the_start() {
+  local id=search-answered
+  store_case search-answered
+  task_with_contract "$id" '{"personal/items/old-repair": "used", "personal/facts/lockfile": "not related",
+    "personal/facts/zebrafile": "used", "personal/facts/more": "not related"}'
+  assert_started_with_search "$id" yes
+  pass "an answer for each result permits the start"
+}
+
+test_a_search_without_results_is_yes() {
+  local id=search-empty
+  tenant_case search-empty
+  make_store
+  add_note personal/facts/other 'nothing of the task'
+  task_with_contract "$id" '{}'
+  assert_started_with_search "$id" yes
+  pass "a search without results is yes"
+}
+
+test_a_damaged_store_does_not_refuse_the_start() {
+  local id=search-damaged
+  store_case search-damaged
+  rm -rf -- "$CASE/store/.git"
+  task_with_contract "$id" '{}'
+  assert_started_with_search "$id" unknown
+  assert_contains "$STARTED" "start check: search unknown:" "the lead must see the reason"
+  pass "a damaged store does not refuse the start"
+}
+
+test_a_store_without_an_answer_does_not_hold_the_start() {
+  local id=search-hangs real began
+  store_case search-hangs
+  real=$(command -v git)
+  printf '#!/usr/bin/env bash\ncase "$*" in *%q*) exec sleep 120 ;; esac\nexec %q "$@"\n' \
+    "$CASE/store" "$real" >"$FAKEBIN/git"
+  chmod +x "$FAKEBIN/git"
+  task_with_contract "$id" '{}'
+  began=$SECONDS
+  assert_started_with_search "$id" unknown
+  [ $((SECONDS - began)) -lt 90 ] || fail "the start waited for the store"
+  pass "a store without an answer does not hold the start"
+}
+
+test_a_store_without_the_folder_of_the_tenant_is_off() {
+  local id=search-no-folder
+  tenant_case search-no-folder
+  make_store
+  add_note work/facts/zebrafile 'the zebrafile'
+  task_with_contract "$id" '{}'
+  assert_started_with_search "$id" off
+  pass "a store without the folder of the tenant is off"
+}
+
+test_a_home_without_a_context_store_starts_as_before() {
+  local id=search-no-store
+  tenant_case search-no-store
+  task_with_contract "$id" '{}' personal/items/a
+  assert_started_with_search "$id" off
+  assert_not_contains "$STARTED" "memory search" "a home without a store must get no new text"
+  pass "a home without config/context-store starts as before"
+}
+
+test_a_task_without_a_contract_runs_no_search() {
+  local id=search-no-contract
+  store_case search-no-contract
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  assert_started_with_search "$id" off
+  pass "a task without a contract runs no search"
+}
+
+test_a_home_without_the_start_check_runs_no_search() {
+  local out rc id=search-check-off
+  store_case search-check-off
+  rm -- "$HOME_DIR/config/start-check"
+  task_with_contract "$id" '{}' work/items/a
+  out=$(spawn_ship "$id" --tenant personal); rc=$?
+  expect_code 0 "$rc" "without config/start-check, a start is as before: $out"
+  assert_no_grep "start_check=" "$HOME_DIR/state/$id.meta" "without the file, the record has no start check"
+  pass "a home without config/start-check runs no search and no comparison"
+}
+
+assert_item_of_the_other_tenant_is_refused() {
+  local id=$1 out rc
+  shift
+  out=$(spawn_ship "$id" --tenant personal "$@"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_contains "$out" "error: item work/items/a belongs to tenant work, but this start has --tenant personal" \
+    "the refusal must name the item and both tenants"
+  assert_no_terminal_and_no_copy "$id"
+  assert_one_refused_event "$id" tenant 1 "the tenant limit refused the start"
+}
+
+test_a_contract_item_of_the_other_tenant_is_refused() {
+  local id=item-contract
+  tenant_case item-contract
+  task_with_contract "$id" '{}' work/items/a
+  assert_item_of_the_other_tenant_is_refused "$id"
+  pass "a contract item of the other tenant is refused"
+}
+
+test_an_item_option_of_the_other_tenant_is_refused() {
+  local id=item-option
+  tenant_case item-option
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  assert_item_of_the_other_tenant_is_refused "$id" --item work/items/a
+  pass "an item option of the other tenant is refused"
+}
+
 test_a_refused_tool_answer_writes_one_event
 test_a_refused_sign_in_writes_its_named_result
 test_a_sign_in_check_without_an_answer_writes_its_named_result
@@ -509,5 +720,18 @@ test_a_permitted_start_records_all_six_answers
 test_a_typed_start_gets_the_same_start_check
 test_a_lane_budget_without_a_machine_guard_records_unknown_memory
 test_an_account_without_a_name_and_without_a_login_is_unknown_and_starts
+test_a_result_without_an_answer_refuses_the_start
+test_answers_for_all_results_permit_the_start
+test_a_search_without_results_is_yes
+test_a_damaged_store_does_not_refuse_the_start
+test_a_store_without_an_answer_does_not_hold_the_start
+test_a_store_without_the_folder_of_the_tenant_is_off
+test_a_home_without_a_context_store_starts_as_before
+test_a_task_without_a_contract_runs_no_search
+test_a_home_without_the_start_check_runs_no_search
+test_a_contract_item_of_the_other_tenant_is_refused
+test_an_item_option_of_the_other_tenant_is_refused
+test_without_a_tenant_file_the_search_uses_the_folder_of_the_item
+test_without_a_tenant_and_without_an_item_the_search_is_off
 
 echo "# all fm-start-check tests passed"
