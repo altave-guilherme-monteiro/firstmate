@@ -834,7 +834,7 @@ Each commit of the [prepared defect](../architecture/proof-check.md#prepared-def
 A third session had the same contract, no tool, and the instruction to repeat one word.
 Its end was refused three times and was then permitted, and the status file got `blocked [key=contract-check]`.
 
-This is also a live proof of the end command of a [worker contract](../architecture/worker-contract.md): a refused worker sent a message from the text of the refusal and ended.
+This is also a live proof of the end command of a [worker contract](../architecture/worker-contract.md): a reviewer whose end was refused wrote its proof, sent it, and ended.
 
 Not verified:
 
@@ -855,10 +855,12 @@ FM_CONTRACT_CHECK_LIVE_E2E=1 bash tests/fm-contract-check-live-e2e.test.sh
 | Case | Ends of the turn | Status file |
 |---|---|---|
 | A worker with no tool that sends no message | Refused three times, then permitted | `blocked [key=contract-check]` |
-| A worker that sends the message of the refusal | Refused, then permitted | The line of that message, and no `key=contract-check` |
+| A worker that gets a `blocked` message in its instructions and sends it with the command of the refusal | Refused, then permitted | The line of that message, and no `key=contract-check` |
 
+The second `ok` line says "from the refusal", but the refusal gives only the command.
+The run thus does not prove that a worker can write a valid message from the refusal.
 The second case runs Claude Code with `--dangerously-skip-permissions`, in a temporary copy.
-No home is turned on.
+No live home is used.
 
 Not verified: a second run, another model, and another runtime.
 
