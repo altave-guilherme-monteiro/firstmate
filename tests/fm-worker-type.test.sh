@@ -768,6 +768,8 @@ test_a_hook_of_the_user_before_a_tool_stays() {
   done
   assert_grep "guard-example, guard@example:plug-example, local-example, scan-example" "$H/home/state/t1.status" \
     "the start does not print the names of the hooks"
+  [ "$(jq -r '.PreToolUse | length' "$SESSION/kept-hooks.json")" = 4 ] \
+    || fail "the session folder does not list the kept hooks without the start hooks: $(cat "$SESSION/kept-hooks.json")"
   home_set '.dropped.preToolUse = ["scan-example", "guard@example:plug-example"]'
   assert_built
   assert_not_contains "$(session_guards)" scan-example.sh "a hook removed by name is in the session"

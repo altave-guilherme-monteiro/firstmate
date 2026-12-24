@@ -26,6 +26,45 @@ fm_tenant_programs() {
   "$FM_TENANT_LIMIT" programs --config "$config/tenants" --tenant "$tenant" -- "$@"
 }
 
+fm_tenant_of_task() {
+  local config=$1 kind=$2 id=$3 recorded=$4
+  fm_tenant_configured "$config" || [ -n "$recorded" ] || return 0
+  "$FM_TENANT_LIMIT" name --config "$config/tenants" --kind "$kind" --id "$id" --recorded "$recorded"
+}
+
+fm_tenant_check_task() {
+  local tenant=$1 mode=$2 copy=$3
+  [ -n "$tenant" ] || return 0
+  "$FM_TENANT_LIMIT" check --tenant "$tenant" --mode "$mode" --copy "$copy"
+}
+
+fm_tenant_launch_message() {
+  local tenant=$1 brief=$2
+  cat -- "$brief" || return 1
+  [ -n "$tenant" ] || return 0
+  cat <<'RULES'
+
+Tenant limit: Git rules for this session
+The common Git folder is read-only in this session. Some Git commands cannot write there.
+1. Do not delete a branch or a tag. Do not run git fetch --prune or git remote prune.
+   If one of these is necessary, report it to the lead.
+2. After a conflict in a rebase or a cherry-pick, Git cannot remove CHERRY_PICK_HEAD.
+   First finish the operation with --continue, --skip, or --abort, with exit status 0.
+   Then make sure that these two paths are absent:
+     git rev-parse --git-path rebase-merge
+     git rev-parse --git-path sequencer
+   Make sure that git diff --name-only --diff-filter=U prints nothing.
+   Only then run: rm -f "$(git rev-parse --git-path CHERRY_PICK_HEAD)"
+3. git rebase, git stash, git reset, and git checkout can print an error about packed-refs.lock.
+   This message is expected when the command completes with exit status 0.
+   Confirm with git status and git log that the branch, the commit, and the files are correct.
+4. Push without -u, in this form: git push origin HEAD:refs/heads/<branch>
+   The branch then has no upstream, so give gh pr create the option --head <branch>.
+5. Do not run git submodule init, add, or update. If a submodule is necessary, report it to the lead.
+6. Keep work in commits, not in git stash. The Git logs of this session end with the session.
+RULES
+}
+
 fm_tenant_refuse_remote() {
   local config=$1 registry=$2 id=$3
   fm_tenant_configured "$config" || return 0

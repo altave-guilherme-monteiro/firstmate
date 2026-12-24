@@ -411,6 +411,7 @@ These two facts come from the code of `bin/fm-spawn.sh` and were not run.
 | `rules.md` | `shared.md`, `instructions.md`, the rules of the home, the missing skills, and the project skills that are off | `--append-system-prompt-file` |
 | `settings.json` | Session keys, hooks, and limits | `--settings` |
 | `skills.txt` | The skills that the runtime reported | Read by `skill-gate` |
+| `kept-hooks.json` | The `PreToolUse` hooks of the user, the home, and the plugins, without the hooks of the start script | Read by the tenant limit |
 
 The start adds three options: `--setting-sources project`, `--tools=<list>`, and `--strict-mcp-config`, which loads no connector.
 
@@ -640,7 +641,19 @@ Together, the session would thus have each tool of both lists, and the type coul
 - The session folder must be visible in the limit, and read-only.
 - The skills are copies and not links, because the target of a link is not visible in the limit.
 - A link in a skill folder whose target is outside that folder refuses the start, and the refusal names the link.
-- Until this work is complete, the start refuses a type together with a tenant.
+- The session folder holds copies, so the limit also refuses a skill folder or a rule file of the home that is in a private path of a different tenant.
+- A hook before a tool that cannot run in the limit would be a guard that is off without a message. The limit therefore accepts only a closed form of the hooks in `kept-hooks.json`, and refuses the start for each other form.
+- The accepted form is one absolute program path with plain arguments: letters, digits, and `_ . , : @ % + = / -`, with spaces between the words.
+  The program and each absolute path in an argument must exist in the limit.
+- For a shell, an interpreter, or a wrapper, such as `bash`, `python3`, `node`, `env`, `timeout`, and `nice`, the first argument must be the absolute path of a file. The same rule applies again when that file is also such a program.
+- An argument that is the relative path of a file in the copy also refuses the start.
+- Each other form refuses the start: a quote, a pipe, a redirect, a variable, a substitution, `-c`, a program without an absolute path, and a hook that is not a command.
+  A hook of a plugin has such a form, because the start gives it the plugin folder with `export` or `env`.
+- The refusal names the event and the position of the hook, and never its text. It is at the start of the session in its terminal, not before the terminal exists.
+- The home removes such a hook with `dropped.preToolUse`, or puts the folder of the path on a `tool=` line.
+- The limit does not examine a relative path of a file that is not in the copy, a relative path that joins an option (`-fname`), a path inside a script, or the interpreter in the first line of a script.
+  It knows the shells, interpreters, and wrappers by their names only.
+- The limit does these four things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
 
 ## Present tasks and the step back
 
@@ -792,7 +805,8 @@ They are decisions of the Orchestrator, and not the word of the user.
 - A place changes when the order of the hooks changes. The start prints the name of the hook that it finds at a place.
 - A hook name comes from the first program. A second command in the same hook has no name of its own.
 - The session settings file has the commands of the kept hooks. Only the user of this computer can read it.
-- Managed settings are not in the comparison, because Claude Code loads them in each session.- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
+- Managed settings are not in the comparison, because Claude Code loads them in each session.
+- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
 - A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper`, `env`, and `autoMode`.
 - `limits.forbidden` is text for the worker. No machine enforces it.

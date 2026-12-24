@@ -26,7 +26,9 @@
 # copy.
 #
 # build writes state/<task-id>.worker-type/ (plugin/, rules.md, settings.json,
-# skills.txt) and prints the start options for Claude Code, one on each line.
+# skills.txt, kept-hooks.json) and prints the start options for Claude Code, one
+# on each line. kept-hooks.json holds the hooks before a tool of the home, the
+# user, and the plugins. bin/fm-tenant-limit.py reads it.
 # <copy> is the Git copy of the worker. <start-hooks.json> is a {"hooks":{...}}
 # file with the hooks of the start script. --relaunch selects the last line of a
 # refusal for a task that exists. The account folder is CLAUDE_CONFIG_DIR, or
@@ -536,6 +538,9 @@ write_settings() {
         })
       }') || fail "cannot build the session settings"
   printf '%s\n' "$SETTINGS" > "$NEW/settings.json" || fail "cannot write settings.json"
+  jq -n --slurpfile home "$HOME_FILE" --slurpfile guards <(printf '%s\n' "$GUARDS") --slurpfile kept <(printf '%s\n' "$KEPT") \
+    '{PreToolUse: [($home[0].claude.hooks // {}), {PreToolUse: $guards[0]}, $kept[0][] | .PreToolUse // [] | .[]]}' \
+    > "$NEW/kept-hooks.json" || fail "cannot write kept-hooks.json"
 }
 
 ask_runtime() {

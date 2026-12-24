@@ -24,6 +24,7 @@ from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
+from typing import NoReturn
 
 SCRIPT = Path(__file__).resolve()
 TENANT_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -98,7 +99,22 @@ DENIED_TOOLS = (
     "SendToProjectContext",
 )
 SHIM_DIR = "bin"
-SHIM_TEXT = "#!/bin/sh\nexec {real} --tools={tools} \"$@\"\n"
+SHIM_TEXT = "#!/bin/sh\nexec {python} -I {script} {command} {real} \"$@\"\n"
+SHIM_COMMAND = "claude-tools"
+TOOLS_OPTION = "--tools"
+EVERY_TOOL = "default"
+TOOL_SEPARATOR = re.compile(r"[,\s]+")
+KEPT_HOOKS_FILE = "kept-hooks.json"
+PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=/-]+")
+INLINE_OPTION = re.compile(r"-[A-Za-z]*c|--(?:command|eval)(?:=.*)?")
+ATTACHED_OPTION = re.compile(r"^-[A-Za-z]+(?=/)")
+DEVICE_DIRS = ("/dev", "/proc")
+VERSION_SUFFIX = re.compile(r"[0-9.-]+$")
+RUNNERS = frozenset(
+    "sh bash dash zsh ksh ash fish csh tcsh busybox python pypy node nodejs deno bun ruby perl php lua java pwsh "
+    "awk gawk mawk nawk sed env timeout nice nohup setsid stdbuf xargs flock ionice chrt taskset sudo time strace "
+    "unshare make npm npx uv uvx".split()
+)
 DENIED_HOSTS = ("bridge.claudeusercontent.com",)
 PERMITTED_PORT = 443
 INNER_PORT = 3128
@@ -168,6 +184,7 @@ class Mount:
     source: Path
     target: Path
     access: Access
+    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -395,21 +412,52 @@ def git_path(worktree: Path, name: str) -> Path:
     return Path(result.stdout.strip())
 
 
+def linked_git(copy: Path) -> tuple[Path, Path]:
+    own, common = git_path(copy, "--git-dir"), git_path(copy, "--git-common-dir")
+    if own == common:
+        raise TenantError(
+            f"{copy} has its own .git folder, so a session in the tenant limit cannot commit there. "
+            "Use a linked Git worktree as the copy (git worktree add), or no limit."
+        )
+    return own, common
+
+
 def git_mounts(worktree: Path) -> tuple[Mount, ...]:
-    own, common = git_path(worktree, "--git-dir"), git_path(worktree, "--git-common-dir")
-    writable = (common, own) if own != common else (common,)
+    own, common = linked_git(worktree)
+    writable = (common / "objects", common / "refs", own)
+    logs = (common / "logs", own / "logs")
     protected = (
-        common / "config",
-        common / "hooks",
-        common / "worktrees",
-        own / "commondir",
-        own / "gitdir",
-        own / "config.worktree",
+        common,
+        common / "objects" / "info",
+        common / "refs" / "replace",
+        *(own / name for name in ("commondir", "gitdir", "config.worktree", "modules")),
     )
     pointer = (worktree / ".git",) if (worktree / ".git").is_file() else ()
-    return tuple(Mount(path, path, Access.WRITE) for path in writable) + tuple(
-        Mount(path, path, Access.READ) for path in (*protected, *pointer) if os.path.lexists(path)
+    return (
+        *(Mount(path, path, Access.WRITE) for path in writable),
+        *(Mount(path, path, Access.WRITE, private=True) for path in logs),
+        *(Mount(path, path, Access.READ) for path in (*protected, *pointer)),
     )
+
+
+def private_sources(git: Sequence[Mount], private: Path) -> Iterator[Mount]:
+    for number, mount in enumerate(git):
+        if not mount.private:
+            yield mount
+            continue
+        folder = private / f"log.{number}"
+        folder.mkdir(mode=0o700)
+        yield Mount(folder, mount.target, mount.access)
+
+
+def make_git_places(git: Sequence[Mount]) -> None:
+    for path in (mount.source for mount in git):
+        if os.path.lexists(path):
+            continue
+        if path.name == "config.worktree":
+            path.touch(exist_ok=False)
+        else:
+            path.mkdir()
 
 
 def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
@@ -417,16 +465,31 @@ def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
     return readable + tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
 
 
+def session_folder(task: Task) -> Path:
+    return task.state / f"{task.identifier}.worker-type"
+
+
+def type_sources(home: Path) -> tuple[Path, ...]:
+    try:
+        settings = json.loads(home.read_text(encoding="utf-8"))
+        named = [*settings.get("skills", {}).values(), *settings.get("rules", [])]
+        return tuple(Path(entry).resolve() for entry in named)
+    except (ValueError, TypeError, AttributeError) as error:
+        raise TenantError(f"cannot read the sources of the worker type in {home}: {error}") from error
+
+
 def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     inbox = f"{task.identifier}.inbox"
     code = tuple(task.code / name for name in ("bin", ".agents", "docs", "AGENTS.md"))
+    record = task.state / f"{task.identifier}.meta"
+    readable = (*code, session_folder(task), record, *task.visible)
     mounts = (
         Mount(private / "state", task.state, Access.WRITE),
         Mount(task.state / inbox, task.state / inbox, Access.WRITE),
         Mount(task.scratch, task.scratch, Access.WRITE),
         Mount(private / "busy-shim", task.code / "bin/fm-busy-event.sh", Access.READ),
         Mount(task.worktree, task.worktree, Access.WRITE),
-        *(Mount(path, path, Access.READ) for path in (*code, *task.visible) if os.path.lexists(path)),
+        *(Mount(path, path, Access.READ) for path in readable if os.path.lexists(path)),
     )
     if task.kind == "secondmate":
         return mounts
@@ -472,7 +535,7 @@ def tool_policy(tenant: Tenant) -> str:
 def limit_arguments(
     tenant: Tenant, task: Task, git: Sequence[Mount], private: Path, command: str
 ) -> tuple[list[str], tuple[int, ...]]:
-    mounts = ordered((*tenant_mounts(tenant), *git, *task_mounts(task, private)))
+    mounts = ordered((*tenant_mounts(tenant), *private_sources(git, private), *task_mounts(task, private)))
     descriptors = tuple(open_without_links(mount.source) for mount in mounts)
     arguments = [find_bwrap(), "--unshare-all", "--die-with-parent", *system_arguments()]
     arguments += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run"]
@@ -737,7 +800,8 @@ def write_tool_shim(folder: Path, harness: str) -> None:
     if not real:
         raise TenantError(f"the program {harness} is not found")
     folder.mkdir(mode=0o700)
-    text = SHIM_TEXT.format(real=shlex.quote(real), tools=shlex.quote(",".join(ALLOWED_TOOLS)))
+    words = {"python": INNER_PYTHON, "script": str(SCRIPT), "command": SHIM_COMMAND, "real": real}
+    text = SHIM_TEXT.format_map({name: shlex.quote(word) for name, word in words.items()})
     write_private(folder / harness, text, 0o500)
 
 
@@ -745,6 +809,29 @@ def busy_shim(task: Task, ledger: Path) -> str:
     words = {"target": str(task.state / BUSY_EVENTS), "code": str(task.code), "python": INNER_PYTHON}
     settings = "".join(f"{name}={shlex.quote(word)}\n" for name, word in words.items())
     return f"#!/bin/bash\n{settings}record={int(ledger.exists())}\n{BUSY_SHIM}"
+
+
+def tool_names(value: str) -> set[str]:
+    return set(TOOL_SEPARATOR.split(value)) - {""}
+
+
+def one_tool_list(arguments: Sequence[str]) -> list[str]:
+    requested: set[str] | None = None
+    kept: list[str] = []
+    listing = False
+    for word in arguments:
+        option, equals, value = word.partition("=")
+        if option == TOOLS_OPTION:
+            requested = (requested or set()) | tool_names(value)
+            listing = not equals
+        elif listing and not word.startswith("-"):
+            requested = (requested or set()) | tool_names(word)
+        else:
+            kept.append(word)
+            listing = False
+    narrowed = requested is not None and EVERY_TOOL not in requested
+    names = [name for name in ALLOWED_TOOLS if not narrowed or name in requested]
+    return [f"{TOOLS_OPTION}={','.join(names)}", *kept]
 
 
 def prepare_private(task: Task, tenant: Tenant, harness: str, ledger: Path) -> Path:
@@ -884,14 +971,88 @@ def task_from(options: argparse.Namespace) -> Task:
     )
 
 
-def validate_task(tenants: Mapping[str, Tenant], tenant: Tenant, task: Task, git: Sequence[Mount]) -> None:
-    granted = tuple(mount.source for mount in git) + (task.worktree, task.data / task.identifier)
+def validate_task(
+    tenants: Mapping[str, Tenant], tenant: Tenant, task: Task, git: Sequence[Mount], copied: Sequence[Path]
+) -> None:
+    granted = tuple(mount.source for mount in git) + (task.worktree, task.data / task.identifier, *copied)
     for other in tenants.values():
         if other.name != tenant.name:
             refuse_overlap(granted, other, f"task {task.identifier}")
     for path in tenant.private + tenant.tool:
         if task.state.is_relative_to(path) or task.data.is_relative_to(path):
             raise TenantError(f"tenant {tenant.name}: {path} contains the task records")
+
+
+def kept_hooks(listed: Path) -> list[tuple[str, dict[str, object]]]:
+    try:
+        groups = json.loads(listed.read_text(encoding="utf-8"))["PreToolUse"]
+        return [
+            (f"PreToolUse[{group_at}][{hook_at}]", dict(hook))
+            for group_at, group in enumerate(groups)
+            for hook_at, hook in enumerate(group["hooks"])
+        ]
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise TenantError(f"cannot read the hooks of the worker type in {listed}: {error}") from error
+
+
+def plain_words(hook: Mapping[str, object]) -> list[str]:
+    command, arguments = hook.get("command"), hook.get("args")
+    if hook.get("type") != "command" or not isinstance(command, str):
+        return []
+    words = [word for word in command.split(" ") if word] if arguments is None else [command, *arguments]
+    if not words or not all(isinstance(word, str) and PLAIN_WORD.fullmatch(word) for word in words):
+        return []
+    if not words[0].startswith("/") or any(map(INLINE_OPTION.fullmatch, words[1:])):
+        return []
+    return words
+
+
+def is_runner(program: str) -> bool:
+    names = (Path(program).name, Path(program).resolve().name)
+    return any(VERSION_SUFFIX.sub("", name) in RUNNERS for name in names)
+
+
+def names_its_script(words: Sequence[str]) -> bool:
+    while is_runner(words[0]):
+        words = words[1:]
+        if not words or not words[0].startswith("/") or not Path(words[0]).is_file():
+            return False
+    return True
+
+
+def names_relative_file(words: Sequence[str], folder: Path) -> bool:
+    parts = (part for word in words[1:] for part in re.split("[=,:]", word))
+    return any(part and not part.startswith("/") and (folder / part).exists() for part in parts)
+
+
+def named_paths(words: Sequence[str]) -> Iterator[Path]:
+    yield Path(words[0])
+    for part in (part for word in words[1:] for part in re.split("[=,:]", word)):
+        value = ATTACHED_OPTION.sub("", part)
+        if value.startswith("/"):
+            yield Path(value)
+
+
+def refuse_hidden_hooks(tenant: Tenant, task: Task, git: Sequence[Mount]) -> None:
+    mounts = (*tenant_mounts(tenant), *git, *task_mounts(task, task.launch_dir))
+    shown = tuple(map(Path, (*SYSTEM_DIRS, *SYSTEM_FILES, *DEVICE_DIRS)))
+    shown += tuple(mount.target for mount in mounts if mount.source == mount.target)
+    listed = session_folder(task) / KEPT_HOOKS_FILE
+    for place, hook in kept_hooks(listed):
+        words = plain_words(hook)
+        subject = f"tenant {tenant.name}: the hook {place} before a tool, in {listed},"
+        if not words or not names_its_script(words) or names_relative_file(words, task.worktree):
+            raise TenantError(
+                f"{subject} has a form that the limit does not accept. Use one absolute program path with plain "
+                "arguments, or remove the hook in dropped.preToolUse."
+            )
+        if not Path(words[0]).is_file() or not all(
+            path.exists() and covered(path, shown) and covered(path.resolve(), shown) for path in named_paths(words)
+        ):
+            raise TenantError(
+                f"{subject} names a path that the limit does not show. Put its folder on a tool= line, "
+                "or remove the hook in dropped.preToolUse."
+            )
 
 
 def command_select(options: argparse.Namespace) -> int:
@@ -912,6 +1073,31 @@ def command_programs(options: argparse.Namespace) -> int:
     return 0
 
 
+def command_name(options: argparse.Namespace) -> int:
+    tenants = load_tenants(Path(options.config))
+    print(select_tenant(tenants, options.kind, options.id, "", options.recorded))
+    return 0
+
+
+def refuse_open_route(tenant: str) -> NoReturn:
+    raise TenantError(
+        f"tenant {tenant}: no session starts in the tenant limit at this time, because a route stays open: a link that "
+        "a session puts into the Git folder of its copy makes Git outside write a file outside the repository. "
+        "The limit starts sessions again when each session has its own Git record."
+    )
+
+
+def command_check(options: argparse.Namespace) -> int:
+    if options.mode == "local-only":
+        raise TenantError(
+            f"tenant {options.tenant}: a local-only task cannot end in the tenant limit, because its done writes to "
+            "the task record, which is read-only there. Use a different delivery mode, or no limit."
+        )
+    if options.copy:
+        linked_git(Path(options.copy))
+    refuse_open_route(options.tenant)
+
+
 def command_run(options: argparse.Namespace) -> int:
     if sys.orig_argv[0] != options.harness:
         os.execv(sys.executable, [options.harness, "-I", str(SCRIPT), *sys.argv[1:]])
@@ -922,7 +1108,12 @@ def command_run(options: argparse.Namespace) -> int:
     tenant, task = tenants[options.tenant], task_from(options)
     refuse_links(task.worktree / ".git")
     git = git_mounts(task.worktree)
-    validate_task(tenants, tenant, task, git)
+    typed = os.path.lexists(session_folder(task))
+    copied = type_sources(Path(options.config).with_name("worker-types.json")) if typed else ()
+    validate_task(tenants, tenant, task, git, copied)
+    make_git_places(git)
+    if typed:
+        refuse_hidden_hooks(tenant, task, git)
     return run_limited(tenant, task, git, options)
 
 
@@ -943,6 +1134,14 @@ def build_parser() -> argparse.ArgumentParser:
         programs_parser.add_argument(f"--{name}", required=True)
     programs_parser.add_argument("names", nargs="+")
     programs_parser.set_defaults(run=command_programs)
+    name_parser = commands.add_parser("name", help="Print the tenant of a task record.")
+    for name in ("config", "kind", "id", "recorded"):
+        name_parser.add_argument(f"--{name}", required=True)
+    name_parser.set_defaults(run=command_name)
+    check_parser = commands.add_parser("check", help="Refuse a task that cannot end in the limit.")
+    for name in ("tenant", "mode", "copy"):
+        check_parser.add_argument(f"--{name}", required=True)
+    check_parser.set_defaults(run=command_check)
     run_parser = commands.add_parser("run", help="Run one shell command in the limit.")
     for name in ("config", "tenant", "harness", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"):
         run_parser.add_argument(f"--{name}", required=True)
@@ -958,6 +1157,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    if sys.argv[1:2] == [SHIM_COMMAND]:
+        os.execv(sys.argv[2], [sys.argv[2], *one_tool_list(sys.argv[3:])])
     options = build_parser().parse_args()
     try:
         code: int = options.run(options)
