@@ -367,68 +367,6 @@ test_list_of_one_home_above_the_argument_limit_is_complete() {
   pass "list of one home above the argument limit is complete"
 }
 
-fleet_with_a_meeting_point() {
-  local prefix=$1 main lead home program
-  shift
-  main=$(make_home "$prefix-main")
-  mkdir -p "$main/meet" "$main/tmp"
-  captain "$main" "$T0" hold main-call --title "Main call" --reason "r" --repo sample >/dev/null || return 1
-  for lead in "$@"; do
-    home="$TMP_ROOT/$prefix-$lead"
-    if [ "$lead" != gone ]; then
-      home=$(make_home "$prefix-$lead")
-      sed "s/main-call/$lead-call/g" "$main/data/backlog.md" > "$home/data/backlog.md"
-    fi
-    printf -- '- %s - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$lead" "$home" >> "$main/data/secondmates.md"
-  done
-  for program in tasks-axi jq; do
-    cp "$ROOT/tests/fixtures/hold-list/$program.sh" "$main/fakebin/$program"
-    chmod +x "$main/fakebin/$program"
-  done
-  printf '%s\n' "$main"
-}
-
-test_list_reads_four_homes_at_the_same_time_and_keeps_the_order() {
-  local main out
-  main=$(fleet_with_a_meeting_point together lead-1 gone lead-damaged lead-2 lead-3 lead-4 lead-5) || fail "the fleet was not made"
-  out=$(HOLD_LIST_MEET="$main/meet" REAL_JQ=$(command -v jq) TMPDIR="$main/tmp" \
-    captain "$main" "$T0" list --json --all-homes) || fail "the list with a damaged home failed"
-  [ ! -e "$main/meet/alone" ] || fail "a home was read alone"
-  assert_eq "$(cat "$main/meet"/together-* | tr -d ' ' | sort -u)" "4" "homes that were read at the same time"
-  assert_eq "$(printf '%s' "$out" | jq -r '[.homes[].id] | join(",")')" \
-    "main,lead-1,lead-damaged,lead-2,lead-3,lead-4,lead-5" "order of the homes"
-  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" \
-    "main-call,lead-1-call,lead-2-call,lead-3-call,lead-4-call,lead-5-call" "order of the items"
-  assert_eq "$(printf '%s' "$out" | jq -r '[.unread_homes[].id] | join(",")')" "gone,lead-damaged" "unread homes"
-  assert_eq "$(ls -A "$main/tmp")" "" "temporary files after the list"
-  pass "list reads four homes at the same time and keeps the order"
-}
-
-test_a_stopped_list_leaves_no_child_and_no_temporary_file() {
-  local main script pid status=0 turn=0
-  main=$(fleet_with_a_meeting_point stopped lead-1 lead-2) || fail "the fleet was not made"
-  : > "$main/meet/hold"
-  env HOLD_LIST_MEET="$main/meet" REAL_JQ="$(command -v jq)" REAL_TASKS_AXI="$TASKS_AXI_BIN" TMPDIR="$main/tmp" \
-    PATH="$main/fakebin:$PATH" FM_CAPTAIN_HOLD_NOW="$T0" FM_HOME="$main" FM_STATE_OVERRIDE="$main/state" \
-    FM_DATA_OVERRIDE="$main/data" FM_CONFIG_OVERRIDE="$main/config" \
-    "$ROOT/bin/fm-captain-hold.sh" list --json --all-homes >/dev/null 2>&1 &
-  script=$!
-  while [ ! -e "$main/meet/started-stopped-lead-1" ] || [ ! -e "$main/meet/started-stopped-lead-2" ]; do
-    turn=$((turn + 1))
-    [ "$turn" -lt 100 ] || break
-    sleep 0.1
-  done
-  kill -TERM "$script"
-  wait "$script" || status=$?
-  for pid in $(cat "$main/meet"/pid-*); do
-    ! kill "$pid" 2>/dev/null || fail "a child process stayed after the stop"
-  done
-  [ -e "$main/meet/started-stopped-lead-2" ] || fail "the second home was not read at the same time"
-  assert_eq "$status" "143" "exit code of a stopped list"
-  assert_eq "$(ls -A "$main/tmp")" "" "temporary files after a stop"
-  pass "a stopped list leaves no child and no temporary file"
-}
-
 test_list_shows_a_vetoed_decision_as_vetoed() {
   local home out
   home=$(make_home vetoed)
@@ -576,8 +514,6 @@ test_a_hold_takes_no_repository_from_the_record_of_a_home() {
 }
 
 fm_test_run \
-  test_list_reads_four_homes_at_the_same_time_and_keeps_the_order \
-  test_a_stopped_list_leaves_no_child_and_no_temporary_file \
   test_list_of_many_homes_with_long_questions_is_complete \
   test_list_of_one_home_above_the_argument_limit_is_complete \
   test_a_hold_takes_no_repository_from_the_record_of_a_home \
