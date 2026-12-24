@@ -117,6 +117,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 export FM_HOME FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA"
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
+. "$SCRIPT_DIR/fm-check-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
@@ -608,11 +609,11 @@ arm() {
     || fail 'unsafe check destination'
   staged=$(umask 077; mktemp "$STATE/.pr-health-check.XXXXXX")
   printf '%s\n' '#!/usr/bin/env bash' \
-    "export FM_HOME=$(printf '%q' "$FM_HOME")" \
-    "export FM_STATE_OVERRIDE=$(printf '%q' "$STATE")" \
-    "export FM_DATA_OVERRIDE=$(printf '%q' "$DATA")" \
-    "export FM_CONFIG_OVERRIDE=$(printf '%q' "$CONFIG")" \
-    "exec $(printf '%q' "$SCRIPT_DIR/fm-pr-health.sh") poll" > "$staged"
+    "$(fm_check_home_text "$FM_HOME" "$STATE")" \
+    "export FM_STATE_OVERRIDE=$(fm_check_path_text "$FM_HOME" "$STATE")" \
+    "export FM_DATA_OVERRIDE=$(fm_check_path_text "$FM_HOME" "$DATA")" \
+    "export FM_CONFIG_OVERRIDE=$(fm_check_path_text "$FM_HOME" "$CONFIG")" \
+    "exec $(fm_check_path_text "$FM_HOME" "$SCRIPT_DIR/fm-pr-health.sh") poll" > "$staged"
   chmod 700 "$staged"
   mv -f -- "$staged" "$STATE/pr-health.check.sh"
   "$SCRIPT_DIR/fm-check-register.sh" pr-health

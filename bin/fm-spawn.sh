@@ -6115,8 +6115,9 @@ EOF
       # The home's own daemon and crew call the same server, so they read the
       # primary's credential through a link rather than a copy of the secret.
       T3CODE_HOME_ENV=1
+      . "${SCRIPT_DIR%/bin}/bin/fm-secondmate-parent-lib.sh"
       if ! { mkdir -p "$PROJ_ABS/config" &&
-        ln -sfn "$(cd "$CONFIG" && pwd -P)/t3code-token" "$PROJ_ABS/config/t3code-token"; }; then
+        ln -sfn "$(fm_secondmate_parent_relative "$(cd "$PROJ_ABS/config" && pwd -P)" "$(cd "$CONFIG" && pwd -P)")/t3code-token" "$PROJ_ABS/config/t3code-token"; }; then
         echo "error: could not link the T3 credential into $PROJ_ABS/config for $ID" >&2
         exit 1
       fi

@@ -65,8 +65,10 @@ Before `fm-brief.sh`, `fm-spawn.sh`, or `fm-afk-launch.sh` saves a path or passe
 `fm-spawn.sh` additionally rejects control bytes in those raw directory inputs before shell or filesystem normalization can change which path the backlog gate checks.
 Lifecycle access to a backlog, task record, or pending-close record must resolve within its configured data or state root, and a final-component symlink is refused even when its target remains within that root.
 
-Bootstrap applies the same relative `FM_HOME` resolution only when embedding that home in the generated Relay poll shim.
-`fm-contributions.sh arm` resolves a relative `FM_CONFIG_OVERRIDE` against the caller's working directory and embeds the resulting absolute config directory in its generated check, so later watcher polls keep the same review-bot policy.
+A generated check file finds its home from its own `state/` folder, so a copied home runs its own checks.
+It writes a path inside the home relative to the home, and each other path as an absolute path.
+When the state folder is not the `state/` folder of the home, the check file holds the absolute path of the home.
+`fm-contributions.sh arm` resolves a relative `FM_CONFIG_OVERRIDE` against the caller's working directory before it writes the config directory in its generated check, so later watcher polls keep the same review-bot policy.
 Other transient consumers retain their existing shell-relative behavior.
 
 ### Backend labels and containers
@@ -120,6 +122,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 - Task metadata, append-only status events, and endpoint signals.
 - Watcher and wake-queue coordination, away-mode state, and generated Relay artifacts.
+- The path that the records of the home use in `state/.home-path`, with `state/.home-path-pairs` and `state/.home-path-reported` for a home that moved (`bin/fm-home-paths.sh`, [design](architecture/home-paths.md)).
 - Inactive terminal-outcome receipts under `state/terminal-outcomes/`.
 - Enabled extension working namespaces under `state/extensions/`.
 - Parent-side remote ledger copies under `state/secondmate-summary-cache/`.

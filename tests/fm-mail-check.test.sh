@@ -92,7 +92,7 @@ test_arm_writes_and_binds_the_check_and_disarm_removes_it() {
   assert_present "$home/state/mail.check.sh" "arm writes the check shim"
   assert_present "$home/state/mail.check-trust" "arm binds the shim for the watcher"
   assert_contains "$(cat "$home/state/mail.check.sh")" "fm-mail-check.sh check" "shim dispatches the check action"
-  assert_contains "$(cat "$home/state/mail.check.sh")" "FM_HOME=$home" "shim pins the absolute home"
+  assert_not_contains "$(cat "$home/state/mail.check.sh")" "$home" "shim holds the path of its home"
 
   out=$(FM_HOME="$home" "$CHECK" arm 2>&1) || fail "re-arm must succeed: $out"
   assert_contains "$out" "armed" "re-arm stays armed"
@@ -105,12 +105,15 @@ test_arm_writes_and_binds_the_check_and_disarm_removes_it() {
 }
 
 test_arm_resolves_a_relative_home_into_the_shim() {
-  local home rel out
+  local home rel out bin="$TMP_ROOT/relative-bin"
   home=$(make_home relative)
   write_env "$home"
   rel="$(basename "$home")"
-  out=$(cd "$TMP_ROOT" && env FM_HOME="$rel" "$CHECK" arm 2>&1) || fail "arm with a relative FM_HOME must succeed: $out"
-  assert_contains "$(cat "$home/state/mail.check.sh")" "export FM_HOME=$home" "the shim pins the resolved absolute home, not the relative spelling"
+  cp -R "$ROOT/bin" "$bin"
+  out=$(cd "$TMP_ROOT" && env FM_HOME="$rel" "$bin/fm-mail-check.sh" arm 2>&1) || fail "arm with a relative FM_HOME must succeed: $out"
+  printf '#!/usr/bin/env bash\nprintenv FM_HOME\n' > "$bin/fm-mail-check.sh"
+  out=$(cd / && env -u FM_HOME bash "$home/state/mail.check.sh") || fail "the shim failed: $out"
+  assert_equals "$home" "$out" "the shim sends the check to the armed home"
   pass "fm-mail-check: arm resolves a relative home into the shim"
 }
 
