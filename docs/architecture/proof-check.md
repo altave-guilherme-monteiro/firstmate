@@ -559,7 +559,7 @@ X6 to X9, X11, and X12 used a private prototype of the script and of the form ch
 
 Not tested:
 
-- A real reviewer session with this design.
+- A real reviewer session that loads the type folder. A session without it is in [the verification record](../verification/runtime-backends.md#proof-check-with-a-real-reviewer).
 - A run in the system limit or in the tenant limit.
 - A browser run, because the test computer has no Playwright command.
 - macOS, where the command for the sums has a different name. The script of task P2 selects the present one.

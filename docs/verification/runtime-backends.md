@@ -808,6 +808,35 @@ The token-free live guard refreshes the per-version evidence and fails naming th
 bin/fm-test-run.sh tests/fm-claude-tool-exclude-live.test.sh
 ```
 
+## Proof check with a real reviewer
+
+Measured on 2026-12-23 with Claude Code 2.1.357 and the model `sonnet`, with invented content.
+The live guard is `tests/fm-proof-live-e2e.test.sh`. It is opt-in, because it costs model calls.
+
+```sh
+FM_PROOF_LIVE_E2E=1 bash tests/fm-proof-live-e2e.test.sh
+# ok - a real reviewer finds the prepared defect with a run and sends fail
+# ok - a real reviewer sends pass for the correct commit
+```
+
+Each commit of the [prepared defect](../architecture/proof-check.md#prepared-defect) had its own session.
+
+| Step | Defect commit | Correct commit |
+|---|---|---|
+| A proof without a run, sent by the test | Refused: the run does not exist | Refused: the run does not exist |
+| End of the turn without a message | Refused one time | Refused one time |
+| End after the accepted proof | Permitted | Permitted |
+| Run of the price criterion | Exit status 1, no changed file | Exit status 0, no changed file |
+| Status line | `proof fail` | `proof pass` |
+
+This is also a live proof of the end command of a [worker contract](../architecture/worker-contract.md): a refused worker sent a message from the text of the refusal and ended.
+
+Not verified:
+
+- Three refusals and then a free end with a real worker. `tests/fm-contract-check-live-e2e.test.sh` has this case, and it did not run.
+- A session that loads the type folder `reviewer`. The test puts the text of the type into the instructions, and it gives the tools `Bash`, `Read`, and `Write`.
+- A second run, another model, and another runtime.
+
 ## Secondmate busy contract
 
 Verified 2026-09-22 on this host with Claude Code 2.1.278, OpenCode 1.18.31, Pi 0.86.1, and Grok 1.0.40.
