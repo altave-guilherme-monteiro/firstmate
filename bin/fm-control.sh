@@ -230,6 +230,7 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 # shellcheck source=bin/fm-abacusai-lib.sh
 . "$SCRIPT_DIR/fm-abacusai-lib.sh"
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 
 POLL=${FM_CONTROL_POLL:-0.5}
 SETTLE_WAIT=${FM_CONTROL_SETTLE_WAIT:-5}
@@ -1419,9 +1420,12 @@ check_worker_type() {
 }
 
 do_relaunch() {
-  local exit_result state note_line
+  local exit_result state note_line home_path_refusal
   local -a spawn_args
 
+  if [ "$KIND" = secondmate ] && home_path_refusal=$(fm_secondmate_home_path_refusal "$STATE" "$ID"); then
+    die "secondmate $ID was not started again: $home_path_refusal; the running agent, if any, is untouched"
+  fi
   require_state_verified_backend relaunch
   fm_control_backend_relaunch_supported "$BACKEND" \
     || die "task $ID runs on the $BACKEND backend, where a thread keeps its conversation and a new turn or provider change continues the same agent, so no fresh replacement can be launched into its endpoint; 'interrupt' ends its turn, and a fresh task needs a teardown and a new dispatch"
