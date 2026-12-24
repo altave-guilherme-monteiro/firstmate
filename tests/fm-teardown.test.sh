@@ -6126,6 +6126,140 @@ test_retained_sources_still_reach_the_ordinary_refusal() {
   pass "present required sources still reach the ordinary teardown refusal"
 }
 
+nested_rel() {
+  case "$1" in
+    submodule) printf 'sub\n' ;;
+    nested) printf 'nested\n' ;;
+    ignored) printf 'vendor/nested\n' ;;
+  esac
+}
+
+make_nested_case() {
+  local name=$1 kind=$2 case_dir
+  case_dir=$(make_case "inside-$name")
+  write_meta "$case_dir" no-mistakes ship
+  git init -q --bare -b main "$case_dir/inner.git"
+  git clone -q "$case_dir/inner.git" "$case_dir/inner-seed" 2>/dev/null
+  printf 'base\n' > "$case_dir/inner-seed/inner.txt"
+  git -C "$case_dir/inner-seed" add inner.txt
+  git -C "$case_dir/inner-seed" commit -q -m base
+  git -C "$case_dir/inner-seed" push -q origin HEAD:main
+  case "$kind" in
+    submodule)
+      git -C "$case_dir/wt" -c protocol.file.allow=always submodule --quiet add "$case_dir/inner.git" sub >/dev/null 2>&1
+      git -C "$case_dir/wt" commit -q -m "add the submodule"
+      ;;
+    nested)
+      git clone -q "$case_dir/inner.git" "$case_dir/wt/nested"
+      ;;
+    ignored)
+      printf 'vendor/\n' > "$case_dir/wt/.gitignore"
+      git -C "$case_dir/wt" add .gitignore
+      git -C "$case_dir/wt" commit -q -m "ignore the vendor folder"
+      git clone -q "$case_dir/inner.git" "$case_dir/wt/vendor/nested"
+      ;;
+  esac
+  git -C "$case_dir/wt" push -q origin fm/task-x1
+  printf '%s\n' "$case_dir"
+}
+
+nested_work() {
+  local case_dir=$1 rel=$2 state=$3 inner="$1/wt/$2"
+  case "$state" in
+    changed) printf 'marker-content\n' >> "$inner/inner.txt" ;;
+    untracked) printf 'marker-content\n' > "$inner/new.txt" ;;
+    commit|named-commit)
+      printf 'marker-content\n' >> "$inner/inner.txt"
+      git -C "$inner" commit -q -am local
+      if [ "$state" = named-commit ]; then
+        git -C "$case_dir/wt" add -f "$rel" 2>/dev/null
+        git -C "$case_dir/wt" commit -q -m "name the inner commit"
+        git -C "$case_dir/wt" push -q origin fm/task-x1
+      fi
+      ;;
+  esac
+}
+
+nested_refused() {
+  local case_dir=$1 rel=$2 rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  [ "$rc" -eq 1 ] && grep -q REFUSED "$case_dir/stderr" && grep -qF "$rel" "$case_dir/stderr" \
+    && [ -e "$case_dir/wt/$rel" ] && [ -e "$case_dir/state/task-x1.meta" ]
+}
+
+test_clean_repositories_inside_the_copy_pass() {
+  local kind case_dir rc
+  for kind in submodule ignored; do
+    case_dir=$(make_nested_case "clean-$kind" "$kind")
+    rc=0
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 0 "$rc" "inside-clean-$kind: a clean repository inside the copy blocked cleanup: $(cat "$case_dir/stderr")"
+  done
+  pass "a clean submodule and a clean ignored repository do not block cleanup"
+}
+
+test_work_inside_the_copy_refuses() {
+  local kind state case_dir rel accepted=''
+  for kind in submodule nested ignored; do
+    rel=$(nested_rel "$kind")
+    for state in changed untracked commit named-commit; do
+      case_dir=$(make_nested_case "$kind-$state" "$kind")
+      nested_work "$case_dir" "$rel" "$state"
+      nested_refused "$case_dir" "$rel" || accepted="$accepted $kind/$state"
+      ! grep -q marker-content "$case_dir/stderr" || fail "inside-$kind-$state: the refusal shows file content"
+    done
+  done
+  [ -z "$accepted" ] || fail "cleanup did not refuse and name the repository:$accepted"
+  pass "work in a submodule, a nested repository and an ignored repository refuses cleanup"
+}
+
+test_a_deeper_repository_with_a_git_file_refuses() {
+  local case_dir
+  case_dir=$(make_nested_case deep ignored)
+  git init -q --separate-git-dir "$case_dir/deep.git" "$case_dir/wt/vendor/nested/deep"
+  printf 'deep/\n' >> "$case_dir/wt/vendor/nested/.git/info/exclude"
+  printf 'marker-content\n' > "$case_dir/wt/vendor/nested/deep/only.txt"
+  nested_refused "$case_dir" vendor/nested/deep \
+    || fail "inside-deep: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  grep -q only.txt "$case_dir/stderr" || fail "inside-deep: the refusal does not name the file"
+  pass "a deeper repository behind a .git file refuses cleanup and names the file"
+}
+
+test_the_examination_runs_no_command_of_a_nested_repository() {
+  local case_dir inner
+  case_dir=$(make_nested_case config ignored)
+  inner="$case_dir/wt/vendor/nested"
+  printf 'marker-content\n' >> "$inner/inner.txt"
+  printf '* filter=probe\n' > "$inner/.git/info/attributes"
+  git -C "$inner" config core.fsmonitor "touch '$case_dir/ran-fsmonitor'; false"
+  git -C "$inner" config filter.probe.clean "touch '$case_dir/ran-filter'; cat"
+  nested_refused "$case_dir" vendor/nested \
+    || fail "inside-config: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  [ ! -e "$case_dir/ran-fsmonitor" ] && [ ! -e "$case_dir/ran-filter" ] \
+    || fail "inside-config: cleanup ran a command from the nested configuration"
+  git -C "$inner" status >/dev/null 2>&1
+  [ -e "$case_dir/ran-filter" ] || fail "inside-config: the probe command cannot run, so this case proves nothing"
+  pass "cleanup examines a nested repository without a command from its configuration"
+}
+
+test_a_repository_that_cannot_be_examined_refuses() {
+  local case_dir
+  case_dir=$(make_nested_case broken ignored)
+  mkdir -p "$case_dir/wt/vendor/broken/.git"
+  nested_refused "$case_dir" vendor/broken \
+    || fail "inside-broken: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  case_dir=$(make_nested_case slow ignored)
+  FM_TEARDOWN_NESTED_SECS=0 nested_refused "$case_dir" vendor/nested \
+    || fail "inside-slow: cleanup did not refuse after the time limit: $(cat "$case_dir/stderr")"
+  pass "a repository that cannot be examined in time refuses cleanup"
+}
+
+test_clean_repositories_inside_the_copy_pass
+test_work_inside_the_copy_refuses
+test_a_deeper_repository_with_a_git_file_refuses
+test_the_examination_runs_no_command_of_a_nested_repository
+test_a_repository_that_cannot_be_examined_refuses
+
 test_teardown_preserves_opencode_busy_plugin_on_pool_return
 
 # An orphan status log archived by record hygiene must survive status-archive
