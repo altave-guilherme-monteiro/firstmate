@@ -3564,6 +3564,99 @@ test_secondmate_home_teardown_delivers_final_line_or_refuses() {
   pass "a secondmate home's teardown delivers the child's final line or refuses until it can"
 }
 
+test_secondmate_home_teardown_delivers_a_contract_done_before_the_copy_moves() {
+  local case_dir rc channel wt_head channel_state
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  for channel_state in open blocked; do
+    case_dir=$(make_case "mate-teardown-contract-$channel_state")
+    configure_secondmate_home "$case_dir" local "$case_dir/parent"
+    mkdir -p "$case_dir/parent/state"
+    channel="$case_dir/parent/state/mate-x.status"
+    [ "$channel_state" = open ] || mkdir "$channel"
+    write_meta "$case_dir" local-only ship
+    wt_commit "$case_dir" "merged work"
+    wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+    fm_test_contract "$case_dir" task-x1 branch
+    printf 'working: shipping\n' > "$case_dir/state/task-x1.status"
+    fm_test_contract_result "$case_dir" task-x1 "$wt_head"
+    printf $'#!/bin/sh\ngit -C "$3" checkout -q --detach HEAD~1\n' > "$case_dir/fakebin/treehouse"
+    set +e
+    FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    if [ "$channel_state" = open ]; then
+      expect_code 0 "$rc" "contract teardown should succeed: $(cat "$case_dir/stderr")"
+      grep -q 'child task-x1 done: ' "$channel" \
+        || fail "the final line of a task with a contract did not reach the parent: $(cat "$case_dir/stderr")"
+    else
+      [ "$rc" -ne 0 ] || fail "teardown proceeded with an undelivered final line of a task with a contract"
+      [ -f "$case_dir/state/task-x1.meta" ] || fail "a refused teardown did not retain the task record"
+      [ "$(git -C "$case_dir/wt" rev-parse HEAD)" = "$wt_head" ] \
+        || fail "a refused teardown returned the copy before the parent had the final line"
+    fi
+  done
+  pass "a secondmate home's teardown delivers the final line of a task with a contract before the copy moves"
+}
+
+test_secondmate_home_teardown_reports_a_done_with_no_valid_result() {
+  local case_dir rc channel wt_head channel_state
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  for channel_state in open blocked; do
+    case_dir=$(make_case "mate-teardown-no-result-$channel_state")
+    configure_secondmate_home "$case_dir" local "$case_dir/parent"
+    mkdir -p "$case_dir/parent/state"
+    channel="$case_dir/parent/state/mate-x.status"
+    [ "$channel_state" = open ] || mkdir "$channel"
+    write_meta "$case_dir" local-only ship
+    wt_commit "$case_dir" "merged work"
+    wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+    fm_test_contract "$case_dir" task-x1 branch
+    printf 'done: the work is ready\n' > "$case_dir/state/task-x1.status"
+    set +e
+    FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    if [ "$channel_state" = open ]; then
+      expect_code 0 "$rc" "teardown after a done with no result should succeed: $(cat "$case_dir/stderr")"
+      [ "$(grep -c 'child task-x1 reported done, but no valid result exists' "$channel")" = 1 ] \
+        || fail "the parent did not get one line for a done with no result: $(cat "$channel" 2>/dev/null)"
+    else
+      [ "$rc" -ne 0 ] || fail "teardown removed a done with no result before the parent had the line"
+      [ -f "$case_dir/state/task-x1.meta" ] || fail "a refused teardown did not retain the task record"
+    fi
+  done
+  pass "a secondmate home's teardown tells the parent of a done with no valid result"
+}
+
+test_teardown_and_the_end_refuse_when_the_contract_is_gone() {
+  local case_dir rc wt_head out
+  case_dir=$(make_case contract-gone)
+  mkdir -p "$case_dir/config" "$case_dir/data/task-x1"
+  : > "$case_dir/config/worker-contract"
+  write_meta "$case_dir" local-only ship
+  printf 'contract=1\n' >> "$case_dir/state/task-x1.meta"
+  wt_commit "$case_dir" "merged work"
+  wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+  set +e
+  out=$(FM_HOME="$case_dir" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+    FM_CONFIG_OVERRIDE="$case_dir/config" "$ROOT/bin/fm-contract-check.sh" task-x1 2>&1)
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "the end of a task whose contract is gone must be refused: $out"
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || fail "teardown proceeded for a task whose contract is gone"
+  grep -q 'contract.json of task-x1 is gone' "$case_dir/stderr" \
+    || fail "the refusal does not name the contract: $(cat "$case_dir/stderr")"
+  [ -f "$case_dir/state/task-x1.meta" ] || fail "a refused teardown did not retain the task record"
+  pass "a recorded contract that is gone refuses the end and the teardown"
+}
+
 test_teardown_missing_busy_sidecar_completes() {
   local case_dir gen rc
   case_dir=$(make_case missing-busy-sidecar)
@@ -6198,11 +6291,13 @@ test_record_export_config_absent_never_reads_the_exporter() {
   rm -f "$case_dir/test-root/bin/fm-record-export.sh"
   mkdir -p "$case_dir/state/task-x1.inbox/handled"
   printf 'pending\n' > "$case_dir/state/task-x1.inbox/001.msg"
+  printf '3 1\n' > "$case_dir/state/task-x1.contract-refusals"
   run_copied_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   expect_code 0 "$rc" "config-absent teardown without exporter: $(cat "$case_dir/stderr")"
   assert_absent "$case_dir/state/task-x1.meta" "config-absent teardown retained metadata"
   assert_absent "$case_dir/state/task-x1.status" "config-absent teardown retained status"
   assert_absent "$case_dir/state/task-x1.inbox" "config-absent teardown retained inbox"
+  assert_absent "$case_dir/state/task-x1.contract-refusals" "teardown retained the count of refusals"
   pass "config-absent teardown does not read or invoke record export"
 }
 
@@ -6807,6 +6902,9 @@ test_secondmate_pr_registration_publishes_ready_line
 test_secondmate_pr_ready_line_waits_for_green_when_opted_in
 test_secondmate_pr_ready_line_follows_green_report_with_trailing_text
 test_secondmate_home_teardown_delivers_final_line_or_refuses
+test_secondmate_home_teardown_delivers_a_contract_done_before_the_copy_moves
+test_secondmate_home_teardown_reports_a_done_with_no_valid_result
+test_teardown_and_the_end_refuse_when_the_contract_is_gone
 test_teardown_missing_busy_sidecar_completes
 test_teardown_retires_polytoken_wiring_on_pool_return
 test_teardown_preserves_tracked_polytoken_layer

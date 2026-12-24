@@ -93,7 +93,8 @@
 # Updating a green BEHIND GitHub PR requires explicit --update-branch consent on the
 # authorized merge request; without it, refusal leaves the source branch alone.
 # Consent includes retaining the update if checks on the new head later fail.
-# With that opt-in, any merge method may update the branch.
+# With that opt-in, any merge method may update the branch. A task with a review
+# record is the exception: --update-branch is refused for it.
 # A supplied --expected-head remains pinned through the update: the source
 # branch may advance under explicit consent, but merging that new head needs
 # a new authorized request naming it as the expected head.
@@ -114,7 +115,8 @@
 # the merge again once checks pass.
 # If the pull request remains open and the base branch has an effective
 # merge_queue rule, an attended refusal names the queue's configured merge
-# method and exact --attended-override -- --auto --<method> retry flags. While
+# method and exact --attended-override -- --auto --<method> retry flags. For a
+# task with a review record it names no retry flags. While
 # the away-posture record exists, asynchronous merge requests are refused and
 # queue retry flags are not offered because they would outlive away authority.
 # An attended caller that already passed the configured method with --auto is
@@ -182,6 +184,18 @@
 # because there is no established translation from a gh/glab-style flag into
 # a Forgejo API field yet.
 #
+# A task with a review record merges, on each forge, only a head that a sent
+# proof examined. A review record is data/<reviewer>/contract.json with
+# examines.task equal to the task, or data/<reviewer>/result.json with a proof
+# of it. A refusal about the examined head names two heads: the live head and
+# the head of the review. A refusal about a file names that file, and a refusal
+# of a flag names that flag. A folder
+# under data/, a contract.json, or a result.json that cannot be read, or a
+# contract.json that is not JSON, stops the merge of each task and is named.
+# For a task with a review record, --auto and --update-branch are refused. No
+# flag and no posture waives this check, and a task without a review record
+# merges as before. docs/architecture/proof-check.md owns the rule.
+#
 # Before either forge merge, the task's existing per-task control lock
 # serializes the captain-hold check through the forge command. A still-held or
 # unreadable row refuses before that command, so a captain approval must be
@@ -220,7 +234,8 @@
 # --remove-source-branch) are refused by default; --attended-override, parsed
 # before the optional -- separator, re-enables those forge flags for an
 # explicit captain instruction and never skips the live green check, the
-# away-record read, or a captain hold.
+# away-record read, or a captain hold. It does not re-enable --auto for a task
+# with a review record.
 #
 # A task whose recorded yolo posture is not on (an absent yolo= counts as off)
 # merges only on a recorded user approval of this exact pull request, in both
@@ -259,6 +274,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 
 # shellcheck source=bin/fm-pr-lib.sh
 . "$SCRIPT_DIR/fm-pr-lib.sh"
@@ -795,6 +811,81 @@ note_expected_head() {
   fi
 }
 
+FM_PR_REVIEW_REFUSAL=
+FM_PR_REVIEW_RECORD=false
+REVIEW_PROOF_HEAD="select(.type == \"proof\" and .of == \$task) | .head"
+REVIEW_ORDERED_HEAD=".examines | objects | select(.task == \$task) | .head"
+REVIEW_COMMIT='if type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$") then . else "none" end'
+
+review_head() {
+  [ -f "$1" ] || return 0
+  jq -rs --arg task "$ID" "select(length == 1) | .[0] | objects | $2 | $REVIEW_COMMIT" "$1" 2>/dev/null || true
+}
+
+review_record_files() {
+  local file files=()
+  for file in "$DATA"/*/contract.json "$DATA"/*/result.json; do
+    [ ! -f "$file" ] || files+=("$file")
+  done
+  [ "${#files[@]}" -eq 0 ] || grep -lF -- "\"$ID\"" "${files[@]}" 2>/dev/null || true
+}
+
+review_unreadable_files() {
+  local folder file
+  for folder in "$DATA"/*/; do
+    [ -d "$folder" ] || continue
+    if [ ! -r "$folder" ] || [ ! -x "$folder" ]; then
+      printf '  - cannot read %s for a review of this task\n' "${folder%/}"
+      continue
+    fi
+    for file in "${folder}contract.json" "${folder}result.json"; do
+      [ ! -f "$file" ] || [ -r "$file" ] || printf '  - cannot read %s for a review of this task\n' "$file"
+    done
+    file="${folder}contract.json"
+    if [ -f "$file" ] && [ -r "$file" ] && ! jq -es 'length == 1' "$file" >/dev/null 2>&1; then
+      printf '  - the order file %s is not JSON, so a review of this task cannot be ruled out\n' "$file"
+    fi
+  done
+}
+
+note_examined_head() {
+  local live=$1 file folder seen=$'\n' proof ordered lines='' examined=false unreadable
+  FM_PR_REVIEW_REFUSAL=
+  FM_PR_REVIEW_RECORD=false
+  if [ -d "$DATA" ] && { [ ! -r "$DATA" ] || [ ! -x "$DATA" ]; }; then
+    FM_PR_REVIEW_REFUSAL="  - cannot search $DATA for a review of this task"$'\n'
+    return 0
+  fi
+  unreadable=$(review_unreadable_files)
+  if [ -n "$unreadable" ]; then
+    FM_PR_REVIEW_REFUSAL=$unreadable$'\n'
+    return 0
+  fi
+  while IFS= read -r file; do
+    folder=${file%/*}
+    case "$seen" in *$'\n'"$folder"$'\n'*) continue ;; esac
+    seen+="$folder"$'\n'
+    proof=$(review_head "$folder/result.json" "$REVIEW_PROOF_HEAD")
+    ordered=$(review_head "$folder/contract.json" "$REVIEW_ORDERED_HEAD")
+    if [ -n "$proof" ]; then
+      [ "$proof" != "$live" ] || examined=true
+      lines+="  - the live head is $live, not the examined head $proof of the review ${folder##*/}"$'\n'
+    elif [ -n "$ordered" ]; then
+      lines+="  - the live head is $live, and the review ${folder##*/} of $ordered has sent no proof"$'\n'
+    fi
+  done < <(review_record_files)
+  [ -n "$lines" ] || return 0
+  FM_PR_REVIEW_RECORD=true
+  [ "$examined" = false ] || lines=''
+  if [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] || [ "$FM_PR_GITLAB_ASYNC_REQUESTED" = true ]; then
+    lines+="  - the task has a review record, so --auto is refused, because a later commit can merge without a review"$'\n'
+  fi
+  if [ "$UPDATE_BRANCH" = true ]; then
+    lines+="  - the task has a review record, so --update-branch is refused, because no review examined the new head"$'\n'
+  fi
+  FM_PR_REVIEW_REFUSAL=$lines
+}
+
 gitlab_verify_mergeable() {
   local json fields line pipeline_waived
   local total=0 named=0 refusals=''
@@ -898,6 +989,8 @@ FIELDS
     refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
 "
   fi
+  note_examined_head "$live_head"
+  refusals="$refusals$FM_PR_REVIEW_REFUSAL"
 
   if [ -n "$refusals" ]; then
     printf 'error: refusing to merge %s\n' "$URL" >&2
@@ -1040,6 +1133,8 @@ FIELDS
     refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
 "
   fi
+  note_examined_head "$live_head"
+  refusals="$refusals$FM_PR_REVIEW_REFUSAL"
 
   if [ -n "$refusals" ]; then
     printf 'error: refusing to merge %s\n' "$URL" >&2
@@ -1257,6 +1352,11 @@ EOF
     FM_PR_GITHUB_OTHER_REFUSAL=true
     refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
 "
+  fi
+  note_examined_head "$live_head"
+  if [ -n "$FM_PR_REVIEW_REFUSAL" ]; then
+    FM_PR_GITHUB_OTHER_REFUSAL=true
+    refusals="$refusals$FM_PR_REVIEW_REFUSAL"
   fi
 
   if [ -n "$mergeable_refusal" ]; then
@@ -1734,7 +1834,10 @@ github_report_queue_rules() {
         SQUASH) queue_method=squash ;;
         REBASE) queue_method=rebase ;;
       esac
-      if github_merge_command_succeeded \
+      if [ "$FM_PR_REVIEW_RECORD" = true ]; then
+        printf 'error: base branch %s requires the merge queue; the task has a review record, so --auto is refused and no retry flags are named; re-check the pull request'"'"'s merge queue state\n' \
+          "$FM_PR_GITHUB_BASE" >&2
+      elif github_merge_command_succeeded \
         && [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] \
         && github_caller_method_is "$queue_method"; then
         printf 'error: this run refuses even though the request for %s was accepted with the exact flags base branch %s requires (--auto --%s): the pull request has still not entered the merge queue, so no landed or queued outcome is proven; re-check the pull request'"'"'s merge queue state before retrying\n' \

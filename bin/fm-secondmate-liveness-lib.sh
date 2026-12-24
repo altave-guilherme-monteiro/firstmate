@@ -144,6 +144,7 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
   local meta=$1 id=$2 mode=$3
   FM_SM_LIVE_STATUS=skipped FM_SM_LIVE_STATE=unknown FM_SM_LIVE_KILL=0 FM_SM_LIVE_RESUME=0
   FM_SM_LIVE_CAUSE='' FM_SM_LIVE_WHERE='' FM_SM_LIVE_REASON='' FM_SM_LIVE_LINE='' FM_SM_LIVE_SUSPENDED=''
+  FM_SM_LIVE_UNREACHABLE=0
   local window harness remote_host remote_rc out agent_state readiness_reason route_out remote_backend expected_remote_backend
   window=$(fm_meta_get "$meta" window)
   [ -n "$window" ] || { FM_SM_LIVE_STATUS=silent; return 0; }
@@ -179,6 +180,7 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
       remote_rc=$?
     fi
     if [ "$remote_rc" -eq 255 ]; then
+      FM_SM_LIVE_UNREACHABLE=1
       FM_SM_LIVE_REASON="remote host unavailable or endpoint state unknown; route preserved on $remote_host"
       return 0
     fi
@@ -283,6 +285,25 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
       ;;
   esac
   return 0
+}
+
+fm_secondmate_liveness_signal() {
+  case "$FM_SM_LIVE_STATUS" in
+    silent) ;;
+    alive)
+      if [ -n "$FM_SM_LIVE_SUSPENDED" ]; then printf 'planned\n'; else printf 'up\n'; fi
+      ;;
+    relaunchable) printf 'absent\n' ;;
+    *)
+      if [ "$FM_SM_LIVE_UNREACHABLE" = 1 ]; then
+        printf 'unreachable\n'
+      elif [ "$FM_SM_LIVE_STATE" = unverified-harness ]; then
+        printf 'absent\n'
+      else
+        printf 'unclear\n'
+      fi
+      ;;
+  esac
 }
 
 fm_secondmate_liveness_suspension_due() {  # <id>

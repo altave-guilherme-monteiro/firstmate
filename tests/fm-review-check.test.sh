@@ -7,6 +7,7 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+. "$ROOT/tests/fixtures/fm-contract-tools.sh"
 
 CHECK="$ROOT/bin/fm-review-check.sh"
 TMP_ROOT=$(fm_test_tmproot fm-review-check)
@@ -105,6 +106,20 @@ test_secondmate_home_publishes_the_ready_line() {
   pass "fm-review-check: a secondmate home publishes the child's review-ready line to the parent channel"
 }
 
+test_a_contract_needs_a_result_before_a_review() {
+  fixture contract forge=external
+  fm_test_contract "$HOME_DIR" t1 pr
+  run_check t1 "$URL"
+  [ "$RC" -ne 0 ] || fail "a review was recorded without a result"
+  assert_contains "$OUT" 'contract: no message covers this stop' "the refusal gives no reason"
+  assert_no_grep 'review=' "$META" "a refused review was recorded"
+  fm_test_contract_result "$HOME_DIR" t1 "$(git -C "$WT" rev-parse HEAD)"
+  run_check t1 "$URL"
+  expect_code 0 "$RC" "a review with a valid result was refused: $OUT"
+  pass "fm-review-check: a task with a contract needs a valid result"
+}
+
+test_a_contract_needs_a_result_before_a_review
 test_records_one_review_and_no_watch
 test_refusals
 test_secondmate_home_publishes_the_ready_line

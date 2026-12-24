@@ -428,7 +428,7 @@ family_for_basename() {
     fm-herdr-submit-confirm-live-e2e.test.sh|\
     fm-backend-rex-composer-live-e2e.test.sh|\
     fm-watch-wedge-cap-live.test.sh|fm-read-repetition-live.test.sh|\
-    fm-claude-tool-exclude-live.test.sh|fm-claude-grant-live.test.sh)
+    fm-claude-tool-exclude-live.test.sh|fm-claude-grant-live.test.sh|fm-contract-check-live-e2e.test.sh)
       printf '%s\n' live-harness-optin
       ;;
     fm-backend-herdr.test.sh|fm-backend-tmux-smoke.test.sh|fm-backend.test.sh|\
@@ -437,7 +437,7 @@ family_for_basename() {
     fm-herdr-session-cleanup.test.sh|fm-send-resolve-key.test.sh|fm-send-strict.test.sh|\
     fm-send-inbox.test.sh|fm-spawn-batch.test.sh|\
     fm-spawn-dispatch-profile.test.sh|fm-claude-trust.test.sh|\
-    fm-worker-account.test.sh|fm-tenant-limit.test.sh|\
+    fm-worker-account.test.sh|fm-tenant-limit.test.sh|fm-start-check.test.sh|\
     fm-git-strip-ai-trailers.test.sh|\
     fm-trace-context-spawn.test.sh|fm-spawn-worktree-settle.test.sh|\
     fm-spawn-secondmate-pool.test.sh|\
@@ -486,6 +486,7 @@ family_for_basename() {
     fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
     fm-busy-state.test.sh|fm-capacity.test.sh|fm-capacity-auto.test.sh|fm-lane-vitals.test.sh|\
     fm-machine-guard.test.sh|fm-skill-gate.test.sh|fm-early-stop.test.sh|fm-home-paths.test.sh|\
+    fm-uptime.test.sh|fm-kpi-note.test.sh|\
     fm-classify-corr-token.test.sh|\
     fm-claude-account-quota.test.sh|fm-codex-account-quota.test.sh|\
     fm-claude-stop-autoarm.test.sh|fm-cursor-harness.test.sh|\
@@ -1471,6 +1472,13 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-project-capacity.test.sh"
       printf '%s\n' "__script__:fm-lane-capacity-integration.test.sh"
       ;;
+    bin/fm-uptime.sh|tests/fixtures/uptime/*)
+      printf '%s\n' "__script__:fm-uptime.test.sh"
+      ;;
+    bin/fm-kpi-note.sh|bin/fm-kpi-note.jq|tests/fixtures/kpi-note/*)
+      printf '%s\n' "__script__:fm-kpi-note.test.sh"
+      printf '%s\n' "__script__:fm-uptime.test.sh"
+      ;;
     bin/fm-early-stop.sh)
       printf '%s\n' "__script__:fm-early-stop.test.sh"
       ;;
@@ -1677,6 +1685,11 @@ families_for_changed_path() {
       ;;
     tests/fixtures/fm-prepared-defect.sh)
       printf '%s\n' "__script__:fm-proof.test.sh"
+      ;;
+    tests/fixtures/fm-fake-claude-lists.sh)
+      printf '%s\n' "__script__:fm-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-spawn-worker-type.test.sh"
+      printf '%s\n' "__script__:fm-control-relaunch.test.sh"
       ;;
     .agents/skills/quota-array-dispatch/SKILL.md)
       printf '%s\n' pure-contract-unit

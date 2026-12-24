@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, and the written contract of build task P5 are active, and all other parts are planned.
+Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, the texts of build task P4, the written contract of build task P5, and the [examined head at the merge](#examined-head-at-the-merge) are active, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -78,7 +78,7 @@ The end check examines the same rules again, because a session can write `result
 The reviewer starts each check through one script:
 
 ```sh
-FM_HOME=<home> bin/fm-proof.sh run <task> <run name> -- <command> [<argument>...]
+FM_HOME=<home> bin/fm-proof.sh run <your task id> <run name> -- <command> [<argument>...]
 ```
 
 The script does these steps:
@@ -359,6 +359,67 @@ A reviewer installs no tool without approval.
 [`worker-contract.md`](worker-contract.md#one-end-command-for-all-checks) and [`worker-types.md`](worker-types.md#build-tasks) describe the same connection.
 The message script and the end check give the call of `proof-check` a time limit, and a check that reaches it did not run.
 
+## Examined head at the merge
+
+This rule is active.
+`proof-check` examines one commit, and it does not see a later commit of the examined branch.
+This rule makes `bin/fm-pr-merge.sh` compare the head of the PR with the examined commit.
+It is the first part of the [reviewer proof at the merge](delivery-path.md#reviewer-proof-at-the-merge).
+Task G2 of that design adds the verdict, the necessary criteria, `proof-check`, and the waiver.
+
+### Source of the examined head
+
+A review record of a task is a folder `data/<reviewer>/` of the home that merges, with one of these files:
+
+- a `contract.json` whose `examines.task` is the task;
+- a `result.json` with the type `proof` whose `of` is the task.
+
+The examined head is the field `head` of such a proof.
+The contract gives no examined head, because it holds the order and not the review.
+
+| Case | Result of this rule |
+|---|---|
+| The task has no review record | The merge is as it is today, and the script prints nothing about a review. |
+| One proof of the task names the live head | It permits the merge. |
+| Each proof names a different head, for example after a new commit or a merge of main | It refuses. |
+| A review is ordered, and no proof exists | It refuses. |
+| The proof or the order has `head: null` | It refuses, because no commit was examined. |
+
+- A `result.json` holds the latest message of its worker, so a later message of the reviewer replaces the proof.
+- A reviewer folder, a contract, or a result that cannot be read stops the merge, and the refusal names it.
+- A `contract.json` that is not JSON stops the merge also.
+- The script cannot know the task of such a file, so one damaged file stops each merge of the home until a person repairs it.
+- A `result.json` that is not JSON gives no examined head.
+- When the script cannot do the search, it refuses.
+
+The refusal has one line for each review record, and each line names both heads:
+
+```text
+the live head is <live head>, not the examined head <head of the proof> of the review <reviewer>
+the live head is <live head>, and the review <reviewer> of <ordered head> has sent no proof
+```
+
+To continue, the lead sends the reviewer a `change` with the new head, or orders a new review.
+The reviewer then sends a proof for that head.
+
+### No present guard becomes weaker
+
+- The rule only adds a refusal. It is one more line in the present list of failed conditions, for GitHub, GitLab, and Forgejo.
+- No flag and no posture waives it: not `--attended-override`, `--allow-red`, `--allow-missing`, `--allow-no-pipeline`, or `yolo`.
+- The approval of the user, the holds, the away rules, the check of results, and `--expected-head` do not change.
+- The script adds no write to a forge.
+- For a task with a review record, the script also refuses `--update-branch` before the update, and it refuses `--auto`.
+  Each of them can merge a commit that no reviewer examined.
+- On a merge-queue base, the script names no `--auto` retry for such a task.
+
+### Limits of this rule
+
+- It does not read the verdict, so a proof with `fail` or `not-run` for the live head passes it.
+- It does not refuse a merge queue. Task G2 does that.
+- A session with the same user account can change or remove a review record.
+- A merge on the page of the forge does not use the script.
+- The script does not cancel an auto-merge that was on before the review.
+
 ## Private data in evidence
 
 A log or an image can contain a secret, a private path, or data of a tenant.
@@ -461,7 +522,8 @@ flowchart LR
 - No task of this table changes `bin/fm-spawn.sh`.
   The start gets the end check through K5 and the contract through K7, and these tasks of [`worker-contract.md`](worker-contract.md#build-tasks---planned) change it.
 - P1 to P3 can start after the merge of this design. No running session calls the contract scripts now, so they change no session.
-- P4 comes after T7, because T7 removes the old file `reviewer.md`. P4 then changes one copy of the text and not two.
+- P4 came before T7, so it changed both copies of the reviewer text: the type folder and the old file `reviewer.md`. T7 removes the old file.
+- A session loads the type folder only after T7 turns on a home. Until then, a lead copies the old file into the worker instructions.
 - The charter of a present lead home is a private copy. Its lead gets the new text of the template after P4.
 - P6 does not wait for P5, because its test writes the contract. P5 is for the daily work.
 - P3 waits for the end of each other open change of `docs/architecture/worker-types.md`.
