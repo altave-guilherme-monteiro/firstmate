@@ -3852,6 +3852,25 @@ ok - 2.1.357 (Claude Code), model haiku: one completed task has all fields, toke
 The account keeps the session transcript of each run.
 Not verified: a real terminal backend, an interactive session, a session with a tenant limit, and helpers.
 
+## Limits of a worker type with one real session
+
+Run on 2026-12-23 with Claude Code 2.1.357 on Linux, type `back-end@v1`, model `haiku`, and one signed-in account.
+The real `bin/fm-spawn.sh` builds and checks the session folder in a temporary home against a fake terminal.
+Claude Code then runs the launch command of that start, with `-p` and a test prompt in place of the launch message.
+
+```
+FM_WORKER_TYPE_LIVE_E2E=1 bash tests/fm-worker-type-live-e2e.test.sh
+```
+
+```
+ok - 2.1.357 (Claude Code): skills ["worker-type:engineering-standard","worker-type:ponytail","worker-type:ponytail-review"], tools ["Bash","Edit","Read","Skill","WebFetch","WebSearch","Write"], refused: "/tmp/fm-worker-type-live.zzCeKn/outside/forbidden.txt is outside /tmp/fm-worker-type-live.zzCeKn/wt, /tmp/fm-worker-type-live.zzCeKn/home/state/operational-inbo"
+```
+
+The skill and tool lists come from the first message of the runtime, which also had no connector.
+The `skill-gate` hook refused an edit before the first skill, the runtime refused the write outside the permitted folders, and neither file exists.
+At that run, the start did not yet apply the model and the effort of the type; the test now also requires both in the task record.
+Not verified: a real terminal backend, an interactive session, the hooks of a user, the `reviewer` type, and writes by a shell command.
+
 ## Busy inbox escalation
 
 Verified at `2026-10-03T19:20:07Z` on commit `23b0232908a5adc7fbf7339ef48c34a091a7a799` with Claude Code `2.1.288 (Claude Code)` on Herdr `0.9.1`, protocol `22`, in a named isolated lab session through `bin/fm-herdr-lab.sh`.

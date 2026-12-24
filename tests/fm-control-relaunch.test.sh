@@ -3799,6 +3799,43 @@ test_relaunch_keeps_and_removes_the_type() {
   pass "fm-control relaunch: the recorded type stays, and none removes it"
 }
 
+assert_relaunch_profile() {
+  local dir=$1 id=$2 model=$3 effort=$4 out rc
+  shift 4
+  out=$(run_control "$dir" "$id" relaunch --note "profile" "$@"); rc=$?
+  expect_code 0 "$rc" "$id: the relaunch must succeed"$'\n'"$out"
+  [ "$(meta_field "$dir" "$id" model)" = "$model" ] \
+    || fail "$id: the task record has model $(meta_field "$dir" "$id" model), not $model"
+  [ "$(meta_field "$dir" "$id" effort)" = "$effort" ] \
+    || fail "$id: the task record has effort $(meta_field "$dir" "$id" effort), not $effort"
+}
+
+test_relaunch_applies_the_model_and_the_effort_of_the_type() {
+  local dir id=rl-type-profile back_model back_effort reviewer_model reviewer_effort
+  read -r back_model back_effort < <(jq -r '"\(.model) \(.effort)"' "$ROOT/docs/fork/worker-types/back-end/type.json")
+  read -r reviewer_model reviewer_effort < <(jq -r '"\(.model) \(.effort)"' "$ROOT/docs/fork/worker-types/reviewer/type.json")
+  dir=$(new_case type-profile "$id")
+  add_typed_ship_task "$dir" "$id"
+  assert_relaunch_profile "$dir" "$id" "$back_model" "$back_effort"
+  assert_contains "$(cat "$dir/fake/literal")" "--model '$back_model'" "the replacement has no model of the type"
+  assert_relaunch_profile "$dir" "$id" haiku high --model haiku --effort high
+  assert_relaunch_profile "$dir" "$id" haiku high
+  assert_relaunch_profile "$dir" "$id" "$reviewer_model" "$reviewer_effort" --worker-type reviewer
+  pass "fm-control relaunch: the type gives the model and the effort, and an option wins"
+}
+
+test_relaunch_of_a_different_runtime_keeps_its_model_when_the_type_changes() {
+  local dir id=rl-type-other
+  dir=$(new_case type-other "$id")
+  add_typed_ship_task "$dir" "$id"
+  awk '!/^worker_type=/ { sub(/^harness=claude$/, "harness=codex"); print }
+    END { print "model=probe-model"; print "effort=high" }' "$dir/home/state/$id.meta" > "$dir/codex-meta"
+  mv "$dir/codex-meta" "$dir/home/state/$id.meta"
+  assert_relaunch_profile "$dir" "$id" probe-model high --worker-type back-end
+  [ "$(meta_field "$dir" "$id" worker_type)" = back-end@v1 ] || fail "$id: the relaunch gave no type"
+  pass "fm-control relaunch: a different runtime keeps its model when the type changes"
+}
+
 test_worker_type_applies_to_relaunch_only() {
   local dir out rc id=rl-type-verb
   dir=$(new_case type-verb "$id")
@@ -3979,3 +4016,5 @@ test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops
 test_relaunch_of_a_limited_worker_starts_it_in_the_limit
 test_relaunch_without_the_home_file_gets_no_write_limit
 test_relaunch_keeps_and_removes_the_type
+test_relaunch_applies_the_model_and_the_effort_of_the_type
+test_relaunch_of_a_different_runtime_keeps_its_model_when_the_type_changes

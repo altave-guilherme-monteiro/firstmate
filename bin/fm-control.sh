@@ -1408,12 +1408,17 @@ check_tenant() {
 }
 
 check_worker_type() {
-  local selected root limit line flags config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
+  local selected prior root limit line flags config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
   [ -n "$NEW_WORKER_TYPE" ] || [ -f "$config/worker-types.json" ] || return 0
   [ "$NEW_WORKER_TYPE" != none ] || return 0
   selected=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
     "$SCRIPT_DIR/fm-worker-type.sh" select "$ID" "$NEW_WORKER_TYPE" --relaunch) || return 1
   [ -n "$selected" ] || return 0
+  prior=$(fm_meta_get "$META" worker_type)
+  if [[ $TARGET_HARNESS == claude* ]] && [ "${selected%@*}" != "${prior%@*}" ]; then
+    [ "$MODEL_SET" = 1 ] || TARGET_MODEL=default
+    [ "$EFFORT_SET" = 1 ] || TARGET_EFFORT=default
+  fi
   (
     if [ -n "$TARGET_ACCOUNT_ROW" ] && [ "$TARGET_HARNESS" = claude ]; then
       root=${TARGET_ACCOUNT_ROW#*$'\t'}
