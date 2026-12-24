@@ -1637,7 +1637,8 @@ test_turnend_auth_paths_are_owned_by_the_control_adapter() {
 add_lead_after_a_refused_path_step() {
   local dir=$1 id=$2
   fm_git_worktree "$dir/proj" "$dir/smhome" "$id-branch"
-  mkdir -p "$dir/smhome/state" "$dir/smhome/data"
+  mkdir -p "$dir/smhome/state" "$dir/smhome/data" "$dir/smhome/bin"
+  printf '# agents\n' > "$dir/smhome/AGENTS.md"
   printf '%s\n' "$id" > "$dir/smhome/.fm-secondmate-home"
   printf '# charter\n' > "$dir/smhome/data/charter.md"
   printf '%s\n' "window=fmses:fm-$id" "endpoint_task_id=$id" "worktree=$dir/smhome" "project=$dir/smhome" \
