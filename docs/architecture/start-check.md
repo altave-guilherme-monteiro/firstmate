@@ -1,6 +1,6 @@
 # Start check
 
-Status: proposed on 2026-12-23. Each part of the build is planned, and no script does it now.
+Status: proposed on 2026-12-23. The tasks S1, S3 to S8, and S10 are built, and S9 is planned.
 This document is the design of task D8 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns what each of the five answers examines, the result without a value, the order, and the record of a start.
 [`agent-hierarchy.md`](agent-hierarchy.md#start-check) owns the five questions.
@@ -131,6 +131,7 @@ One comparison is new.
 When the task has an item, the first folder of the item (`work` or `personal`) must be the tenant.
 The item comes from `item=` of the start, or from the contract when the start has none ([`item-rule.md`](item-rule.md)).
 Without it, a lead can start a work item with the files of the personal tenant, and no present check sees it.
+The comparison needs `config/start-check` and `config/tenants`, and it needs no context store.
 
 | Refusal | Text | Next step of the lead |
 |---|---|---|
@@ -231,6 +232,9 @@ A login of `gh` in the key store of the system was not tested.
 
 One new command gives the results: `bin/fm-context.sh search <folder> <text>`.
 The folder is the tenant, and the text is `task.goal` of the contract.
+Without `config/tenants`, the start takes the first folder of the item, only when it is `work` or `personal`.
+Without a tenant and without an item, the answer of the start is `off`.
+A search of the start that does not end in 10 seconds is `unknown`.
 
 1. Take each different word of the text with four or more letters or digits, in lower case.
    Each other character ends a word, also a letter outside `a-z`.
@@ -277,7 +281,7 @@ It cannot know these facts:
 
 ### Until the store exists
 
-The store is task B2, and the contract at the start is task K7. Neither one exists now.
+The store is task B2, and the contract at the start is task K7.
 Without `config/context-store`, or without a contract, the answer is `off`, and no search runs.
 A lead home that works for two tenants needs two stores.
 The [second open question](#open-questions) is decided: `config/context-store` has one line for each tenant, `path.work=` and `path.personal=`.
@@ -463,6 +467,7 @@ The start already has one function that runs at each exit. That function writes 
 - `why` is the first line of the refusal, with 300 characters at most. It is necessary, because one gate has many reasons.
   For the answer `login`, it is the fixed text `the named account is not signed in` or `the sign-in check did not answer`, or `unknown`.
   For the answer `tenant`, it is the fixed text `the tenant limit refused the start`.
+  For the answer `search`, it is the fixed text `the memory search has results without an answer`, because the refusal names notes.
   A refusal of these two answers can name an account folder, and that name can contain an email address.
   Each other reason can contain a private path, as the status texts of the same private file can.
 - The event exists only with `config/start-check` and `config/fleet-ledger`. It then also counts the present refusals of the six answers.

@@ -627,7 +627,11 @@ With the file present, `bin/fm-spawn.sh` does these things:
 - It writes the six answers `tenant`, `login`, `tools`, `search`, `memory`, and `place` into the task record as `start_check=`.
 - With `config/fleet-ledger` also present, a refused or delayed start writes the event [`task.start_refused`](fleet-ledger.md#events).
 
-The check does no memory search.
+- With `config/tenants` also present, it refuses a start whose item belongs to the other tenant.
+- With `config/context-store` and a [task contract](architecture/worker-contract.md), it searches the store of the tenant with `task.goal`.
+  It refuses a start when a result has no key in `memory` of the contract. The refusal names each of these keys.
+  A store that is damaged or does not answer does not refuse the start.
+
 A new start of a present task does not run the check again.
 Delete the file to turn the check off.
 [`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
