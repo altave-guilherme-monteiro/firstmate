@@ -155,6 +155,10 @@ test_import_refuses_bad_lines_and_mappings() {
   printf '%s\n' 'no tab here' > "$MAP"
   refuses "the mapping has a line without a subject of the store" "a mapping line without a tab" \
     import personal "$LIST" "$MAP"
+  printf 'password\tabsentvalue\n' > "$MAP"
+  out=$(context import personal "$LIST" "$MAP" 2>&1)
+  assert_contains "$out" "the mapping has a line without a subject of the store: line 1" "the line is named by number"
+  assert_not_contains "$out" "absentvalue" "the error prints a received line"
   context set personal/subjects/other source=user || fail "second subject"
   printf '%s\t%s\n' Old build-tools Old other > "$MAP"
   refuses "the mapping gives two subjects" "two subjects for one name" import personal "$LIST" "$MAP"
@@ -361,11 +365,11 @@ test_move_changes_nothing_on_a_refusal() {
     '{"pieces":[2,3,4],"leave_out":"not useful any more","claim":"x"}'
   refused_line "line 2: the line gives a field two times" "a repeated field" \
     '{"pieces":[2,3,4],"pieces":[1],"leave_out":"not useful any more"}'
-  refused_line "line 2: the subject is not in the list: build-tool" "an unknown subject" \
+  refused_line "line 2: the subject is not in the list of this tenant" "an unknown subject" \
     '{"pieces":[2,3,4],"subject":"build-tool","kind":"fact","claim":"The heating uses gas.","how":"told","origin":"user","date":"2026-01-01"}'
   refuses "move takes a note below facts/ or decisions/" "an item" move personal/items/x
   refuses "outside the scope" "the other tenant" move work/facts/x
-  refuses "no note for the key: personal/facts/absent" "an absent note" move personal/facts/absent
+  refuses "no note for the key; the key is not shown" "an absent note" move personal/facts/absent
   printf 'A new line.\n' >> "$STORE/$key.md"
   left_line 1,2,3,4,5 > "$LIST"
   refuses "$key has a change without a commit" "a changed note" move "$key" "$LIST"
@@ -460,7 +464,7 @@ test_set_refuses_facts_and_decisions() {
   local folder
   new_world set-refuses
   for folder in facts decisions; do
-    refuses "set does not write facts/ or decisions/; use add: personal/$folder/x" "set below $folder" \
+    refuses "set does not write facts/ or decisions/; use add; the key is not shown" "set below $folder" \
       set "personal/$folder/x" source=user
   done
   mkdir -p "$STORE/personal/facts"
@@ -499,6 +503,62 @@ test_move_keeps_the_reason_of_each_left_out_line() {
   printf '%s\n%s\n' "$(left_line 1)" "$(left_line 2,3,4 "the password is $value now")" > "$LIST"
   refuses "line 2: leave_out has a possible secret" "a secret in a reason" move "$key" "$LIST"
   pass "move keeps the reason of each left out line, and refuses a secret in it"
+}
+
+test_a_long_text_is_refused_before_the_secret_check() {
+  local key=personal/facts/router long started out command shown
+  local -a words
+  new_move_world long-note
+  long=$(printf 'psk:%.0s' {1..16000})
+  old_note router "---\ntitle: Router\nsource: user\n---\n$long\n"
+  left_line 1,2,3 > "$LIST"
+  for command in "get $key" "get $key title" "move $key" "move $key $LIST"; do
+    read -ra words <<<"$command"
+    started=$SECONDS
+    out=$(context "${words[@]}" 2>&1)
+    [ $((SECONDS - started)) -lt 4 ] || fail "$command takes $((SECONDS - started)) seconds"
+    assert_contains "$out" "characters; 16000 is the limit; read the file" "$command: the note over the limit"
+    assert_not_contains "$out" psk: "$command: the text is shown"
+  done
+  started=$SECONDS
+  out=$(context search personal psk 2>&1)
+  [ $((SECONDS - started)) -lt 4 ] || fail "search takes $((SECONDS - started)) seconds"
+  assert_contains "$out" "more than 16000 characters; the search reads its key only" "search: the note over the limit"
+  assert_not_contains "$out" psk: "search: the text is shown"
+  old_note router "---\ntitle: Router\nsource: user\n---\n$(printf 'word %.0s' {1..3000})\n"
+  assert_contains "$(context get "$key")" "word word" "a note below the limit is readable"
+  left_line 1,2,3 "the old note $long" > "$LIST"
+  line_of 'The linter is small today.' > "$WORLD/list"
+  printf '%s\t%s\n' "$long" house > "$MAP"
+  for shown in "leave_out|move $key $LIST" "a name in the mapping|import personal $WORLD/list $MAP"; do
+    read -ra words <<<"${shown#*|}"
+    started=$SECONDS
+    out=$(context "${words[@]}" 2>&1)
+    [ $((SECONDS - started)) -lt 4 ] || fail "${shown%%|*} takes $((SECONDS - started)) seconds"
+    assert_contains "$out" "${shown%%|*} has " "${shown%%|*}: over the limit"
+    assert_contains "$out" "characters; 16000 is the limit" "${shown%%|*}: the limit"
+    assert_not_contains "$out" psk: "${shown%%|*}: the text is shown"
+  done
+  pass "each way in refuses a long text before the secret check, and does not show it"
+}
+
+test_move_prints_no_refused_key_and_no_text_of_git() {
+  local token key out
+  token="ghp_$(LC_ALL=C tr -dc '[:lower:]' </dev/urandom | head -c 36)"
+  key="personal/facts/$token"
+  new_move_world refused-key
+  old_note "$token" '---\ntitle: Router\nsource: user\n---\nThe router is in the hall.\n'
+  left_line 1,2,3 > "$LIST"
+  printf '%s\n' '#!/bin/sh' 'git diff --cached --name-only >&2' 'exit 1' > "$STORE/.git/hooks/pre-commit"
+  chmod +x "$STORE/.git/hooks/pre-commit"
+  out=$(context move "$key" "$LIST" 2>&1) && fail "a refused commit must fail"
+  assert_contains "$out" "the commit failed; the store did not change" "a refused commit"
+  assert_not_contains "$out" "$token" "a refused commit: the key is shown"
+  printf '%s\n' '#!/bin/sh' 'exit 0' > "$STORE/.git/hooks/pre-commit"
+  out=$(context move "$key" "$LIST" 2>&1) || fail "move: $out"
+  assert_contains "$out" "moved note 1 of personal/facts: 3 pieces" "the success line"
+  assert_not_contains "$out" "$token" "the success line shows the key"
+  pass "move prints no refused key and no text of Git"
 }
 
 test_move_and_get_do_not_show_a_secret_of_an_old_note() {
@@ -563,6 +623,8 @@ test_move_and_get_hide_each_form_that_the_review_names() {
 }
 
 fm_test_run \
+  test_a_long_text_is_refused_before_the_secret_check \
+  test_move_prints_no_refused_key_and_no_text_of_git \
   test_move_and_get_hide_each_form_that_the_review_names \
   test_move_and_get_use_each_form_of_the_secret_rule \
   test_move_keeps_the_reason_of_each_left_out_line \
