@@ -26,6 +26,12 @@ fm_tenant_of_task() {
   "$FM_TENANT_LIMIT" name --config "$config/tenants" --kind "$kind" --id "$id" --recorded "$recorded"
 }
 
+fm_tenant_collect() {
+  local state=$1 id=$2 copy=$3 branch=$4
+  [ -d "$state/tenant-git/$id" ] || return 0
+  "$FM_TENANT_LIMIT" collect --state "$state" --id "$id" --worktree "$copy" --branch "$branch"
+}
+
 fm_tenant_check_task() {
   local tenant=$1 mode=$2 copy=$3
   [ -n "$tenant" ] || return 0

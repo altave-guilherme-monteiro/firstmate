@@ -750,6 +750,25 @@ limit.collect(Path(sys.argv[3]), Path(sys.argv[4]), "limited", sys.argv[5])' \
   pass "the session end collects the branch, and a refused collect leaves the shared repository as it was"
 }
 
+review_diff() {
+  env PATH="$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" FM_STATE_OVERRIDE="$HOME_DIR/state" \
+    "$ROOT/bin/fm-review-diff.sh" limited --stat 2>&1
+}
+
+test_the_review_diff_collects_before_it_reads_the_local_branch() {
+  local out other branch=wt-review
+  prepare_limited review
+  run_limited "echo one > $WT/reviewed-file && git -C $WT add reviewed-file && git -C $WT commit -qm one" > /dev/null
+  printf 'worktree=%s\nproject=%s\nbranch=%s\n' "$WT" "$PROJ" "$branch" > "$HOME_DIR/state/limited.meta"
+  out=$(review_diff) || fail "the review diff failed: $out"
+  assert_contains "$out" reviewed-file "the review must show the work of the session: $out"
+  other=$(git -C "$WT" -c user.name=t -c user.email=t@example.com commit-tree -m other "$branch^{tree}")
+  git -C "$WT" update-ref "refs/heads/$branch" "$other"
+  out=$(review_diff) && fail "a refused collect must stop the review: $out"
+  assert_contains "$out" "did not come back" "the refusal gives no reason: $out"
+  pass "the review diff collects the branch first, and stops when the collect fails"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1177,6 +1196,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_a_session_writes_only_its_private_record
   test_the_collect_brings_only_the_branch_back
   test_the_session_end_collects_and_a_refused_collect_leaves_nothing
+  test_the_review_diff_collects_before_it_reads_the_local_branch
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start
