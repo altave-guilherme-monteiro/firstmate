@@ -121,13 +121,13 @@ turn_on_start_check() {
   : >"$HOME_DIR/config/start-check"
 }
 
-path_without_claude() {
-  local dir tool out="$CASE/tools" IFS=:
+path_without() {
+  local absent=$1 dir tool out="$CASE/tools" IFS=:
   mkdir -p "$CASE/tools"
   for dir in $PATH; do
-    if [ -x "$dir/claude" ]; then
+    if [ -x "$dir/$absent" ]; then
       for tool in "$dir"/*; do
-        [ "${tool##*/}" = claude ] || [ -e "$CASE/tools/${tool##*/}" ] || ln -s "$tool" "$CASE/tools/"
+        [ "${tool##*/}" = "$absent" ] || [ -e "$CASE/tools/${tool##*/}" ] || ln -s "$tool" "$CASE/tools/"
       done
     else
       out=$out:$dir
@@ -268,13 +268,40 @@ test_a_shell_word_is_not_a_program() {
   pass "a shell word is not a program"
 }
 
+assert_an_absent_runtime_writes_one_event() {
+  local harness=$1 out rc id=event-absent-$1
+  refusal_case "event-absent-$harness"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(PATH=$(path_without "$harness") spawn_ship "$id" --harness "$harness"); rc=$?
+  expect_code 1 "$rc" "a start without $harness must refuse: $out"
+  assert_contains "$out" "error: $harness executable not found on PATH" "the refusal text is as before"
+  assert_one_refused_event "$id" tools 1 "error: $harness executable not found on PATH"
+  pass "an absent $harness writes one event"
+}
+
+test_an_absent_devin_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event devin
+}
+
+test_an_absent_commandcode_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event commandcode
+}
+
+test_an_absent_cortex_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event cortex
+}
+
+test_an_absent_abacusai_writes_one_event() {
+  assert_an_absent_runtime_writes_one_event abacusai
+}
+
 test_a_start_without_the_runtime_program_is_refused() {
   local out rc id=start-no-program
   new_case no-program
   turn_on_start_check
   rm -- "$FAKEBIN/claude" "$HOME_DIR/config/claude-account"
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  out=$(PATH=$(path_without_claude) spawn_ship "$id"); rc=$?
+  out=$(PATH=$(path_without claude) spawn_ship "$id"); rc=$?
   expect_code 1 "$rc" "a start without the program of the runtime must refuse: $out"
   assert_contains "$out" "this start needs claude, and this machine does not have it" "the refusal names the program"
   assert_no_terminal_and_no_copy "$id"
@@ -370,7 +397,7 @@ test_a_home_without_the_start_check_file_starts_as_before() {
   new_case off
   rm -- "$FAKEBIN/claude" "$HOME_DIR/config/claude-account"
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  out=$(PATH=$(path_without_claude) spawn_ship "$id"); rc=$?
+  out=$(PATH=$(path_without claude) spawn_ship "$id"); rc=$?
   expect_code 0 "$rc" "without the file, a start is as before: $out"
   assert_no_grep "start_check=" "$HOME_DIR/state/$id.meta" "without the file, the record has no start check"
   pass "a home without config/start-check starts as before"
@@ -463,6 +490,10 @@ test_a_permitted_start_writes_no_refused_event
 test_a_failed_event_does_not_change_the_refusal
 test_a_needs_line_in_the_task_text_does_not_count
 test_a_shell_word_is_not_a_program
+test_an_absent_devin_writes_one_event
+test_an_absent_commandcode_writes_one_event
+test_an_absent_cortex_writes_one_event
+test_an_absent_abacusai_writes_one_event
 test_a_start_without_a_program_of_the_brief_is_refused
 test_an_invalid_needs_line_is_refused
 test_the_record_lists_each_examined_program

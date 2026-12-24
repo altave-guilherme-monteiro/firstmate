@@ -3682,19 +3682,22 @@ fi
 case "$HARNESS" in
 devin)
   DEVIN_BIN=$(command -v devin) || {
-    echo "error: devin executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: devin executable not found on PATH"
     exit 1
   }
   ;;
 commandcode)
   COMMANDCODE_BIN=$(command -v commandcode) || {
-    echo "error: commandcode executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: commandcode executable not found on PATH"
     exit 1
   }
   ;;
 cortex)
   CORTEX_BIN=$(command -v cortex) || {
-    echo "error: cortex executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: cortex executable not found on PATH"
     exit 1
   }
   ;;
@@ -3702,7 +3705,8 @@ abacusai)
   # shellcheck source=bin/fm-abacusai-lib.sh
   . "$SCRIPT_DIR/fm-abacusai-lib.sh"
   ABACUSAI_BIN=$(command -v abacusai) || {
-    echo "error: abacusai executable not found on PATH" >&2
+    START_ANSWER=tools
+    start_say "error: abacusai executable not found on PATH"
     exit 1
   }
   ABACUSAI_VERSION=$(fm_abacusai_version "$ABACUSAI_BIN")
