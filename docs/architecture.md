@@ -526,7 +526,7 @@ A later merged poll consumes only that matching persisted value; with no match i
 Teardown is fail-closed for ship worktrees: dirty worktrees refuse, and committed work must be landed before the worktree is returned.
 A repository inside the copy, at any depth, refuses cleanup without `--force` when it holds a changed file, an untracked file, or a commit on no remote, also when it is in an ignored folder or the outer commit names it.
 A folder with `HEAD`, `objects`, and `refs` is a repository too, also a bare one or the stored data of a removed submodule in the Git folder of the copy.
-A remote does not count when its path is in a folder that cleanup can delete: the copy, its Git folder, its pool slot folder, the temporary folders of the task, or the state folders of the task.
+A remote counts only when it is a network address, or when the real path of its final Git folder is outside each folder that cleanup can delete (the copy, its Git folder, its pool slot folder, the temporary folders and the state folders of the task) and it takes no objects from another folder; a remote that cannot be read does not count.
 An examination that fails or takes longer than `FM_TEARDOWN_NESTED_SECS` refuses too, and the refusal names paths and never content.
 This examination runs no command from the configuration of a nested repository.
 The status call for the outer copy can run a command from the configuration of the copy or of a submodule; this stays open until the tenant limit.
