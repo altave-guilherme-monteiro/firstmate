@@ -22,24 +22,26 @@ The session can also move each branch.
 
 ```mermaid
 flowchart LR
-  shared[Shared repository] -- objects, read-only --> session[Session in the limit]
+  shared[Shared repository] -- hard links --> snapshot[Snapshot of the objects]
+  snapshot -- read-only --> session[Session in the limit]
   store[Private store] -- writable --> session
   store -- read-only --> export[Export process in the limit]
   export -- one byte stream --> import[Import outside]
   import --> shared
 ```
 
-The private store of a task is `state/tenant-git/<id>/`.
-No mount gives this path to a session, because it is not below a folder that a session writes.
+A task has one folder, `state/tenant-git/<id>/`, with the private store and the snapshot.
+No mount gives this folder to a session as a whole, because it is not below a folder that a session writes.
 The data folder of the task is not a correct place, because the session writes it.
 
-The launcher makes the store one time, under a temporary name, and then renames it.
-Thus a launcher that stops in the middle leaves no part of a store under the real name.
-It writes a copy of `config`, `HEAD`, the refs, and the record of the copy with `HEAD` and `index`.
-It writes `objects/info/alternates`, which names the place where the limit mounts the shared objects.
+The launcher makes the folder one time, under a temporary name, and then renames it.
+Thus a launcher that stops in the middle leaves no part of it under the real name.
+In the store it writes a copy of `config`, `HEAD`, the refs, and the record of the copy with `HEAD` and `index`.
+It writes `objects/info/alternates`, which names the place where the limit mounts the snapshot.
 After the first session starts, no program outside opens a file in the store.
 
 In the limit, the store is at the path of the shared Git folder, so the `.git` file of the copy stays correct.
+The session mounts no part of the shared Git folder itself.
 
 ### The `.git` file of the copy
 
@@ -48,17 +50,31 @@ The `.git` file of the copy stays read-only in the session, as it is now.
 Each Git call outside in the copy of a limited task therefore also gives `--git-dir` and `--work-tree` from the task record.
 The build adds a live case for the read-only file.
 
-### Objects that the private store needs
+### The snapshot of the objects
 
-The private store reads objects of the shared repository, and it stores nothing for an object that is already there.
-Git outside could delete such an object.
-While a private store of a repository exists, the launcher sets `extensions.preciousObjects` in the shared repository, with `core.repositoryformatversion=1`.
-Git itself then refuses to delete objects, for each program that starts it.
-The last cleanup removes the setting, unless it was there before.
-A lock for the repository protects the count of stores.
-The shared repository does not compact while the setting is there.
+The private store stores nothing for an object that its alternate folder already has.
+Git outside could delete such an object from the shared repository.
+The alternate folder is therefore not the shared one.
+The launcher makes a snapshot: the object folders of the shared repository, with a hard link for each file.
+Git never changes a pack or a loose object in place, so `gc` outside can delete them and the snapshot keeps them.
+The session cannot make a second name for such a file in its writable store, and it cannot write it or change its mode.
+An object that the shared repository gets later is not in the snapshot, so a fetch in the session stores it in the private store.
 
+The launcher checks the snapshot with `git rev-list --objects` for the refs that it copied, because a `gc` can run at the same time.
+After a failure it makes the snapshot again, and after a second failure it refuses the start.
+Where a hard link is not possible, for example on a different file system, the launcher copies the file.
 A shared repository that has its own `alternates` is refused at the start, as a partial clone is.
+
+The cost: files that `gc` removes outside keep their disk space until the cleanup of the task.
+
+Other forms were examined:
+
+| Form | What it needs | Decision |
+| --- | --- | --- |
+| Keep refs, and a repack of the private store without the shared objects after each fetch | An event after each fetch, but the limit holds the complete session, so only a hook that the session can change | Dropped: a `gc` between the fetch and the repack still breaks the store |
+| `extensions.preciousObjects` in the shared repository | A record of each owner, a lock, and a repair after a crash; the repository does not compact, and each user of it sees this | Dropped |
+| A full copy of the objects | No change outside | Same safety, more disk and time; only where a link is not possible |
+| A snapshot with hard links | One folder for each task, and no setting in the shared repository | Chosen |
 
 ### What this replaces
 
@@ -94,12 +110,14 @@ It runs at these events, and at no other:
 
 1. The launcher runs it when the session ends. This is the normal path.
 2. Cleanup runs it after it stops the session. It also covers a launcher that was killed.
-3. `bin/fm-review-diff.sh` runs it before it reads, because a review decides from the branch while the session can still run.
+3. `bin/fm-review-diff.sh` runs it before it uses the local branch, because a review decides from that branch while the session can still run.
+   With a recorded PR that it can fetch, it reads the PR and needs no collect.
+   A failed collect stops the script, so an old diff cannot look like a present one.
 
 The other scripts outside only show a state, and the state of the last collect is sufficient for that.
 A local-only task stays refused in the limit, so no landing of a local branch needs a collect.
 
-It starts its own short limit: the store read-only, the shared objects read-only, no network, no home folder, a time limit, and a memory limit.
+It starts its own short limit: the store read-only, the snapshot read-only, no network, no home folder, a time limit, and a memory limit.
 Thus it works after the launcher was killed, after a restart of the host, and while the session runs.
 A lock for each task permits one collect at a time.
 
@@ -111,14 +129,17 @@ sequenceDiagram
   O->>L: branch name, known tips
   L->>O: object name, report, pack
   O->>S: index-pack --strict into a quarantine folder
-  O->>S: connectivity check, then move the pack
-  O->>S: count the files of the tip
+  O->>S: connectivity check and file count, in quarantine
+  O->>S: move the pack
   O->>S: update-ref with the expected old value
   O->>S: set HEAD and index of the record of the copy
 ```
 
 Outside reads the two lines with a length limit and accepts only fixed forms.
-The import uses a quarantine object folder, because a refused stream otherwise leaves temporary files in the shared repository.
+The export leaves out a known tip that the store does not have.
+The import uses a quarantine object folder for each check, and it moves the pack last, directly before `update-ref`.
+Thus a refused collect leaves nothing in the shared repository.
+The stream also brings back an object that the shared repository deleted and that the branch needs.
 
 ### Limits of the import
 
@@ -130,7 +151,7 @@ The size limit of the stream does not limit the memory or the index, so the impo
 | Memory | `index-pack`, the connectivity check, `read-tree` | 1 GB |
 | Time | The export, `index-pack`, the connectivity check, the count, `read-tree` | 10 minutes |
 | `core.bigFileThreshold=1m` | `index-pack` | 1 MB |
-| Files in the tip, counted with `git ls-tree -r` that stops at the limit | Before `update-ref` and `read-tree` | 200 000 |
+| Files in the tip, counted with `git ls-tree -r` that stops at the limit | The pack in quarantine | 200 000 |
 
 Each value is a named setting.
 A limit that is reached refuses the collect, and the store stays.
@@ -153,7 +174,7 @@ Cleanup of a limited task runs in this order:
 1. Stop the session.
 2. Collect.
 3. Examine: the report of the collect, and the check for landed work.
-4. Remove the copy, the store, and, for the last store, the setting in the shared repository.
+4. Remove the copy and the folder of the task with the store and the snapshot.
 
 The check for landed work must not run before step 2, because the branch can be old then.
 When the collect or the examination fails, cleanup keeps the store and the copy.
@@ -214,7 +235,7 @@ These run in the session, so they do not differ between A, B, and C.
 
 | Script | Change |
 | --- | --- |
-| `bin/fm-tenant-limit.py` | The mounts, the store, the export process |
+| `bin/fm-tenant-limit.py` | The mounts, the store, the snapshot, the export process |
 | `bin/fm-tenant-lib.sh` | `fm_tenant_collect`, the environment, and the Git call with the recorded folders |
 | `bin/fm-spawn.sh`, `bin/fm-promote.sh` | Record the branch name |
 | `bin/fm-teardown.sh` | The order of cleanup above |
@@ -227,7 +248,7 @@ This list is not complete: the build examines each script, for example `bin/fm-c
 ## Proofs and limits
 
 The proofs use real Git 2.43 in a scratch repository.
-They do not use `bwrap`: a moved folder and read-only permissions stand for the mounts.
+A moved folder and read-only permissions stand for the mounts, except for the last snapshot row, which uses `bwrap` 0.9.0.
 
 | Claim | Result |
 | --- | --- |
@@ -240,11 +261,12 @@ They do not use `bwrap`: a moved folder and read-only permissions stand for the 
 | A nested repository and a plain `git status` outside | The command of the session ran |
 | The same with the three settings in the environment | No command ran |
 | A `.git` file that names a folder of the session | A command of the session ran; with the recorded `--git-dir`, none ran |
-| `preciousObjects`, then `gc --prune=now`, `prune`, and `repack -a -d` outside | The private branch stayed complete; `prune` and `repack` refused |
-| The same after the setting was removed, then `gc --prune=now` | The private branch was broken |
+| A snapshot, then the base branch deleted and `gc --prune=now` outside | The shared repository lost the base; the private branch stayed complete |
+| The import of that branch: quarantine, connectivity, file count, move, `update-ref` | Pass; the branch is complete in the shared repository, with the base again, and no setting changed |
+| In the limit: a link into the store, `chmod`, and a write on a snapshot file | Each is refused |
 | A stream of 0.6 MB with three files of 200 MB, under a 400 MB memory limit | Peak 200 MB without the threshold, 5 MB with `core.bigFileThreshold=1m` |
 | A tree with 100 million file names | The count stopped at the limit in under 1 second |
 | A copied object file under a different name | Git read it with no error |
 
-Not proved: the mounts and the export limit in `bwrap`, LFS, a shallow or partial clone, `treehouse`, and a tool that reads the repository without Git and does not know `preciousObjects`.
+Not proved: the full session mounts and the export limit in `bwrap`, a `gc` that runs while the snapshot is made, LFS, a shallow or partial clone, and `treehouse`.
 The build adds a failing test first for each claim, and live cases for the limit.
