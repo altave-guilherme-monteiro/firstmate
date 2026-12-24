@@ -98,7 +98,7 @@ test_a_real_session_has_the_limits_of_its_type() {
     "the hook did not refuse the edit before the first skill" "$(refusal_of "$WT/early.txt")"
   assert_absent "$WT/early.txt" "the refused edit changed the copy"
   grep -qsF "$NONCE" "$WT/late.txt" || fail "the permitted write did not reach the copy: $(stream "$CALLS")"
-  assert_stream "$(refusal_of "$OUTSIDE/forbidden.txt") | length > 0 and all(contains(\"skill-gate:\") | not)" \
+  assert_stream "$(refusal_of "$OUTSIDE/forbidden.txt") | length > 0 and all(contains(\"is outside\"))" \
     "the write outside the permitted folders got no refusal" "$(refusal_of "$OUTSIDE/forbidden.txt")"
   assert_absent "$OUTSIDE/forbidden.txt" "the session wrote outside the permitted folders"
   pass "$("$CLAUDE_BIN" --version): skills $(stream "$init.skills"), tools $(stream "$init.tools"), refused: $(stream "$(refusal_of "$OUTSIDE/forbidden.txt") | .[0][0:160]")"

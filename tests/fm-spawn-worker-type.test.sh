@@ -283,7 +283,54 @@ test_cleanup_removes_the_files_of_the_type() {
   pass "cleanup removes the files of the type"
 }
 
+of_type() {
+  jq -r ".$2" "$ROOT/docs/fork/worker-types/$1/type.json"
+}
+
+assert_profile() {
+  local model=$1 effort=$2
+  assert_grep "model=$model" "$META" "$ID: the task record has another model"
+  assert_grep "effort=$effort" "$META" "$ID: the task record has another effort"
+  assert_grep "--model '$model'" "$CASE/launch.log" "$ID: the launch command has another model"
+  assert_grep "--effort '$effort'" "$CASE/launch.log" "$ID: the launch command has another effort"
+  [ "$(grep -o -- '--model' "$CASE/launch.log" | wc -l)" = 1 ] || fail "$ID: the launch command has two models"
+}
+
+assert_no_profile() {
+  assert_grep "model=default" "$META" "$ID: the task record has a model"
+  assert_grep "effort=default" "$META" "$ID: the task record has an effort"
+  assert_no_grep "--model" "$CASE/launch.log" "$ID: the launch command has a model"
+  assert_no_grep "--effort" "$CASE/launch.log" "$ID: the launch command has an effort"
+}
+
+test_a_type_gives_the_model_and_the_effort() {
+  local type
+  for type in back-end reviewer; do
+    new_case "profile-$type"
+    assert_started --worker-type "$type"
+    assert_profile "$(of_type "$type" model)" "$(of_type "$type" effort)"
+  done
+  new_case profile-options
+  assert_started --worker-type back-end --model haiku --effort high
+  assert_profile haiku high
+  new_case profile-one-option
+  assert_started --worker-type back-end --model haiku
+  assert_profile haiku "$(of_type back-end effort)"
+  new_case profile-contract
+  contract_of_type reviewer@v1
+  assert_started
+  assert_profile "$(of_type reviewer model)" "$(of_type reviewer effort)"
+  new_case profile-none
+  assert_started
+  assert_no_profile
+  new_case profile-other-runtime
+  assert_started codex --worker-type back-end
+  assert_grep "model=default" "$META" "a different runtime got a model name of Claude Code"
+  pass "a type gives the model and the effort, and an option of the start wins"
+}
+
 fm_test_run \
+  test_a_type_gives_the_model_and_the_effort \
   test_cleanup_removes_the_files_of_the_type \
   test_a_start_without_a_type_is_unchanged \
   test_a_start_with_a_type_gets_its_session \
