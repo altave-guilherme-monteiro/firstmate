@@ -1,6 +1,6 @@
 # Start check
 
-Status: proposed on 2026-12-23. The tasks S1, S3 to S8, and S10 are built, and S9 is planned.
+Status: proposed on 2026-12-23. The tasks S1 and S3 to S10 are built.
 This document is the design of task D8 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns what each of the five answers examines, the result without a value, the order, and the record of a start.
 [`agent-hierarchy.md`](agent-hierarchy.md#start-check) owns the five questions.
@@ -234,6 +234,7 @@ One new command gives the results: `bin/fm-context.sh search <folder> <text>`.
 The folder is the tenant, and the text is `task.goal` of the contract.
 Without `config/tenants`, the start takes the first folder of the item, only when it is `work` or `personal`.
 Without a tenant and without an item, the answer of the start is `off`.
+With a tenant that is not `work` or `personal`, the answer is also `off`, and `why` names this.
 A search of the start that does not end in 10 seconds is `unknown`.
 
 1. Take each different word of the text with four or more letters or digits, in lower case.
@@ -485,6 +486,8 @@ The machine gate can still write its measurement and start its process.
 D9 can run it on each machine of its list, and it needs no second set of rules.
 D9 must copy the brief to that machine first, because step 2 and step 8 read it.
 The result is not a reservation. The later start runs the checks again under the locks.
+The value of `start_check=` is the only line on standard output. Each other line goes to standard error.
+`--check` refuses `--relaunch`, `--secondmate`, and a home without `config/start-check`, because these run no check.
 
 ## Present starts and the step back
 

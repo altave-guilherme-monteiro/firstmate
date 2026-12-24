@@ -543,7 +543,7 @@ tenant_case() {
 
 run_check() {
   FM_HOME="$HOME_DIR" CONFIG="$HOME_DIR/config" DATA="$HOME_DIR/data" SCRIPT_DIR="$ROOT/bin" HOME="$HOME_DIR/user-home" \
-    PATH="$FAKEBIN:$PATH" ID="$2" TENANT=personal START_CHECK_ITEM="${3:-}" START_ERR='' bash -uc '
+    PATH="$FAKEBIN:$PATH" ID="$2" TENANT="${CHECK_TENANT:-personal}" START_CHECK_ITEM="${3:-}" START_ERR='' bash -uc '
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
     . "$SCRIPT_DIR/fm-dod-lib.sh"
     . "$SCRIPT_DIR/fm-item-rule-lib.sh"
@@ -847,5 +847,129 @@ test_an_item_option_with_a_tenant_is_refused_by_the_tenant_limit
 test_a_start_with_a_tenant_is_refused_before_the_item_and_the_search
 test_without_a_tenant_file_the_search_uses_the_folder_of_the_item
 test_without_a_tenant_and_without_an_item_the_search_is_off
+
+case_files() {
+  find "$CASE" ! -name calls ! -name sign-in-checks \( -type f -exec cksum {} + -o -print \) | sort
+}
+
+check_only() {
+  local id=$1 before
+  mkdir -p "$HOME_DIR/user-home"
+  before=$(case_files)
+  CHECK_OUT=$(spawn_ship "$id" --check "${@:2}")
+  CHECK_RC=$?
+  assert_equals "$before" "$(case_files)" "--check must leave no file: $CHECK_OUT"
+  assert_no_terminal_and_no_copy "$id"
+}
+
+test_a_check_prints_the_record_of_the_start_and_leaves_nothing() {
+  local out rc id=check-permitted
+  refusal_case check-permitted
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  printf 'Ship branch: fm/%s\nDelivery contract: mode=no-mistakes\n' "$id" >>"$HOME_DIR/data/$id/brief.md"
+  check_only "$id"
+  expect_code 0 "$CHECK_RC" "--check of a permitted start must succeed: $CHECK_OUT"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "the later start must succeed: $out"
+  assert_equals "$(start_check_record "$id" | jq -cS 'del(.at)')" "$(printf '%s\n' "$CHECK_OUT" | jq -cS 'del(.at)')" \
+    "--check must print the record of the start, and no other line: $CHECK_OUT"
+  pass "--check prints the record of the start and leaves nothing"
+}
+
+test_a_refused_check_writes_no_event() {
+  local id=check-refused
+  refusal_case check-refused
+  brief_needing "$id" no-such-program
+  check_only "$id"
+  expect_code 1 "$CHECK_RC" "--check of a refused start must end as the start does: $CHECK_OUT"
+  assert_contains "$CHECK_OUT" 'error: this start needs no-such-program, and this machine does not have it' \
+    "--check must print the text of the refusal"
+  assert_equals "" "$(refused_events)" "--check must write no event"
+  pass "a refused --check writes no event and leaves nothing"
+}
+
+test_a_check_runs_the_refusals_of_the_brief() {
+  local id=check-mode
+  refusal_case check-mode
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  printf 'Delivery contract: mode=direct-PR\n' >>"$HOME_DIR/data/$id/brief.md"
+  check_only "$id"
+  expect_code 1 "$CHECK_RC" "--check must run the refusals before the launch brief: $CHECK_OUT"
+  assert_contains "$CHECK_OUT" "delivery mismatch" "the refusal names the delivery mode"
+  pass "--check runs the refusals of the brief"
+}
+
+test_a_check_with_a_tenant_shows_the_refusal_of_the_tenant_limit() {
+  local id=check-tenant
+  tenant_case check-tenant
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  check_only "$id" --tenant personal
+  expect_code 1 "$CHECK_RC" "--check of a tenant start must show the refusal: $CHECK_OUT"
+  assert_contains "$CHECK_OUT" "no session starts in the tenant limit at this time" "the refusal of the limit is the result"
+  assert_equals "" "$(refused_events)" "--check must write no event"
+  pass "--check with a tenant shows the refusal of the tenant limit"
+}
+
+test_a_check_without_a_start_check_is_refused() {
+  local id=check-off flag text='error: --check applies only to a fresh ship or scout start in a home with config/start-check'
+  new_case check-off
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  check_only "$id"
+  expect_code 1 "$CHECK_RC" "--check without config/start-check must refuse: $CHECK_OUT"
+  assert_contains "$CHECK_OUT" "$text" "the refusal names the condition"
+  turn_on_start_check
+  for flag in --relaunch --secondmate; do
+    check_only "$id" "$flag"
+    expect_code 1 "$CHECK_RC" "--check with $flag must refuse: $CHECK_OUT"
+    assert_contains "$CHECK_OUT" "$text" "the refusal of $flag names the condition"
+  done
+  pass "--check refuses without a start check to run"
+}
+
+test_a_batch_check_starts_nothing() {
+  local out rc before id=check-batch
+  refusal_case check-batch
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  mkdir -p "$HOME_DIR/user-home"
+  before=$(case_files)
+  out=$(fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id=$PROJ" --mode no-mistakes --yolo off --check); rc=$?
+  expect_code 0 "$rc" "a batch --check must succeed: $out"
+  assert_equals "$before" "$(case_files)" "a batch --check must leave no file: $out"
+  assert_no_terminal_and_no_copy "$id"
+  pass "a batch --check starts nothing"
+}
+
+test_a_check_of_a_text_only_worker_type_writes_no_status() {
+  local id=check-typed
+  new_case check-typed
+  turn_on_start_check
+  make_back_end_worker_type
+  printf '#!/usr/bin/env bash\n' >"$FAKEBIN/codex"
+  chmod +x "$FAKEBIN/codex"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  FAKE="$CASE/asked" check_only "$id" --worker-type back-end --harness codex
+  expect_code 0 "$CHECK_RC" "--check of a typed start must succeed: $CHECK_OUT"
+  assert_contains "$CHECK_OUT" "its rules are text only" "fixture: this runtime has no limit for the type"
+  pass "--check of a text-only worker type writes no status line"
+}
+
+test_a_check_prints_the_record_of_the_start_and_leaves_nothing
+test_a_refused_check_writes_no_event
+test_a_check_runs_the_refusals_of_the_brief
+test_a_check_with_a_tenant_shows_the_refusal_of_the_tenant_limit
+test_a_check_without_a_start_check_is_refused
+test_a_batch_check_starts_nothing
+test_a_check_of_a_text_only_worker_type_writes_no_status
+
+test_a_tenant_without_a_search_folder_gets_its_own_reason() {
+  local id=search-other-tenant
+  refusal_case search-other-tenant
+  add_store_notes
+  task_with_contract "$id" '{}'
+  CHECK_TENANT=research assert_search_answer "$id" 'off|the tenant of this start is not work or personal'
+  pass "a tenant without a search folder gets its own reason"
+}
+
+test_a_tenant_without_a_search_folder_gets_its_own_reason
 
 echo "# all fm-start-check tests passed"

@@ -1139,7 +1139,7 @@ WORKER_TYPE_ARG=
 WORKER_TYPE_SET=0
 LIMIT_RECORD=
 RELAUNCH=0
-# Opt-in only: exact-resume presentation-order lock waits instead of refusing.
+CHECK_ONLY=0
 # Absent/unset keeps upstream refuse-on-contention. See header.
 HERDR_RESUME_LOCK_WAIT=0
 POS=()
@@ -1241,6 +1241,7 @@ for a in "$@"; do
     KIND_SET=1
     ;;
   --relaunch) RELAUNCH=1 ;;
+  --check) CHECK_ONLY=1 ;;
   --herdr-resume-lock-wait) HERDR_RESUME_LOCK_WAIT=1 ;;
   --harness) want_value=harness ;;
   --harness=*)
@@ -1335,6 +1336,12 @@ done
   echo "error: --$want_value requires a value" >&2
   exit 1
 }
+if [ "$CHECK_ONLY" -eq 1 ]; then
+  [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ -e "$CONFIG/start-check" ] || {
+    echo "error: --check applies only to a fresh ship or scout start in a home with config/start-check" >&2
+    exit 1
+  }
+fi
 [ "$HARNESS_SET" -eq 0 ] || [ -n "$HARNESS_ARG" ] || {
   echo "error: --harness requires a non-empty value" >&2
   exit 1
@@ -2009,6 +2016,7 @@ start_say() {
 
 start_event() {
   local why=$START_WHY
+  [ "$CHECK_ONLY" -eq 0 ] || return 0
   [ -n "$why" ] || why=$(grep -m1 -E '^(error|deferred):' "$START_ERR") || why=$(head -n 1 "$START_ERR")
   FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
     "$SCRIPT_DIR/fm-fleet-ledger.sh" start_refused "$ID" "$START_ANSWER" "$1" "${why:-no text}" || true
@@ -2449,6 +2457,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
   [ -z "$TENANT_ARG" ] || shared_args+=(--tenant "$TENANT_ARG")
   [ "$WORKER_TYPE_SET" -eq 0 ] || shared_args+=(--worker-type "$WORKER_TYPE_ARG")
+  [ "$CHECK_ONLY" -eq 0 ] || shared_args+=(--check)
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -3963,7 +3972,11 @@ start_check_search() {
   [ -n "$tenant" ] || tenant=${START_CHECK_ITEM%%/*}
   case "$tenant" in
     work | personal) ;;
-    *) printf 'off|this start has no tenant and no item\n'; return 0 ;;
+    *)
+      [ -n "$TENANT" ] || { printf 'off|this start has no tenant and no item\n'; return 0; }
+      printf 'off|the tenant of this start is not work or personal\n'
+      return 0
+      ;;
   esac
   goal=$(jq -r '.task.goal' <<<"$START_CHECK_CONTRACT") || return 1
   keys=$(FM_HOME=$FM_HOME FM_CONFIG_OVERRIDE=$CONFIG \
@@ -5009,24 +5022,6 @@ fi
   echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
   exit 1
 }
-read_task_contract() {
-  local file=$1 task_id=$2 delivery=$3 contract problem
-  fm_contract_target_ok "$file" || return 1
-  if ! { contract=$(cat -- "$file") && fm_contract_checked "$contract" "$task_id" >/dev/null; }; then
-    echo "error: spawn refused: $file is not a valid contract" >&2
-    return 1
-  fi
-  problem=$(jq -r --arg worker "$task_id" --arg delivery "$delivery" '
-    if .worker != $worker then "contract.worker: must be \($worker)"
-    elif .delivery != $delivery then "contract.delivery: must be \($delivery) for this delivery mode"
-    else empty
-    end' <<<"$contract") || return 1
-  [ -z "$problem" ] || {
-    echo "error: spawn refused: $file: $problem" >&2
-    return 1
-  }
-  printf '%s\n' "$contract"
-}
 
 NAMED_HOSTS=
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
@@ -5084,7 +5079,10 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   CONTRACT=
   CONTRACT_FILE="$DATA/$ID/contract.json"
   if [ -e "$CONTRACT_FILE" ] || [ -L "$CONTRACT_FILE" ]; then
-    CONTRACT=$(read_task_contract "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || exit 1
+    CONTRACT=$(fm_contract_for_start "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || {
+      echo "error: spawn refused: $CONTRACT_FILE cannot start a worker" >&2
+      exit 1
+    }
     NAMED_HOSTS=$("$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$CONTRACT") "$ID" "$HARNESS") || exit 1
   fi
   if [ "$RELAUNCH" -eq 0 ]; then
@@ -5729,11 +5727,18 @@ if [ -n "$WORKER_TYPE" ]; then
     [ "$MODEL_SET" -eq 1 ] || MODEL=$type_model
     [ "$EFFORT_SET" -eq 1 ] || EFFORT=$type_effort
   else
-    WORKER_TYPE_TEXT=$(worker_type_run rules "${WORKER_TYPE%@*}" "$ID") || exit 1
+    [ "$CHECK_ONLY" -eq 1 ] ||
+      WORKER_TYPE_TEXT=$(worker_type_run rules "${WORKER_TYPE%@*}" "$ID") || exit 1
     echo "warning: $HARNESS has no limit of skills, tools, or writes for the worker type $WORKER_TYPE, so its rules are text only" >&2
-    printf 'working [at=%s]: the worker type %s is text only, because %s has no limit of skills, tools, or writes\n' \
-      "$(date +%s)" "$WORKER_TYPE" "$HARNESS" >>"$STATE/$ID.status" || exit 1
+    [ "$CHECK_ONLY" -eq 1 ] ||
+      printf 'working [at=%s]: the worker type %s is text only, because %s has no limit of skills, tools, or writes\n' \
+        "$(date +%s)" "$WORKER_TYPE" "$HARNESS" >>"$STATE/$ID.status" || exit 1
   fi
+fi
+
+if [ "$CHECK_ONLY" -eq 1 ]; then
+  printf '%s\n' "$START_CHECK"
+  exit 0
 fi
 
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
