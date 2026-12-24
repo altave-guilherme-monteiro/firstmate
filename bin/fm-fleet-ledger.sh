@@ -31,6 +31,7 @@
 #   fm-fleet-ledger.sh cleaned_up <task>
 #   fm-fleet-ledger.sh capture
 #   fm-fleet-ledger.sh appended <config> <state>/<task>.status
+#   fm-fleet-ledger.sh start_refused <task> <answer> <exit> <why>
 #
 # capture appends one task.status record for every complete (newline-ended)
 # line added to a state/<task>.status log since that task's byte offset in
@@ -49,6 +50,13 @@
 # retires that status log right after. dispatched deletes any leftover offset
 # so a reused task id starts at byte 0 of its fresh log.
 # Every write holds state/.fleet-ledger.lock.
+#
+# start_refused appends one task.start_refused record, only while
+# config/start-check also exists. <answer> is one of the six answers of the start
+# check, and <exit> is 1 or 75. For the answer tenant, the record holds a fixed
+# text in place of <why>, because <why> can hold a private path. For the answer
+# login, <why> is the name of the result, not-signed-in or no-answer; the record
+# holds the fixed text of that name, and unknown for any other value.
 #
 # cleaned_up also appends one task.finished record before task.cleaned_up,
 # except for a secondmate. It reads the task record, data/<task>/contract.json,
@@ -81,7 +89,7 @@ LIST_MAX_BYTES=262144
 LIST_MAX_LINES=1000
 
 usage() {
-  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
+  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status | start_refused <task> <answer> <exit> <why>" >&2
   exit 2
 }
 
@@ -99,6 +107,11 @@ case "$cmd" in
     ;;
   cleaned_up) { [ "$#" -eq 2 ] && task_ok "$2"; } || usage ;;
   capture) [ "$#" -eq 1 ] || usage ;;
+  start_refused)
+    { [ "$#" -eq 5 ] && task_ok "$2" && [ -n "$5" ]; } || usage
+    case "$3" in tenant|login|tools|search|memory|place) ;; *) usage ;; esac
+    case "$4" in 1|75) ;; *) usage ;; esac
+    ;;
   appended)
     [ "$#" -eq 3 ] && [ -n "$2" ] || usage
     case "$3" in /*/*.status) ;; *) usage ;; esac
@@ -114,6 +127,7 @@ case "$cmd" in
 esac
 
 [ -e "$CONFIG/fleet-ledger" ] || exit 0
+[ "$cmd" != start_refused ] || [ -e "$CONFIG/start-check" ] || exit 0
 [ -d "$STATE" ] && [ ! -L "$STATE" ] || exit 1
 
 offset_path() { printf '%s/.%s.fleet-ledger-offset' "$STATE" "$1"; }
@@ -460,6 +474,17 @@ case "$cmd" in
   pr_ready)
     capture_task "$2" || rc=1
     append task.pr_ready "$2" '{pr: $pr}' --arg pr "$3" || rc=1
+    ;;
+  start_refused)
+    case "$3:$5" in
+      tenant:*) why='the tenant limit refused the start' ;;
+      login:not-signed-in) why='the named account is not signed in' ;;
+      login:no-answer) why='the sign-in check did not answer' ;;
+      login:*) why=unknown ;;
+      *) why=$5 ;;
+    esac
+    append task.start_refused "$2" '{answer: $answer, exit: ($exit | tonumber), why: ($why | split("\n")[0][0:300])}' \
+      --arg answer "$3" --arg exit "$4" --arg why "$why" || rc=1
     ;;
   merged)
     capture_task "$2" || rc=1
