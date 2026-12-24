@@ -47,10 +47,9 @@ The session mounts no part of the shared Git folder itself.
 
 ### The `.git` file of the copy
 
-The `.git` file of the copy stays read-only in the session, as it is now.
+As built, the `.git` file of the copy stays read-only in the session, and a live case proves this.
 **Proved**: a `.git` file that names a folder of the session makes a Git call outside run a command of the session.
-Each Git call outside in the copy of a limited task therefore also gives `--git-dir` and `--work-tree` from the task record.
-A live case proves the read-only file.
+The design [Git outside on a session copy](#git-outside-on-a-session-copy) replaces this file, outside, with a stub folder.
 
 ### The snapshot of the objects
 
@@ -177,19 +176,11 @@ A refusal keeps the store and names the reason.
 
 ### Cleanup
 
-Cleanup of a limited task runs in this order:
-
-1. Stop the session.
-2. Collect. The export examines the nested repositories first.
-3. Examine: the report of the collect, and the check for landed work.
-4. Remove each `.git` below the top folder of the copy, without Git in that folder.
-5. Return the copy and remove the folder of the task with the store and the snapshot.
-
-The check for landed work must not run before step 2, because the branch can be old then.
+The [order of cleanup](#order-of-cleanup) has the steps.
+The check for landed work must not run before the collect, because the branch can be old then.
 When the collect or the examination fails, cleanup keeps the store and the copy.
 The session then stays stopped, and a relaunch starts it again.
-Cleanup of a ship task without `--force` also stops when the collect cannot run, because the copy is absent or a different task has the slot.
-Step 4 keeps a hostile nested repository out of the next task of the same slot.
+Cleanup removes each nested `.git` before the slot goes back, so a hostile nested repository does not reach the next task.
 
 ### Work that does not come back
 
@@ -223,7 +214,8 @@ The code refuses each start in the limit until the build is reviewed.
 
 A session writes the files of its copy, also `.gitattributes`, `.gitmodules`, and repositories with their own config and hooks.
 Git runs a command that a config names.
-The rule: Git outside reads no config that a session wrote, and it runs no program that is a file of a session.
+The rule: Git outside the limit reads no config that a session wrote, and it runs no program that is a file of a session.
+A call that reads the files of the copy runs in the limit.
 
 Fixed settings and flags do not give this.
 **Proved**: with them, a clean, process, or smudge filter, a merge driver, `remote.<name>.uploadpack`, and a filter from `include.path` still ran.
@@ -232,51 +224,57 @@ The limit alone does not give it.
 
 ### The stub
 
-Outside, the `.git` file of a session copy is a stub: `gitdir:` with a path that does not exist.
-The launcher saves the real content in `state/tenant-git/<id>/gitfile`, and then it writes the stub.
-The limit mounts the saved file over the stub, read-only.
+Outside, `.git` of a session copy is a stub folder: mode 555, with one file in it.
+The launcher saves the real `.git` file in `state/tenant-git/<id>/gitfile`, and then it puts the folder in its place.
+In the limit, the launcher mounts the private record of the copy over the folder.
+The `commondir` of that record holds the absolute path of the shared folder.
 A Git call outside in the copy then fails, from each program, script, shell, daemon, and editor.
-The stub stays when the session ends and when the launcher is killed, and a relaunch mounts the saved file again.
+The stub stays when the session ends and when the launcher is killed.
 The copy of a lead home in the limit gets a stub in the same way.
 
-The proofs use `bwrap` 0.9.0, Git 2.43, and the record and mount list that the launcher uses now.
+The proofs use `bwrap` 0.9.0, Git 2.43, `treehouse` 3.1.8, and the record and mount list of the launcher.
 
 | Claim | Result |
 | --- | --- |
-| `status`, `commit`, and `log` in the limit | Pass |
-| `status`, `diff`, and `fetch` outside, in the copy | Status 128, and no command ran |
-| A write on `.git` in the limit | Refused, read-only |
-| A move of `.git`, and a move of a different file onto it | Refused, because the mount is in use |
-| An unmount or a writable remount in a new user namespace | Refused |
-| **A program outside renames a file onto the stub while the session runs** | **The mount drops, and the session can write `.git`** |
-| `git worktree repair` outside | It writes the real content back into the stub file |
+| In the limit: `status`, `commit`, a new branch, a switch back, `rebase`, `stash`, and `gc` | Pass |
+| In the limit: `worktree list` and `worktree add`; `worktree prune -n` | Pass; the dry run does not list the record of the task |
+| A move of `.git` in the limit | Refused |
+| From outside, during a session: a rename of a file or of a folder onto `.git` | Refused, and the mount stays |
+| `git worktree repair` outside | Refused: `.git` is not a file |
+| `status` outside, in the copy | Status 128 |
+| `treehouse status` and `get` with a stubbed slot | Pass; `get` gives a different slot, and the stub stays |
+| `treehouse return --force` of a stubbed slot | Refused, and the stub stays |
+| The same return after the real `.git` file is back | Pass |
 
-The removal of `.git` in the limit was not run.
-
-Thus no program outside renames or removes the stub while a session runs.
-Only the launcher before a session and cleanup after a session write it.
-`git worktree repair` and `git worktree move` must not run on a session copy.
-When the session ends, the launcher checks that the file is the stub that it wrote.
+The session writes only its private record, and it cannot reach the folder below the mount.
+A program outside that moves the complete stub folder away, or deletes it with its content, is not covered.
+No script does this during a session.
+The function checks the stub before each call, and the launcher checks it when the session ends.
+The stub is correct when it is a folder with mode 555 and only the file that the launcher wrote.
 When it is not, cleanup and relaunch stop and report.
+
+The refused return is intended: a slot with the files of a session does not go back to the pool.
+A test returns a stubbed slot and checks that nothing changed.
 
 ### No search in a parent folder
 
-**Proved**: with the stub, a call in the copy and in a normal folder of it did not go to a repository above the pool.
-The same is true for a damaged stub with other text or with no text.
-**Proved**: without a `.git` file, Git went to the repository above the pool.
-The root of each tenant pool therefore also holds a stub `.git` file.
-**Proved**: with it, a copy with no `.git` or with an empty `.git` folder failed, and `treehouse` `get`, `status`, and `return` worked.
+The stub folder is not a repository, so Git searches above it.
+The root of each tenant pool therefore holds a stub `.git` file, and it is necessary.
+**Proved**: with it, `status` in the copy stopped at that file, and `treehouse` `get`, `status`, and `return` worked.
+**Proved**: without a `.git` entry and without that file, Git went to a repository above the pool.
 
 ### One function
 
 `fm_tenant_git` is the only permitted way to run Git on a session copy.
-It takes the record of the copy from the task record, never from the copy, and it gives it with `--git-dir`.
+It takes the path of the shared record from the task record, never from the copy, and it gives it with `--git-dir`.
+It clears each `GIT_*` variable of its caller, and then it sets only its own.
+Its empty folder is not below a folder that a session writes.
 It permits these calls, and it refuses each other call.
 
 | Kind | Commands | Where and how |
 | --- | --- | --- |
 | Record only | `rev-parse`, `symbolic-ref`, `show-ref`, `for-each-ref`, `log`, `rev-list`, `merge-base`, `merge-tree`, `ls-tree`, `cat-file`, `diff` of two commits, `read-tree` without `-u`, `update-ref`, `ls-files`, `config --get`, `remote get-url`, `worktree list`, `branch --show-current`, `branch -D`, `stash list`, `fetch`, `push`, `ls-remote` | Outside, from an empty folder, without `--work-tree`. `diff` and `log` get `--no-textconv --no-ext-diff`. `fetch` and `push` get `--no-recurse-submodules` |
-| Reads the files | `status`, `diff` against the files | In the limit, all read-only, with `--ignore-submodules=dirty` |
+| Reads the files | `status`, `diff` against the files | In the limit, with the mounts of the session, all read-only: the private store at the shared path and the record of the copy over `.git`. With `--ignore-submodules=dirty` |
 | Writes the files | `checkout --force --detach`, `clean -ffdx`, `read-tree -m -u` | In the limit, with a made Git folder. Only the copy is writable. `checkout` gets `--no-recurse-submodules` |
 
 No permitted call starts Git in a nested repository or a submodule, or takes a setting from one.
@@ -298,12 +296,18 @@ A filter of the user config, such as LFS, does not run in the limit, so such fil
 
 ### Submodules and nested repositories
 
-The flag `--ignore-submodules=dirty` reads the `HEAD` name of a submodule and starts no Git there.
-**Proved**: a commit that is only in a submodule showed as ` M sub`, an untracked nested repository showed as untracked, and no command ran.
-**Proved**: `--ignore-submodules=all` hid that commit.
-A test makes a commit only in a submodule and checks that cleanup refuses.
+A session prepares its submodules in its private store, so a call that reads files needs that store.
+A call in the limit reads the config of the session, and that config can reach nothing.
+It can only hide the work of that session.
 
-The check of the files of a submodule runs in the limit, read-only.
+**Proved** with a submodule that was prepared in the limit: the call showed nothing for the clean submodule, and ` M sub` after a commit only in it.
+Without the store, the same call showed nothing after that commit.
+The flag `--ignore-submodules=dirty` reads the `HEAD` name of a submodule and starts no Git there.
+**Proved**: an untracked nested repository showed as untracked, no command ran, and `--ignore-submodules=all` hid a commit only in a submodule.
+A test prepares a submodule in the limit and commits only there: cleanup refuses.
+With a clean prepared submodule, cleanup needs no `--force`.
+
+The check of the files of a submodule runs in the limit, read-only, with the same mounts.
 It makes a Git folder with the object name of the submodule `HEAD`, an alternates line, and an empty config.
 It takes no copy of the index or of `info/exclude`, and `read-tree` builds the index.
 **Proved**: with `assume-unchanged` and `*` in `info/exclude`, a plain check showed nothing.
@@ -324,7 +328,14 @@ The function refuses such a folder.
 The test: a live copy holds a hostile nested repository and a folder in bare form, and each script that takes a copy runs against it.
 No marker file appears.
 A text check also refuses a Git call whose folder is a path below a copy.
-No test covers the shell of an agent or of a person.
+
+A folder with `HEAD`, `objects`, and `refs` is a repository without a `.git` entry.
+Each script and each agent shell therefore gets `safe.bareRepository=explicit` in its environment.
+**Proved**: with it, `status` in such a folder failed and ran nothing.
+A script that uses a bare repository then gives `--git-dir`.
+
+A nested repository with a `.git` entry stays open for the shell of an agent or of a person.
+[Tenant separation](tenant-separation.md#routes-to-the-other-tenant) lists this route.
 
 ### Readers of a session copy
 
@@ -346,15 +357,36 @@ The spend record of the cleanup stores it with the reason.
 | 2. Collect | The stub, the copy, and the record stay. A relaunch or a new cleanup is possible |
 | 3. Examine: export report, `status`, submodules, nested repositories. Then mark the task record as examined | The same |
 | 4. Remove each nested `.git` | The stub stays. A new cleanup sees the mark and continues. A relaunch removes the mark |
-| 5. In the limit, reset the files to the base and empty each submodule folder | The stub stays, and the slot is not returned |
-| 6. Put the saved `.git` file back | The stub stays |
+| 5. Mark the reset as started. In the limit, reset the files to the base and empty each submodule folder | The stub stays, the slot is not returned, and a relaunch is refused |
+| 6. Put the saved `.git` file back | The same |
 | 7. Return the copy | The copy has base files only, so Git outside is safe. A new cleanup returns it |
 | 8. Remove `state/tenant-git/<id>/` | Only disk space stays |
 
 Each step can run again.
 Steps 4 to 6 run only after step 3 passed, or with `--force`.
 Step 5 also removes ignored files, so the next task builds its caches again.
+A relaunch after step 5 would see the work of the task as deleted, and therefore it is refused.
 Without `--force`, cleanup of a ship task also stops when the copy is absent or a different task has the slot.
+Without step 4, a nested `.git` of a submodule makes each call outside fail after step 6.
+
+When cleanup stops, a person runs the cleanup of the task again, and it continues.
+A person does not run `treehouse return` on a stubbed slot, and does not move `.git` by hand.
+When a step fails again, the slot stays held, and the message names the step.
+
+### A start that stops after it took a slot
+
+`bin/fm-spawn.sh` returns a slot with `treehouse return --force` after some stopped starts.
+The stub exists only after the launcher ran.
+
+| Line | Case | With a stub |
+| --- | --- | --- |
+| 2102 | T3 Code, stopped start | The slot stays held, with a message |
+| 2182 | Herdr, stopped start without a task record | The slot stays held, with a message |
+| 2199 | HC, only when no launch was sent | No stub is possible; the return runs as now |
+
+Each of the first two checks for the stub folder before the return.
+The message names `fm-tenant-limit.py release`, which needs only `state/tenant-git/<id>/`.
+It runs steps 3 to 6, and then the person returns the slot.
 
 ### Lead homes
 
@@ -377,8 +409,7 @@ A task copy belongs to one tenant, and a task of a different tenant never gets i
 - A task without a tenant never gets a slot of a tenant root.
 - A test refuses a start, a relaunch, and a promotion with a copy of the other tenant or of a pool without tenants.
 
-A cleanup that stops leaves a slot with a stub.
-**Proved**: `treehouse` shows such a slot as `damaged`, keeps the stub, and gives a different slot.
+A cleanup that stops can leave a slot with a stub, and `treehouse` gives a different slot.
 The slot counts against the limit of the pool until a cleanup completes, and the capacity report names it.
 
 A returned slot of a project with submodules has empty submodule folders.
@@ -392,20 +423,20 @@ For one tenant, the rule of the item `fm-cleanup-nested-work` for nested work is
 
 ### Build order
 
-The refusal of each start stays until step 7.
-The code now has `fm_tenant_guard_home` and `bin/fm-tenant-git-audit.py` for calls outside; step 1 replaces them.
+The refusal of each start stays until step 6.
+The code now has `fm_tenant_guard_home` and `bin/fm-tenant-git-audit.py` for calls outside; they stay until the end of step 4.
 
 | Step | Content | Files | `bin/fm-spawn.sh` |
 | --- | --- | --- | --- |
-| 1 | The function and its three kinds, in place of the guard settings and the audit list | `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`; removes `bin/fm-tenant-safe.gitconfig` and `bin/fm-tenant-git-audit.*` | No |
-| 2 | Each reader uses the function | `bin/fm-teardown.sh`, `bin/fm-review-diff.sh`, `bin/fm-control.sh`, `bin/fm-crew-state.sh`, `bin/fm-contract-check.sh`, `bin/fm-park.sh`, `bin/fm-promote.sh`, `bin/fm-pr-check.sh`, `bin/fm-pr-lib.sh`, `bin/fm-pr-health.sh`, `bin/fm-pipeline-spend.sh`, `bin/fm-pipeline-trace.sh`, `bin/fm-nm-run-lib.sh`, `bin/fm-dod-lib.sh`, `bin/fm-lead-residue-lib.sh`, `bin/fm-wake-lib.sh`, `bin/fm-spawn.sh` | **Yes**: the reads of the copy at a relaunch and after the start |
-| 3 | Stub, stub of the pool root, order of cleanup | `bin/fm-tenant-limit.py`, `bin/fm-teardown.sh` | No |
-| 4 | Check of submodules and nested repositories | `bin/fm-tenant-limit.py`, `bin/fm-teardown.sh` | No |
+| 1 | The function and its three kinds | `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py` | No |
+| 2 | Each reader uses the function, with the test with a stubbed copy | `bin/fm-teardown.sh`, `bin/fm-review-diff.sh`, `bin/fm-review-check.sh`, `bin/fm-control.sh`, `bin/fm-crew-state.sh`, `bin/fm-contract-check.sh`, `bin/fm-park.sh`, `bin/fm-promote.sh`, `bin/fm-pr-check.sh`, `bin/fm-pr-lib.sh`, `bin/fm-pr-health.sh`, `bin/fm-pipeline-spend.sh`, `bin/fm-pipeline-trace.sh`, `bin/fm-nm-run-lib.sh`, `bin/fm-dod-lib.sh`, `bin/fm-lead-residue-lib.sh`, `bin/fm-wake-lib.sh`, `bin/fm-message.sh`, `bin/fm-early-stop.sh`, `bin/fm-bearings-snapshot.sh`, `bin/fm-spawn.sh`; `bin/fm-proof.sh` and `bin/fm-commit-check.sh` if they run outside for such a copy | **Yes**: the reads of the copy at a relaunch and after the start |
+| 3 | One pool for each tenant, the stub of its root, and `safe.bareRepository` | `bin/fm-wake-lib.sh`, `bin/fm-tenant-limit.py`, `bin/fm-spawn.sh` | **Yes**: the root for each `treehouse get`, and the environment of each agent |
+| 4 | In one change: the stub folder, the check of submodules and nested repositories, the order of cleanup, and `release`. Then remove the guard and the audit | `bin/fm-tenant-limit.py`, `bin/fm-tenant-lib.sh`, `bin/fm-teardown.sh`, `bin/fm-spawn.sh`; removes `bin/fm-tenant-safe.gitconfig` and `bin/fm-tenant-git-audit.*` | **Yes**: the returns at lines 2102 and 2182 |
 | 5 | Lead homes | `bin/fm-tenant-limit.py`, `bin/fm-teardown.sh`, `bin/fm-ff-lib.sh` | No |
-| 6 | One pool for each tenant | `bin/fm-wake-lib.sh`, `bin/fm-tenant-limit.py`, `bin/fm-spawn.sh` | **Yes**: the root for each `treehouse get` |
-| 7 | Remove the refusal of each start | `bin/fm-tenant-limit.py` | No |
+| 6 | Remove the refusal of each start | `bin/fm-tenant-limit.py` | No |
 
-Before step 7, the item `fm-cleanup-nested-work` is done, and a real session starts, relaunches, and ends with a cleanup.
+The list of readers in step 2 comes from a search for names of variables, so the test with a stubbed copy finds the rest.
+Before step 6, the item `fm-cleanup-nested-work` is done, and a real session starts, relaunches, and ends with a cleanup.
 
 Not proved: the function as one program part, LFS, submodules in the limit, `gh` and `no-mistakes` with a login, and `treehouse` `prune`, `destroy`, and its config file.
 
@@ -425,11 +456,8 @@ These run in the session, so they do not differ between A, B, and C.
 | Script | Change |
 | --- | --- |
 | `bin/fm-tenant-limit.py` | The mounts, the store, the snapshot, the export process |
-| `bin/fm-tenant-lib.sh` | `fm_tenant_collect`, the environment, and the Git call with the recorded folders |
-| `bin/fm-wake-lib.sh` | It loads the guard for a home with tenants or a private record |
-| `bin/fm-update.sh`, `bin/fm-fleet-sync.sh`, `bin/fm-stow-cascade.sh`, `bin/fm-architecture-sync.sh`, `bin/fm-pipeline-trace.sh` | They load the guard |
-| `bin/fm-tenant-git-audit.py`, `bin/fm-tenant-git-audit.accepted` | The audit of the calls outside and its list |
-| `bin/fm-teardown.sh` | The order of cleanup above |
+| `bin/fm-tenant-lib.sh` | `fm_tenant_collect` |
+| `bin/fm-teardown.sh` | The collect at cleanup |
 | `bin/fm-review-diff.sh` | Collect before it reads |
 | `bin/fm-pipeline-spend.sh` | The start of the spend window is the start of the private record |
 
@@ -447,7 +475,7 @@ A moved folder and read-only permissions stand for the mounts, except for the la
 | A quarantine folder | A refused stream left no file in the shared repository |
 | The record outside after the branch moved | Wrong before `read-tree`, correct after it |
 | A nested repository and a plain `git status` outside | The command of the session ran |
-| The same with the three settings in the environment | No command ran |
+| The same with the three settings in the environment | The monitor command did not run; a nested filter still runs |
 | A `.git` file that names a folder of the session | A command of the session ran; with the recorded `--git-dir`, none ran |
 | A snapshot, then the base branch deleted and `gc --prune=now` outside | The shared repository lost the base; the private branch stayed complete |
 | The import of that branch: quarantine, connectivity, file count, move, `update-ref` | Pass; the branch is complete in the shared repository, with the base again, and no setting changed |
