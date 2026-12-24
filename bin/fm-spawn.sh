@@ -1084,6 +1084,7 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 # shellcheck source=bin/fm-omp-profile-lib.sh
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
 . "${SCRIPT_DIR%/bin}/bin/fm-lead-residue-lib.sh"
+. "${SCRIPT_DIR%/bin}/bin/fm-item-rule-lib.sh"
 # shellcheck source=bin/fm-tenant-lib.sh
 . "$SCRIPT_DIR/fm-tenant-lib.sh"
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
@@ -1120,6 +1121,10 @@ UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 ISSUE_SET=0
 NO_ISSUE_SET=0
+ITEM_ARG=
+ITEM_SET=0
+ITEM=
+ITEM_RULE=0
 CLOSES=
 CLOSES_SET=0
 TRACEPARENT_SET=0
@@ -1192,6 +1197,10 @@ for a in "$@"; do
     no-issue)
       NO_ISSUE_ARG=$a
       NO_ISSUE_SET=1
+      ;;
+    item)
+      ITEM_ARG=$a
+      ITEM_SET=1
       ;;
     closes)
       CLOSES=$a
@@ -1293,6 +1302,11 @@ for a in "$@"; do
     NO_ISSUE_ARG=${a#--no-issue=}
     NO_ISSUE_SET=1
     ;;
+  --item) want_value=item ;;
+  --item=*)
+    ITEM_ARG=${a#--item=}
+    ITEM_SET=1
+    ;;
   --traceparent) want_value=traceparent ;;
   --traceparent=*)
     TRACEPARENT_ARG=${a#--traceparent=}
@@ -1352,6 +1366,7 @@ fi
 [ "$ISSUE_SET" -eq 0 ] || [ -n "$ISSUE_ARG" ] || { echo "error: --issue requires a non-empty value" >&2; exit 1; }
 [ "$NO_ISSUE_SET" -eq 0 ] || [ -n "$NO_ISSUE_ARG" ] || { echo "error: --no-issue requires a non-empty reason" >&2; exit 1; }
 [ "$ISSUE_SET" -eq 0 ] || [ "$NO_ISSUE_SET" -eq 0 ] || { echo "error: --issue and --no-issue are mutually exclusive; pass at most one" >&2; exit 1; }
+[ "$ITEM_SET" -eq 0 ] || [ "$KIND" != secondmate ] || { echo "error: --item applies to ship and scout starts only" >&2; exit 1; }
 case "$ISSUE_ARG" in
   *[$'\n\r']*) echo "error: --issue must be a single line; a line break would forge a second key in the task's meta record" >&2; exit 1 ;;
 esac
@@ -1450,6 +1465,10 @@ if [ "$RELAUNCH" -eq 1 ]; then
     echo "error: --relaunch preserves the task's recorded issue reference or waiver; --no-issue cannot override it" >&2
     exit 1
   }
+  [ "$ITEM_SET" -eq 0 ] || {
+    echo "error: --relaunch reuses the task's recorded item; --item cannot override it" >&2
+    exit 1
+  }
   [ "$CLOSES_SET" -eq 0 ] || {
     echo "error: --relaunch reuses the task's recorded linked issue; --closes cannot override it" >&2
     exit 1
@@ -1486,7 +1505,9 @@ else
       exit 1
       ;;
     esac
-    if [ -f "$CONFIG/youtrack-token" ] && [ ! -L "$CONFIG/youtrack-token" ]; then
+    fm_item_rule_on "$CONFIG" || ITEM_RULE=$?
+    [ "$ITEM_RULE" -ne 2 ] || exit 1
+    if [ "$ITEM_RULE" -eq 1 ] && [ -f "$CONFIG/youtrack-token" ] && [ ! -L "$CONFIG/youtrack-token" ]; then
       [ "$ISSUE_SET" -eq 1 ] || [ "$NO_ISSUE_SET" -eq 1 ] || {
         echo "error: ship spawns require a linked YouTrack issue when the tracker is configured (AGENTS.md section 7: company work starts on the board); pass --issue <id>, or --no-issue \"<reason>\" to waive for firstmate-internal or personal work" >&2
         exit 1
@@ -2391,6 +2412,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ "$HERDR_RESUME_LOCK_WAIT" -eq 0 ] || shared_args+=(--herdr-resume-lock-wait)
   [ "$ISSUE_SET" -eq 0 ] || shared_args+=(--issue "$ISSUE_ARG")
   [ "$NO_ISSUE_SET" -eq 0 ] || shared_args+=(--no-issue "$NO_ISSUE_ARG")
+  [ "$ITEM_SET" -eq 0 ] || shared_args+=(--item "$ITEM_ARG")
   [ "$ACCOUNT_SET" -eq 0 ] || shared_args+=(--account "$ACCOUNT_ARG")
   [ -z "$TENANT_ARG" ] || shared_args+=(--tenant "$TENANT_ARG")
   [ "$WORKER_TYPE_SET" -eq 0 ] || shared_args+=(--worker-type "$WORKER_TYPE_ARG")
@@ -4940,6 +4962,11 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   if [ -e "$CONTRACT_FILE" ] || [ -L "$CONTRACT_FILE" ]; then
     CONTRACT=$(read_task_contract "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || exit 1
     NAMED_HOSTS=$("$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$CONTRACT") "$ID" "$HARNESS") || exit 1
+  fi
+  if [ "$RELAUNCH" -eq 0 ]; then
+    CONTRACT_ITEM=
+    [ -z "$CONTRACT" ] || CONTRACT_ITEM=$(jq -r '.item // empty' <<<"$CONTRACT") || exit 1
+    ITEM=$(fm_item_resolve "$CONFIG" "$ITEM_SET" "$ITEM_ARG" contract.json "$CONTRACT_ITEM") || exit 1
   fi
   SOURCE_BRIEF=$BRIEF
 fi
@@ -8125,6 +8152,7 @@ preserve_relaunch_meta() {
   [ -z "${BRANCH:-}" ] || echo "branch=$BRANCH"
   [ -z "$ISSUE_ARG" ] || echo "issue=$ISSUE_ARG"
   [ -z "$NO_ISSUE_ARG" ] || echo "issue_waived=$NO_ISSUE_ARG"
+  [ -z "$ITEM" ] || echo "item=$ITEM"
   echo "tasktmp=$TASK_TMP"
   [ -z "$BASE_BRANCH" ] || echo "base_branch=$BASE_BRANCH"
   [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"

@@ -397,7 +397,7 @@ pass "with config/item-rule, a start without a correct item is refused before it
 
 expect_item_started ship --item work/items/a
 assert_grep "item=work/items/a" "$ITEM_HOME/state/$ITEM_ID.meta" "the start did not record its item"
-assert_no_grep "issue" "$ITEM_HOME/state/$ITEM_ID.meta" "a start without a card recorded one"
+assert_no_regex '^issue' "$ITEM_HOME/state/$ITEM_ID.meta" "a start without a card recorded one"
 expect_item_started relaunch
 assert_grep "item=work/items/a" "$ITEM_HOME/state/$ITEM_ID.meta" "a relaunch lost the item"
 out=$(item_relaunch --item work/items/b)
