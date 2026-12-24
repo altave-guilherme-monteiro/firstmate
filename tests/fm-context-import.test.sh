@@ -542,6 +542,25 @@ test_a_long_text_is_refused_before_the_secret_check() {
   pass "each way in refuses a long text before the secret check, and does not show it"
 }
 
+test_move_prints_no_refused_key_and_no_text_of_git() {
+  local token key out
+  token="ghp_$(LC_ALL=C tr -dc '[:lower:]' </dev/urandom | head -c 36)"
+  key="personal/facts/$token"
+  new_move_world refused-key
+  old_note "$token" '---\ntitle: Router\nsource: user\n---\nThe router is in the hall.\n'
+  left_line 1,2,3 > "$LIST"
+  printf '%s\n' '#!/bin/sh' 'git diff --cached --name-only >&2' 'exit 1' > "$STORE/.git/hooks/pre-commit"
+  chmod +x "$STORE/.git/hooks/pre-commit"
+  out=$(context move "$key" "$LIST" 2>&1) && fail "a refused commit must fail"
+  assert_contains "$out" "the commit failed; the store did not change" "a refused commit"
+  assert_not_contains "$out" "$token" "a refused commit: the key is shown"
+  printf '%s\n' '#!/bin/sh' 'exit 0' > "$STORE/.git/hooks/pre-commit"
+  out=$(context move "$key" "$LIST" 2>&1) || fail "move: $out"
+  assert_contains "$out" "moved note 1 of personal/facts: 3 pieces" "the success line"
+  assert_not_contains "$out" "$token" "the success line shows the key"
+  pass "move prints no refused key and no text of Git"
+}
+
 test_move_and_get_do_not_show_a_secret_of_an_old_note() {
   local key=personal/facts/router out text value key_block key_line key_lines notices
   value=$(new_value)
@@ -605,6 +624,7 @@ test_move_and_get_hide_each_form_that_the_review_names() {
 
 fm_test_run \
   test_a_long_text_is_refused_before_the_secret_check \
+  test_move_prints_no_refused_key_and_no_text_of_git \
   test_move_and_get_hide_each_form_that_the_review_names \
   test_move_and_get_use_each_form_of_the_secret_rule \
   test_move_keeps_the_reason_of_each_left_out_line \

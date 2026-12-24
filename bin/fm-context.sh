@@ -345,13 +345,13 @@ release_write() {
 require_committed_claims() {
   local changed
   [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || return 0
-  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*') \
+  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*' 2>/dev/null) \
     || die "cannot read the store repository"
-  [ -z "$changed" ] || die "a claim changed without this script; commit or revert it: $changed"
+  [ -z "$changed" ] || die "a claim changed without this script; commit or revert the change in $SCOPE/claims"
 }
 
 lock_store() {
-  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir) || die "cannot read the store repository"
+  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir 2>/dev/null) || die "cannot read the store repository"
   LOCK_DIR="$git_dir/fm-context.lock"
   PAIRS_FILE=""
   NEW_FILE=""
@@ -567,6 +567,11 @@ cmd_check() {
   done <<< "$entries"
   return "$found"
 }
+
+case "${1:-}" in
+  move) claims clean "${@:3}" || exit 1 ;;
+  get|set|add|confirm|contradict|replace|brief|find|search|review|import|list) claims clean "${@:2}" || exit 1 ;;
+esac
 
 case "${1:-}" in
   confirm|contradict|replace) cmd_change "$@" ;;

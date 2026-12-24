@@ -937,8 +937,15 @@ test_a_write_commits_only_its_own_files() {
   printf '+ 2026-01-01 told note:hand\n' >> "$STORE/$CLAIMS_DIR/$id.md"
   refuses "changed without this script" "add after a hand change" \
     add "$SUBJECT" kind=fact how=told origin=user claim='The linter is fast now.'
-  refuses "$CLAIMS_DIR/$id.md" "set after a hand change names the file" set personal/items/x source=user
+  refuses "commit or revert the change in personal/claims" "set after a hand change" set personal/items/x source=user
+  local token
+  token="ghp_$(random_text 36 abcdefghijklmnopqrstuvwxyz)"
+  : > "$STORE/$CLAIMS_DIR/$token.md"
+  refused_without_the_value "$token" set personal/items/x source=user
+  mv "$STORE/$CLAIMS_DIR/$token.md" "$TMP_ROOT/$token.md"
   git -C "$STORE" checkout -q -- "$CLAIMS_DIR"
+  refuses "limit must be a number" "a limit with 6000 digits" \
+    find personal packer "limit=$(repeat 9 6000)"
   : > "$STORE/$CLAIMS_DIR/.DS_Store"
   told fact 'The tester is fast now.' >/dev/null || fail "a hidden file is not a claim and blocks no write"
 
@@ -1199,8 +1206,9 @@ test_an_error_does_not_print_a_received_value() {
 test_add_accepts_a_placeholder_and_a_pin_name_after_each_sign() {
   local claim out
   new_world secret-placeholder
-  for claim in 'The manual shows curl -u demo:<password1> for the host.' \
-    "The script runs sshpass -p \"\$PASS1\" for the host." "The SQL says IDENTIFIED BY '\${DB_PASS1}' for the user." \
+  for claim in 'The manual shows curl -u demo:<password> for the host.' \
+    "The script runs sshpass -p \"\$PASS1\" for the host." "The SQL says IDENTIFIED BY '\$DB_PASS1'; for the user." \
+    "The script runs curl -u demo:\$PASS_2 for the host." \
     'The lamp sets pin => gpio17.' 'The lamp sets pin := gpio17.' \
     'For the lamp the pin is now gpio17.' $'The board has:\npin - gpio17' $'The board has:\npin, gpio17'; do
     out=$(context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" 2>&1)
@@ -1232,7 +1240,14 @@ test_add_refuses_a_value_that_only_begins_like_a_placeholder() {
     "curl -u root:\"\$($value\" host" "curl -u root:<name>.$value host" "curl -u root:<a>;$value host" \
     "curl -u root:<name>)$value host" "sshpass -p\"\$($value\" ssh host" "sshpass -p\"<name>.$value\" ssh host" \
     "sshpass -p\"\$ab;$value\" ssh host" "sshpass -p\"\$ab)$value\" ssh host" "sshpass -p\"\$AB)$value\" ssh host" \
-    "sshpass -p \$$value ssh host"; do
+    "sshpass -p \$$value ssh host" "curl -u root:<$value> host" "sshpass -p \"\$AB$value\" ssh host" \
+    "IDENTIFIED BY '\${$value}'" "sshpass -p\"\`$value\`\" ssh host" "curl -u root:\"\`$value\`\" host" \
+    "curl -u \`root:$value\` host" "curl -u root:\$AB.$value host" "curl -u root:<name>/$value host" \
+    "sshpass -p\$KQ777ÉZM$value ssh host" "sshpass -p \$"$'\xcc\x81'"$value ssh host" \
+    "sshpass -p ＄$value ssh host" "IDENTIFIED BY '＄ｋｑ７７７ｚｍ７７'" "IDENTIFIED BY \"$value\"" \
+    "IDENTIFIED BY \`$value\`" "curl -u root:<name1> host" "IDENTIFIED BY '\${DB_PASS1}'" \
+    "sshpass -p \$(DB_PASS1) ssh host" "sshpass -p \"\$PASS1\"$value ssh host" "sshpass -p \$PASS1. ssh host" \
+    "sshpass -p \$PASS1;$value ssh host" "sshpass -p \\\"\$PASS1\\\" ssh host"; do
     refuses_secret "not a placeholder: ${text%%"$value"*}" "$value" origin=user "claim=The demo runs $text"
   done
   pass "add refuses a value that only begins like a placeholder"
@@ -1317,7 +1332,7 @@ test_add_refuses_a_long_text_before_the_secret_check() {
   started=$SECONDS
   out=$(context add "personal/$long" kind=fact how=told origin=user claim='The packer is fast.' 2>&1)
   [ $((SECONDS - started)) -lt 4 ] || fail "the subject takes $((SECONDS - started)) seconds"
-  assert_contains "$out" "subject has 64000 characters; 16000 is the limit" "the subject over the limit"
+  assert_contains "$out" "an argument has 64009 characters; 16000 is the limit" "the subject over the limit"
   assert_not_contains "$out" psk_ "the subject is shown"
   pass "add refuses a long text before the secret check, and does not show it"
 }
