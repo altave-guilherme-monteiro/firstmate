@@ -838,9 +838,29 @@ This is also a live proof of the end command of a [worker contract](../architect
 
 Not verified:
 
-- `tests/fm-contract-check-live-e2e.test.sh`, the same two cases for a worker that is not a reviewer. It did not run.
 - A session that loads the type folder `reviewer`. The test puts the text of the type into the instructions, and it gives the tools `Bash`, `Read`, and `Write`.
 - A second run, another model, and another runtime.
+
+## End check of a worker contract with a real worker
+
+Measured on 2026-12-23 with Claude Code 2.1.357 and the model `haiku`, with invented content.
+The live guard is `tests/fm-contract-check-live-e2e.test.sh`. It is opt-in, because it costs model calls.
+
+```sh
+FM_CONTRACT_CHECK_LIVE_E2E=1 bash tests/fm-contract-check-live-e2e.test.sh
+# ok - Claude Code cannot stop without a message, and it is free after three refusals
+# ok - a refused Claude Code worker sends a valid message from the refusal and ends
+```
+
+| Case | Ends of the turn | Status file |
+|---|---|---|
+| A worker with no tool that sends no message | Refused three times, then permitted | `blocked [key=contract-check]` |
+| A worker that sends the message of the refusal | Refused, then permitted | The line of that message, and no `key=contract-check` |
+
+The second case runs Claude Code with `--dangerously-skip-permissions`, in a temporary copy.
+No home is turned on.
+
+Not verified: a second run, another model, and another runtime.
 
 ## Secondmate busy contract
 
