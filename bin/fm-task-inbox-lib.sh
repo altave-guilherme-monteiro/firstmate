@@ -152,6 +152,55 @@ fm_task_inbox_busy_max() {
 
 # Persist before returning "<count> <since-epoch>", so a fresh watcher continues
 # the same bounded wait. A removed or acknowledged record is a quiet no-op.
+fm_task_inbox_first_link() {  # <path>...
+  local path
+  for path in "$@"; do
+    [ -L "$path" ] || [ -p "$path" ] || continue
+    printf '%s' "$path"
+    return 0
+  done
+  return 1
+}
+
+fm_task_inbox_refuses() {  # <path>...
+  local link
+  link=$(fm_task_inbox_first_link "$@") || return 1
+  printf 'error: refused: %s is a symbolic link or a pipe\n' "$link" >&2
+}
+
+fm_task_inbox_link() {  # <state-dir> <task-id>
+  local dir
+  dir=$(fm_task_inbox_dir "$1" "$2")
+  fm_task_inbox_first_link "$1" "$dir" "$dir/handled" "$dir/.busy-state" "$dir/.retry-ring" \
+    "$dir/.ring-state" "$dir/.escalated" "$dir"/*.msg
+}
+
+fm_task_inbox_rename() {  # <from> <to>
+  perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$1" "$2"
+}
+
+fm_task_inbox_put() {  # <state-dir> <task-id> <name>; the content on stdin
+  local dir tmp
+  dir=$(fm_task_inbox_dir "$1" "$2")
+  ! fm_task_inbox_refuses "$1" "$dir" "$dir/$3" || return 1
+  tmp="$dir/.put.$$.$RANDOM"
+  { ( set -C; cat > "$tmp" ) && fm_task_inbox_rename "$tmp" "$dir/$3"; } 2>/dev/null && return 0
+  rm -f "$tmp"
+  return 1
+}
+
+fm_task_inbox_drop_planted_lock() {  # <lock-path>
+  local owner
+  [ -L "$1" ] || return 0
+  owner=$(readlink "$1") || return 0
+  case "${owner##*/}" in
+    "${1##*/}.owner."*)
+      [ -L "$owner" ] || [ ! "${owner%/*}" -ef "${1%/*}" ] || return 0
+      ;;
+  esac
+  rm -f "$1"
+}
+
 fm_task_inbox_record_busy() {  # <state-dir> <task-id> <record-path>
   local dir base previous count since now
   dir=$(fm_task_inbox_dir "$1" "$2")
@@ -167,7 +216,7 @@ fm_task_inbox_record_busy() {  # <state-dir> <task-id> <record-path>
   fi
   since=$((10#$since))
   count=$((count + 1))
-  if ! { printf '%s\t%s\t%s\n' "$base" "$count" "$since" > "$dir/.busy-state"; } 2>/dev/null; then
+  if ! printf '%s\t%s\t%s\n' "$base" "$count" "$since" | fm_task_inbox_put "$1" "$2" .busy-state; then
     [ -f "$3" ] || { printf '0 0'; return 0; }
     return 1
   fi
@@ -177,6 +226,7 @@ fm_task_inbox_record_busy() {  # <state-dir> <task-id> <record-path>
 fm_task_inbox_clear_busy() {  # <state-dir> <task-id>
   local dir
   dir=$(fm_task_inbox_dir "$1" "$2")
+  ! fm_task_inbox_refuses "$1" "$dir" || return 1
   rm -f "$dir/.busy-state" 2>/dev/null
 }
 
@@ -222,6 +272,8 @@ fm_task_inbox_lock_acquire() {  # <lock-path>
   case "$wait" in ''|*[!0-9]*) wait=$FM_TASK_INBOX_LOCK_WAIT_DEFAULT ;; esac
   probe=$(mktemp "${lock%/*}/.lock-probe.XXXXXX") || return 1
   rm -f "$probe" || return 1
+  fm_task_inbox_drop_planted_lock "$lock"
+  fm_task_inbox_drop_planted_lock "$lock.steal"
   if [ ! -e "$lock" ] && [ ! -L "$lock" ]; then
     fm_lock_try_create "$lock" && return 0
   fi
@@ -304,8 +356,8 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
   fi
   seq=$(fm_task_inbox_next_seq "$dir") || return 1
   rec="$dir/$seq.msg"
-  tmp=$(mktemp "$dir/.staging.XXXXXX") || return 1
-  {
+  tmp="$dir/.staging.$$.$RANDOM"
+  ( set -C; {
     printf 'schema=%s\n' "$FM_TASK_INBOX_SCHEMA"
     printf 'at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     case "$text" in
@@ -319,7 +371,7 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
       *$'\n') printf '%s' "$text" ;;
       *) printf '%s\n' "$text" ;;
     esac
-  } > "$tmp" && mv "$tmp" "$rec" || status=1
+  } > "$tmp" ) && fm_task_inbox_rename "$tmp" "$rec" || status=1
   [ "$status" -eq 0 ] || { rm -f "$tmp"; return 1; }
   printf '%s' "$rec"
 }
@@ -329,6 +381,7 @@ _fm_task_inbox_write_record_locked() {  # <inbox-dir> <text> [delivery-mode]
 fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
+  ! fm_task_inbox_refuses "$state" "$dir" "$dir/handled" || return 1
   mkdir -p "$dir/handled" || return 1
   lock="$dir/.seq.lock"
   fm_task_inbox_lock_acquire "$lock" || return 1
@@ -353,10 +406,11 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock want have f rec='' status=0
   local first_line=${3%%$'\n'*} scan_dir
   dir=$(fm_task_inbox_dir "$state" "$task")
+  ! fm_task_inbox_refuses "$state" "$dir" "$dir/handled" || return 1
   mkdir -p "$dir/handled" || return 1
   lock="$dir/.seq.lock"
   fm_task_inbox_lock_acquire "$lock" || return 1
-  if want=$(mktemp "$dir/.dedup.XXXXXX") && have=$(mktemp "$dir/.dedup.XXXXXX"); then
+  if want=$(mktemp "${TMPDIR:-/tmp}/fm-dedup.XXXXXX") && have=$(mktemp "${TMPDIR:-/tmp}/fm-dedup.XXXXXX"); then
     if printf '%s' "$text" > "$want"; then
       # One grep per directory replaces per-record parsing of unrelated history.
       # Header/other-line hits are harmless: mode and exact body still decide.
@@ -604,7 +658,7 @@ fm_task_inbox_oldest_unhandled() {  # <state-dir> <task-id>
 fm_task_inbox_mark_retry() {  # <state-dir> <task-id> <record-path>
   local dir
   dir=$(fm_task_inbox_dir "$1" "$2")
-  { printf '%s\n' "${3##*/}" > "$dir/.retry-ring"; } 2>/dev/null
+  printf '%s\n' "${3##*/}" | fm_task_inbox_put "$1" "$2" .retry-ring
 }
 
 # Spend the retry mark after its ring, only while it still names that record:
@@ -613,6 +667,7 @@ fm_task_inbox_mark_retry() {  # <state-dir> <task-id> <record-path>
 fm_task_inbox_clear_retry() {  # <state-dir> <task-id> <record-path>
   local dir
   dir=$(fm_task_inbox_dir "$1" "$2")
+  ! fm_task_inbox_refuses "$1" "$dir" "$dir/.retry-ring" || return 1
   [ "$(cat "$dir/.retry-ring" 2>/dev/null)" = "${3##*/}" ] || return 0
   rm -f "$dir/.retry-ring" 2>/dev/null
 }
@@ -701,7 +756,7 @@ EOF
   [ "$rec_base" = "$base" ] || count=0
   case "$count" in ''|*[!0-9]*) count=0 ;; esac
   [ -d "$dir" ] || return 0
-  if ! { printf '%s\t%s\t%s\n' "$base" "$((count + 1))" "$(date +%s)" > "$dir/.ring-state"; } 2>/dev/null; then
+  if ! printf '%s\t%s\t%s\n' "$base" "$((count + 1))" "$(date +%s)" | fm_task_inbox_put "$1" "$2" .ring-state; then
     [ -d "$dir" ] || return 0
     return 1
   fi
@@ -715,7 +770,7 @@ fm_task_inbox_record_escalated() {  # <state-dir> <task-id> <record-path>
   local dir
   dir=$(fm_task_inbox_dir "$1" "$2")
   [ -d "$dir" ] || return 0
-  if ! { printf '%s\n' "${3##*/}" > "$dir/.escalated"; } 2>/dev/null; then
+  if ! printf '%s\n' "${3##*/}" | fm_task_inbox_put "$1" "$2" .escalated; then
     [ -d "$dir" ] || return 0
     return 1
   fi
