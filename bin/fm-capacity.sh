@@ -334,13 +334,19 @@ on_machine() {
 }
 
 machine_monitor() {
-  local pid_file="$machine_state/.machine-monitor"
+  local pid_file="$machine_state/.machine-monitor" until_uptime=0
   printf '%s\n' "$$" > "$pid_file" || return 1
   while [ -e "$machine_config/machine-guard" ] && [ "$(cat "$pid_file" 2>/dev/null)" = "$$" ]; do
     if on_machine "$SCRIPT_DIR/fm-capacity.sh" --sample </dev/null >/dev/null 2>&1; then
       on_machine "$SCRIPT_DIR/fm-early-stop.sh" step </dev/null >/dev/null 2>&1
     else
       on_machine "$SCRIPT_DIR/fm-early-stop.sh" lost </dev/null >/dev/null 2>&1
+    fi
+    if [ "$until_uptime" -gt 0 ]; then
+      until_uptime=$((until_uptime - 1))
+    elif [ -e "$machine_config/uptime" ]; then
+      on_machine "$SCRIPT_DIR/fm-uptime.sh" measure </dev/null >/dev/null 2>&1 &
+      until_uptime=5
     fi
     sleep "$FM_MACHINE_SAMPLE_INTERVAL"
   done

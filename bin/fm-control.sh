@@ -6,9 +6,13 @@
 #        fm-control.sh <task-id> exit
 #        fm-control.sh <task-id> relaunch [--harness <name>] [--model <name>]
 #                                         [--effort <level>] [--account <entry>]
+#                                         [--worker-type <type>|none]
 #                                         (--note <text> | --note-file <path>)
 #        --discard-composer (exit and relaunch) deletes text proven pending
 #                           in the agent's composer before the exit command
+#        --worker-type      (relaunch, ship or scout) changes or removes the worker
+#                           type; a type that cannot start refuses before the exit
+#                           command (bin/fm-worker-type.sh)
 #
 # Why this exists, and how it differs from fm-send.sh. bin/fm-send.sh is the
 # DATA plane: conversational text for the agent to read, always routing-marked
@@ -223,8 +227,10 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
-# shellcheck source=bin/fm-abacusai-lib.sh
 . "$SCRIPT_DIR/fm-abacusai-lib.sh"
+. "$SCRIPT_DIR/fm-dod-lib.sh"
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 
 POLL=${FM_CONTROL_POLL:-0.5}
 SETTLE_WAIT=${FM_CONTROL_SETTLE_WAIT:-5}
@@ -288,10 +294,12 @@ NEW_HARNESS=
 NEW_MODEL=
 NEW_EFFORT=
 NEW_ACCOUNT=
+NEW_WORKER_TYPE=
 HARNESS_SET=0
 MODEL_SET=0
 EFFORT_SET=0
 ACCOUNT_SET=0
+WORKER_TYPE_SET=0
 NOTE=
 NOTE_SET=0
 DISCARD_COMPOSER=0
@@ -306,7 +314,8 @@ for control_arg in "$@"; do
       model) NEW_MODEL=$control_arg; MODEL_SET=1 ;;
       effort) NEW_EFFORT=$control_arg; EFFORT_SET=1 ;;
       account) NEW_ACCOUNT=$control_arg; ACCOUNT_SET=1 ;;
-      note) NOTE=$control_arg; NOTE_SET=1 ;;
+      worker-type) NEW_WORKER_TYPE=$control_arg; WORKER_TYPE_SET=1 ;;
+      note)NOTE=$control_arg; NOTE_SET=1 ;;
       note_file)
         [ -f "$control_arg" ] || die "--note-file '$control_arg' is not a readable file"
         NOTE=$(cat "$control_arg")
@@ -325,7 +334,9 @@ for control_arg in "$@"; do
     --effort=*) NEW_EFFORT=${control_arg#--effort=}; EFFORT_SET=1 ;;
     --account) control_want_value=account ;;
     --account=*) NEW_ACCOUNT=${control_arg#--account=}; ACCOUNT_SET=1 ;;
-    --note) control_want_value=note ;;
+    --worker-type) control_want_value=worker-type ;;
+    --worker-type=*) NEW_WORKER_TYPE=${control_arg#--worker-type=}; WORKER_TYPE_SET=1 ;;
+    --note)control_want_value=note ;;
     --note=*) NOTE=${control_arg#--note=}; NOTE_SET=1 ;;
     --discard-composer) DISCARD_COMPOSER=1 ;;
     --note-file) control_want_value=note_file ;;
@@ -345,8 +356,10 @@ fi
 if [ "$VERB" != relaunch ]; then
   [ "$HARNESS_SET" = 0 ] && [ "$MODEL_SET" = 0 ] && [ "$EFFORT_SET" = 0 ] && [ "$ACCOUNT_SET" = 0 ] && [ "$NOTE_SET" = 0 ] \
     || die "--harness, --model, --effort, --account, and --note apply to 'relaunch' only"
+  [ "$WORKER_TYPE_SET" = 0 ] || die "--worker-type applies to 'relaunch' only"
 fi
 [ "$ACCOUNT_SET" = 0 ] || [ -n "$NEW_ACCOUNT" ] || die "--account requires a non-empty value"
+[ "$WORKER_TYPE_SET" = 0 ] || [ -n "$NEW_WORKER_TYPE" ] || die "--worker-type requires a non-empty value"
 [ "$DISCARD_COMPOSER" = 0 ] || [ "$VERB" != interrupt ] \
   || die "--discard-composer applies to 'exit' and 'relaunch' only"
 [ "$HARNESS_SET" = 0 ] || [ -n "$NEW_HARNESS" ] || die "--harness requires a non-empty value"
@@ -1046,6 +1059,7 @@ TARGET_HARNESS=$HARNESS
 TARGET_MODEL=
 TARGET_EFFORT=
 TARGET_ACCOUNT=
+TARGET_ACCOUNT_ROW=
 RELAUNCH_UNANSWERED_NOTE=
 
 journal_write() {  # <phase> [extra-line]...
@@ -1200,6 +1214,13 @@ resolve_relaunch_profile() {
   # transaction, where nothing has changed yet.
   fm_control_harness_supports_kind "$TARGET_HARNESS" "$KIND" \
     || die "'$TARGET_HARNESS' is not verified to run a $KIND task, so relaunching $ID onto it would stop the running agent for a launch that must be refused; choose an adapter verified for this kind"
+  local contract_file="$DATA/$ID/contract.json" contract
+  if [ "$KIND" != secondmate ] && { [ -e "$contract_file" ] || [ -L "$contract_file" ]; }; then
+    if ! { contract=$(fm_contract_for_start "$contract_file" "$ID" "$(fm_contract_delivery "$KIND" "$(fm_meta_get "$META" mode)")") \
+      && "$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$contract") "$ID" "$TARGET_HARNESS" >/dev/null; }; then
+      die "the contract of $ID cannot start a worker, so a relaunch would stop the running agent for a launch that must be refused; correct $contract_file"
+    fi
+  fi
   # A model or effort chosen for the previous harness does not transfer to a
   # different one, so an explicit harness change resets both axes unless the
   # caller names them too.
@@ -1252,8 +1273,8 @@ resolve_relaunch_profile() {
   [ "$KIND" != secondmate ] || account_mate=$ID
   TARGET_ACCOUNT=$(fm_worker_account_relaunch_request "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
     "$PRIOR_HARNESS" "$(fm_meta_get "$META" account)" "$NEW_ACCOUNT" "$account_mate") || return 1
-  fm_worker_account_select "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
-    "$account_model" "$TARGET_HARNESS" "" "$account_mate" "$TARGET_ACCOUNT" >/dev/null || return 1
+  TARGET_ACCOUNT_ROW=$(fm_worker_account_select "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
+    "$account_model" "$TARGET_HARNESS" "" "$account_mate" "$TARGET_ACCOUNT") || return 1
   fm_omp_profile_select "$TARGET_HARNESS" "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" \
     "$account_mate" >/dev/null || return 1
   # Likewise polytoken's launch profile and wiring refusals
@@ -1379,10 +1400,51 @@ record_note() {
   esac
 }
 
+check_tenant() {
+  local tenant
+  tenant=$(fm_tenant_of_task "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}" "$KIND" "$ID" "$(fm_meta_get "$META" tenant)") || return 1
+  fm_tenant_check_task "$tenant" "$(fm_meta_get "$META" mode)" "$(fm_meta_get "$META" worktree)"
+}
+
+check_worker_type() {
+  local selected prior root limit line flags config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
+  [ -n "$NEW_WORKER_TYPE" ] || [ -f "$config/worker-types.json" ] || return 0
+  [ "$NEW_WORKER_TYPE" != none ] || return 0
+  selected=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
+    "$SCRIPT_DIR/fm-worker-type.sh" select "$ID" "$NEW_WORKER_TYPE" --relaunch) || return 1
+  [ -n "$selected" ] || return 0
+  prior=$(fm_meta_get "$META" worker_type)
+  if [[ $TARGET_HARNESS == claude* ]] && [ "${selected%@*}" != "${prior%@*}" ]; then
+    [ "$MODEL_SET" = 1 ] || TARGET_MODEL=default
+    [ "$EFFORT_SET" = 1 ] || TARGET_EFFORT=default
+  fi
+  (
+    if [ -n "$TARGET_ACCOUNT_ROW" ] && [ "$TARGET_HARNESS" = claude ]; then
+      root=${TARGET_ACCOUNT_ROW#*$'\t'}
+      root=${root%%$'\t'*}
+      if [ -n "$root" ]; then export CLAUDE_CONFIG_DIR=$root; else unset CLAUDE_CONFIG_DIR; fi
+    fi
+    FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
+      "$SCRIPT_DIR/fm-worker-type.sh" check "${selected%@*}" "$ID" "$(fm_meta_get "$META" worktree)" \
+      "$TARGET_HARNESS" --relaunch || exit 1
+    limit=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
+      "$SCRIPT_DIR/fm-worker-type.sh" limit "${selected%@*}" --relaunch) || exit 1
+    [ -n "$limit" ] || exit 0
+    flags=()
+    while IFS= read -r line; do flags+=("--${line%%=*}" "${line#*=}"); done <<<"$limit"
+    . "$SCRIPT_DIR/fm-tenant-lib.sh"
+    fm_writes_select "$TARGET_HARNESS" "$BACKEND" 0 "$(fm_meta_get "$META" mode)" "${CLAUDE_CONFIG_DIR:-}" \
+      "$config" "$STATE" "$DATA" "$FM_ROOT" "${flags[@]}"
+  )
+}
+
 do_relaunch() {
-  local exit_result state note_line
+  local exit_result state note_line home_path_refusal
   local -a spawn_args
 
+  if [ "$KIND" = secondmate ] && home_path_refusal=$(fm_secondmate_home_path_refusal "$STATE" "$ID"); then
+    die "secondmate $ID was not started again: $home_path_refusal; the running agent, if any, is untouched"
+  fi
   require_state_verified_backend relaunch
   fm_control_backend_relaunch_supported "$BACKEND" \
     || die "task $ID runs on the $BACKEND backend, where a thread keeps its conversation and a new turn or provider change continues the same agent, so no fresh replacement can be launched into its endpoint; 'interrupt' ends its turn, and a fresh task needs a teardown and a new dispatch"
@@ -1399,8 +1461,15 @@ do_relaunch() {
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
       [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \
         || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
+      check_worker_type \
+        || die "task $ID was not started again; the running agent, if any, is untouched"
+      check_tenant \
+        || die "task $ID was not started again; the running agent, if any, is untouched"
       ;;
     secondmate)
+      [ "$WORKER_TYPE_SET" = 0 ] || die "--worker-type applies to a ship or scout; a lead has no worker type"
+      check_tenant \
+        || die "task $ID was not started again; the running agent, if any, is untouched"
       # The charter in the secondmate's own home is its instruction source and
       # stays untouched.
       RELAUNCH_BRIEF=
@@ -1435,6 +1504,7 @@ do_relaunch() {
   [ "$TARGET_MODEL" = default ] || spawn_args+=(--model "$TARGET_MODEL")
   [ "$TARGET_EFFORT" = default ] || spawn_args+=(--effort "$TARGET_EFFORT")
   [ -z "$TARGET_ACCOUNT" ] || spawn_args+=(--account "$TARGET_ACCOUNT")
+  [ -z "$NEW_WORKER_TYPE" ] || spawn_args+=(--worker-type "$NEW_WORKER_TYPE")
   if FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
       "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null; then
     RELAUNCH_META_PUBLISHED=1

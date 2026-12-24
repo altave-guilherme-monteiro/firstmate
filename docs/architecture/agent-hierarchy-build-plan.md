@@ -110,7 +110,7 @@ C3 and the personal test path do not wait for that consent.
 | D10 | Tracked | D4 | Add the reviewer type and `proof-check`. [`proof-check.md`](proof-check.md) owns the design and the split. | A review without evidence is refused, and a prepared defect is found by a run |
 | D11 | Tracked | D10 | Add type, tenant, item, effort, machine, account, tokens, and result to the event record. Each finished task saves one short lesson with a link to its evidence, or states that there is none. A lesson never changes a rule by itself; a rule changes only through a PR. [`event-record.md`](event-record.md) owns the design and the split. | One completed task has all fields |
 | D12 | Tracked | D4 | Add `commit-check`, `named-host`, and `card-shape`. [`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the design of the last two. | One test for each refusal, and one permitted case |
-| D13 | Tracked | C2, D11 | Add the uptime signal and the daily KPI note. | A stopped permanent agent shows as down in two minutes, and the note has all available KPIs |
+| D13 | Tracked | C2, D11 | Add the uptime signal and the daily KPI note. [`uptime-signal.md`](uptime-signal.md) owns the design and the split. | A stopped permanent agent shows as down in two minutes, and the note has all available KPIs |
 
 ### Rules that change after the proofs
 
@@ -120,7 +120,7 @@ These changes are not part of the PR that adds this plan.
 |---|---|---|---|---|
 | D14 | Tracked | D5, D10, D12 | Remove no-mistakes as the default delivery path from `AGENTS.md`, the scripts, and the brief additions. The new default is `direct-PR` with `commit-check`, a security scan, and reviewer proof. [`delivery-path.md`](delivery-path.md) owns the design and the split, and [`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns the reasons. | An unregistered project gets `direct-PR`, and existing runs are complete |
 | D15 | Private | D14 | Change the delivery setting of each registered project. | The registry has no project with the old path |
-| D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. | A start without an item is refused, and a start without a card is permitted |
+| D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. [`item-rule.md`](item-rule.md) owns the design and the split. | A start without an item is refused, and a start without a card is permitted |
 | D17 | Private | D16 | The user approves the related changes in the private user rules. | The private rules and the tracked rules agree |
 
 ## E. Quality review surface

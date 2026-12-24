@@ -3564,6 +3564,99 @@ test_secondmate_home_teardown_delivers_final_line_or_refuses() {
   pass "a secondmate home's teardown delivers the child's final line or refuses until it can"
 }
 
+test_secondmate_home_teardown_delivers_a_contract_done_before_the_copy_moves() {
+  local case_dir rc channel wt_head channel_state
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  for channel_state in open blocked; do
+    case_dir=$(make_case "mate-teardown-contract-$channel_state")
+    configure_secondmate_home "$case_dir" local "$case_dir/parent"
+    mkdir -p "$case_dir/parent/state"
+    channel="$case_dir/parent/state/mate-x.status"
+    [ "$channel_state" = open ] || mkdir "$channel"
+    write_meta "$case_dir" local-only ship
+    wt_commit "$case_dir" "merged work"
+    wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+    fm_test_contract "$case_dir" task-x1 branch
+    printf 'working: shipping\n' > "$case_dir/state/task-x1.status"
+    fm_test_contract_result "$case_dir" task-x1 "$wt_head"
+    printf $'#!/bin/sh\ngit -C "$3" checkout -q --detach HEAD~1\n' > "$case_dir/fakebin/treehouse"
+    set +e
+    FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    if [ "$channel_state" = open ]; then
+      expect_code 0 "$rc" "contract teardown should succeed: $(cat "$case_dir/stderr")"
+      grep -q 'child task-x1 done: ' "$channel" \
+        || fail "the final line of a task with a contract did not reach the parent: $(cat "$case_dir/stderr")"
+    else
+      [ "$rc" -ne 0 ] || fail "teardown proceeded with an undelivered final line of a task with a contract"
+      [ -f "$case_dir/state/task-x1.meta" ] || fail "a refused teardown did not retain the task record"
+      [ "$(git -C "$case_dir/wt" rev-parse HEAD)" = "$wt_head" ] \
+        || fail "a refused teardown returned the copy before the parent had the final line"
+    fi
+  done
+  pass "a secondmate home's teardown delivers the final line of a task with a contract before the copy moves"
+}
+
+test_secondmate_home_teardown_reports_a_done_with_no_valid_result() {
+  local case_dir rc channel wt_head channel_state
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  for channel_state in open blocked; do
+    case_dir=$(make_case "mate-teardown-no-result-$channel_state")
+    configure_secondmate_home "$case_dir" local "$case_dir/parent"
+    mkdir -p "$case_dir/parent/state"
+    channel="$case_dir/parent/state/mate-x.status"
+    [ "$channel_state" = open ] || mkdir "$channel"
+    write_meta "$case_dir" local-only ship
+    wt_commit "$case_dir" "merged work"
+    wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+    git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+    fm_test_contract "$case_dir" task-x1 branch
+    printf 'done: the work is ready\n' > "$case_dir/state/task-x1.status"
+    set +e
+    FM_HOME="$case_dir/home" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+    rc=$?
+    set -e
+    if [ "$channel_state" = open ]; then
+      expect_code 0 "$rc" "teardown after a done with no result should succeed: $(cat "$case_dir/stderr")"
+      [ "$(grep -c 'child task-x1 reported done, but no valid result exists' "$channel")" = 1 ] \
+        || fail "the parent did not get one line for a done with no result: $(cat "$channel" 2>/dev/null)"
+    else
+      [ "$rc" -ne 0 ] || fail "teardown removed a done with no result before the parent had the line"
+      [ -f "$case_dir/state/task-x1.meta" ] || fail "a refused teardown did not retain the task record"
+    fi
+  done
+  pass "a secondmate home's teardown tells the parent of a done with no valid result"
+}
+
+test_teardown_and_the_end_refuse_when_the_contract_is_gone() {
+  local case_dir rc wt_head out
+  case_dir=$(make_case contract-gone)
+  mkdir -p "$case_dir/config" "$case_dir/data/task-x1"
+  : > "$case_dir/config/worker-contract"
+  write_meta "$case_dir" local-only ship
+  printf 'contract=1\n' >> "$case_dir/state/task-x1.meta"
+  wt_commit "$case_dir" "merged work"
+  wt_head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$wt_head"
+  set +e
+  out=$(FM_HOME="$case_dir" FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+    FM_CONFIG_OVERRIDE="$case_dir/config" "$ROOT/bin/fm-contract-check.sh" task-x1 2>&1)
+  rc=$?
+  set -e
+  expect_code 1 "$rc" "the end of a task whose contract is gone must be refused: $out"
+  set +e
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr"
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || fail "teardown proceeded for a task whose contract is gone"
+  grep -q 'contract.json of task-x1 is gone' "$case_dir/stderr" \
+    || fail "the refusal does not name the contract: $(cat "$case_dir/stderr")"
+  [ -f "$case_dir/state/task-x1.meta" ] || fail "a refused teardown did not retain the task record"
+  pass "a recorded contract that is gone refuses the end and the teardown"
+}
+
 test_teardown_missing_busy_sidecar_completes() {
   local case_dir gen rc
   case_dir=$(make_case missing-busy-sidecar)
@@ -6126,6 +6219,421 @@ test_retained_sources_still_reach_the_ordinary_refusal() {
   pass "present required sources still reach the ordinary teardown refusal"
 }
 
+nested_rel() {
+  case "$1" in
+    submodule) printf 'sub\n' ;;
+    nested) printf 'nested\n' ;;
+    ignored) printf 'vendor/nested\n' ;;
+  esac
+}
+
+make_nested_case() {
+  local name=$1 kind=$2 case_dir
+  case_dir=$(make_case "inside-$name")
+  write_meta "$case_dir" no-mistakes ship
+  git init -q --bare -b main "$case_dir/inner.git"
+  git clone -q "$case_dir/inner.git" "$case_dir/inner-seed" 2>/dev/null
+  printf 'base\n' > "$case_dir/inner-seed/inner.txt"
+  git -C "$case_dir/inner-seed" add inner.txt
+  git -C "$case_dir/inner-seed" commit -q -m base
+  git -C "$case_dir/inner-seed" push -q origin HEAD:main
+  case "$kind" in
+    submodule)
+      git -C "$case_dir/wt" -c protocol.file.allow=always submodule --quiet add "$case_dir/inner.git" sub >/dev/null 2>&1
+      git -C "$case_dir/wt" commit -q -m "add the submodule"
+      ;;
+    nested)
+      git clone -q "$case_dir/inner.git" "$case_dir/wt/nested"
+      ;;
+    ignored)
+      printf 'vendor/\n' > "$case_dir/wt/.gitignore"
+      git -C "$case_dir/wt" add .gitignore
+      git -C "$case_dir/wt" commit -q -m "ignore the vendor folder"
+      git clone -q "$case_dir/inner.git" "$case_dir/wt/vendor/nested"
+      ;;
+  esac
+  git -C "$case_dir/wt" push -q origin fm/task-x1
+  printf '%s\n' "$case_dir"
+}
+
+nested_work() {
+  local case_dir=$1 rel=$2 state=$3 inner="$1/wt/$2"
+  case "$state" in
+    changed) printf 'marker-content\n' >> "$inner/inner.txt" ;;
+    untracked) printf 'marker-content\n' > "$inner/new.txt" ;;
+    commit|named-commit)
+      printf 'marker-content\n' >> "$inner/inner.txt"
+      git -C "$inner" commit -q -am local
+      if [ "$state" = named-commit ]; then
+        git -C "$case_dir/wt" add -f "$rel" 2>/dev/null
+        git -C "$case_dir/wt" commit -q -m "name the inner commit"
+        git -C "$case_dir/wt" push -q origin fm/task-x1
+      fi
+      ;;
+  esac
+}
+
+nested_refused() {
+  local case_dir=$1 rel=$2 rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  [ "$rc" -eq 1 ] && grep -q REFUSED "$case_dir/stderr" && grep -qF "$rel" "$case_dir/stderr" \
+    && [ -e "$case_dir/wt/$rel" ] && [ -e "$case_dir/state/task-x1.meta" ]
+}
+
+test_clean_repositories_inside_the_copy_pass() {
+  local kind case_dir rc
+  for kind in submodule ignored; do
+    case_dir=$(make_nested_case "clean-$kind" "$kind")
+    rc=0
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    expect_code 0 "$rc" "inside-clean-$kind: a clean repository inside the copy blocked cleanup: $(cat "$case_dir/stderr")"
+  done
+  pass "a clean submodule and a clean ignored repository do not block cleanup"
+}
+
+test_work_inside_the_copy_refuses() {
+  local kind=$1 state=$2 case_dir rel
+  rel=$(nested_rel "$kind")
+  case_dir=$(make_nested_case "$kind-$state" "$kind")
+  nested_work "$case_dir" "$rel" "$state"
+  nested_refused "$case_dir" "$rel" \
+    || fail "inside-$kind-$state: cleanup did not refuse and name the repository"
+  ! grep -q marker-content "$case_dir/stderr" || fail "inside-$kind-$state: the refusal shows file content"
+  pass "inside-$kind-$state: cleanup refuses and names the repository"
+}
+
+nested_work_left() {
+  local inner=$1 state=$2 gitdir=$3 tip=$4
+  case "$state" in
+    changed) grep -qs marker-content "$inner/inner.txt" ;;
+    untracked) [ -f "$inner/new.txt" ] ;;
+    commit|named-commit) git --git-dir="$gitdir" cat-file -e "$tip^{commit}" 2>/dev/null ;;
+  esac && printf 'not-gone\n' || printf 'gone\n'
+}
+
+test_inner_work_stays_after_cleanup_with_the_clean_standin() {
+  local pair kind state case_dir rel inner gitdir tip rc after next lost=''
+  for pair in submodule/named-commit nested/named-commit ignored/changed ignored/untracked ignored/commit ignored/named-commit; do
+    kind=${pair%/*} state=${pair#*/}
+    rel=$(nested_rel "$kind")
+    case_dir=$(make_nested_case "left-$kind-$state" "$kind")
+    add_treehouse_clean_fd "$case_dir"
+    nested_work "$case_dir" "$rel" "$state"
+    inner="$case_dir/wt/$rel"
+    gitdir=$(git -C "$inner" rev-parse --absolute-git-dir)
+    tip=$(git -C "$inner" rev-parse HEAD)
+    rc=0
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    after=$(nested_work_left "$inner" "$state" "$gitdir" "$tip")
+    git -C "$case_dir/wt" checkout -q --detach origin/main 2>/dev/null
+    "$case_dir/fakebin/treehouse" return "$case_dir/wt" >/dev/null 2>&1
+    next=$(nested_work_left "$inner" "$state" "$gitdir" "$tip")
+    printf 'evidence %s status=%s after-cleanup=%s after-next-use=%s\n' "$pair" "$rc" "$after" "$next"
+    [ "$after/$next" = not-gone/not-gone ] || lost="$lost $pair"
+  done
+  [ -z "$lost" ] || fail "cleanup removed work from a repository inside the copy:$lost"
+  pass "cleanup leaves inner work in place when the return runs only git clean -fd"
+}
+
+test_a_deeper_repository_with_a_git_file_refuses() {
+  local case_dir
+  case_dir=$(make_nested_case deep ignored)
+  git init -q --separate-git-dir "$case_dir/deep.git" "$case_dir/wt/vendor/nested/deep"
+  printf 'deep/\n' >> "$case_dir/wt/vendor/nested/.git/info/exclude"
+  printf 'marker-content\n' > "$case_dir/wt/vendor/nested/deep/only.txt"
+  nested_refused "$case_dir" vendor/nested/deep \
+    || fail "inside-deep: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  grep -q only.txt "$case_dir/stderr" || fail "inside-deep: the refusal does not name the file"
+  pass "a deeper repository behind a .git file refuses cleanup and names the file"
+}
+
+test_the_examination_runs_no_command_of_a_nested_repository() {
+  local case_dir inner
+  case_dir=$(make_nested_case config ignored)
+  inner="$case_dir/wt/vendor/nested"
+  printf 'mark\n' > "$inner/inner.txt"
+  printf '* filter=probe\n' > "$inner/.git/info/attributes"
+  git -C "$inner" config core.fsmonitor "touch '$case_dir/ran-fsmonitor'; false"
+  git -C "$inner" config filter.probe.clean "touch '$case_dir/ran-filter'; cat"
+  nested_refused "$case_dir" vendor/nested \
+    || fail "inside-config: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  [ ! -e "$case_dir/ran-fsmonitor" ] && [ ! -e "$case_dir/ran-filter" ] \
+    || fail "inside-config: cleanup ran a command from the nested configuration"
+  git -C "$inner" status >/dev/null 2>&1
+  [ -e "$case_dir/ran-filter" ] && [ -e "$case_dir/ran-fsmonitor" ] \
+    || fail "inside-config: a probe command cannot run, so this case proves nothing"
+  pass "cleanup examines a nested repository without a command from its configuration"
+}
+
+test_a_repository_that_cannot_be_examined_refuses() {
+  local case_dir
+  case_dir=$(make_nested_case broken ignored)
+  mkdir -p "$case_dir/wt/vendor/broken/.git"
+  nested_refused "$case_dir" vendor/broken \
+    || fail "inside-broken: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  pass "a repository that cannot be examined refuses cleanup"
+}
+
+test_an_examination_over_the_time_limit_refuses() {
+  local case_dir
+  case_dir=$(make_nested_case slow ignored)
+  rm -f "$case_dir/wt/vendor/nested/.git/index"
+  mkfifo "$case_dir/wt/vendor/nested/.git/index"
+  { FM_TEARDOWN_NESTED_SECS=2 nested_refused "$case_dir" vendor/nested \
+    && grep -q FM_TEARDOWN_NESTED_SECS "$case_dir/stderr"; } \
+    || fail "inside-slow: cleanup did not refuse and name the setting: $(cat "$case_dir/stderr")"
+  pass "an examination over the time limit refuses cleanup"
+}
+
+test_a_limit_that_is_not_a_number_from_1_refuses() {
+  local case_dir value rc=0
+  case_dir=$(make_nested_case bad-limit ignored)
+  for value in 0 '' 08 -1 +5 5s 1000000000 99999999999999999999; do
+    rc=0
+    FM_TEARDOWN_NESTED_SECS=$value run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    { [ "$rc" -eq 1 ] && grep -q 'REFUSED: FM_TEARDOWN_NESTED_SECS' "$case_dir/stderr"; } \
+      || fail "inside-limit: the limit '$value' did not refuse (status $rc): $(cat "$case_dir/stderr")"
+  done
+  rc=0
+  FM_TEARDOWN_NESTED_SECS=30 run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "inside-limit: a correct limit blocked a clean copy: $(cat "$case_dir/stderr")"
+  pass "a time limit that is not a plain number from 1 up refuses and names the setting"
+}
+
+test_a_failed_report_tool_cannot_hide_work() {
+  local case_dir
+  case_dir=$(make_nested_case tool ignored)
+  nested_work "$case_dir" vendor/nested untracked
+  (
+    sort() { return 2; }
+    export -f sort
+    nested_refused "$case_dir" vendor/nested
+  ) || fail "inside-tool: a failed tool hid the work: $(cat "$case_dir/stderr")"
+  pass "a failed tool in the report does not hide work"
+}
+
+test_a_bare_repository_in_the_copy_refuses() {
+  local case_dir bare
+  case_dir=$(make_nested_case bare ignored)
+  bare="$case_dir/wt/vendor/bare.git"
+  git init -q --bare "$bare"
+  printf 'marker-content\n' >> "$case_dir/inner-seed/inner.txt"
+  git -C "$case_dir/inner-seed" commit -q -am local
+  git -C "$case_dir/inner-seed" push -q "$bare" HEAD:refs/heads/only
+  nested_refused "$case_dir" vendor/bare.git \
+    || fail "inside-bare: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  pass "a bare repository in the copy with a commit on no remote refuses cleanup"
+}
+
+test_a_remote_inside_the_copy_does_not_save_a_commit() {
+  local case_dir inner
+  case_dir=$(make_nested_case remote-inside ignored)
+  inner="$case_dir/wt/vendor/nested"
+  git init -q --bare "$case_dir/wt/vendor/bare.git"
+  git -C "$inner" remote add inside ../bare.git
+  nested_work "$case_dir" vendor/nested commit
+  git -C "$inner" push -q inside HEAD:refs/heads/only
+  git -C "$inner" fetch -q inside
+  { nested_refused "$case_dir" vendor/nested \
+    && grep -q 'vendor/nested: commits on no remote' "$case_dir/stderr"; } \
+    || fail "inside-remote: a remote inside the copy saved the commit: $(cat "$case_dir/stderr")"
+  pass "a remote inside the copy does not count as a remote"
+}
+
+test_a_removed_submodule_keeps_its_commit_examined() {
+  local case_dir rc=0
+  case_dir=$(make_nested_case deinit submodule)
+  nested_work "$case_dir" sub commit
+  git -C "$case_dir/wt" submodule --quiet deinit -f sub
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  { [ "$rc" -eq 1 ] && grep -q 'modules/sub: commits on no remote' "$case_dir/stderr"; } \
+    || fail "inside-deinit: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  case_dir=$(make_nested_case deinit-clean submodule)
+  git -C "$case_dir/wt" submodule --quiet deinit -f sub
+  rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "inside-deinit: a clean removed submodule blocked cleanup: $(cat "$case_dir/stderr")"
+  pass "the Git folder of a removed submodule is examined for its commits"
+}
+
+test_the_refusal_names_the_kind_of_commit() {
+  local kind case_dir inner expected
+  for kind in stash branch detached; do
+    case_dir=$(make_nested_case "kind-$kind" ignored)
+    inner="$case_dir/wt/vendor/nested"
+    case "$kind" in
+      stash)
+        expected='a stash'
+        printf 'marker-content\n' >> "$inner/inner.txt"
+        git -C "$inner" stash -q
+        ;;
+      branch)
+        expected='another branch'
+        git -C "$inner" switch -q -c other
+        nested_work "$case_dir" vendor/nested commit
+        git -C "$inner" switch -q main
+        ;;
+      detached)
+        expected='a detached commit'
+        git -C "$inner" switch -q --detach
+        nested_work "$case_dir" vendor/nested commit
+        ;;
+    esac
+    { nested_refused "$case_dir" vendor/nested \
+      && grep -q "commits on no remote: $expected" "$case_dir/stderr"; } \
+      || fail "inside-kind-$kind: the refusal does not say $expected: $(cat "$case_dir/stderr")"
+  done
+  pass "the refusal says if the commit is in a stash, on another branch, or detached"
+}
+
+test_a_line_break_in_a_path_does_not_hide_a_repository() {
+  local label=$1 case_dir path shown rc=0
+  case_dir=$(make_nested_case "break-$label" ignored)
+  case "$label" in
+    inside) path="$case_dir/wt/vendor/od"$'\n'"d.git" ;;
+    at-end) path="$case_dir/wt/vendor/end.git"$'\n' ;;
+    below) path="$case_dir/wt/vendor/fol"$'\n'"der/bare.git" ;;
+    stored) path="$(git -C "$case_dir/wt" rev-parse --absolute-git-dir)/modules/od"$'\n'"d" ;;
+    clone) path="$case_dir/wt/vendor/cl"$'\n'"one" ;;
+  esac
+  mkdir -p "${path%/*}"
+  if [ "$label" = clone ]; then
+    git clone -q "$case_dir/inner.git" "$path"
+    printf 'marker-content\n' >> "$path/inner.txt"
+    git -C "$path" commit -q -am local
+  else
+    git init -q --bare "$path"
+    printf 'marker-content\n' >> "$case_dir/inner-seed/inner.txt"
+    git -C "$case_dir/inner-seed" commit -q -am local
+    git -C "$case_dir/inner-seed" push -q "$path" HEAD:refs/heads/only
+  fi
+  printf -v shown '%q' "$path"
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  { [ "$rc" -eq 1 ] && grep -qF -- "$shown: commits on no remote" "$case_dir/stderr"; } \
+    || fail "inside-break-$label: cleanup did not refuse with the complete name (status $rc): $(cat "$case_dir/stderr")"
+  pass "inside-break-$label: a line break in a path does not hide a repository, and the refusal shows the name"
+}
+
+test_a_remote_in_a_folder_that_cleanup_deletes_does_not_save() {
+  local label=$1 case_dir wt inner aside rc=0
+  case_dir=$(make_nested_case "deleted-$label" ignored)
+  wt="$case_dir/wt"
+  case "$label" in
+    task-temp)
+      aside="$case_dir/tasktmp/aside.git"
+      printf 'tasktmp=%s\n' "$case_dir/tasktmp" >> "$case_dir/state/task-x1.meta"
+      ;;
+    state) aside="$case_dir/state/task-x1.inbox/aside.git" ;;
+    launch) aside="$(TMPDIR=/tmp fm_test_tmproot 'fm-task-x1+')/aside.git" ;;
+    pool-slot)
+      wt=$(move_case_to_pool_slot "$case_dir" 1)
+      write_meta "$case_dir" no-mistakes ship "$wt"
+      aside="$case_dir/pool/1/aside.git"
+      ;;
+  esac
+  inner="$wt/vendor/nested"
+  mkdir -p "${aside%/*}"
+  git init -q --bare "$aside"
+  printf 'marker-content\n' >> "$inner/inner.txt"
+  git -C "$inner" commit -q -am local
+  git -C "$inner" remote add aside "$aside"
+  git -C "$inner" push -q aside HEAD:refs/heads/only
+  git -C "$inner" fetch -q aside
+  FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  { [ "$rc" -eq 1 ] && grep -q 'vendor/nested: commits on no remote' "$case_dir/stderr" && [ -d "$inner" ]; } \
+    || fail "inside-deleted-$label: a remote in a folder that cleanup deletes saved the commit (status $rc): $(cat "$case_dir/stderr")"
+  pass "inside-deleted-$label: a remote in a folder that cleanup deletes does not count as a remote"
+}
+
+test_a_local_remote_counts_only_when_its_data_stays() {
+  local label=$1 case_dir inner store aside rc=0
+  case_dir=$(make_nested_case "data-$label" ignored)
+  inner="$case_dir/wt/vendor/nested"
+  store="$case_dir/tasktmp"
+  [[ $label != kept-* ]] || store="$case_dir/store"
+  aside="$case_dir/aside"
+  printf 'tasktmp=%s\n' "$case_dir/tasktmp" >> "$case_dir/state/task-x1.meta"
+  mkdir -p "$case_dir/tasktmp/sub" "$store"
+  printf 'marker-content\n' >> "$inner/inner.txt"
+  git -C "$inner" commit -q -am local
+  case "${label#kept-}" in
+    git-file) git init -q --separate-git-dir="$store/data.git" "$aside" ;;
+    linked)
+      git init -q --bare "$store/main.git"
+      git -C "$inner" push -q "$store/main.git" HEAD:refs/heads/only
+      git -C "$store/main.git" worktree add -q --detach "$aside" only
+      ;;
+    alternates)
+      git init -q --bare "$store/base.git"
+      git -C "$inner" push -q "$store/base.git" HEAD:refs/heads/only
+      git init -q --bare "$aside"
+      printf '../../tasktmp/base.git/objects\n' > "$aside/objects/info/alternates"
+      ;;
+    objects-link)
+      git init -q --bare "$aside"
+      mv "$aside/objects" "$store/objects"
+      ln -s "$store/objects" "$aside/objects"
+      ;;
+    parent)
+      ln -s "$case_dir/tasktmp/sub" "$case_dir/link"
+      git init -q --bare "$case_dir/tasktmp/aside.git"
+      git init -q --bare "$case_dir/aside.git"
+      aside="$case_dir/link/../aside.git"
+      ;;
+    broken) git init -q --bare "$aside" ;;
+    percent)
+      git init -q --bare "$case_dir/%61b.git"
+      git init -q --bare "$case_dir/tasktmp/ab.git"
+      ln -s "$case_dir/tasktmp/ab.git" "$case_dir/ab.git"
+      aside="file://$case_dir/%61b.git"
+      ;;
+  esac
+  git -C "$inner" remote add aside "$aside"
+  git -C "$inner" push -q aside HEAD:refs/heads/second
+  git -C "$inner" fetch -q aside
+  [ "$label" != broken ] || mv "$aside/HEAD" "$aside/HEAD.off"
+  FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  if [[ $label == kept-* ]]; then
+    [ "$rc" -eq 0 ] || fail "inside-data-$label: cleanup refused a saved commit (status $rc): $(cat "$case_dir/stderr")"
+  else
+    { [ "$rc" -eq 1 ] && grep -q 'vendor/nested: commits on no remote' "$case_dir/stderr" && [ -d "$inner" ]; } \
+      || fail "inside-data-$label: a remote that is not proved saved counted (status $rc): $(cat "$case_dir/stderr")"
+  fi
+  pass "inside-data-$label: a local remote counts only when its data stays"
+}
+
+inside_red=''
+run_inside_case() {
+  ( "$@" ) || inside_red="$inside_red [$*]"
+}
+run_inside_case test_clean_repositories_inside_the_copy_pass
+run_inside_case test_inner_work_stays_after_cleanup_with_the_clean_standin
+for inside_kind in submodule nested ignored; do
+  for inside_state in changed untracked commit named-commit; do
+    run_inside_case test_work_inside_the_copy_refuses "$inside_kind" "$inside_state"
+  done
+done
+run_inside_case test_a_deeper_repository_with_a_git_file_refuses
+run_inside_case test_the_examination_runs_no_command_of_a_nested_repository
+run_inside_case test_a_repository_that_cannot_be_examined_refuses
+run_inside_case test_an_examination_over_the_time_limit_refuses
+run_inside_case test_a_limit_that_is_not_a_number_from_1_refuses
+run_inside_case test_a_failed_report_tool_cannot_hide_work
+run_inside_case test_a_bare_repository_in_the_copy_refuses
+run_inside_case test_a_remote_inside_the_copy_does_not_save_a_commit
+run_inside_case test_a_removed_submodule_keeps_its_commit_examined
+run_inside_case test_the_refusal_names_the_kind_of_commit
+for inside_label in inside at-end below stored clone; do
+  run_inside_case test_a_line_break_in_a_path_does_not_hide_a_repository "$inside_label"
+done
+for inside_label in task-temp state launch pool-slot; do
+  run_inside_case test_a_remote_in_a_folder_that_cleanup_deletes_does_not_save "$inside_label"
+done
+for inside_label in kept-git-file kept-linked git-file linked alternates objects-link parent broken percent; do
+  run_inside_case test_a_local_remote_counts_only_when_its_data_stays "$inside_label"
+done
+[ -z "$inside_red" ] || fail "red cases for repositories inside the copy:$inside_red"
+
 test_teardown_preserves_opencode_busy_plugin_on_pool_return
 
 # An orphan status log archived by record hygiene must survive status-archive
@@ -6809,6 +7317,9 @@ test_secondmate_pr_registration_publishes_ready_line
 test_secondmate_pr_ready_line_waits_for_green_when_opted_in
 test_secondmate_pr_ready_line_follows_green_report_with_trailing_text
 test_secondmate_home_teardown_delivers_final_line_or_refuses
+test_secondmate_home_teardown_delivers_a_contract_done_before_the_copy_moves
+test_secondmate_home_teardown_reports_a_done_with_no_valid_result
+test_teardown_and_the_end_refuse_when_the_contract_is_gone
 test_teardown_missing_busy_sidecar_completes
 test_teardown_retires_polytoken_wiring_on_pool_return
 test_teardown_preserves_tracked_polytoken_layer

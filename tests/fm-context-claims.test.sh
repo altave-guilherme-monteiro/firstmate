@@ -123,7 +123,7 @@ review_by: $(days_from_today 30)
   [ "$(context get "$CLAIMS_DIR/78336660")" = "$out" ] || fail "get of the full key must print the same"
   [ "$(context get personal/78336660 kind)" = fact ] || fail "get of one field of a claim"
 
-  refuses "no claim personal/00000000" "absent claim" get personal/00000000
+  refuses "no claim with this id or key" "absent claim" get personal/00000000
   refuses "outside the scope" "claim of the other tenant" get work/00000000
   refuses "outside the scope" "brief of the other tenant" brief work/build-tools
   refuses "not in the list" "brief of an unknown subject" brief personal/tools
@@ -333,7 +333,7 @@ c7d03b16 replaced: The packer version of the demo project is 4.2. [build-tools]
   refuses "one or more words" "find without a word" find personal limit=60
   refuses "limit must be a number of tokens" "find with a bad limit" find personal packer limit=x
   refuses "replaced takes only yes" "find with a bad replaced" find personal packer replaced=no
-  refuses "unknown field: colour" "find with an unknown field" find personal packer colour=blue
+  refuses "unknown field; the fields are: " "find with an unknown field" find personal packer colour=blue
   pass "find gives the lines of the design"
 }
 
@@ -375,7 +375,7 @@ test_add_refuses_a_bad_form() {
   refuses "not a sentence" "no claim" add "$SUBJECT" kind=fact how=told origin=user
   refuses "kind must be one of" "unknown kind" add "$SUBJECT" kind=idea how=told origin=user claim='The packer is fast.'
   refuses "how must be one of" "unknown how" add "$SUBJECT" kind=fact how=guess origin=user claim='The packer is fast.'
-  refuses "no valid origin: ''" "no origin" add "$SUBJECT" kind=fact how=told claim='The packer has a cache folder.'
+  refuses "no valid origin; use user" "no origin" add "$SUBJECT" kind=fact how=told claim='The packer has a cache folder.'
   for label in /etc/demo agent task:x//etc/demo task:x/../../y 'note:Bad Label' http://example.com/a; do
     refuses "no valid origin" "origin $label" add "$SUBJECT" kind=fact how=told "origin=$label" claim='The packer is fast.'
   done
@@ -383,7 +383,7 @@ test_add_refuses_a_bad_form() {
     note='tool => 1' claim='The packer is fast.'
   refuses "seen needs" "seen without a result" add "$SUBJECT" kind=fact how=seen origin=task:demo/a.log \
     claim='The packer is fast.'
-  refuses "not in the list: tools" "unknown subject" add personal/tools kind=fact how=told origin=user claim='The packer is fast.'
+  refuses "not in the list of this tenant" "unknown subject" add personal/tools kind=fact how=told origin=user claim='The packer is fast.'
   refuses "not in the list" "subject below the list" add "$SUBJECT/x" kind=fact how=told origin=user claim='The packer is fast.'
   refuses "outside the scope 'personal'" "other tenant" add work/build-tools kind=fact how=told origin=user claim='The packer is fast.'
   refuses "date is in the future" "future date" add "$SUBJECT" kind=fact how=told origin=user \
@@ -394,7 +394,7 @@ test_add_refuses_a_bad_form() {
     valid_from=20260101 claim='The packer is fast.'
   refuses "review_by is not a date" "bad review_by" add "$SUBJECT" kind=fact how=told origin=user \
     review_by=2026-02-30 claim='The packer is fast.'
-  refuses "unknown field: colour" "an unknown field" add "$SUBJECT" kind=fact how=told origin=user \
+  refuses "unknown field; the fields are: " "an unknown field" add "$SUBJECT" kind=fact how=told origin=user \
     colour=x claim='The packer is fast.'
   refuses "two times" "a repeated field" add "$SUBJECT" kind=fact kind=fact how=told origin=user claim='The packer is fast.'
   refuses "name=value" "an argument without =" add "$SUBJECT" kind=fact how=told origin=user 'The packer is fast.'
@@ -426,13 +426,18 @@ test_add_refuses_a_possible_secret() {
   for name in DB_PASSWORD PASSWORD_PROD APP_SECRET_KEY api_token senha; do
     refuses_secret "name $name" "$word" origin=user "claim=The demo sets $name=$word in the file."
   done
-  pin=$(random_text 6 "$digits")
+  pin=$(random_text 4 "$digits")
   refuses_secret "PIN with is" "$pin" origin=user "claim=The PIN of the packer is $pin now."
   long=$(random_text 16 "$lower")
   refuses_secret "long value after a colon" "$long" origin=user "claim=The registry password: $long is in use."
   ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP_ROOT/throwaway-key" || fail "cannot make a throwaway key"
   header=$(head -n 1 "$TMP_ROOT/throwaway-key")
   refuses_secret "private key" "BEGIN" origin=user "claim=The file starts with $header today."
+  for index in PEM PKCS8; do
+    ssh-keygen -q -t rsa -b 2048 -m "$index" -N '' -C '' -f "$TMP_ROOT/key-$index" || fail "cannot make a $index key"
+    header=$(head -n 1 "$TMP_ROOT/key-$index")
+    refuses_secret "private key in $index form" "BEGIN" origin=user "claim=The file starts with $header today."
+  done
   for token in "AKIA$(random_text 16 "$upper")" "ghp_$(random_text 36 "$lower")" \
     "github_pat_$(random_text 30 "$lower")" "glpat-$(random_text 20 "$lower")" "xoxb-$(random_text 12 "$digits")" \
     "sk-$(random_text 24 "$lower")" "AIza$(random_text 35 "$lower")" \
@@ -562,7 +567,7 @@ test_brief_stays_below_its_limit() {
   assert_not_contains "$out" " more; " "a large limit cuts nothing"
   refuses "limit must be a number of tokens" "a bad limit" brief "$SUBJECT" limit=0
   refuses "limit must be a number of tokens" "a limit that is no number" brief "$SUBJECT" limit=many
-  refuses "unknown field: replaced" "a field of find" brief "$SUBJECT" replaced=yes
+  refuses "unknown field; the fields are: " "a field of find" brief "$SUBJECT" replaced=yes
   pass "brief stays below its limit, counts the rest and shows disputed claims first"
 }
 
@@ -708,9 +713,9 @@ test_confirm_and_contradict_change_the_level() {
   out=$(context confirm "$key" how=told origin=user) || fail "the word of the user"
   [ "$out" = "$key disputed -> confirmed" ] || fail "$out"
 
-  refuses "no claim personal/00000000" "an absent claim" confirm personal/00000000 how=told origin=user
+  refuses "no claim with this id or key" "an absent claim" confirm personal/00000000 how=told origin=user
   refuses "outside the scope" "the other tenant" confirm work/c7d03b16 how=told origin=user
-  refuses "unknown field: claim" "confirm takes no claim" confirm "$key" how=told origin=user claim=x
+  refuses "unknown field; the fields are: " "confirm takes no claim" confirm "$key" how=told origin=user claim=x
   refuses "possible secret" "a secret in the note of a contradiction" \
     contradict "$key" how=told origin=user note="senha: kq$(repeat 7 3)zm"
 
@@ -932,8 +937,15 @@ test_a_write_commits_only_its_own_files() {
   printf '+ 2026-01-01 told note:hand\n' >> "$STORE/$CLAIMS_DIR/$id.md"
   refuses "changed without this script" "add after a hand change" \
     add "$SUBJECT" kind=fact how=told origin=user claim='The linter is fast now.'
-  refuses "$CLAIMS_DIR/$id.md" "set after a hand change names the file" set personal/items/x source=user
+  refuses "commit or revert the change in personal/claims" "set after a hand change" set personal/items/x source=user
+  local token
+  token="ghp_$(random_text 36 abcdefghijklmnopqrstuvwxyz)"
+  : > "$STORE/$CLAIMS_DIR/$token.md"
+  refused_without_the_value "$token" set personal/items/x source=user
+  mv "$STORE/$CLAIMS_DIR/$token.md" "$TMP_ROOT/$token.md"
   git -C "$STORE" checkout -q -- "$CLAIMS_DIR"
+  refuses "limit must be a number" "a limit with 6000 digits" \
+    find personal packer "limit=$(repeat 9 6000)"
   : > "$STORE/$CLAIMS_DIR/.DS_Store"
   told fact 'The tester is fast now.' >/dev/null || fail "a hidden file is not a claim and blocks no write"
 
@@ -1111,23 +1123,250 @@ test_add_refuses_the_forms_of_the_review() {
   pass "add refuses each form that the review names"
 }
 
+test_add_refuses_the_forms_of_the_second_review() {
+  local value claim code digits=0123456789
+  value="kq$(random_text 5 "$digits")zm77"
+  code=$(random_text 6 "$digits")
+  new_world secret-second-review
+  for claim in $':\npassword | '"$value" $':\npassword - '"$value" $':\n- password, '"$value" \
+    " **Password** $value" " <b>Password</b>: $value" " <password>$value</password>" \
+    " {\\\"password\\\": \\\"$value\\\"}" " password := $value" " password => $value" \
+    " password1: $value" " private key: $value" " pwd is $value" $':\npwd '"$value" \
+    " passcode: $value" " psk: $value" " palavra-passe: $value" " chave de acesso: $value" \
+    " credenciais: $value" " contraseña: $value" " login: root / $value" " password is now $value" \
+    " pa"$'\xe2\x80\x8b'"ssword: $value"; do
+    refuses_secret "second review: ${claim%%"$value"*}" "$value" origin=user "claim=The demo sets$claim"
+  done
+  refuses_secret "one-time code" "$code" origin=user "claim=The demo sends otp: $code to the phone."
+  pass "add refuses each simple form that the second review names"
+}
+
+test_add_accepts_normal_text_beside_the_new_forms() {
+  local claim
+  new_world secret-second-normal
+  for claim in 'The demo keeps a password - ask the owner.' 'Each model has a limit of tokens: 200000 in total.' \
+    'The demo uses login: SSO / OAuth for each person.' 'The login page shows curl -u demo:PASSWORD as an example.' \
+    'The host opens with sshpass -p <password> in the manual.' 'The bearer of the card pays 2000 each day.' \
+    'The otp: 6 digits arrive by mail.' 'The value psk: ask the owner of the network.' \
+    'The command pwd is a part of each shell.' 'The private key: stored in the vault of the team.'; do
+    context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" >/dev/null || fail "normal text: $claim"
+  done
+  pass "add accepts normal text beside the new forms"
+}
+
+test_add_ends_fast_on_many_values_with_a_slash() {
+  local claim line='password Kq/77zm' started
+  new_world secret-slashes
+  claim="The demo sets"$'\n'"$(repeat "$line"$'\n' 850)"
+  started=$SECONDS
+  refuses "possible secret" "many values with a slash" add "$SUBJECT" kind=fact how=told origin=user "note=$claim" \
+    claim='The packer is fast.'
+  [ $((SECONDS - started)) -lt 20 ] || fail "many values with a slash take $((SECONDS - started)) seconds"
+  pass "add ends fast on many values with a slash"
+}
+
+test_add_refuses_a_command_with_a_password() {
+  local value claim
+  value="kq$(random_text 5 0123456789)zm77"
+  new_world secret-commands
+  for claim in "curl -u root:$value host" "sshpass -p $value ssh host" "IDENTIFIED BY '$value'" "bearer $value"; do
+    refuses_secret "command: ${claim%%"$value"*}" "$value" origin=user "claim=The demo runs $claim"
+  done
+  pass "add refuses a command that holds a password"
+}
+
+test_add_ends_fast_on_spaces_mixed_with_invisible_marks() {
+  local mark=$'\xe2\x80\x8b' claim started
+  new_world secret-marks
+  for claim in "password:$(repeat " $mark" 2000)x" "password$(repeat $'\n'"$mark" 7900)x"; do
+    started=$SECONDS
+    refuses "control or direction character" "invisible marks" add "$SUBJECT" kind=fact how=told origin=user \
+      "note=$claim" claim='The packer is fast.'
+    [ $((SECONDS - started)) -lt 4 ] || fail "invisible marks take $((SECONDS - started)) seconds"
+  done
+  pass "add ends fast on spaces mixed with invisible marks"
+}
+
+test_an_error_does_not_print_a_received_value() {
+  local value out
+  value="kq$(random_text 6 abcdefghij)zm"
+  new_world received
+  out=$(context add "$SUBJECT" kind=fact how=told "origin=https://example.com/password | $value" claim='The packer is fast.' 2>&1)
+  [ "$out" = "fm-context: the claim has no valid origin; use user, note:<name>, task:<id>/<path>, or https://<host>/<path>" ] ||
+    fail "the error must name the field and the rule"
+  for out in "$(context add "$SUBJECT" kind=fact how=told origin=user "$value=1" 2>&1)" \
+    "$(context get "personal/facts/$value" 2>&1)" \
+    "$(context confirm "personal/$value" how=told origin=user 2>&1)"; do
+    assert_contains "$out" "fm-context:" "the refusal"
+    assert_not_contains "$out" "$value" "the error prints a received value"
+  done
+  pass "an error does not print a received value"
+}
+
+test_add_accepts_a_placeholder_and_a_pin_name_after_each_sign() {
+  local claim out
+  new_world secret-placeholder
+  for claim in 'The manual shows curl -u demo:<password> for the host.' \
+    "The script runs sshpass -p \"\$PASS\" for the host." "The SQL says IDENTIFIED BY '\${DB_PASS}' for the user." \
+    'The lamp sets pin => gpio17.' 'The lamp sets pin := gpio17.' \
+    'For the lamp the pin is now gpio17.' $'The board has:\npin - gpio17' $'The board has:\npin, gpio17'; do
+    out=$(context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" 2>&1)
+    assert_not_contains "$out" "possible secret" "normal text: $claim"
+  done
+  pass "add accepts a placeholder in a command and a pin name after each sign"
+}
+
+test_a_refused_argument_says_how_to_write_it() {
+  local out sentence='the token limit is 200000'
+  new_world secret-how-to-write
+  out=$(context set personal/items/plain source=user token_limit=200000 2>&1) && fail "a name, a sign and a number"
+  assert_contains "$out" "write a usual value as a sentence, such as '$sentence'" "the refusal says how to write it"
+  context set personal/items/plain source=user "note=$sentence" || fail "set must accept the sentence"
+  out=$(context search personal 'Change the password 2026 policy, token_limit=200000' 2>&1) ||
+    fail "search must not examine its goal for a secret: $out"
+  refuses "an argument has 16001 characters; 16000 is the limit" "a goal over the limit" \
+    search personal "$(repeat a 16001)"
+  pass "a refused argument says how to write a usual value, and search accepts such a goal"
+}
+
 test_add_ends_fast_on_a_long_run_of_spaces() {
   local spaces claim started
   new_world secret-spaces
-  spaces=$(printf '%*s' 32000 '')
+  spaces=$(printf '%*s' 15900 '')
   started=$SECONDS
   for claim in "The demo sets password:${spaces}x" "The demo sets password${spaces}x" \
     "The demo sets password${spaces// /$'\n'}x"; do
-    refuses "fm-context:" "a long run of spaces" add "$SUBJECT" kind=fact how=told origin=user "claim=$claim"
+    refuses "control or direction character" "a long run of spaces" add "$SUBJECT" kind=fact how=told origin=user \
+      "note=$claim"$'\t' claim='The packer is fast.'
   done
   [ $((SECONDS - started)) -lt 8 ] || fail "a long run of spaces takes $((SECONDS - started)) seconds"
   pass "add ends fast on a long run of spaces"
 }
 
+test_add_refuses_a_value_that_only_begins_like_a_placeholder() {
+  local value text
+  value="kq$(random_text 5 0123456789)zm77"
+  new_world secret-not-placeholder
+  for text in "IDENTIFIED BY '\$($value'" "IDENTIFIED BY '\$($value)x'" "IDENTIFIED BY '<name>.$value'" \
+    "IDENTIFIED BY '\$ab.$value'" "IDENTIFIED BY '\$ab,$value'" "IDENTIFIED BY '\$AB.$value'" \
+    "curl -u root:\"\$($value\" host" "curl -u root:<name>.$value host" "curl -u root:<a>;$value host" \
+    "curl -u root:<name>)$value host" "sshpass -p\"\$($value\" ssh host" "sshpass -p\"<name>.$value\" ssh host" \
+    "sshpass -p\"\$ab;$value\" ssh host" "sshpass -p\"\$ab)$value\" ssh host" "sshpass -p\"\$AB)$value\" ssh host" \
+    "sshpass -p \$$value ssh host" "curl -u root:<$value> host" "sshpass -p \"\$AB$value\" ssh host" \
+    "IDENTIFIED BY '\${$value}'" "sshpass -p\"\`$value\`\" ssh host" "curl -u root:\"\`$value\`\" host" \
+    "curl -u \`root:$value\` host" "curl -u root:\$AB.$value host" "curl -u root:<name>/$value host" \
+    "sshpass -p\$KQ777ÉZM$value ssh host" "sshpass -p \$"$'\xcc\x81'"$value ssh host" \
+    "sshpass -p ＄$value ssh host" "IDENTIFIED BY '＄ｋｑ７７７ｚｍ７７'" "IDENTIFIED BY \"$value\"" \
+    "IDENTIFIED BY \`$value\`" "curl -u root:<name1> host" "IDENTIFIED BY '\${DB_PASS1}'" \
+    "sshpass -p \$(DB_PASS1) ssh host" "sshpass -p \"\$PASS1\"$value ssh host" "sshpass -p \$PASS1. ssh host" \
+    "sshpass -p \$PASS1;$value ssh host" "sshpass -p \\\"\$PASS1\\\" ssh host" "sshpass -p \"\$PASS1\" ssh host" \
+    "sshpass -p \"\$PASS1 $value\" ssh host" "sshpass -p '\$PASS1 $value' ssh host" \
+    "curl -u root:\"\$PASS1 $value\" host" "curl -u \"root:\$PASS1 $value\" host" "IDENTIFIED BY '\$PASS1 $value'" \
+    "sshpass -p \"\$PASS1' $value\" ssh host"; do
+    refuses_secret "not a placeholder: ${text%%"$value"*}" "$value" origin=user "claim=The demo runs $text"
+  done
+  pass "add refuses a value that only begins like a placeholder"
+}
+
+refused_without_the_value() {
+  local value=$1 out
+  shift
+  if out=$(context "$@" 2>&1); then
+    fail "${1} ${2:-}: the command was not refused"
+  fi
+  assert_contains "$out" "fm-context: " "${1}: the refusal"
+  assert_not_contains "$out" "$value" "${1} ${2:-}: the error prints a received value"
+}
+
+test_no_error_prints_a_received_value() {
+  local token long list note=personal/items/plain
+  token="ghp_$(random_text 36 abcdefghijklmnopqrstuvwxyz)"
+  long=$(repeat "$token" 8)
+  new_world refused-values
+  list="$WORLD/list"
+  : > "$list"
+  context set "$note" source=user || fail "cannot make the note"
+  mkdir -p "$STORE/personal/items/$token.md" "$STORE/personal/facts"
+  ln -s "$TMP_ROOT" "$STORE/personal/linked-$token"
+  printf 'no front matter\n' > "$STORE/personal/items/bare-$token.md"
+  printf -- '---\ntitle: Old\n---\nThe body.\n' > "$STORE/personal/facts/old.md"
+  printf 'no front matter\n' > "$STORE/personal/facts/bare-$token.md"
+  git -C "$STORE" add -A && git -C "$STORE" commit -q -m seed
+  refused_without_the_value "$token" move "personal/facts/bare-$token"
+  refused_without_the_value "$token" get "personal/items/absent-$token"
+  refused_without_the_value "$token" get "personal/items/password: $token"
+  refused_without_the_value "$token" get "personal/items/$token"
+  refused_without_the_value "$token" get "personal/linked-$token/x"
+  refused_without_the_value "$token" get "$note" "$token"
+  refused_without_the_value "$token" get "$note" "$token!"
+  refused_without_the_value "$token" move "personal/facts/$token"
+  refused_without_the_value "$token" move "personal/facts/$token" "$list"
+  refused_without_the_value "$token" move "personal/items/$token"
+  refused_without_the_value "$token" move personal/facts/old "$WORLD/$token"
+  refused_without_the_value "$token" set "personal/items/$token!" source=user
+  refused_without_the_value "$token" set "personal/claims/x/$token" source=user
+  refused_without_the_value "$token" set "personal/facts/$token" source=user
+  refused_without_the_value "$token" set "work/items/$token" source=user
+  refused_without_the_value "$token" set "personal/items/bare-$token" source=user
+  refused_without_the_value "$token" set "personal/items/$long" source=user
+  refused_without_the_value "$token" set "$note" "$token"
+  refused_without_the_value "$token" set "$note" "$token!=x" source=user
+  refused_without_the_value "$token" set "$note" "state=$token" source=user
+  refused_without_the_value "$token" list "personal/$token!"
+  refused_without_the_value "$token" list "personal/linked-$token"
+  refused_without_the_value "$token" add "$token/build-tools" kind=fact
+  refused_without_the_value "$token" confirm "$token/00000000" how=told origin=user
+  refused_without_the_value "$token" brief "$token/build-tools"
+  refused_without_the_value "$token" find "$token" word
+  refused_without_the_value "$token" review "$token"
+  refused_without_the_value "$token" import "$token" "$list"
+  refused_without_the_value "$token" import personal "$WORLD/$token"
+  refused_without_the_value "$token" import personal "$list" "$WORLD/$token"
+  pass "no error prints a received value"
+}
+
+test_add_refuses_a_long_text_before_the_secret_check() {
+  local long field limit started out
+  local -a pairs
+  new_world long-text
+  long=$(repeat 'psk_' 16000)
+  for field in claim note origin different; do
+    limit=16000
+    pairs=("claim=The packer is fast." origin=user)
+    case $field in
+      claim) limit=200 pairs=("claim=$long" origin=user) ;;
+      origin) pairs=("claim=The packer is fast." "origin=$long") ;;
+      *) pairs+=("$field=$long") ;;
+    esac
+    started=$SECONDS
+    out=$(context add "$SUBJECT" kind=fact how=told "${pairs[@]}" 2>&1)
+    [ $((SECONDS - started)) -lt 4 ] || fail "$field takes $((SECONDS - started)) seconds"
+    assert_contains "$out" "$field has 64000 characters; $limit is the limit" "$field over the limit"
+    assert_not_contains "$out" psk_ "$field: the text is shown"
+  done
+  started=$SECONDS
+  out=$(context add "personal/$long" kind=fact how=told origin=user claim='The packer is fast.' 2>&1)
+  [ $((SECONDS - started)) -lt 4 ] || fail "the subject takes $((SECONDS - started)) seconds"
+  assert_contains "$out" "an argument has 64009 characters; 16000 is the limit" "the subject over the limit"
+  assert_not_contains "$out" psk_ "the subject is shown"
+  pass "add refuses a long text before the secret check, and does not show it"
+}
+
 fm_test_run \
+  test_add_refuses_a_long_text_before_the_secret_check \
+  test_no_error_prints_a_received_value \
+  test_a_refused_argument_says_how_to_write_it \
+  test_add_refuses_a_value_that_only_begins_like_a_placeholder \
   test_add_refuses_a_value_after_a_word_for_no_value \
   test_add_refuses_the_forms_of_the_review \
   test_add_ends_fast_on_a_long_run_of_spaces \
+  test_add_refuses_the_forms_of_the_second_review \
+  test_add_refuses_a_command_with_a_password \
+  test_add_accepts_normal_text_beside_the_new_forms \
+  test_add_ends_fast_on_many_values_with_a_slash \
+  test_add_ends_fast_on_spaces_mixed_with_invisible_marks \
+  test_an_error_does_not_print_a_received_value \
+  test_add_accepts_a_placeholder_and_a_pin_name_after_each_sign \
   test_replace_into_a_duplicate_keeps_the_closing_evidence \
   test_replace_refuses_an_end_before_the_start \
   test_find_counts_its_last_line_in_the_limit \

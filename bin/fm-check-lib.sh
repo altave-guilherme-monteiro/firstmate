@@ -3,6 +3,35 @@
 FM_CUSTOM_CHECK_HASH=
 FM_CUSTOM_CHECK_SNAPSHOT=
 
+fm_check_home_text() {
+  local home=$1 state=$2
+  if [ "$state" = "$home/state" ] || { [ ! -L "$home/state" ] && [ "$state" -ef "$home/state" ]; }; then
+    printf '%s\n' \
+      "FM_HOME=\$(CDPATH='' cd -- \"\$(dirname -- \"\${BASH_SOURCE[0]}\")/..\" && pwd) || exit 1" \
+      'export FM_HOME'
+  else
+    printf 'export FM_HOME=%q\n' "$home"
+  fi
+}
+
+fm_check_path_text() {
+  local home=$1 path=$2 real_home real_folder
+  case "$path" in
+    "$home"/*) ;;
+    *)
+      real_home=$(CDPATH='' cd -- "$home" 2>/dev/null && pwd -P) || real_home=
+      real_folder=$(CDPATH='' cd -- "$(dirname -- "$path")" 2>/dev/null && pwd -P) || real_folder=
+      case "$real_folder/" in
+        "$real_home"/*) [ -z "$real_home" ] || { home=$real_home; path=$real_folder/${path##*/}; } ;;
+      esac
+      ;;
+  esac
+  case "$path" in
+    "$home"/*) printf "\"\$FM_HOME\"/%q" "${path#"$home"/}" ;;
+    *) printf '%q' "$path" ;;
+  esac
+}
+
 fm_custom_check_sha256() {
   local file=$1
   if command -v shasum >/dev/null 2>&1; then

@@ -112,6 +112,12 @@ validate_home() { # <id>
   [ -f "$TARGET_HOME/AGENTS.md" ] && [ -d "$TARGET_HOME/bin" ] || die "remote home is not a Firstmate checkout"
 }
 
+correct_home_paths() {
+  env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE -u FM_CONFIG_OVERRIDE \
+    FM_HOME="$TARGET_HOME" "$SCRIPT_DIR/fm-home-paths.sh" >&2 ||
+    [ ! -s "$TARGET_HOME/state/.home-path" ] || die "the paths of the home are not correct"
+}
+
 meta_path() { printf '%s/%s.meta\n' "$CONTROL_STATE" "$1"; }
 
 remote_endpoint_load() {
@@ -249,6 +255,7 @@ cmd_launch() {
 
   validate_id "$id"
   validate_home "$id"
+  correct_home_paths
   case "$harness" in
     claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|omp) ;;
     *) die "unverified remote secondmate harness: $harness" ;;
@@ -340,6 +347,7 @@ cmd_relaunch() {
 
   validate_id "$id"
   validate_home "$id"
+  correct_home_paths
   case "$harness" in
     claude|codex|opencode|pi|pi-signed|grok|kimi|cursor|omp) ;;
     *) die "unverified remote secondmate harness: $harness" ;;

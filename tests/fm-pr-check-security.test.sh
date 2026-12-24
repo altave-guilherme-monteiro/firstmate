@@ -848,9 +848,39 @@ test_unpushed_named_head_refuses_registration() {
   pass "fm-pr-check refuses to register a PR whose named head is only in the worker copy"
 }
 
-# A direct-PR worker pushes from its own copy: the forge still reports the
-# head pushed when the PR opened, but a later fix committed only in the copy
-# is the named head, so registration is refused.
+test_a_contract_needs_a_result_before_registration() {
+  local dir head url=https://github.com/o/r/pull/4
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  dir=$(make_case contract-result)
+  ln -sf "$REAL_JQ" "$dir/fakebin/jq"
+  write_task_meta "$dir"
+  head=$(git -C "$dir/wt" rev-parse HEAD)
+  fm_test_contract "$dir/home" task-a pr
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    && fail "a PR without a result was registered"
+  assert_grep 'contract: no message covers this stop' "$dir/stderr" "the refusal gives no reason"
+  assert_no_grep "pr=$url" "$dir/home/state/task-a.meta" "a refused PR still recorded pr="
+  fm_test_contract_result "$dir/home" task-a "$head"
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    || fail "a PR with a valid result was refused: $(cat "$dir/stderr")"
+  printf 'text\n' > "$dir/wt/later.txt"
+  FM_PR_CHECK_MERGE=1 FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" \
+    > "$dir/stdout" 2> "$dir/stderr" || fail "the merge record of a registered PR was refused: $(cat "$dir/stderr")"
+  mkdir -p "$dir/home/state/task-a.inbox"
+  printf 'a later message\n' > "$dir/home/state/task-a.inbox/001.msg"
+  rm -f "$dir/home/state/task-a.check.sh"
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    || fail "the monitor of a PR recorded at the same head was not set again: $(cat "$dir/stderr")"
+  [ -e "$dir/home/state/task-a.check.sh" ] || fail "no merge monitor was set again"
+  git -C "$dir/wt" commit -q --allow-empty -m 'a later change'
+  head=$(git -C "$dir/wt" rev-parse HEAD)
+  git -C "$dir/wt" update-ref refs/remotes/origin/main "$head"
+  FM_TEST_GH_HEAD=$head run_check_entry "$dir" task-a "$url" > "$dir/stdout" 2> "$dir/stderr" \
+    && fail "a new PR head was recorded without a new result"
+  assert_grep 'contract: ' "$dir/stderr" "the refusal of a new head gives no contract reason"
+  pass "fm-pr-check registers a PR of a task with a contract only with a valid result"
+}
+
 test_direct_pr_unpushed_commit_refuses_registration() {
   local dir pushed later
   dir=$(make_case direct-pr-unpushed)
@@ -5749,6 +5779,7 @@ test_invalid_entrypoints_have_zero_side_effects
 test_draft_pull_request_is_not_armed
 test_secondmate_record_refuses_a_pr_watch
 test_unpushed_named_head_refuses_registration
+test_a_contract_needs_a_result_before_registration
 test_direct_pr_unpushed_commit_refuses_registration
 test_merge_rerecord_refreshes_before_refusing
 test_scan_records_a_pr_reported_in_a_done_line

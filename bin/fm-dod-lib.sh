@@ -178,9 +178,43 @@ fm_contract_delivery() {
   esac
 }
 
+fm_contract_for_start() {
+  local file=$1 task_id=$2 delivery=$3 contract problem
+  fm_contract_target_ok "$file" || return 1
+  contract=$(cat -- "$file") || return 1
+  fm_contract_checked "$contract" "$task_id" >/dev/null || return 1
+  problem=$(jq -r --arg worker "$task_id" --arg delivery "$delivery" '
+    if .worker != $worker then "contract.worker: must be \($worker)"
+    elif .delivery != $delivery then "contract.delivery: must be \($delivery) for this delivery mode"
+    else empty
+    end' <<<"$contract") || return 1
+  [ -z "$problem" ] || {
+    printf 'error: %s: %s\n' "$file" "$problem" >&2
+    return 1
+  }
+  printf '%s\n' "$contract"
+}
+
+fm_contract_accept_done() {
+  local state=$1 id=$2 verdict
+  [ -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/worker-contract" ] || return 0
+  verdict=$(FM_HOME="${FM_HOME:-}" FM_STATE_OVERRIDE="$state" \
+    "$FM_DOD_LIB_DIR/fm-contract-check.sh" --read-only "$id" 2>&1)
+  case "$(printf '%s\n' "$verdict" | grep '^permit: ')" in
+    'permit: result'|'permit: proof'|'permit: off') return 0 ;;
+  esac
+  verdict=$(printf '%s\n' "$verdict" | sed -n 's/^missing: //p')
+  printf 'contract: %s\n' "${verdict:-no result covers this end}"
+  return 1
+}
+
 fm_contract_target_ok() {
-  [ ! -L "$1" ] && { [ ! -e "$1" ] || [ -f "$1" ]; } && return 0
-  echo "error: $1 must be a regular file" >&2
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then
+    echo "error: $1 must be a regular file" >&2
+    return 1
+  fi
+  [ ! -r "$1" ] || [ "$(LC_ALL=C tr -d '\0' < "$1" | wc -c)" -eq "$(wc -c < "$1")" ] && return 0
+  echo "error: $1 has a NUL byte" >&2
   return 1
 }
 
@@ -188,6 +222,10 @@ fm_contract_checked() {
   local contract=$1 task_id=$2 problems
   problems=$(jq -n --slurpfile contract <(printf '%s\n' "$contract") -f "$FM_DOD_LIB_DIR/fm-contract.jq" 2>&1) || {
     printf 'error: no worker contract for %s: %s\n' "$task_id" "$problems" >&2
+    return 1
+  }
+  [ "$(jq -c --stream . <<<"$contract")" = "$(jq -c . <<<"$contract" | jq -c --stream .)" ] || {
+    printf 'error: no worker contract for %s: a key is given two times\n' "$task_id" >&2
     return 1
   }
   printf '%s\n' "$contract"
@@ -290,7 +328,9 @@ Result. \`success\` has one entry for each criterion of the contract. A \`fail\`
    {"type":"result","summary":"$summary","delivery":"$target","head":$head,"success":{"intent":{"state":"pass","proof":"https://example.com/runs/1"}},"skills_used":[],"open":[],"lesson":"none"}
 $handoff
 Proof, in the place of a result, only when the contract type is \`reviewer\`:
-   {"type":"proof","summary":"One criterion fails","of":"other-task","head":null,"verdict":"fail","success":{"intent":{"state":"fail","proof":"https://example.com/runs/2","why":"The run returns 404"}},"lesson":"none"}
+   {"type":"proof","summary":"One criterion fails","of":"<the examined task>","head":"<the examined commit>","verdict":"fail","success":{"intent":{"state":"fail","proof":"<run name, or your evidence>","why":"The run returns 404"}},"lesson":"none"}
+In a proof, \`of\` and \`head\` are the task and the commit that you examine. Write \`null\` without quotation marks when there is no commit.
+With \`examines\` in your contract, copy the two values from it, and give the name of one run as \`proof\`.
 A result and a proof need \`lesson\`. It is one short lesson of this task with its evidence, or \`"none"\` when you know no lesson:
    {"text":"The install step needs a login","evidence":"https://example.com/runs/2"}
 \`text\` is one line of 200 characters at most. \`evidence\` is an \`https://\` URL, or the path of a file in \`$data/$id/\`, relative to that folder.
@@ -308,7 +348,7 @@ After a stop, send a result. Give each criterion that is not complete the state 
 EOF
 }
 
-fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
+fm_brief_worker_role() {
   local state=$1 task_id=$2 root=$3
   cat <<'EOF'
 # Current worker role contract
@@ -362,6 +402,21 @@ fm_forge_valid_for_mode() {  # <forge> <mode> <caller>
     return 1
   fi
   return 0
+}
+
+fm_start_needs_valid() {
+  local caller=$1 name
+  shift
+  [ "$#" -gt 0 ] || {
+    echo "error: $caller: name at least one program" >&2
+    return 1
+  }
+  for name in "$@"; do
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || {
+      echo "error: $caller: '$name' is not a program name" >&2
+      return 1
+    }
+  done
 }
 
 # Closed-set gate for the PR-text posture, shared like fm_forge_valid_for_mode.

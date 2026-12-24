@@ -318,7 +318,7 @@ Forced secondmate retirement stores descendant logs under the surviving parent's
 These archives are cold evidence: presentation, wake classification, and fleet snapshots consume live `state/` records and never read archived logs.
 Ordinary child teardown uses its own home's configuration; retiring a whole home still removes older archives stored inside that home.
 [`bin/fm-teardown.sh`](../bin/fm-teardown.sh) owns publication, retirement, path safety, and retention mechanics.
-[`tests/fm-teardown.test.sh`](../tests/fm-teardown.test.sh) and [`tests/fm-remote-secondmate-lifecycle-e2e.test.sh`](../tests/fm-remote-secondmate-lifecycle-e2e.test.sh) cover archival and isolation across local, nested, and remote retirement.
+[`tests/fm-teardown.test.sh`](../tests/fm-teardown.test.sh) and [`tests/remote-secondmate-lifecycle-cases.sh`](../tests/remote-secondmate-lifecycle-cases.sh) cover archival and isolation across local, nested, and remote retirement.
 
 ### Read-only record exports
 
@@ -524,6 +524,16 @@ After the forge accepts firstmate's merge request, the merge path persists the r
 A later merged poll consumes only that matching persisted value; with no match it records the landing as external rather than consulting a live away-posture record that may have been archived or replaced.
 [`bin/fm-merge-authority-lib.sh`](../bin/fm-merge-authority-lib.sh)'s header owns resolution, private atomic persistence, identity-checked consumption, and retirement, while only the merge path gates on the answer.
 Teardown is fail-closed for ship worktrees: dirty worktrees refuse, and committed work must be landed before the worktree is returned.
+A repository inside the copy, at any depth, refuses cleanup without `--force` when it holds a changed file, an untracked file, or a commit on no remote, also when it is in an ignored folder or the outer commit names it.
+A folder with `HEAD`, `objects`, and `refs` is a repository too, also a bare one or the stored data of a removed submodule in the Git folder of the copy.
+A remote counts only when it is a network address, or when the real path of its final Git folder is outside each folder that cleanup can delete (the copy, its Git folder, its pool slot folder, the temporary folders and the state folders of the task) and it takes no objects from another folder; a remote that cannot be read does not count.
+An examination that fails or takes longer than `FM_TEARDOWN_NESTED_SECS` refuses too, and the refusal names paths and never content.
+This examination runs no command from the configuration of a nested repository.
+The status call for the outer copy can run a command from the configuration of the copy or of a submodule; this stays open until the tenant limit.
+Known limit: a commit that only the reflog holds does not refuse cleanup, the same as for the outer copy.
+Known limit: a file that the inner repository ignores does not refuse cleanup.
+Known limit: cleanup does not follow a link deeper than `objects` in a remote, for example `objects/pack`, so the data behind that link can be lost.
+Known false refusals, where only `--force` passes: a shallow submodule whose commit is not on a remote branch, a commit that only a tag holds, line-end conversion, LFS and other content filters, a tracked file name with a quote, a clone from a path inside the copy, a build cache of bare repositories, a bare repository that the project commits as test data, and a remote address without its `.git` ending.
 A pool worktree is only returned after teardown passes the slot-ownership proof: a contradictory task record or a supported live endpoint refuses without touching either task, and no discard authority relaxes that.
 A slot's own owner claim, written by the spawn that takes it under the allocation lock and owned by [`bin/fm-wake-lib.sh`](../bin/fm-wake-lib.sh), covers a slot reassigned to another task, including one that left no record the scan could reach: a claim naming a different task releases nothing, even alongside that task's contradictory record - teardown warns, names the claimant, and finishes only the task's own cleanup - because Treehouse's own live process lease cannot answer ownership once the worker's exit releases it.
 Allocation and return serialize on one project lock per machine-local Firstmate tree: every home reachable through local parent links shares that lock, and a home seeded from another machine anchors its own, because a lock taken on this filesystem is neither held nor observable across that boundary.

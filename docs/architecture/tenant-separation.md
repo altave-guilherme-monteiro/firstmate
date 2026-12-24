@@ -68,6 +68,30 @@ The launcher adds only these paths:
 - The task folder, the steering inbox, the launch message, and the scripts of the Orchestrator, which are read-only.
 - For a Scrum Master, its home.
 
+The common Git folder is read-only in the limit, so a session cannot write a Git hook or configuration that Git outside runs, also not for a submodule.
+Only `objects`, `refs`, `logs`, and the record of the task copy are writable.
+In that record, `commondir`, `gitdir`, `config.worktree`, and `modules` are read-only, and the launcher makes an empty place for one that is absent.
+`refs/replace` and `objects/info` are also read-only, so a session cannot replace a file of a commit or add an object folder of a different repository.
+The session gets empty private folders for the shared `logs/` and for `logs/` of the record, so it cannot put a link where Git outside adds a line.
+The launcher removes these folders when the session ends: the reflog of the session is lost, and so are stash entries older than the last one.
+A commit, a new branch, a fetch, a rebase without a conflict, and a push use only the writable parts.
+A Git command that needs a new file in the common folder fails.
+Git locks `packed-refs` there for each removal of a reference, so these effects are known:
+
+- A branch or a tag cannot be deleted, and `git fetch --prune` fails.
+- `git rebase`, `git stash`, and `git reset` print an error about the lock and complete.
+- After a conflict in `git cherry-pick` or `git rebase`, the file `CHERRY_PICK_HEAD` remains, and `git merge` refuses until the session removes it from the record of the copy.
+- `git push -u` and `git config` cannot write the configuration.
+- A submodule cannot be added or initialized.
+- Git LFS cannot add a file, because `lfs/` is in the common folder. A fetch in a shallow copy fails, because `shallow` is there.
+- `git gc` cannot write `objects/info`.
+
+These effects come from a run with read-only folder permissions. The live cases prove the normal work in the limit.
+The launch message of a session in the limit names each effect with the step to take; `fm_tenant_launch_message` in `bin/fm-tenant-lib.sh` owns the text.
+
+A copy that has its own `.git` folder cannot commit in the limit, because that folder is the common folder.
+Such a copy is therefore refused, also a Scrum Master home: at a new start of the task, at a promotion, and at the launch in the terminal.
+
 A tenant start does not support symbolic links in the paths that the launcher gives to the session.
 These are the home path, the code folder, the account folder, the paths on the list, the copy, its `.git` entry, the protected Git files, the task folder, and each start file, such as `machine-guard`.
 Git reports the path of its data folder with each link resolved, and the launcher uses that path.
@@ -130,12 +154,12 @@ Git must use HTTPS in the limit, because SSH does not pass.
 - The profile folder, the debug port, and the local sockets of the browser are not visible.
 - A browser command-line tool can start, but it has no profile, no sign-in, and no route to a browser outside. The list must not name a browser profile folder.
 - The relay refuses the hosts of the remote browser bridge.
-- The `claude` command in the limit is a launcher shim that adds `--tools=<allow list>`. The session thus has only these built-in tools: `Agent`, `Bash`, `Edit`, `Glob`, `Grep`, `NotebookEdit`, `Read`, `Skill`, `ToolSearch`, `WebFetch`, `WebSearch`, and `Write`. A tool that is new, renamed, or not on the list is refused by default. The runtime always adds the tool `EndConversation`, which only ends the session. The deny rules do not remove it, and it has no effect outside the session. This keeps closed each tool that publishes, shares, schedules, or sends to the cloud or to another session, such as the artifact tools, the project tools, the notification tool, the cron tools, and the remote trigger.
+- The `claude` command in the limit is a launcher shim that passes one `--tools` list: the allow list, or the tools that are in the allow list and also in the `--tools` values of the command. The session thus has only these built-in tools at most: `Agent`, `Bash`, `Edit`, `Glob`, `Grep`, `NotebookEdit`, `Read`, `Skill`, `ToolSearch`, `WebFetch`, `WebSearch`, and `Write`. A tool that is new, renamed, or not on the list is refused by default. The runtime always adds the tool `EndConversation`, which only ends the session. The deny rules do not remove it, and it has no effect outside the session. This keeps closed each tool that publishes, shares, schedules, or sends to the cloud or to another session, such as the artifact tools, the project tools, the notification tool, the cron tools, and the remote trigger.
 - A managed settings file, which the session cannot change, is the second layer. It denies the browser tools and each known cloud tool by its real name. It applies to each `claude` process in the limit, also to a child process that a session starts with its own flags.
 - The same file permits only the connectors that the list names with `mcp=`, by address. A new connector is thus refused.
 - The office mail connector is therefore not available, and the listed personal mail and calendar connectors stay.
 
-A child `claude` process reads the same managed file, but its own `--tools` flag can widen its built-in tools. The deny names of the second layer then still refuse the known cloud tools. A cloud tool with a new name is thus closed for the main session and open for a child process that a hostile session starts by its full path with its own flag. The shim and the deny list must be examined again for each new Claude Code version, and the live test compares the tool list of a session with the allow list and fails for a tool outside it.
+A child `claude` process that starts through the shim keeps the same limit. A child process that starts by its full path reads the same managed file, but its own `--tools` flag can widen its built-in tools. The deny names of the second layer then still refuse the known cloud tools. A cloud tool with a new name is thus closed for the main session and open for a child process that a hostile session starts by its full path with its own flag. The shim and the deny list must be examined again for each new Claude Code version, and the live test compares the tool list of a session with the allow list and fails for a tool outside it.
 
 ## Status
 
@@ -153,6 +177,7 @@ It writes only the files of its own task.
 | Terminal backend | `tmux`, `hc` | `t3code`, because its server starts the agent. All others, because the detection of a running agent has no proof there. |
 | Host | Linux with user namespaces and a `bwrap` that has `--ro-bind-fd` | A host without them, and a host with its own managed settings of Claude |
 | Lead on another machine | - | A Scrum Master on a remote route |
+| Delivery mode | All others | `local-only`, because its done writes to the task record, which is read-only in the limit. The start, a new start, and a promotion are refused. |
 
 The `bwrap` option `--ro-bind-fd` is in upstream 0.10.0, with a backport in 0.6.3 (https://github.com/containers/bubblewrap/releases).
 The start check tests that the option exists, and not the version number, because some distributions add it to an older version.
@@ -182,7 +207,9 @@ The default folder is refused, because it contains the sessions of all agents.
 | Browser profile, debug port, and local sockets | Closed | See "Browser and connectors". |
 | SSH to another machine | Closed | The relay refuses private addresses and port 22. |
 | Hard link in a permitted folder | **Open** | A process outside can link a private file into a permitted folder. |
-| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The Git configuration and hooks that exist at the start are read-only, which decreases this risk. In a copy with its own `.git` folder, the session can still add a `commondir` file, and Git outside then reads a configuration that the session made. |
+| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The common Git folder is read-only, so the session cannot write a Git hook or configuration there, which decreases this risk. The files of the copy stay a route, and so does the record of the copy, for example a rebase list that contains commands. |
+| Links in the writable parts of the Git folder | **Open** | A link that the session puts at `index`, `FETCH_HEAD`, or `COMMIT_EDITMSG` of the record, or at a folder in `refs/` or `objects/`, makes Git outside write a file outside the repository, and the session selects a part of the text. This route is proved with real Git. Until it is closed, the code refuses each start, relaunch, and promotion in the limit, and no environment value, option, or file turns this refusal off. A private Git record for each session closes it, in its own change. |
+| Branches | **Open** | `refs` is shared, so a session can move each branch, also `main` and `origin/main`. |
 | The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
 | A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
 | Public servers | **Open** | The network access stays: the relay permits each public address on port 443, so a service of the other tenant with a public address and no login is available, and a session can send data to a public server. |

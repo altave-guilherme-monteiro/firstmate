@@ -156,7 +156,7 @@ test_veto_reopens_inside_the_window_and_refuses_after_it() {
   captain "$home" "$T1" decide sauron-merge-plan d5 --auto >/dev/null
   captain "$home" "$T1" veto sauron-merge-plan d5 >/dev/null || fail "veto inside the window was refused"
   out=$(items_of "$home" "$T1" | jq -c '.[] | select(.question_id == "d5")')
-  assert_eq "$(printf '%s' "$out" | jq -r '"\(.status) \(.quadrant) \(.group)"')" "open 2 this_week" "reopened question"
+  assert_eq "$(printf '%s' "$out" | jq -r '"\(.status) \(.quadrant) \(.group) \(.vetoed)"')" "open 2 this_week true" "reopened question"
   printf '%s' "$out" | jq -e '.override_reason | test("Vetoed")' >/dev/null || fail "the panel has no veto reason"
   captain "$home" "$T1" decide sauron-merge-plan d5 --auto >/dev/null 2>&1 && fail "a vetoed question was applied again"
   captain "$home" "$T1" veto sauron-merge-plan d6 >/dev/null 2>&1 && fail "an unapplied question was vetoed"
@@ -267,6 +267,120 @@ test_list_all_homes_reads_registered_leads_and_flags_stale_summaries() {
   pass "list --all-homes reads each registered lead and flags a stale lead log"
 }
 
+test_list_gives_the_until_date_and_keeps_the_item() {
+  local home out
+  home=$(make_home until)
+  captain "$home" "$T0" hold later-call --title "Later, with commas" --reason "r" --repo sample --until 2099-01-01 >/dev/null
+  captain "$home" "$T0" hold past-call --title "Past, with commas" --reason "r" --repo sample --until 2020-01-01 >/dev/null
+  captain "$home" "$T0" hold plain-call --title "Plain" --reason "r" --repo sample >/dev/null
+  out=$(items_of "$home" "$T0" | jq -r '[.[] | "\(.task)=\(.hold_until)"] | sort | join(" ")')
+  assert_eq "$out" "later-call=2099-01-01 past-call=2020-01-01 plain-call=null" "hold_until and the items"
+  printf 'yes\n' > "$home/decision.txt"
+  captain "$home" "$T1" answer past-call --decision-file "$home/decision.txt" --release >/dev/null || fail "release refused"
+  assert_eq "$(items_of "$home" "$T1" | jq -r '[.[].task] | sort | join(",")')" "later-call,plain-call" "a released hold left the list"
+  pass "list gives the date of a deferred hold and keeps it after the date"
+}
+
+test_list_names_each_lead_home_it_could_not_read() {
+  local main locked out
+  main=$(make_home unread-main)
+  locked=$(make_home unread-locked)
+  rm "$locked/data/backlog.md"
+  mkdir "$locked/data/backlog.md"
+  printf -- '- gone - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$TMP_ROOT/no-such-home" > "$main/data/secondmates.md"
+  printf -- '- locked - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$locked" >> "$main/data/secondmates.md"
+  captain "$main" "$T0" hold main-call --title "Main call" --reason "r" --repo sample >/dev/null
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  assert_eq "$(printf '%s' "$out" | jq -r '[.unread_homes[].id] | join(",")')" "gone,locked" "unread homes"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.drift[] | select(.type == "unreadable_home")] | length')" "2" "drift rows"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" "main-call" "items of the read home"
+  assert_eq "$(captain "$locked" "$T0" list --json | jq -r '[.unread_homes[].id] | join(",")')" "main" "own home unread"
+  pass "list names each home that it could not read"
+}
+
+hold_filled_questions() {
+  local home=$1 task=$2 count=$3 filler=$4
+  jq -n --argjson count "$count" --argjson filler "$filler" '
+    ("x" * $filler) as $fill
+    | {kind:"question", origin:"filled", watch_key:"filled-key", questions:[range($count) | {
+        id:"q\(.)", text:"Question \(.) \($fill)?", context:"Context \($fill)", details:{text:[range(6) | "Detail \(.) \($fill)"]},
+        options:[{id:"a", label:"A"}, {id:"b", label:"B"}], recommendation:"a", class:"merge", undo_cost:"hours", blocks:["ship-x"]}]}' \
+    > "$home/$task.json"
+  captain "$home" "$T0" hold "$task" --spec "$home/$task.json" --title "Filled call $task" --repo sample >/dev/null
+}
+
+filled_status_log() {
+  printf 'needs-decision [at=1] [key=filled-key]: memory is low\nresolved [at=2] [key=filled-key]: memory is free\n' > "$1/state/filled.status"
+  printf 'needs-decision [at=1] [key=not-filed]: which image\n' > "$1/state/other.status"
+}
+
+without_filler() {
+  jq -S --arg prefix "$1" 'walk(if type == "string" then gsub("x{5,}"; "xxxxx") | gsub("/\($prefix)-"; "/") else . end)'
+}
+
+list_of_a_fleet() {
+  local prefix=$1 filler=$2 main lead home
+  main=$(make_home "$prefix-main")
+  hold_filled_questions "$main" filled-call 15 "$filler" || return 1
+  filled_status_log "$main"
+  for lead in lead-1 lead-2 lead-3 lead-4 lead-5; do
+    home=$(make_home "$prefix-$lead")
+    cp "$main/data/backlog.md" "$home/data/backlog.md"
+    filled_status_log "$home"
+    printf -- '- %s - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$lead" "$home" >> "$main/data/secondmates.md"
+  done
+  printf -- '- gone - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$TMP_ROOT/$prefix-gone" >> "$main/data/secondmates.md"
+  printf 'working [at=1]: x\n' > "$main/state/lead-1.status"
+  touch -d '2026-11-01 00:00:00' "$main/state/lead-1.status"
+  captain "$main" "$T_LATE" list --json --all-homes
+}
+
+test_list_of_many_homes_with_long_questions_is_complete() {
+  local small large
+  small=$(list_of_a_fleet small 5) || fail "the list of short questions failed"
+  large=$(list_of_a_fleet large 280) || fail "the list of long questions failed"
+  [ "${#large}" -gt 200000 ] || fail "the long list has only ${#large} bytes"
+  assert_eq "$(printf '%s' "$large" | jq '.items | length')" "90" "items of all homes"
+  assert_eq "$(printf '%s' "$large" | jq -c '[.drift | group_by(.type)[] | {key:.[0].type, value:length}] | from_entries')" \
+    '{"answered_by_events":6,"stale_summary":1,"ttl_due":90,"unfiled":6,"unreadable_home":1}' "drift rows of all homes"
+  assert_eq "$(printf '%s' "$large" | jq -r '[.unread_homes[].id] | join(",")')" "gone" "unread homes"
+  [ "$(printf '%s' "$large" | without_filler large)" = "$(printf '%s' "$small" | without_filler small)" ] \
+    || fail "the long list differs from the short list in more than the filler"
+  pass "list of many homes with long questions is complete"
+}
+
+test_list_of_one_home_above_the_argument_limit_is_complete() {
+  local main lead own all task
+  lead=$(make_home big-lead)
+  for task in filled-one filled-two filled-three filled-four; do
+    hold_filled_questions "$lead" "$task" 20 280 || fail "the long hold $task was refused"
+  done
+  own=$(captain "$lead" "$T_LATE" list --json) || fail "the list of one large home failed"
+  [ "${#own}" -gt 131072 ] || fail "the list of one home has only ${#own} bytes"
+  assert_eq "$(printf '%s' "$own" | jq -c '[(.items | length), (.drift | length)]')" "[80,80]" "items and drift rows of the large home"
+  main=$(make_home big-main)
+  printf -- '- lead - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$lead" > "$main/data/secondmates.md"
+  all=$(captain "$main" "$T_LATE" list --json --all-homes) || fail "the list with one large lead home failed"
+  assert_eq "$(printf '%s' "$all" | jq -c '.unread_homes')" "[]" "the large home is read"
+  [ "$(printf '%s' "$all" | jq -S '[.items, .drift]')" = "$(printf '%s' "$own" | jq -S '[.items, .drift]')" ] \
+    || fail "the list of the main home differs from the list of the large home"
+  pass "list of one home above the argument limit is complete"
+}
+
+test_list_shows_a_vetoed_decision_as_vetoed() {
+  local home out
+  home=$(make_home vetoed)
+  printf '%s' '{"kind":"question","questions":[{"id":"d6","text":"Which log format?","options":[{"id":"a","label":"A"},{"id":"b","label":"B"}],"recommendation":"b","class":"none","undo_cost":"hours"}]}' > "$home/one.json"
+  captain "$home" "$T0" hold log-format --spec "$home/one.json" --repo sample >/dev/null
+  captain "$home" "$T1" decide log-format d6 --auto >/dev/null || fail "auto decision refused"
+  out=$(captain "$home" "$T1" list --json --decided-since "$T0" | jq -r '.items[] | "\(.task) \(.vetoed) \(.reopened_as)"')
+  assert_eq "$out" "log-format false null" "an applied decision before the veto"
+  captain "$home" "$T1" veto log-format d6 >/dev/null || fail "veto refused"
+  out=$(captain "$home" "$T1" list --json --decided-since "$T0" | jq -r '[.items[] | "\(.task) \(.status) \(.vetoed) \(.reopened_as)"] | sort | join("; ")')
+  assert_eq "$out" "log-format applied true log-format-veto-d6; log-format-veto-d6 open true null" "the vetoed decision and the open question"
+  pass "list shows that a decision was vetoed and that the question is open again"
+}
+
 test_release_of_a_captain_row_removes_it_from_queued() {
   local home
   home=$(make_home release)
@@ -359,7 +473,51 @@ test_answer_in_the_main_home_queues_its_own_wake() {
   pass "an answer in the main home queues one check wake in the same home"
 }
 
+test_a_hold_without_a_repository_records_none() {
+  local home
+  home=$(make_home no-repo)
+  captain "$home" "$T0" hold plain-call --title "Choose a plan" --reason "the user must choose" >/dev/null \
+    || fail "a hold without a repository was refused"
+  captain "$home" "$T0" hold named-call --title "Choose a name" --reason "the user must choose" --repo sample >/dev/null \
+    || fail "a hold with a repository was refused"
+  assert_contains "$(tasks_in "$home" show plain-call)" 'repo: "-"' "a hold without a repository got one"
+  assert_contains "$(tasks_in "$home" show named-call)" 'repo: sample' "the given repository was lost"
+  pass "a hold records a repository only when one is given"
+}
+
+test_a_hold_takes_no_repository_from_the_record_of_a_home() {
+  local home lead_home origin
+  home=$(make_home home-records)
+  lead_home="$home/homes/firstmate"
+  mkdir -p "$lead_home"
+  printf 'local-lead\n' > "$lead_home/.fm-secondmate-home"
+  fm_write_meta "$home/state/local-lead.meta" "kind=secondmate" "home=$lead_home" "project=$lead_home"
+  fm_write_meta "$home/state/remote-lead.meta" "kind=secondmate" "home=/remote/lead" "project=/remote/firstmate"
+  fm_write_meta "$home/state/old-lead.meta" "home=/remote/old" "project=/remote/firstmate"
+  fm_write_meta "$home/state/home-scout.meta" "kind=scout" "project=$lead_home/"
+  fm_write_meta "$home/state/repo-scout.meta" "kind=scout" "project=$home/projects/sample/"
+  for origin in local-lead remote-lead old-lead home-scout; do
+    captain "$home" "$T0" hold "$origin-call" --title "Call of $origin" --reason "the user must choose" \
+      --origin "$origin" >/dev/null || fail "a hold with the origin $origin was refused"
+    assert_contains "$(tasks_in "$home" show "$origin-call")" 'repo: "-"' "the home of $origin became a repository"
+  done
+  captain "$home" "$T0" hold repo-call --title "Call of a project" --reason "the user must choose" \
+    --origin repo-scout >/dev/null || fail "a hold with a project origin was refused"
+  assert_contains "$(tasks_in "$home" show repo-call)" 'repo: sample' "the project of a scout was lost"
+  captain "$home" "$T0" hold named-call --title "Named call" --reason "the user must choose" \
+    --origin local-lead --repo sample >/dev/null || fail "a hold with a given repository was refused"
+  assert_contains "$(tasks_in "$home" show named-call)" 'repo: sample' "the given repository was lost"
+  printf 'needs-decision [at=1] [key=lead-choice]: Choose the sample plan?\n' > "$home/state/local-lead.status"
+  captain "$home" "$T0" adopt "$home/state/local-lead.status" lead-choice >/dev/null || fail "adopt refused the line of a lead"
+  assert_contains "$(tasks_in "$home" show lead-choice)" 'repo: "-"' "an adopted decision of a lead got a repository"
+  pass "a hold takes a repository only from a record of a project"
+}
+
 fm_test_run \
+  test_list_of_many_homes_with_long_questions_is_complete \
+  test_list_of_one_home_above_the_argument_limit_is_complete \
+  test_a_hold_takes_no_repository_from_the_record_of_a_home \
+  test_a_hold_without_a_repository_records_none \
   test_answer_reaches_the_lead_status_and_the_main_wake \
   test_answer_in_the_main_home_queues_its_own_wake \
   test_re_hold_never_reopens_an_answered_question \
@@ -378,5 +536,8 @@ fm_test_run \
   test_list_reports_answered_by_events \
   test_list_legacy_hold_without_spec_shows_in_this_week \
   test_list_all_homes_reads_registered_leads_and_flags_stale_summaries \
+  test_list_gives_the_until_date_and_keeps_the_item \
+  test_list_names_each_lead_home_it_could_not_read \
+  test_list_shows_a_vetoed_decision_as_vetoed \
   test_release_of_a_captain_row_removes_it_from_queued \
   test_an_automatic_decision_is_not_a_recorded_approval

@@ -1152,7 +1152,7 @@ x_mode_setup() {
         || { fmx_arm_failed; return 0; }
       ;;
   esac
-  shim_body=$(fmx_poll_shim_content "$shim_home" "$FM_ROOT")
+  shim_body=$(fmx_poll_shim_content "$shim_home" "$FM_ROOT" "$STATE")
   x_mode_write_if_changed "$shim" "$shim_body" 700 || { fmx_arm_failed; return 0; }
   fmx_poll_shim_valid "$shim" "$shim_home" "$FM_ROOT" \
     || { fmx_arm_failed; return 0; }

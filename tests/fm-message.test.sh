@@ -449,7 +449,7 @@ test_refusal_lines_escape_direction_characters() {
       criterion)
         file=$(draft --arg name "$name" '{type: "result", summary: "s", delivery: "report.md", head: null,
           success: ({TEST_A: {state: "pass", proof: "p"}} + {($name): {state: "pass", proof: "p"}}),
-          skills_used: [], open: []}')
+          skills_used: [], open: [], lesson: "none"}')
         output=$(send "$home" "$file")
         ;;
       task)

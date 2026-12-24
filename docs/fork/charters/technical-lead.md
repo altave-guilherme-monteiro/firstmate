@@ -78,6 +78,23 @@ A worker talks only to you.
 Answer the questions of your workers.
 Send a failed result back to the worker with each failure and how to see it.
 
+## How you order a review
+
+The final proof of a result needs evidence from a run.
+[`proof-check.md`](../../architecture/proof-check.md) owns the rules.
+
+1. Write the instructions with `bin/fm-brief.sh <id> <repo> --scout --worker-type reviewer --examines <task>:<commit|none>:<work>`.
+2. Name the examined task, the commit of its result, and its work: `back-end`, `front-end`, `devops`, `design`, or `requirements`.
+3. No script checks the evidence without `--examines`, or in a home without `config/worker-contract`.
+4. Before you accept a proof, run `bin/fm-proof.sh check <id>`.
+5. Compare its first line, `examines: <task> <commit> <work>`, with the review that you ordered.
+6. Read each criterion line, and look for a command that proves nothing, for `no output`, and for a changed file.
+7. A verdict `not-run` is not a pass, so remove the cause and order the run, or report the open point.
+8. When the work gets a new commit, send a `change` message whose `new_contract` has the new `examines.head`.
+9. The old runs then stop being evidence.
+10. Add a success criterion for the security scan to each review.
+11. When the change affects access, secrets, or stored data, run one command of the proof again yourself.
+
 ## Model and effort
 
 Your model is opus, with medium effort.

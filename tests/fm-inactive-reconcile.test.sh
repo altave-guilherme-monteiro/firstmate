@@ -303,6 +303,20 @@ test_unpushed_ci_ready_done_is_not_published() {
   pass "unpushed CI-ready ship done: is not published upstream"
 }
 
+test_a_done_without_a_result_is_not_published() {
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  make_world contract-done; bind_secondmate local
+  write_child "$MATE" child 'done: PR https://example.test/owner/repo/pull/1 checks green'
+  fm_test_contract "$MATE" child pr
+  FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
+  [ "$(outcome_count "$MATE" reported)" = 0 ] || fail "a done: without a result was published"
+  fm_test_contract_result "$MATE" child "$(git -C "$MATE/projects/child" rev-parse HEAD)"
+  age "$MATE/state/child.status"
+  FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
+  [ "$(outcome_count "$MATE" reported)" = 1 ] || fail "a done: with a valid result was not published"
+  pass "a done: of a task with a contract is published only with a valid result"
+}
+
 # Local readiness is recorded by the real ledger pass while it owns metadata.
 test_local_done_head_is_pinned_before_parent_delivery() {
   local project worker sha
@@ -1485,6 +1499,7 @@ test_idle_agent_with_rewritten_meta_keeps_terminal_outcome
 test_dead_agent_keeps_terminal_outcome
 test_branch_ack_retires_inactive_outcome_receipt
 test_unpushed_ci_ready_done_is_not_published
+test_a_done_without_a_result_is_not_published
 test_local_done_head_is_pinned_before_parent_delivery
 test_delivered_ledger_done_skips_git_gate
 test_local_secondmate_delivers_terminal_ledger_line
