@@ -6446,10 +6446,67 @@ test_a_remote_in_a_folder_that_cleanup_deletes_does_not_save() {
   git -C "$inner" remote add aside "$aside"
   git -C "$inner" push -q aside HEAD:refs/heads/only
   git -C "$inner" fetch -q aside
-  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
   { [ "$rc" -eq 1 ] && grep -q 'vendor/nested: commits on no remote' "$case_dir/stderr" && [ -d "$inner" ]; } \
     || fail "inside-deleted-$label: a remote in a folder that cleanup deletes saved the commit (status $rc): $(cat "$case_dir/stderr")"
   pass "inside-deleted-$label: a remote in a folder that cleanup deletes does not count as a remote"
+}
+
+test_a_local_remote_counts_only_when_its_data_stays() {
+  local label=$1 case_dir inner store aside rc=0
+  case_dir=$(make_nested_case "data-$label" ignored)
+  inner="$case_dir/wt/vendor/nested"
+  store="$case_dir/tasktmp"
+  [[ $label != kept-* ]] || store="$case_dir/store"
+  aside="$case_dir/aside"
+  printf 'tasktmp=%s\n' "$case_dir/tasktmp" >> "$case_dir/state/task-x1.meta"
+  mkdir -p "$case_dir/tasktmp/sub" "$store"
+  printf 'marker-content\n' >> "$inner/inner.txt"
+  git -C "$inner" commit -q -am local
+  case "${label#kept-}" in
+    git-file) git init -q --separate-git-dir="$store/data.git" "$aside" ;;
+    linked)
+      git init -q --bare "$store/main.git"
+      git -C "$inner" push -q "$store/main.git" HEAD:refs/heads/only
+      git -C "$store/main.git" worktree add -q --detach "$aside" only
+      ;;
+    alternates)
+      git init -q --bare "$store/base.git"
+      git -C "$inner" push -q "$store/base.git" HEAD:refs/heads/only
+      git init -q --bare "$aside"
+      printf '../../tasktmp/base.git/objects\n' > "$aside/objects/info/alternates"
+      ;;
+    objects-link)
+      git init -q --bare "$aside"
+      mv "$aside/objects" "$store/objects"
+      ln -s "$store/objects" "$aside/objects"
+      ;;
+    parent)
+      ln -s "$case_dir/tasktmp/sub" "$case_dir/link"
+      git init -q --bare "$case_dir/tasktmp/aside.git"
+      git init -q --bare "$case_dir/aside.git"
+      aside="$case_dir/link/../aside.git"
+      ;;
+    broken) git init -q --bare "$aside" ;;
+    percent)
+      git init -q --bare "$case_dir/%61b.git"
+      git init -q --bare "$case_dir/tasktmp/ab.git"
+      ln -s "$case_dir/tasktmp/ab.git" "$case_dir/ab.git"
+      aside="file://$case_dir/%61b.git"
+      ;;
+  esac
+  git -C "$inner" remote add aside "$aside"
+  git -C "$inner" push -q aside HEAD:refs/heads/second
+  git -C "$inner" fetch -q aside
+  [ "$label" != broken ] || mv "$aside/HEAD" "$aside/HEAD.off"
+  FM_HOME="$case_dir" run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  if [[ $label == kept-* ]]; then
+    [ "$rc" -eq 0 ] || fail "inside-data-$label: cleanup refused a saved commit (status $rc): $(cat "$case_dir/stderr")"
+  else
+    { [ "$rc" -eq 1 ] && grep -q 'vendor/nested: commits on no remote' "$case_dir/stderr" && [ -d "$inner" ]; } \
+      || fail "inside-data-$label: a remote that is not proved saved counted (status $rc): $(cat "$case_dir/stderr")"
+  fi
+  pass "inside-data-$label: a local remote counts only when its data stays"
 }
 
 inside_red=''
@@ -6478,6 +6535,9 @@ for inside_label in inside at-end below stored clone; do
 done
 for inside_label in task-temp state launch pool-slot; do
   run_inside_case test_a_remote_in_a_folder_that_cleanup_deletes_does_not_save "$inside_label"
+done
+for inside_label in kept-git-file kept-linked git-file linked alternates objects-link parent broken percent; do
+  run_inside_case test_a_local_remote_counts_only_when_its_data_stays "$inside_label"
 done
 [ -z "$inside_red" ] || fail "red cases for repositories inside the copy:$inside_red"
 

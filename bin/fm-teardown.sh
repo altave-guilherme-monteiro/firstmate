@@ -2321,17 +2321,22 @@ nested_retired_scope() {
 }
 
 nested_url_saves() {
-  local repo=$1 url=$2 resolved folder
+  local repo=$1 url=$2 remote final folder
   case "$url" in
+    file://*%*) return 1 ;;
     file://*) url=${url#file://} ;;
     *::*) return 1 ;;
     *://*) return 0 ;;
     /*) ;;
     *:*) [[ ${url%%:*} == */* ]] || return 0 ;;
   esac
-  resolved=$(CDPATH='' cd -- "$repo" 2>/dev/null && CDPATH='' cd -- "$url" 2>/dev/null && pwd -P) || return 1
+  remote=$(CDPATH='' cd -- "$repo" 2>/dev/null && CDPATH='' cd -P -- "$url" 2>/dev/null && pwd -P) || return 1
+  final=$(nested_repo_git "$remote" rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null) || return 1
+  final=$(nested_real_folder "$final") || return 1
+  [ "$(nested_real_folder "$final/objects")" = "$final/objects" ] || return 1
+  [ ! -s "$final/objects/info/alternates" ] || return 1
   for folder in "${NESTED_DELETED[@]}"; do
-    [[ $resolved/ != "$folder"* ]] || return 1
+    [[ $final/ != "$folder"* ]] || return 1
   done
 }
 
