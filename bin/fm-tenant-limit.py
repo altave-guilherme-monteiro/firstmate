@@ -632,7 +632,7 @@ def collect(folder: Path, worktree: Path, identifier: str, branch: str) -> str:
 def collect_at_end(folder: Path, task: Task) -> None:
     record = task.state / f"{task.identifier}.meta"
     lines = record.read_text(encoding="utf-8").splitlines() if record.is_file() else []
-    names = [line.removeprefix("private_branch=") for line in lines if line.startswith("private_branch=")]
+    names = [line.removeprefix("branch=") for line in lines if line.startswith("branch=")]
     if not names or not names[-1]:
         return
     try:

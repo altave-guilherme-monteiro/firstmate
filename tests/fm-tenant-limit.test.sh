@@ -728,13 +728,13 @@ test_the_session_end_collects_and_a_refused_collect_leaves_nothing() {
   local out common before branch=wt-session-end store
   prepare_limited session-end
   common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  printf 'private_branch=%s\n' "$branch" > "$HOME_DIR/state/limited.meta"
+  printf 'branch=%s\n' "$branch" > "$HOME_DIR/state/limited.meta"
   out=$(run_limited "git -C $WT commit -q --allow-empty -m one && echo done; exit 3") && fail "the exit status must stay: $out"
   store="$HOME_DIR/state/tenant-git/limited/store"
   assert_equals "$(git --git-dir="$store" rev-parse "$branch")" "$(git -C "$WT" rev-parse "$branch")" \
     "the branch must come back when the session ends: $out"
   before=$(git -C "$WT" rev-parse "$branch")
-  printf 'private_branch=\n' > "$HOME_DIR/state/limited.meta"
+  printf 'branch=\n' > "$HOME_DIR/state/limited.meta"
   run_limited "git -C $WT commit -q --allow-empty -m two" > /dev/null
   out=$(limit_module 'limit.COLLECT_FILES = -1
 limit.collect(Path(sys.argv[3]), Path(sys.argv[4]), "limited", sys.argv[5])' \

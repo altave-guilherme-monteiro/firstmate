@@ -165,7 +165,7 @@ A limit that is reached refuses the collect, and the store stays.
 
 ### One branch only
 
-The branch name is recorded outside, as `private_branch=` in the task record, at the start of a ship or at the promotion of a scout.
+The branch name is the `branch=` line of the task record, which the start of a ship or the promotion of a scout writes outside.
 No name comes from the session.
 A scout brings back no branch.
 
@@ -244,7 +244,6 @@ These run in the session, so they do not differ between A, B, and C.
 | --- | --- |
 | `bin/fm-tenant-limit.py` | The mounts, the store, the snapshot, the export process |
 | `bin/fm-tenant-lib.sh` | `fm_tenant_collect`, the environment, and the Git call with the recorded folders |
-| `bin/fm-spawn.sh`, `bin/fm-promote.sh` | Record the branch name |
 | `bin/fm-teardown.sh` | The order of cleanup above |
 | `bin/fm-review-diff.sh` | Collect before it reads |
 | `bin/fm-pipeline-spend.sh` | It reads the reflog of the copy, so it needs a different source |
