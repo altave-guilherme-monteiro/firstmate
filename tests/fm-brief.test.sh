@@ -1683,6 +1683,24 @@ ROWS
 # (a) An unregistered/default project - no --branch-prefix passed at all - must
 # keep every generated ship mode's branch on the legacy "fm/<task-id>" name, byte
 # for byte, so every existing firstmate installation is unaffected.
+test_needs_line_is_rendered_only_when_set() {
+  local home="$TMP_ROOT/needs-home" out rc
+  mkdir -p "$home/data"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" needing repo --mode direct-PR --needs 'docker node' 2>&1); rc=$?
+  expect_code 0 "$rc" "a ship brief with needs must scaffold (got: $out)"
+  assert_grep 'Start needs: docker node' "$home/data/needing/brief.md" "the brief does not carry the needs line"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" scouted repo --scout --needs=docker 2>&1); rc=$?
+  expect_code 0 "$rc" "a scout brief with needs must scaffold (got: $out)"
+  assert_grep 'Start needs: docker' "$home/data/scouted/brief.md" "the scout brief does not carry the needs line"
+  FM_HOME="$home" "$ROOT/bin/fm-brief.sh" plain repo --mode direct-PR >/dev/null 2>&1 || fail "plain ship brief failed"
+  assert_no_grep 'Start needs' "$home/data/plain/brief.md" "a brief with no --needs must not change"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-brief.sh" bad repo --mode direct-PR --needs '../tool' 2>&1); rc=$?
+  expect_code 1 "$rc" "a path is not a program name (got: $out)"
+  assert_contains "$out" "'../tool' is not a program name" "the refusal does not name the value"
+  [ ! -e "$home/data/bad" ] || fail "a refused scaffold left a data directory"
+  pass "fm-brief.sh: the needs line is rendered only for a task that asks"
+}
+
 test_skill_gate_line_is_rendered_only_when_set() {
   local home="$TMP_ROOT/skill-gate-home" out rc spec='first=ponytail ui=product-design end=ponytail-review'
   mkdir -p "$home/data"
@@ -1959,6 +1977,7 @@ test_inbox_guidance_explains_marked_body_terminator
 test_home_brief_include_is_appended_last
 test_base_branch_is_rendered_and_bounded
 test_closes_is_rendered_only_when_set
+test_needs_line_is_rendered_only_when_set
 test_skill_gate_line_is_rendered_only_when_set
 test_ship_branch_prefix_defaults_to_legacy_fm
 test_ship_branch_prefix_override_is_consistent_across_modes

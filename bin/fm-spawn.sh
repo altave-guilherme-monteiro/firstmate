@@ -3885,14 +3885,59 @@ start_check_login() {
   fi
 }
 
-START_CHECK_TOOLS='{"state":"unknown","why":"a raw launch command names its own program","programs":[]}'
+start_check_needs() {
+  local brief="$DATA/$ID/brief.md" count
+  local -a names=()
+  count=$(grep -c '^Start needs:' "$brief") || [ "$count" = 0 ] || return 1
+  [ "$count" -ne 0 ] || return 0
+  [ "$count" -eq 1 ] || {
+    echo "error: $brief has $count 'Start needs:' lines; keep one" >&2
+    return 1
+  }
+  read -r -a names <<<"$(sed -n 's/^Start needs://p' "$brief")"
+  fm_start_needs_valid "$brief" ${names[@]+"${names[@]}"} || return 1
+  printf '%s\n' "${names[@]}"
+}
+
+start_check_tools() {
+  local needs name url why=''
+  local -a programs=()
+  needs=$(start_check_needs) || return 1
+  url=$(git -C "$PROJ_ABS" config --get remote.origin.url 2>/dev/null) || url=
+  if [ "$KIND" = ship ]; then
+    [ "$MODE" != no-mistakes ] || programs+=(no-mistakes)
+    [ "$MODE" = local-only ] || [[ ! $url =~ (//|@)github\.com[:/] ]] || programs+=(gh)
+  fi
+  for name in $needs; do
+    programs+=("$name")
+  done
+  for name in ${programs[@]+"${programs[@]}"}; do
+    command -v "$name" >/dev/null 2>&1 || {
+      echo "error: this start needs $name, and this machine does not have it" >&2
+      return 1
+    }
+  done
+  [ -z "$TENANT" ] || [ "${#programs[@]}" -eq 0 ] ||
+    fm_tenant_programs "$CONFIG" "$TENANT" "${programs[@]}" || return 1
+  if [ "$RAW_LAUNCH" != 0 ]; then
+    why='a raw launch command names its own program'
+  else
+    programs+=("$(start_check_program)")
+    [[ " ${programs[*]} " != *' gh '* ]] || gh config get -h github.com user >/dev/null 2>&1 ||
+      why='gh has no stored login for github.com'
+  fi
+  jq -cn --arg why "$why" \
+    '(if $why == "" then {state: "yes"} else {state: "unknown", why: $why} end) + {programs: ($ARGS.positional | unique)}' \
+    --args ${programs[@]+"${programs[@]}"}
+}
+
+START_CHECK_TOOLS=
 START_CHECK_LOGIN='unknown|a raw launch command names its own account'
 if [ "$START_CHECK_ON" -eq 1 ] && [ "$RAW_LAUNCH" = 0 ]; then
   start_check_program_present || {
     echo "error: this start needs $(start_check_program), and this machine does not have it" >&2
     exit 1
   }
-  START_CHECK_TOOLS=$(jq -cn --arg program "$(start_check_program)" '{state: "yes", programs: [$program]}') || exit 1
   START_CHECK_LOGIN=$(start_check_login)
 fi
 
@@ -4645,6 +4690,9 @@ else
   PROJ_ABS="$(cd "$(resolve_project_dir_arg "$PROJ")" && pwd)"
   WT=""
   BRIEF="$DATA/$ID/brief.md"
+fi
+if [ "$START_CHECK_ON" -eq 1 ]; then
+  START_CHECK_TOOLS=$(start_check_tools) || exit 1
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   git -C "$PROJ_ABS" rev-parse --git-dir >/dev/null 2>&1 &&

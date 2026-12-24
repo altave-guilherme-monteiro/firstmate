@@ -263,6 +263,8 @@ CLOSES=
 CLOSES_SET=0
 SKILL_GATE=
 SKILL_GATE_SET=0
+NEEDS=
+NEEDS_SET=0
 PROJECT_DIR=
 PROJECT_DIR_SET=0
 WORKER_TYPE=
@@ -286,6 +288,7 @@ for a in "$@"; do
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
       closes) CLOSES=$a; CLOSES_SET=1 ;;
       skill-gate) SKILL_GATE=$a; SKILL_GATE_SET=1 ;;
+      needs) NEEDS=$a; NEEDS_SET=1 ;;
       project) PROJECT_DIR=$a; PROJECT_DIR_SET=1 ;;
       worker-type) WORKER_TYPE=$a; WORKER_TYPE_SET=1 ;;
       examines) EXAMINES=$a; EXAMINES_SET=1 ;;
@@ -317,6 +320,8 @@ for a in "$@"; do
     --closes=*) CLOSES=${a#--closes=}; CLOSES_SET=1 ;;
     --skill-gate) want_value="skill-gate" ;;
     --skill-gate=*) SKILL_GATE=${a#--skill-gate=}; SKILL_GATE_SET=1 ;;
+    --needs) want_value=needs ;;
+    --needs=*) NEEDS=${a#--needs=}; NEEDS_SET=1 ;;
     --project) want_value="project" ;;
     --project=*) PROJECT_DIR=${a#--project=}; PROJECT_DIR_SET=1 ;;
     --worker-type) want_value="worker-type" ;;
@@ -417,6 +422,18 @@ if [ "$KIND" != ship ]; then
     echo "error: --skill-gate applies only to ship briefs; the gate is for a worker that delivers a change" >&2
     exit 1
   }
+fi
+NEEDS_SECTION=
+if [ "$NEEDS_SET" -eq 1 ]; then
+  [ "$KIND" != secondmate ] || {
+    echo "error: --needs applies only to ship and scout briefs" >&2
+    exit 1
+  }
+  read -r -a need_names <<<"${NEEDS//$'\n'/;}"
+  fm_start_needs_valid --needs ${need_names[@]+"${need_names[@]}"} || exit 1
+  NEEDS_SECTION="Start needs: ${need_names[*]}
+
+"
 fi
 SKILL_GATE_SECTION=
 if [ "$SKILL_GATE_SET" -eq 1 ]; then
@@ -885,7 +902,7 @@ $HERDR_SECTION
 
 # Setup
 $SETUP_BASE
-This is a SCOUT task: the deliverable is a written report, not a PR.
+${NEEDS_SECTION}This is a SCOUT task: the deliverable is a written report, not a PR.
 The worktree is your laboratory - install, run, edit, and make scratch commits freely; all of it is discarded at teardown.
 The report is the only thing that survives, so anything worth keeping must be in it.
 
@@ -1005,7 +1022,7 @@ $WAIT_BLOCK$INBOX_SECTION
 A project's \`AGENTS.md\` or \`CLAUDE.md\` is loaded into every agent session in that project, so edit it only to correct information that is factually wrong - including information your own change made wrong - and never to add knowledge because it is missing.
 A correction edits only the wrong text: do not run \`$FM_ROOT/bin/fm-ensure-agents-md.sh\`, create either file, or add sections, headings, or pointers alongside it.
 
-$CONTRACT_SECTION$SKILL_GATE_SECTION$DOD
+$CONTRACT_SECTION$NEEDS_SECTION$SKILL_GATE_SECTION$DOD
 EOF
 append_brief_include
 if [ "$PR_TEXT" = manual ]; then

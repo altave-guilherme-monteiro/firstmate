@@ -144,6 +144,24 @@ select_tenant() {
     --recorded "$4" --harness claude --backend "${5:-tmux}" --raw 0 --account "$CASE/personal/account" 2>&1
 }
 
+test_a_needed_program_outside_the_tool_lines_is_refused() {
+  local out rc id=tenant-needs
+  new_case needs
+  write_tenants
+  : > "$HOME_DIR/config/start-check"
+  mkdir -p "$CASE/outside"
+  cp "$ROOT/tests/fixtures/fm-start-check-program.sh" "$CASE/outside/fm-outside-tool"
+  chmod +x "$CASE/outside/fm-outside-tool"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  printf 'Start needs: fm-outside-tool\n' >> "$HOME_DIR/data/$id/brief.md"
+  out=$(PATH="$CASE/outside:$PATH" FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" \
+    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" "$PROJ" --mode local-only --yolo off --tenant personal); rc=$?
+  expect_code 1 "$rc" "a needed program outside the limit must refuse the start: $out"
+  assert_contains "$out" "fm-outside-tool is on no tool= line" "the refusal names the program"
+  assert_absent "$HOME_DIR/state/$id.meta" "a refused start must not write a task record"
+  pass "a needed program that the tenant cannot run refuses the start"
+}
+
 test_selection_uses_the_record_and_the_scrum_master() {
   local out
   new_case selection
@@ -729,6 +747,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_starts_are_refused
   test_the_record_keeps_the_tenant
   test_a_limited_session_starts_no_worker
+  test_a_needed_program_outside_the_tool_lines_is_refused
   test_selection_uses_the_record_and_the_scrum_master
   test_unsafe_configurations_are_refused
   test_a_linked_home_is_refused
