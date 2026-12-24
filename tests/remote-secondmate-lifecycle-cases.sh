@@ -1266,8 +1266,17 @@ resolve_ios_pending
 
 if [ "$PART" = control ]; then
 
-# Structured fleet state comes from each home's published ledger. The remote
-# host is explicit, and the local route remains alongside it.
+mkdir -p "$ACCOUNT_DIR/.firstmate"
+printf '%s\n' "$TMP_ROOT/other-code-root" > "$ACCOUNT_DIR/.firstmate/remote-herdr-owner"
+printf '%s' "$REMOTE_ROOT" > "$TMP_ROOT/remote-root.path"
+suffixed_session="fm-remote-$(sha256_file "$TMP_ROOT/remote-root.path" | cut -c1-16)"
+[ "$(remote_env "$ROOT/bin/fm-on.sh" ios fm-remote-secondmate-control.sh state ios 2>"$TMP_ROOT/other-owner.err")" = unverified ] \
+  || fail "the remote side did not read the owner record of the test account folder"
+assert_contains "$(cat "$TMP_ROOT/other-owner.err")" "expected '$suffixed_session'" \
+  "a record of another code folder did not give the session name a suffix"
+printf '%s\n' "$REMOTE_ROOT" > "$ACCOUNT_DIR/.firstmate/remote-herdr-owner"
+pass "the remote side reads the owner record of the test account folder"
+
 FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_HOME" \
   "$ROOT/bin/fm-home-summary-refresh.sh" >/dev/null \
   || fail "local fixture did not publish its home ledger"
