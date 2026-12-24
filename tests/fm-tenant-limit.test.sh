@@ -869,6 +869,13 @@ time.sleep(60)' "$outside/terminal.sock" &
   ln -s "$outside/terminal.sock" "$CASE/tmux.sock"
   mkdir -p "$HOME_DIR/state/limited.git-hooks"
   : > "$HOME_DIR/state/other.meta"
+  printf 'kept\n' > "$HOME_DIR/state/limited.meta"
+  printf 'kept\n' > "$HOME_DIR/state/limited.worker-type"
+  local common marker
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  marker=$(mktemp /tmp/fm-host-marker.XXXXXX)
+  FM_TEST_CLEANUP_DIRS+=("$marker")
+  [ -e /run/lock ] || fail "this host has no /run/lock, so the case cannot show that /run is new"
   echo '{}' > "$CASE/settings.json"
   "$ROOT/bin/fm-skill-gate.sh" install "$CASE/settings.json" 'first=ponytail' "$CASE/scratch/skill-gate" "$WT" \
     "$HOME_DIR/state/limited.status" "$CASE/skills.txt" || fail "cannot install the gate"
@@ -889,6 +896,18 @@ try extra "$WRITE_DIR/object"
 try hooks "$HOME_DIR/state/limited.git-hooks/commit-msg"
 [ ! -e "$HOME_DIR/state/other.meta" ] && echo other=hidden
 try records "$HOME_DIR/state/other.meta"
+try object "$common/objects/new"
+try ref "$common/refs/heads/new"
+try git-config "$common/config"
+try task-record "$HOME_DIR/state/limited.meta"
+try type-record "$HOME_DIR/state/limited.worker-type"
+[ ! -e "$marker" ] && echo host-tmp=hidden
+[ ! -e /run/lock ] && echo host-run=hidden
+ls "/proc/$server/root/" >/dev/null 2>&1 && echo process-root=open || echo process-root=closed
+for folder in projects shell-snapshots; do
+  mv "$ACCOUNT_DIR/\$folder" "$ACCOUNT_DIR/\$folder.old" 2>/dev/null && echo "\$folder-rename=done" || echo "\$folder-rename=refused"
+done
+setsid sh -c 'sleep 3; echo late > "$WRITE_DIR/late"' </dev/null >/dev/null 2>&1 &
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$outside/terminal.sock" 2>/dev/null \
   && echo terminal=open || echo terminal=closed
 printf '%s' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"$WT/a.py"}}' \
@@ -897,16 +916,23 @@ printf '%s' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Edit
 echo "gate=\$?"
 echo 'working [at=3]: from bwrap' >> "$HOME_DIR/state/limited.status"
 SESSION
-  out=$(run_writes "bash $script" --visible "$HOME_DIR/state/limited.git-hooks")
+  out=$(run_writes "bash $script" --visible "$HOME_DIR/state/limited.git-hooks" \
+    --visible "$HOME_DIR/state/limited.meta" --visible "$HOME_DIR/state/limited.worker-type")
   kill "$server"
   for line in copy=refused home=refused brief=refused result=written settings=refused skills=refused projects=written \
-    snapshots=written account-file=written extra=written hooks=refused records=written other=hidden terminal=closed gate=2; do
+    snapshots=written account-file=written extra=written hooks=refused records=written other=hidden terminal=closed gate=2 \
+    object=refused ref=refused git-config=refused task-record=refused type-record=refused host-tmp=hidden host-run=hidden \
+    process-root=closed projects-rename=refused shell-snapshots-rename=refused; do
     assert_contains "$out" "$line" "in the limit: $line"
   done
   assert_absent "$ACCOUNT_DIR/shell-snapshots/snapshot" "a snapshot of the session stays private"
   assert_present "$ACCOUNT_DIR/projects/memory" "the project memory is the folder of the account"
   [ ! -s "$HOME_DIR/state/other.meta" ] || fail "a record of a different task was changed"
   assert_grep "working [at=3]: from bwrap" "$HOME_DIR/state/limited.status" "the status line gets to the record"
+  sleep 5
+  assert_absent "$WRITE_DIR/late" "a background process of the session must end with the session"
+  out=$(run_writes true --write "$WT") && fail "an entry of systemLimit.write that is the copy must be refused"
+  assert_contains "$out" "which the limit keeps closed" "the refusal of the copy: $out"
   pass "the system limit permits the list, and refuses each other write"
 }
 
