@@ -724,6 +724,32 @@ test_the_collect_brings_only_the_branch_back() {
   pass "the collect brings back only the branch of the task, with the expected old value"
 }
 
+test_the_session_end_collects_and_a_refused_collect_leaves_nothing() {
+  local out common before branch=wt-session-end store
+  prepare_limited session-end
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  printf 'private_branch=%s\n' "$branch" > "$HOME_DIR/state/limited.meta"
+  out=$(run_limited "git -C $WT commit -q --allow-empty -m one && echo done; exit 3") && fail "the exit status must stay: $out"
+  store="$HOME_DIR/state/tenant-git/limited/store"
+  assert_equals "$(git --git-dir="$store" rev-parse "$branch")" "$(git -C "$WT" rev-parse "$branch")" \
+    "the branch must come back when the session ends: $out"
+  before=$(git -C "$WT" rev-parse "$branch")
+  printf 'private_branch=\n' > "$HOME_DIR/state/limited.meta"
+  run_limited "git -C $WT commit -q --allow-empty -m two" > /dev/null
+  out=$(limit_module 'limit.COLLECT_FILES = -1
+limit.collect(Path(sys.argv[3]), Path(sys.argv[4]), "limited", sys.argv[5])' \
+    "$HOME_DIR/state/tenant-git/limited" "$WT" "$branch" 2>&1) && fail "a tip with too many files must be refused"
+  assert_contains "$out" "files" "the refusal gives no reason: $out"
+  assert_equals "$before" "$(git -C "$WT" rev-parse "$branch")" "a refused collect must not move the branch"
+  assert_equals "" "$(find "$common" -name 'tenant-quarantine*')" "a refused collect must leave no quarantine folder"
+  ! git -C "$WT" cat-file -e "$(git --git-dir="$store" rev-parse "$branch")" 2> /dev/null \
+    || fail "a refused collect must leave no object in the shared repository"
+  find "$store/objects" -type f -path '*/??/*' -delete
+  out=$(collect "$branch") && fail "a store with a lost object must be refused: $out"
+  assert_equals "$before" "$(git -C "$WT" rev-parse "$branch")" "a refused collect must not move the branch"
+  pass "the session end collects the branch, and a refused collect leaves the shared repository as it was"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1150,6 +1176,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_linked_code_is_refused
   test_a_session_writes_only_its_private_record
   test_the_collect_brings_only_the_branch_back
+  test_the_session_end_collects_and_a_refused_collect_leaves_nothing
   test_normal_git_work_runs_in_the_limit
   test_a_swap_after_the_check_keeps_the_checked_file
   test_a_mount_of_a_different_file_stops_the_start

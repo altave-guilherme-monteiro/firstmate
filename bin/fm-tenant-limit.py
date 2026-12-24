@@ -629,6 +629,18 @@ def collect(folder: Path, worktree: Path, identifier: str, branch: str) -> str:
     return f"{tip} {report}"
 
 
+def collect_at_end(folder: Path, task: Task) -> None:
+    record = task.state / f"{task.identifier}.meta"
+    lines = record.read_text(encoding="utf-8").splitlines() if record.is_file() else []
+    names = [line.removeprefix("private_branch=") for line in lines if line.startswith("private_branch=")]
+    if not names or not names[-1]:
+        return
+    try:
+        collect(folder, task.worktree, task.identifier, names[-1])
+    except (TenantError, OSError, subprocess.SubprocessError) as error:
+        report(f"the branch {names[-1]} did not come back: {error}")
+
+
 def command_collect(options: argparse.Namespace) -> int:
     folder = absolute(options.state) / "tenant-git" / options.id
     print(collect(folder, absolute(options.worktree), options.id, options.branch))
@@ -1258,7 +1270,9 @@ def command_run(options: argparse.Namespace) -> int:
     private_record(folder, record, common)
     if typed:
         refuse_hidden_hooks(tenant, task, git)
-    return run_limited(tenant, task, git, options.command, options.harness)
+    code = run_limited(tenant, task, git, options.command, options.harness)
+    collect_at_end(folder, task)
+    return code
 
 
 def command_inner(options: argparse.Namespace) -> int:
