@@ -719,6 +719,163 @@ test_a_link_in_a_visible_folder_stays_as_before() {
   pass "a link in a tool folder and a relative start path work as before"
 }
 
+prepare_writes() {
+  new_case "$1"
+  ACCOUNT_DIR="$CASE/account"
+  WRITE_DIR="$CASE/build"
+  mkdir -p "$ACCOUNT_DIR/skills" "$WRITE_DIR" "$CASE/scratch" "$CASE/launch" "$HOME_DIR/data/limited"
+  printf '{"kept":1}\n' > "$ACCOUNT_DIR/.claude.json"
+  printf 'brief\n' > "$HOME_DIR/data/limited/brief.md"
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$CASE/tmux.sock"
+}
+
+select_writes() {
+  PATH="$FAKEBIN:$PATH" "$LIMIT" select-writes --harness claude --backend tmux --raw 0 --mode direct-PR --copy read \
+    --account "$ACCOUNT_DIR" --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" \
+    --code "$ROOT" "$@" 2>&1
+}
+
+run_writes() {
+  local command=$1
+  shift
+  env TMUX="$CASE/tmux.sock,1,0" HC_SESSION=other SSH_AUTH_SOCK="$CASE/agent.sock" FM_BWRAP_ARGS="$CASE/bwrap.args" \
+    PATH="$FAKEBIN:$PATH" "$LIMIT" run-writes --harness claude --copy read --kind scout --id limited \
+    --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch" --account "$ACCOUNT_DIR" --write "$WRITE_DIR" "$@" \
+    -- "$command" < /dev/null 2>&1
+}
+
+assert_no_system_limit() {
+  local needle=$1 out
+  shift
+  out=$(select_writes "$@") && fail "the system limit must be refused: $needle"
+  assert_contains "$out" "system limit: " "the refusal should name the limit: $out"
+  assert_contains "$out" "$needle" "the refusal should give its reason"
+}
+
+test_the_system_limit_is_refused_where_it_cannot_work() {
+  local out
+  prepare_writes no-limit
+  out=$(select_writes --write "$WRITE_DIR") || fail "a start that can be limited was refused: $out"
+  assert_equals '' "$out" "a permitted start prints nothing"
+  assert_absent "$ACCOUNT_DIR/projects" "the check before the start changes nothing"
+  assert_no_system_limit "only with Claude Code" --harness codex
+  assert_no_system_limit "only with Claude Code" --raw 1
+  assert_no_system_limit "only with the tmux backend" --backend hc
+  assert_no_system_limit "no-mistakes" --mode no-mistakes
+  assert_no_system_limit "Git rule" --copy write
+  assert_no_system_limit "an account folder of its own" --account ''
+  assert_no_system_limit "an account folder of its own" --account "$HOME/.claude"
+  assert_no_system_limit "does not exist" --write "$CASE/absent"
+  assert_no_system_limit "overlaps" --write "$HOME_DIR"
+  assert_no_system_limit "overlaps" --write "$ACCOUNT_DIR/skills"
+  assert_no_system_limit "overlaps" --write "$ROOT/bin"
+  ln -s "$CASE/build" "$ACCOUNT_DIR/session-env"
+  assert_no_system_limit "is a symbolic link"
+  rm "$ACCOUNT_DIR/session-env"
+  chmod u+s "$FAKEBIN/bwrap"
+  assert_no_system_limit "special rights"
+  chmod u-s "$FAKEBIN/bwrap"
+  ln -sf "$(type -P false)" "$FAKEBIN/bwrap"
+  assert_no_system_limit "cannot apply the limit"
+  pass "the system limit is refused before the start where it cannot work"
+}
+
+test_the_system_limit_gives_the_session_its_list() {
+  local out rc args
+  prepare_writes listed
+  cp "$ROOT/tests/fixtures/fm-open-bwrap.sh" "$FAKEBIN/bwrap"
+  printf 'working [at=1]: before\n' > "$HOME_DIR/state/limited.status"
+  out=$(run_writes "printf 'working [at=2]: inside\n' >> $HOME_DIR/state/limited.status
+    cat $HOME_DIR/state/limited.status
+    echo \"env=\${TMUX-none},\${HC_SESSION-none},\${SSH_AUTH_SOCK-none},\$XDG_CACHE_HOME,\$FM_TENANT_LIMITED\"
+    ln -s /etc/hostname $ACCOUNT_DIR/projects/escape
+    echo '{}' > $HOME_DIR/data/limited/contract.json
+    exit 7"); rc=$?
+  expect_code 7 "$rc" "the exit code should pass: $out"
+  assert_contains "$out" "working [at=1]: before" "the session reads its earlier status lines"
+  assert_contains "$out" "env=none,none,none,$CASE/scratch/cache/XDG_CACHE_HOME,system" "the environment of the session"
+  assert_equals 1 "$(grep -c 'at=1' "$HOME_DIR/state/limited.status")" "an earlier line is not copied twice"
+  assert_grep "working [at=2]: inside" "$HOME_DIR/state/limited.status" "the status line gets to the record"
+  assert_grep "blocked [key=system-limit]" "$HOME_DIR/state/limited.status" "a new link below projects/ is reported"
+  assert_grep "$ACCOUNT_DIR/projects/escape" "$HOME_DIR/state/limited.status" "the report names the link"
+  assert_grep "$HOME_DIR/data/limited/contract.json" "$HOME_DIR/state/limited.status" "a new contract file is reported"
+  args=$(tr '\n' ' ' < "$CASE/bwrap.args")
+  assert_contains "$args" "--unshare-user " "the session has its own user namespace"
+  assert_contains "$args" "--ro-bind / / " "all files are read-only"
+  assert_contains "$args" "--tmpfs /tmp --tmpfs /run " "the temporary folders are new"
+  assert_not_contains "$args" "--unshare-all" "the network stays"
+  assert_equals '{"kept":1}' "$(cat "$ACCOUNT_DIR/.claude.json")" "a present account file is not changed"
+  assert_equals '{}' "$(cat "$ACCOUNT_DIR/.credentials.json")" "an absent account file gets an empty place"
+  assert_present "$ACCOUNT_DIR/shell-snapshots" "an absent writable folder gets an empty place"
+  rm "$ACCOUNT_DIR/projects/escape"
+  : > "$HOME_DIR/state/limited.status"
+  out=$(run_writes true) || fail "a second start with the same account folder must pass: $out"
+  assert_no_grep "system-limit" "$HOME_DIR/state/limited.status" "no new link, so no report"
+  rm "$CASE/tmux.sock"
+  out=$(run_writes true) && fail "a start without the terminal socket must be refused"
+  assert_contains "$out" "terminal socket" "the refusal names the socket"
+  [ -z "$(find "$CASE/launch" -mindepth 1)" ] || fail "the private folder of a session stays"
+  pass "a limited session gets its list, and nothing else changes"
+}
+
+test_the_system_limit_holds_in_bwrap() {
+  local out script outside
+  prepare_writes bwrap-writes
+  rm "$FAKEBIN/bwrap" "$CASE/tmux.sock"
+  outside=$(mktemp -d "$HOME/fm-writes-test.XXXXXX")
+  FM_TEST_CLEANUP_DIRS+=("$outside")
+  python3 -c 'import socket, sys, time
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen()
+time.sleep(60)' "$outside/terminal.sock" &
+  local server=$!
+  while [ ! -S "$outside/terminal.sock" ]; do sleep 0.1; done
+  ln -s "$outside/terminal.sock" "$CASE/tmux.sock"
+  mkdir -p "$HOME_DIR/state/limited.git-hooks"
+  : > "$HOME_DIR/state/other.meta"
+  echo '{}' > "$CASE/settings.json"
+  "$ROOT/bin/fm-skill-gate.sh" install "$CASE/settings.json" 'first=ponytail' "$CASE/scratch/skill-gate" "$WT" \
+    "$HOME_DIR/state/limited.status" "$CASE/skills.txt" || fail "cannot install the gate"
+  printf 'ponytail\n' > "$CASE/skills.txt"
+  script="$CASE/scratch/session.sh"
+  cat > "$script" <<SESSION
+try() { if (: >> "\$2") 2>/dev/null; then echo "\$1=written"; else echo "\$1=refused"; fi; }
+try copy "$WT/new.py"
+try home "$outside/new"
+try brief "$HOME_DIR/data/limited/brief.md"
+try result "$HOME_DIR/data/limited/result.json"
+try settings "$ACCOUNT_DIR/settings.json"
+try skills "$ACCOUNT_DIR/skills/new"
+try projects "$ACCOUNT_DIR/projects/memory"
+try snapshots "$ACCOUNT_DIR/shell-snapshots/snapshot"
+try account-file "$ACCOUNT_DIR/.claude.json"
+try extra "$WRITE_DIR/object"
+try hooks "$HOME_DIR/state/limited.git-hooks/commit-msg"
+[ ! -e "$HOME_DIR/state/other.meta" ] && echo other=hidden
+try records "$HOME_DIR/state/other.meta"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$outside/terminal.sock" 2>/dev/null \
+  && echo terminal=open || echo terminal=closed
+printf '%s' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"$WT/a.py"}}' \
+  | "$ROOT/bin/fm-skill-gate.sh" hook "$CASE/scratch/skill-gate" "$WT" "$HOME_DIR/state/limited.status" 'first=ponytail' \
+  "$CASE/skills.txt"
+echo "gate=\$?"
+echo 'working [at=3]: from bwrap' >> "$HOME_DIR/state/limited.status"
+SESSION
+  out=$(run_writes "bash $script" --visible "$HOME_DIR/state/limited.git-hooks")
+  kill "$server"
+  for line in copy=refused home=refused brief=refused result=written settings=refused skills=refused projects=written \
+    snapshots=written account-file=written extra=written hooks=refused records=written other=hidden terminal=closed gate=2; do
+    assert_contains "$out" "$line" "in the limit: $line"
+  done
+  assert_absent "$ACCOUNT_DIR/shell-snapshots/snapshot" "a snapshot of the session stays private"
+  assert_present "$ACCOUNT_DIR/projects/memory" "the project memory is the folder of the account"
+  [ ! -s "$HOME_DIR/state/other.meta" ] || fail "a record of a different task was changed"
+  assert_grep "working [at=3]: from bwrap" "$HOME_DIR/state/limited.status" "the status line gets to the record"
+  pass "the system limit permits the list, and refuses each other write"
+}
+
 if [ "$#" -gt 0 ]; then
   for selected in "$@"; do "$selected"; done
   exit 0
@@ -736,8 +893,11 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_a_limited_session_gives_its_sessions
   test_a_session_path_outside_the_account_folder_is_refused
   test_the_start_gives_the_account_folder_to_the_limit
+  test_the_system_limit_is_refused_where_it_cannot_work
+  test_the_system_limit_gives_the_session_its_list
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
+  test_the_system_limit_holds_in_bwrap
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
   test_the_tool_policy_has_only_listed_servers
