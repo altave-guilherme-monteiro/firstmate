@@ -38,6 +38,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-context.sh`          | Read, write, list, and check the context store; its `--help` owns the note format and the refusals |
 | `fm-context-claims.py`   | Hold the form, the refusals, and the level of a claim for `fm-context.sh`, its only caller |
 | `fm-tenant-lib.sh`       | Select the tenant of a spawn and put the tenant limit in front of its launch command |
+| `fm-item-rule-lib.sh`    | Check the item of a start or a promotion against `config/item-rule` ([contract](architecture/item-rule.md)) |
 | `fm-tenant-limit.py`     | Check `config/tenants` and run one command with only the files, tools, and network of its tenant |
 | `fm-brief.sh`            | Scaffold ship (explicit `--mode`, plus the project's registered `--forge` and `--pr`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the named-head reachability gate on ship `done:` acceptance, and the no-mistakes `--intent` contract |

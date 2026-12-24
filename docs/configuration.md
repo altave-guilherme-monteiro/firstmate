@@ -13,7 +13,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [context store](#context-store-configcontext-store), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
-| Checks before a worker start | [Start check](#start-check-configstart-check) |
+| Checks before a worker start | [Start check](#start-check-configstart-check) and [item rule](#item-rule-configitem-rule) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
@@ -626,6 +626,26 @@ The check examines no other program of the task, and it does no memory search.
 A new start of a present task does not run the check again.
 Delete the file to turn the check off.
 [`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
+
+## Item rule (config/item-rule)
+
+The optional local, gitignored `config/item-rule` turns on "no item, no work" for the ship and scout starts and the promotions of this home.
+A normal file turns the rule on, and its content does not count.
+A link or a folder at this path refuses each such start.
+Without the file, the tracker check for `--issue` and `--no-issue` stays as it is.
+
+With the file present:
+
+- A start needs `--item <key>`, or `item` in `data/<task-id>/contract.json`.
+  The key is `work/items/<name>` or `personal/items/<name>`.
+- `--issue` is optional, and `--no-issue` is not necessary.
+- `bin/fm-promote.sh` needs `--item <key>` for a scout without a recorded item.
+
+The task record keeps the key as `item=`.
+`--item` is also examined and recorded in a home without the file.
+Secondmate homes inherit the file.
+Delete the file to turn the rule off.
+[`architecture/item-rule.md`](architecture/item-rule.md) owns the rule, its limits, and the refusals.
 
 ## Backlog backend (.tasks.toml / config/backlog-backend)
 

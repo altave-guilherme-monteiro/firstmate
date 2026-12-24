@@ -232,6 +232,7 @@ make_secondmate_case() {
   printf '# Firstmate\n' > "$sm/AGENTS.md"
   printf '%s\n' "$id" > "$sm/.fm-secondmate-home"
   printf 'charter\n' > "$sm/data/charter.md"
+  printf 'config/\n' > "$sm/.gitignore"
   fm_git_init_commit "$sm"
   printf '%s|%s|%s\n' "$home" "$sm" "$fakebin"
 }
@@ -242,6 +243,7 @@ IFS='|' read -r HOME10 SM10 FAKEBIN10 <<EOF
 $REC10
 EOF
 enable_tracker "$HOME10"
+: > "$HOME10/config/item-rule"
 out=$(FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$HOME10" \
   FM_STATE_OVERRIDE="$HOME10/state" FM_DATA_OVERRIDE="$HOME10/data" \
   FM_PROJECTS_OVERRIDE="$HOME10/projects" FM_CONFIG_OVERRIDE="$HOME10/config" \
@@ -255,7 +257,9 @@ assert_grep "kind=secondmate" "$HOME10/state/$ID10.meta" \
 assert_no_grep "issue=" "$HOME10/state/$ID10.meta" \
   "a secondmate spawn is never gated and never records an unrequested issue= line"
 
-pass "fm-spawn.sh's tracker gate never applies to a secondmate spawn"
+assert_present "$SM10/config/item-rule" "a secondmate home did not inherit the item rule"
+
+pass "fm-spawn.sh's tracker gate and item rule never apply to a secondmate spawn, and its home inherits the rule"
 
 ID11=issue-gate-i1
 REC11=$(make_case gate-no-issue-newline "$ID11")
@@ -330,3 +334,108 @@ assert_contains "$out" "preserves the task's recorded issue reference or waiver"
   "the refusal states that the recorded reference or waiver survives the relaunch"
 
 pass "fm-spawn.sh --relaunch preserves the task's recorded issue reference and waiver"
+
+new_item_case() {
+  ITEM_ID=$1
+  IFS='|' read -r ITEM_HOME ITEM_PROJ ITEM_WT ITEM_FAKEBIN ITEM_LOG <<EOF
+$(make_case "$1" "$1")
+EOF
+  enable_tracker "$ITEM_HOME"
+  [ "${2:-on}" = off ] || : > "$ITEM_HOME/config/item-rule"
+}
+
+item_ship() {
+  run_ship_spawn "$ITEM_HOME" "$ITEM_WT" "$ITEM_FAKEBIN" "$ITEM_LOG" "$ITEM_ID" "$ITEM_PROJ" "$@"
+}
+
+item_scout() {
+  run_spawn "$ITEM_HOME" "$ITEM_WT" "$ITEM_FAKEBIN" "$ITEM_LOG" "$ITEM_ID" "$ITEM_PROJ" --scout "$@"
+}
+
+item_relaunch() {
+  FM_FAKE_WINDOWS="fm-$ITEM_ID" run_spawn "$ITEM_HOME" "$ITEM_WT" "$ITEM_FAKEBIN" "$ITEM_LOG" "$ITEM_ID" --relaunch "$@"
+}
+
+write_item_contract() {
+  jq -n --arg worker "$ITEM_ID" --arg item "$1" --arg delivery "$2" '{schema: "fm-contract.v1", version: 1,
+    worker: $worker, type: "back-end@v1", task: {goal: "g", source: "brief.md", not_this: "n"},
+    success: {TEST_A: "a check"}, delivery: $delivery, item: $item}' > "$ITEM_HOME/data/$ITEM_ID/contract.json"
+}
+
+expect_item_refused() {
+  local kind=$1 text=$2 out status
+  shift 2
+  out=$("item_$kind" "$@")
+  status=$?
+  expect_code 1 "$status" "$ITEM_ID: the $kind start with [$*] must be refused: $out"
+  assert_contains "$out" "$text" "$ITEM_ID: the refusal of [$*] gives no reason"
+  assert_absent "$ITEM_HOME/state/$ITEM_ID.meta" "$ITEM_ID: a refused start wrote a task record"
+  assert_absent "$ITEM_HOME/data/$ITEM_ID/launch-brief.md" "$ITEM_ID: a refused start wrote launch instructions"
+}
+
+expect_item_started() {
+  local kind=$1 out status
+  shift
+  out=$("item_$kind" "$@")
+  status=$?
+  expect_code 0 "$status" "$ITEM_ID: the $kind start with [$*] must pass: $out"
+}
+
+NO_ITEM="this home needs an item for each start"
+NOT_A_KEY="is not an item key"
+
+new_item_case item-refusals-m1
+expect_item_refused ship "$NO_ITEM"
+expect_item_refused ship "$NO_ITEM" --issue FM-1
+expect_item_refused ship "$NO_ITEM" --no-issue "personal work"
+expect_item_refused scout "$NO_ITEM"
+for key in "" work/items/ work/items/a/b kpi/items/a work/items/a..b work/items/a.md work/items/.a "work/items/a b" \
+  $'work/items/a\nkind=scout' "work/items/$(printf 'a%.0s' {1..200})"; do
+  expect_item_refused scout "$NOT_A_KEY" --item "$key"
+done
+pass "with config/item-rule, a start without a correct item is refused before its launch instructions"
+
+expect_item_started ship --item work/items/a
+assert_grep "item=work/items/a" "$ITEM_HOME/state/$ITEM_ID.meta" "the start did not record its item"
+assert_no_grep "issue" "$ITEM_HOME/state/$ITEM_ID.meta" "a start without a card recorded one"
+expect_item_started relaunch
+assert_grep "item=work/items/a" "$ITEM_HOME/state/$ITEM_ID.meta" "a relaunch lost the item"
+out=$(item_relaunch --item work/items/b)
+expect_code 1 "$?" "a relaunch with --item must be refused"
+assert_contains "$out" "reuses the task's recorded item" "the refusal of --item at a relaunch gives no reason"
+sed -i '/^item=/d' "$ITEM_HOME/state/$ITEM_ID.meta"
+expect_item_started relaunch
+pass "with config/item-rule, an item without a card starts, and a relaunch keeps the record"
+
+new_item_case item-contract-n1
+write_item_contract "free text" document
+expect_item_refused scout "$NOT_A_KEY"
+write_item_contract personal/items/a document
+expect_item_refused scout "contract.json has item personal/items/a" --item work/items/a
+expect_item_started scout
+assert_grep "item=personal/items/a" "$ITEM_HOME/state/$ITEM_ID.meta" "the item of the contract was not recorded"
+pass "with config/item-rule, the item can come from the contract, and two values must be equal"
+
+new_item_case item-link-o1 off
+ln -s /nonexistent "$ITEM_HOME/config/item-rule"
+expect_item_refused scout "config/item-rule must be a normal file" --item work/items/a
+pass "a link at config/item-rule refuses the start"
+
+new_item_case item-off-p1 off
+expect_item_refused ship "starts on the board" --item work/items/a
+expect_item_refused scout "$NOT_A_KEY" --item work/other/a
+write_item_contract "free text" document
+expect_item_started scout
+assert_no_grep "item=" "$ITEM_HOME/state/$ITEM_ID.meta" "an unexamined item was recorded"
+pass "without config/item-rule, the card check stays and a contract with a free text starts"
+
+new_item_case item-off-given-q1 off
+expect_item_started ship --issue FM-7 --item work/items/a
+assert_grep "item=work/items/a" "$ITEM_HOME/state/$ITEM_ID.meta" "a given item was not recorded without the rule"
+pass "without config/item-rule, a given item is recorded"
+
+new_item_case item-batch-r1
+out=$(run_ship_spawn "$ITEM_HOME" "$ITEM_WT" "$ITEM_FAKEBIN" "$ITEM_LOG" "$ITEM_ID=$ITEM_PROJ" --item work/items/a)
+expect_code 0 "$?" "a batch with an item must pass: $out"
+assert_grep "item=work/items/a" "$ITEM_HOME/state/$ITEM_ID.meta" "the batch did not give its item to the start"
+pass "with config/item-rule, the item of a batch applies to its starts"

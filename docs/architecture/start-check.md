@@ -128,7 +128,8 @@ The present code also examines that each path exists, and that the host can make
 **Time:** after the arguments, before the project and before each measurement.
 
 One comparison is new.
-When the task has a contract with `item`, the first folder of `item` (`work` or `personal`) must be the tenant.
+When the task has an item, the first folder of the item (`work` or `personal`) must be the tenant.
+The item comes from `item=` of the start, or from the contract when the start has none ([`item-rule.md`](item-rule.md)).
 Without it, a lead can start a work item with the files of the personal tenant, and no present check sees it.
 
 | Refusal | Text | Next step of the lead |

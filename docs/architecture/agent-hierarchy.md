@@ -395,8 +395,9 @@ Each piece of work needs an item.
 A card in an external tracker is optional.
 A Scrum Master imports the cards that the user selects, and links each card to its item.
 The proof goes to the item, and also to the card when a card exists.
-The current rules and the start script still require a card or a written reason for company work.
-A later build task changes them.
+With `config/item-rule` in a home, each ship and scout start needs an item.
+Without the file, company work still needs a card or a written reason.
+[`item-rule.md`](item-rule.md) owns the rule and the time of the change.
 
 ## Placement - Planned
 

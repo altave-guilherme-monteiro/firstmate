@@ -1472,6 +1472,10 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-project-capacity.test.sh"
       printf '%s\n' "__script__:fm-lane-capacity-integration.test.sh"
       ;;
+    bin/fm-item-rule-lib.sh)
+      printf '%s\n' "__script__:fm-spawn-issue.test.sh"
+      printf '%s\n' "__script__:fm-task-delivery.test.sh"
+      ;;
     bin/fm-uptime.sh|tests/fixtures/uptime/*)
       printf '%s\n' "__script__:fm-uptime.test.sh"
       ;;

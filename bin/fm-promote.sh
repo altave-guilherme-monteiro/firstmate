@@ -52,7 +52,7 @@
 # no-mistakes mode only (bin/fm-project-mode.sh --pr; bin/fm-dod-lib.sh's
 # fm_pr_text_valid owns where it is accepted); the ship's Definition of done then
 # carries it.
-# Usage: fm-promote.sh <task-id> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--upstream-consent <host>/<owner>/<repo>] [--closes <issue>]
+# Usage: fm-promote.sh <task-id> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--upstream-consent <host>/<owner>/<repo>] [--closes <issue>] [--item <key>]
 # --upstream-consent records the captain's one-off approval for this task to
 # publish to firstmate's own upstream repository; promotion applies the same
 # self-repository publication gate as bin/fm-spawn.sh (bin/fm-role-lib.sh), so
@@ -61,6 +61,9 @@
 # inferred; it renders into the Definition of done and the task record exactly as
 # bin/fm-brief.sh --closes does (bin/fm-dod-lib.sh's fm_closes_valid owns where
 # it is accepted).
+# --item records the item of the context store that the task serves. A home with
+# config/item-rule needs it for a scout without a recorded item
+# (docs/architecture/item-rule.md).
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -88,6 +91,7 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-secondmate-parent-lib.sh"
 # shellcheck source=bin/fm-secondmate-registry-lib.sh
 . "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
+. "${SCRIPT_DIR%/bin}/bin/fm-item-rule-lib.sh"
 
 MODE=
 YOLO=
@@ -100,6 +104,8 @@ UPSTREAM_CONSENT=
 UPSTREAM_CONSENT_SET=0
 CLOSES=
 CLOSES_SET=0
+ITEM_ARG=
+ITEM_SET=0
 POS=()
 want_value=
 for a in "$@"; do
@@ -113,6 +119,7 @@ for a in "$@"; do
       branch-prefix) BRANCH_PREFIX=$a ;;
       upstream-consent) UPSTREAM_CONSENT=$a; UPSTREAM_CONSENT_SET=1 ;;
       closes) CLOSES=$a; CLOSES_SET=1 ;;
+      item) ITEM_ARG=$a; ITEM_SET=1 ;;
     esac
     want_value=
     continue
@@ -126,6 +133,8 @@ for a in "$@"; do
     --branch-prefix=*) BRANCH_PREFIX=${a#--branch-prefix=} ;;
     --closes) want_value="closes" ;;
     --closes=*) CLOSES=${a#--closes=}; CLOSES_SET=1 ;;
+    --item) want_value="item" ;;
+    --item=*) ITEM_ARG=${a#--item=}; ITEM_SET=1 ;;
     --upstream-consent) want_value="upstream-consent" ;;
     --upstream-consent=*) UPSTREAM_CONSENT=${a#--upstream-consent=}; UPSTREAM_CONSENT_SET=1 ;;
     *) POS+=("$a") ;;
@@ -343,6 +352,13 @@ if [ -e "$CONTRACT_FILE" ] || [ -L "$CONTRACT_FILE" ]; then
   CONTRACT_COMMAND=$(fm_contract_message_command "$FM_ROOT" "$FM_HOME" "$STATE" "$DATA" "$CONFIG" "$ID")
   CONTRACT_SECTION=$(fm_contract_section "$ID" "$DATA" "$CONTRACT_DELIVERY" "$BRANCH" "$CONTRACT_COMMAND")
 fi
+ITEM_SOURCE="the task record"
+ITEM_KNOWN=$(sed -n 's/^item=//p' "$META" | tail -n 1)
+if [ -z "$ITEM_KNOWN" ] && [ -n "$CONTRACT_OLD" ]; then
+  ITEM_SOURCE=contract.json
+  ITEM_KNOWN=$(jq -r '.item // empty' <<<"$CONTRACT_OLD") || exit 1
+fi
+ITEM=$(fm_item_resolve "$CONFIG" "$ITEM_SET" "$ITEM_ARG" "$ITEM_SOURCE" "$ITEM_KNOWN") || exit 1
 PROMOTION_ASK_USER_BLOCK=
 if [ "$MODE" = no-mistakes ]; then
   PROMOTION_ASK_USER_BLOCK=$(fm_ask_user_escalation_block "$DATA" "$ID")
@@ -440,6 +456,7 @@ grep -v -e '^kind=' -e '^mode=' -e '^yolo=' -e '^branch=' -e '^upstream_consent=
   echo "branch=$BRANCH"
   [ -z "$UPSTREAM_CONSENT" ] || echo "upstream_consent=$UPSTREAM_CONSENT"
   [ -z "$CLOSES" ] || echo "closes=$CLOSES"
+  [ -z "$ITEM" ] || grep -q '^item=' "$META" || echo "item=$ITEM"
 } >> "$TMP"
 if ! fm_backlog_atomic_transition publish "$TMP" "$META" "task record" "$STATE"; then
   rm -f -- "$TMP"

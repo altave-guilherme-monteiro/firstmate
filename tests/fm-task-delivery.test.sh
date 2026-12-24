@@ -324,6 +324,63 @@ EOF
   pass "fm-promote: an opted-in home sends a publishing promotion on a project with origin back to origin's default branch"
 }
 
+run_item_promotion() {
+  local home=$1 id=$2
+  shift 2
+  FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_CONFIG_OVERRIDE="$home/config" \
+    "$PROMOTE" "$id" --mode direct-PR --yolo off "$@" 2>&1
+}
+
+write_item_scout() {
+  local home=$1 id=$2 item=${3:-}
+  mkdir -p "$home/state" "$home/config"
+  write_brief "$home" "$id"
+  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$home/state/$id.meta"
+  [ -z "$item" ] || printf 'item=%s\n' "$item" >> "$home/state/$id.meta"
+}
+
+assert_item_promotion_refused() {
+  local home=$1 id=$2 text=$3 out status
+  shift 3
+  out=$(run_item_promotion "$home" "$id" "$@")
+  status=$?
+  expect_code 1 "$status" "promotion with [$*] did not refuse"
+  assert_contains "$out" "$text" "promotion with [$*] did not give its reason"
+  assert_grep 'kind=scout' "$home/state/$id.meta" "a refused promotion changed the task record"
+}
+
+test_promotion_obeys_the_item_rule() {
+  local home="$TMP_ROOT/promote-item/home" id=promote-item-d1 meta out
+  meta="$home/state/$id.meta"
+  write_item_scout "$home" "$id"
+  : > "$home/config/item-rule"
+  assert_item_promotion_refused "$home" "$id" "this home needs an item for each start"
+  assert_item_promotion_refused "$home" "$id" "is not an item key" --item work/other/a
+  assert_item_promotion_refused "$home" "$id" "--item requires a value" --item
+  out=$(run_item_promotion "$home" "$id" --item work/items/a)
+  expect_code 0 "$?" "a promotion with an item did not pass: $out"
+  assert_grep 'item=work/items/a' "$meta" "the promotion did not record its item"
+  assert_grep 'kind=ship' "$meta" "the promotion did not make a ship"
+
+  write_item_scout "$home" "$id" personal/items/b
+  assert_item_promotion_refused "$home" "$id" "the task record has item personal/items/b" --item work/items/a
+  out=$(run_item_promotion "$home" "$id")
+  expect_code 0 "$?" "a scout with a recorded item was not promoted: $out"
+  [ "$(grep -c '^item=' "$meta")" = 1 ] || fail "the promotion did not keep exactly one item line"
+
+  rm "$home/config/item-rule"
+  ln -s /nonexistent "$home/config/item-rule"
+  write_item_scout "$home" "$id" personal/items/b
+  assert_item_promotion_refused "$home" "$id" "config/item-rule must be a normal file"
+
+  rm "$home/config/item-rule"
+  write_item_scout "$home" "$id"
+  out=$(run_item_promotion "$home" "$id")
+  expect_code 0 "$?" "a home without the rule refused a scout without an item: $out"
+  assert_no_regex '^item=' "$meta" "a promotion without an item recorded one"
+  pass "fm-promote: the item rule applies to a promotion and keeps the recorded item"
+}
+
 # A symlink at state/<id>.meta is the containment hazard the shared publisher
 # refuses: promotion must not rewrite the symlink target in place.
 test_promote_refuses_a_symlinked_task_record() {
@@ -2051,6 +2108,7 @@ test_spawn_notices_a_rigor_downgrade_against_the_registry
 test_scout_records_no_delivery_posture
 test_promote_requires_and_records_the_delivery_contract
 test_promote_names_origin_for_a_publishing_mode_in_an_opted_in_home
+test_promotion_obeys_the_item_rule
 test_promote_refuses_a_symlinked_task_record
 test_promotion_delivers_the_real_definition_of_done
 test_promotion_persists_the_selected_ship_branch
