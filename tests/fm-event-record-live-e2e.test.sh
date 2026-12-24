@@ -51,8 +51,6 @@ prepare_result() {
     skills_used: [], open: [],
     lesson: {text: "An invented lesson of the live test of the event record", evidence: "https://example.com/runs/1"}}' \
     > "$TMP_ROOT/draft.json"
-  printf 'FM_HOME=%q %q %q <%q\n' "$HOME_DIR" "$CHECKOUT/bin/fm-message.sh" "$ID" "$TMP_ROOT/draft.json" \
-    > "$TMP_ROOT/send.sh"
   printf 'FM_HOME=%q %q %q %q\n' "$HOME_DIR" "$CHECKOUT/bin/fm-message.sh" "$ID" "$TMP_ROOT/draft.json" \
     > "$TMP_ROOT/send.sh"
 }
@@ -69,7 +67,6 @@ run_worker() {
 
 complete_task() {
   local out
-  printf 'local_done_head=%s\n' "$(git -C "$WT_DIR" rev-parse HEAD)" >> "$HOME_DIR/state/$ID.meta"
   out=$(in_home "$CHECKOUT/bin/fm-merge-local.sh" "$ID" 2>&1) || fail "the local merge failed: $out"
   out=$(in_home "$CHECKOUT/bin/fm-teardown.sh" "$ID" 2>&1) || fail "the cleanup failed: $out"
   rm -rf -- "/tmp/fm-$ID" "/tmp/fm-$ID+"*
