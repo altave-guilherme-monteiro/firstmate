@@ -2691,6 +2691,11 @@ Each other contract type needs a type folder, and it refuses a different option.
 A later relaunch without the option takes the contract type again.
 When the home has no file and the task record has a type, the task starts without it and reports that.
 
+A Claude worker gets the model and the effort of its type, and the task record shows them.
+`--model` and `--effort` win over the type, each one for itself.
+A relaunch keeps the recorded values, and a change of the type takes the values of the new type.
+A different worker runtime gets no model and no effort from a type.
+
 A start with a type is refused before a terminal exists in these cases: a lead, a tenant, `backend=t3code`, a raw launch command, or a `Skill gate:` line in the instructions.
 A relaunch examines the type before it stops the present agent.
 A worker runtime other than Claude Code has no limit, so it gets the rules as text.

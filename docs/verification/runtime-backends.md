@@ -3795,7 +3795,7 @@ ok - 2.1.357 (Claude Code): skills ["worker-type:engineering-standard","worker-t
 
 The skill and tool lists come from the first message of the runtime, which also had no connector.
 The `skill-gate` hook refused an edit before the first skill, the runtime refused the write outside the permitted folders, and neither file exists.
-The start did not apply the model and the effort of the type, and the task record says `default` for both.
+At that run, the start did not yet apply the model and the effort of the type; the test now also requires both in the task record.
 Not verified: a real terminal backend, an interactive session, the hooks of a user, the `reviewer` type, and writes by a shell command.
 
 ## Busy inbox escalation

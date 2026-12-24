@@ -5594,7 +5594,11 @@ if [ -n "$WORKER_TYPE" ]; then
     exit 1
   }
   worker_type_run check "${WORKER_TYPE%@*}" "$ID" "$PROJ_ABS" "$HARNESS" || exit 1
-  if [[ $HARNESS != claude* ]]; then
+  if [[ $HARNESS == claude* ]]; then
+    read -r type_model type_effort < <(jq -r '"\(.model) \(.effort)"' "$FM_ROOT/docs/fork/worker-types/${WORKER_TYPE%@*}/type.json") || exit 1
+    [ "$MODEL_SET" -eq 1 ] || MODEL=$type_model
+    [ "$EFFORT_SET" -eq 1 ] || EFFORT=$type_effort
+  else
     WORKER_TYPE_TEXT=$(worker_type_run rules "${WORKER_TYPE%@*}" "$ID") || exit 1
     echo "warning: $HARNESS has no limit of skills, tools, or writes for the worker type $WORKER_TYPE, so its rules are text only" >&2
     printf 'working [at=%s]: the worker type %s is text only, because %s has no limit of skills, tools, or writes\n' \
