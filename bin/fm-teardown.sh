@@ -2273,6 +2273,222 @@ read_worktree_dirt() {
   dirty=$(printf '%s\n' "$dirty_raw" | grep -vE '^\?\? (\.claude/|\.fm-(grok|kimi)-turnend$)' || true)
 }
 
+nested_repo_git() {
+  local repo=$1 left=$((NESTED_REPO_DEADLINE - SECONDS)) git_dir=$1/.git
+  shift
+  [ "$left" -gt 0 ] || return 124
+  [ -e "$git_dir" ] || git_dir=$repo
+  fm_run_timed "$left" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_OPTIONAL_LOCKS=0 \
+    git -C "$repo" -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
+    --git-dir="$git_dir" --work-tree="$repo" "$@"
+}
+
+report_nested_names() {
+  [ -n "${3//$'\n'/}" ] || return 0
+  printf '  %q: %s: %s\n' "$1" "$2" "$(printf '%s\n' "$3" | sed '/^$/d' | sort -u | head -10 | tr '\n' ' ')"
+}
+
+nested_real_folder() {
+  CDPATH='' cd -- "$1" 2>/dev/null && pwd -P
+}
+
+nested_deleted_folders() {
+  local git_dir=$1 real
+  real=$(nested_real_folder "$WT") || return 1
+  NESTED_DELETED=("$real/")
+  ! fm_treehouse_pool_slot "$PROJ" "$WT" || NESTED_DELETED+=("${real%/*}/")
+  real=$(nested_real_folder "$git_dir") || return 1
+  NESTED_DELETED+=("$real/")
+  if [ -n "$TASK_TMP" ] && real=$(nested_real_folder "$TASK_TMP"); then
+    NESTED_DELETED+=("$real/")
+  fi
+  real=$(nested_real_folder "$STATE") || return 1
+  NESTED_DELETED+=("$real/$ID.")
+  real=$(nested_real_folder /tmp) || return 1
+  NESTED_DELETED+=("$real/fm-$ID+")
+}
+
+nested_url_saves() {
+  local repo=$1 url=$2 remote final folder
+  case "$url" in
+    file://*%*) return 1 ;;
+    file://*) url=${url#file://} ;;
+    *::*) return 1 ;;
+    *://*) return 0 ;;
+    /*) ;;
+    *:*) [[ ${url%%:*} == */* ]] || return 0 ;;
+  esac
+  remote=$(CDPATH='' cd -- "$repo" 2>/dev/null && CDPATH='' cd -P -- "$url" 2>/dev/null && pwd -P) || return 1
+  final=$(nested_repo_git "$remote" rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null) || return 1
+  final=$(nested_real_folder "$final") || return 1
+  [ "$(nested_real_folder "$final/objects")" = "$final/objects" ] || return 1
+  [ ! -s "$final/objects/info/alternates" ] || return 1
+  for folder in "${NESTED_DELETED[@]}"; do
+    [[ $final/ != "$folder"* ]] || return 1
+  done
+}
+
+nested_saving_remotes() {
+  local repo=$1 names name fetch push url
+  names=$(nested_repo_git "$repo" remote 2>/dev/null) || return 1
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    fetch=$(nested_repo_git "$repo" remote get-url --all "$name" 2>/dev/null) || return 1
+    push=$(nested_repo_git "$repo" remote get-url --push --all "$name" 2>/dev/null) || return 1
+    while IFS= read -r url; do
+      nested_url_saves "$repo" "$url" || continue 2
+    done <<< "$fetch"$'\n'"$push"
+    printf -- '--remotes=%s\n' "$name"
+  done <<< "$names"
+}
+
+nested_commit_kinds() {
+  local repo=$1 joined
+  local -a kinds=()
+  shift
+  ! nested_repo_git "$repo" rev-parse -q --verify refs/stash >/dev/null 2>&1 || kinds+=('a stash')
+  if nested_repo_git "$repo" symbolic-ref -q HEAD >/dev/null 2>&1; then
+    [ -z "$(nested_repo_git "$repo" rev-list -n1 HEAD --not "$@" -- 2>/dev/null)" ] || kinds+=('the current branch')
+  else
+    [ -z "$(nested_repo_git "$repo" rev-list -n1 HEAD --not --branches "$@" -- 2>/dev/null)" ] || kinds+=('a detached commit')
+  fi
+  [ -z "$(nested_repo_git "$repo" rev-list -n1 --branches --not HEAD "$@" -- 2>/dev/null)" ] || kinds+=('another branch')
+  [ "${#kinds[@]}" -gt 0 ] || kinds=('a tag or another ref')
+  joined=$(printf '%s, ' "${kinds[@]}")
+  printf '%s' "${joined%, }"
+}
+
+nested_repo_commits() {
+  local repo=$1 common remotes remote unsaved
+  local -a heads=(--all --not) saved=()
+  common=$(nested_repo_git "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ "$common" != "$2" ] || heads=(HEAD --not --branches)
+  remotes=$(nested_saving_remotes "$repo") || return 1
+  while IFS= read -r remote; do
+    [ -z "$remote" ] || saved+=("$remote")
+  done <<< "$remotes"
+  unsaved=$(nested_repo_git "$repo" rev-list -n1 "${heads[@]}" ${saved[@]+"${saved[@]}"} -- 2>/dev/null) || return 1
+  [ -z "$unsaved" ] \
+    || printf '  %q: commits on no remote: %s\n' "$repo" "$(nested_commit_kinds "$repo" ${saved[@]+"${saved[@]}"})"
+}
+
+nested_repo_files() {
+  local repo=$1 staged untracked filemode entries line info path tag mode oid stage executable hashed index=0 changed='' own=''
+  local -a paths=() oids=()
+  if nested_repo_git "$repo" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    staged=$(nested_repo_git "$repo" diff-index --cached --name-only HEAD -- 2>/dev/null) || return 1
+  else
+    staged=$(nested_repo_git "$repo" ls-files 2>/dev/null) || return 1
+  fi
+  untracked=$(nested_repo_git "$repo" ls-files --others --exclude-standard 2>/dev/null) || return 1
+  entries=$(nested_repo_git "$repo" ls-files -t -s 2>/dev/null) || return 1
+  filemode=$(nested_repo_git "$repo" config --bool core.filemode 2>/dev/null) || filemode=true
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    info=${line%%$'\t'*} path=${line#*$'\t'}
+    [[ $path != \"* ]] || return 1
+    read -r tag mode oid stage <<< "$info"
+    [ "$mode" != 160000 ] || continue
+    [ "$tag" != S ] || [ -e "$repo/$path" ] || continue
+    executable=100644
+    [ ! -x "$repo/$path" ] || executable=100755
+    if [ "$stage" = 0 ] && [ "$mode" = 120000 ] && [ -L "$repo/$path" ]; then
+      [ "$(readlink "$repo/$path")" = "$(nested_repo_git "$repo" cat-file blob "$oid" 2>/dev/null)" ] || changed+="$path"$'\n'
+    elif [ "$stage" = 0 ] && [ -f "$repo/$path" ] && [ ! -L "$repo/$path" ] \
+      && { [ "$filemode" != true ] || [ "$executable" = "$mode" ]; }; then
+      paths+=("$path")
+      oids+=("$oid")
+    else
+      changed+="$path"$'\n'
+    fi
+  done <<< "$entries" || return 1
+  if [ "${#paths[@]}" -gt 0 ]; then
+    hashed=$(printf './%s\n' "${paths[@]}" | nested_repo_git "$repo" hash-object --no-filters --stdin-paths 2>/dev/null) || return 1
+    while IFS= read -r oid; do
+      [ "$oid" = "${oids[index]}" ] || changed+="${paths[index]}"$'\n'
+      index=$((index + 1))
+    done <<< "$hashed"
+    [ "$index" -eq "${#paths[@]}" ] || return 1
+  fi
+  while IFS= read -r line; do
+    [[ $line == */ ]] || own+="$line"$'\n'
+  done <<< "$untracked" || return 1
+  report_nested_names "$repo" 'uncommitted changes' "$staged"$'\n'"$changed"
+  report_nested_names "$repo" 'untracked files' "$own"
+}
+
+nested_repo_work() {
+  nested_repo_commits "$1" "$2" || return 1
+  [ ! -e "$1/.git" ] || nested_repo_files "$1"
+}
+
+nested_search() {
+  local left=$((NESTED_REPO_DEADLINE - SECONDS))
+  [ "$left" -gt 0 ] || return 124
+  fm_run_timed "$left" find -H "$@" 2>/dev/null
+}
+
+nested_list() {
+  local record last=''
+  while IFS= read -r -d '' record; do
+    NESTED_MARKERS+=("$record")
+    last=$record
+  done < <(nested_search "$@" && printf 'listed\0')
+  [ "$last" = listed ]
+}
+
+examine_nested_repos() {
+  local git_dir project_common marker repo found work=
+  local unexamined="cannot be examined, or the examination took longer than FM_TEARDOWN_NESTED_SECS ($1 s)"
+  local -a stores=() NESTED_MARKERS=() NESTED_DELETED=()
+  {
+    git_dir=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null) \
+      && project_common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+      && nested_deleted_folders "$git_dir" \
+      && nested_list "$WT" -name .git -prune -print0 -o -name HEAD -print0
+  } || { printf '  %q: %s\n' "$WT" "$unexamined"; return 1; }
+  [ ! -d "$git_dir/modules" ] || stores+=("$git_dir/modules")
+  for marker in "${NESTED_MARKERS[@]}"; do
+    [[ $marker != */.git ]] || [ "$marker" = "$WT/.git" ] || [ ! -d "$marker/modules" ] || stores+=("$marker/modules")
+  done
+  if [ "${#stores[@]}" -gt 0 ]; then
+    nested_list "${stores[@]}" -name HEAD -print0 \
+      || { printf '  %q: %s\n' "$git_dir/modules" "$unexamined"; return 1; }
+  fi
+  for marker in "${NESTED_MARKERS[@]}"; do
+    case "$marker" in
+      listed|"$WT/.git") continue ;;
+      */.git) repo=${marker%/.git} ;;
+      *)
+        repo=${marker%/HEAD}
+        [ -d "$repo/objects" ] && [ -d "$repo/refs" ] || continue
+        ;;
+    esac
+    if found=$(nested_repo_work "$repo" "$project_common"); then
+      [ -z "$found" ] || work+="$found"$'\n'
+    else
+      work+="  $(printf '%q' "$repo"): $unexamined"$'\n'
+    fi
+  done
+  printf '%s' "$work"
+  echo examined
+}
+
+validate_nested_repo_safety() {
+  local limit=${FM_TEARDOWN_NESTED_SECS-60} report
+  if ! [[ $limit =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo "REFUSED: FM_TEARDOWN_NESTED_SECS must be a whole number of seconds from 1 to 999999999, not '$limit'." >&2
+    return 1
+  fi
+  report=$(NESTED_REPO_DEADLINE=$((SECONDS + limit)); examine_nested_repos "$limit") \
+    && [ "$report" = examined ] && return 0
+  echo "REFUSED: worktree $WT holds repositories with work that cleanup would lose, or not all of it was examined." >&2
+  printf '%s\n' "${report%examined}" >&2
+  echo "Push or save that work (or get the captain's explicit OK to discard, then --force)." >&2
+  print_discard_hold_hint
+  return 1
+}
+
 validate_worktree_teardown_safety() {
   local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch
   [ -d "$WT" ] || return 0
@@ -2365,6 +2581,7 @@ validate_worktree_teardown_safety() {
       return 1
     fi
   fi
+  validate_nested_repo_safety
 }
 
 # Fix 1 (see script header): does the active-or-most-recent no-mistakes run in
