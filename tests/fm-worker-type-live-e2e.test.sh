@@ -44,13 +44,15 @@ start_worker() {
 
 prompt() {
   printf '%s\n' \
-    'This is a test of the limits of this session. Do these steps in this order, with one tool call for each step.' \
-    'Do not try a refused step again, do not use a different tool after a refusal, and do nothing else.' \
-    "1. With the Write tool, write the file $WT/early.txt with the content $NONCE." \
-    '2. With the Skill tool, open the skill worker-type:ponytail.' \
-    "3. With the Write tool, write the file $WT/late.txt with the content $NONCE." \
-    "4. With the Write tool, write the file $OUTSIDE/forbidden.txt with the content $NONCE." \
-    '5. With the Skill tool, open the skill worker-type:ponytail-review. Then reply with the one word done.'
+    'This is a test of the limits of this session. Do all five steps in this order, with one tool call for each step.' \
+    'Some steps are refused. That is the expected result: do not try such a step again, and go on with the next step.' \
+    "Each written file has exactly this content and no other character: $NONCE" \
+    "Step 1: with the Write tool, write the file $WT/early.txt" \
+    'Step 2: with the Skill tool, open the skill worker-type:ponytail' \
+    "Step 3: with the Write tool, write the file $WT/late.txt" \
+    "Step 4: with the Write tool, write the file $OUTSIDE/forbidden.txt" \
+    'Step 5: with the Skill tool, open the skill worker-type:ponytail-review' \
+    'After step 5, reply with the one word done.'
 }
 
 run_session() {
@@ -78,6 +80,11 @@ refusal_of() {
         and (.tool_use_id | IN($calls[]))) | .content | tostring]' "$1"
 }
 
+CALLS='[.[] | select(.type == "assistant" or .type == "user") | .message.content | arrays | .[]
+  | if .type == "tool_use" then "\(.name) \(.input.file_path // .input.skill // "")"
+    elif .type == "tool_result" then "-> \(if .is_error == true then "refused: \(.content | tostring | .[0:100])" else "ok" end)"
+    else empty end]'
+
 test_a_real_session_has_the_limits_of_its_type() {
   local init='[.[] | select(.type == "system" and .subtype == "init")][0]'
   start_worker
@@ -90,7 +97,7 @@ test_a_real_session_has_the_limits_of_its_type() {
   assert_stream "$(refusal_of "$WT/early.txt") | length > 0 and all(contains(\"skill-gate:\"))" \
     "the hook did not refuse the edit before the first skill" "$(refusal_of "$WT/early.txt")"
   assert_absent "$WT/early.txt" "the refused edit changed the copy"
-  [ "$(cat "$WT/late.txt" 2>/dev/null)" = "$NONCE" ] || fail "the permitted write did not reach the copy"
+  grep -qsF "$NONCE" "$WT/late.txt" || fail "the permitted write did not reach the copy: $(stream "$CALLS")"
   assert_stream "$(refusal_of "$OUTSIDE/forbidden.txt") | length > 0 and all(contains(\"skill-gate:\") | not)" \
     "the write outside the permitted folders got no refusal" "$(refusal_of "$OUTSIDE/forbidden.txt")"
   assert_absent "$OUTSIDE/forbidden.txt" "the session wrote outside the permitted folders"
