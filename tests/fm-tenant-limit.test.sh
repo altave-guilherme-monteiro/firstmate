@@ -113,9 +113,9 @@ test_starts_are_refused() {
 }
 
 test_the_record_keeps_the_tenant() {
-  local out rc
-  needs_a_worker_start || return 0
+  local out rc ROOT=$ROOT
   new_case recorded
+  ROOT=$(code_without_the_refusal)
   write_tenants
   out=$(spawn_ship tenant-kept --tenant personal); rc=$?
   expect_code 0 "$rc" "a permitted start should succeed: $out"
@@ -151,14 +151,14 @@ check_task() {
 
 OPEN_ROUTE="no session starts in the tenant limit"
 
-limit_starts_workers() {
-  check_task direct-PR "" > /dev/null
-}
-
-needs_a_worker_start() {
-  limit_starts_workers && return 0
-  echo "skip: ${FUNCNAME[1]}: it needs the start of a worker in the limit, which is refused at this time"
-  return 1
+code_without_the_refusal() {
+  local code="$CASE/code-unrefused"
+  mkdir -p "$code"
+  cp -R "$ROOT/bin" "$ROOT/.agents" "$code/"
+  git -C "$code" init -q
+  git -C "$code" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m code
+  sed -e 's/^    refuse_open_route(options.tenant)$/    return 0/' "$ROOT/bin/fm-tenant-limit.py" > "$code/bin/fm-tenant-limit.py"
+  printf '%s' "$code"
 }
 
 test_no_session_starts_while_a_route_is_open() {
@@ -178,17 +178,17 @@ test_no_session_starts_while_a_route_is_open() {
 }
 
 test_a_limited_worker_gets_the_git_rules() {
-  local out record rule
-  if needs_a_worker_start; then
-    new_case git-rules
-    write_tenants
-    out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
-    record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
-    for rule in 'Do not delete a branch or a tag' 'git fetch --prune' "rm -f \"\$(git rev-parse --git-path CHERRY_PICK_HEAD)\"" \
-      'git rev-parse --git-path rebase-merge' 'packed-refs.lock' 'git push origin HEAD:refs/heads/' 'git submodule'; do
-      assert_grep "$rule" "$record" "the rules do not name: $rule"
-    done
-  fi
+  local out record rule ROOT=$ROOT code=$ROOT
+  new_case git-rules
+  ROOT=$(code_without_the_refusal)
+  write_tenants
+  out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
+  record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
+  for rule in 'Do not delete a branch or a tag' 'git fetch --prune' "rm -f \"\$(git rev-parse --git-path CHERRY_PICK_HEAD)\"" \
+    'git rev-parse --git-path rebase-merge' 'packed-refs.lock' 'git push origin HEAD:refs/heads/' 'git submodule'; do
+    assert_grep "$rule" "$record" "the rules do not name: $rule"
+  done
+  ROOT=$code
   new_case no-git-rules
   out=$(spawn_ship plain-task) || fail "a start without the limit should succeed: $out"
   ! grep -rq 'Tenant limit: Git rules' "$HOME_DIR/state" || fail "a session without the limit must not get the rules"
@@ -224,7 +224,8 @@ test_a_copy_with_its_own_git_folder_is_refused_in_the_limit() {
   printf 'agents\n' > "$home/AGENTS.md"
   printf 'charter\n' > "$home/data/charter.md"
   : > "$CASE/launch.log"
-  limit_starts_workers || needle=$OPEN_ROUTE
+  local ROOT=$ROOT
+  ROOT=$(code_without_the_refusal)
   out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" FM_SKIP_SECONDMATE_SYNC=1 \
     fm_test_run_spawn "$HOME_DIR" "$home" "$FAKEBIN" "$id" "$home" --secondmate 2>&1) \
     && fail "a Scrum Master home with its own .git folder must be refused"
@@ -506,6 +507,7 @@ test_the_limit_mounts_the_record_of_its_task_only() {
 test_a_limited_worker_sends_its_result() {
   local out head
   prepare_limited message
+  cp -L "$(command -v jq)" "$FAKEBIN/jq"
   git init -q --bare "$CASE/origin.git"
   git -C "$WT" remote add origin "$CASE/origin.git"
   git -C "$WT" push -q origin HEAD
@@ -539,16 +541,27 @@ test_the_terminal_is_separate() {
   pass "the session has its own terminal"
 }
 
+run_wrapped() {
+  local command=$1 id=$2 scratch=${3:-$CASE/scratch} launch=${4:-$CASE/launch-$LONG_NAME} wrapped
+  mkdir -p "$scratch" "$launch"
+  wrapped=$(bash -c 'shell_quote() { printf "%q" "$1"; }; . "$1/bin/fm-tenant-lib.sh"; shift; fm_tenant_wrap "$@"' _ "$ROOT" \
+    "$command" "$HOME_DIR/config" personal claude ship "$id" "$HOME_DIR/state" "$HOME_DIR/data" "$WT" "$ROOT" \
+    "$scratch" "$launch" "$HOME_DIR/state/$id.git-hooks" "$HOME_DIR/state/$id.claude-settings.json" "$HOME_DIR/config/machine-guard")
+  env -u TMUX PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" bash -c "$wrapped" < /dev/null 2>&1
+}
+
 guard_in_session() {
   local id=$1
-  spawn_ship "$id" --tenant personal > "$CASE/spawn.log" || fail "the start should succeed: $(cat "$CASE/spawn.log")"
+  mv "$HOME_DIR/config/tenants" "$CASE/tenants"
+  spawn_ship "$id" > "$CASE/spawn.log" || fail "the start should succeed: $(cat "$CASE/spawn.log")"
+  mv "$CASE/tenants" "$HOME_DIR/config/tenants"
   cat > "$FAKEBIN/claude" <<'AGENT'
 #!/usr/bin/env bash
 hook=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' .claude/settings.local.json)
 printf '{"tool_input":{"command":"heavy-suite"}}' | sh -c "$hook" 2>&1
 echo "guard-exit=$?"
 AGENT
-  env -u TMUX PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" bash -c "$(cat "$CASE/launch.log")" < /dev/null 2>&1
+  run_wrapped "$(cat "$CASE/launch.log")" "$id" "/tmp/fm-$id/gotmp" "$(grep -o "/tmp/fm-$id+[0-9a-f]*" "$CASE/launch.log" | head -1)"
 }
 
 prepare_guarded() {
@@ -561,7 +574,7 @@ prepare_guarded() {
 
 assert_refused_in_session() {
   local out
-  out=$(guard_in_session "$1")
+  out=$(run_wrapped "echo guard-exit" "$1")
   assert_contains "$out" "$2 is a symbolic link" "the start must be refused: $out"
   assert_contains "$out" "Use the real path" "the refusal should say what to do"
   assert_not_contains "$out" guard-exit "no command may run in a refused start"
@@ -569,7 +582,6 @@ assert_refused_in_session() {
 
 test_the_guard_refuses_with_a_regular_file() {
   local out
-  needs_a_worker_start || return 0
   prepare_guarded guard-regular
   out=$(guard_in_session guard-regular)
   assert_contains "$out" "guard-exit=2" "a heavy command must be refused: $out"
@@ -578,7 +590,6 @@ test_the_guard_refuses_with_a_regular_file() {
 }
 
 test_a_linked_guard_file_is_refused() {
-  needs_a_worker_start || return 0
   prepare_guarded guard-file
   mv "$HOME_DIR/config/machine-guard" "$CASE/guard-target"
   ln -s "$CASE/guard-target" "$HOME_DIR/config/machine-guard"
@@ -613,7 +624,6 @@ test_a_link_in_a_parent_folder_is_refused() {
   mv "$HOME_DIR/config" "$CASE/config-target"
   ln -s "$CASE/config-target" "$HOME_DIR/config"
   assert_refused tenant-parent "$HOME_DIR/config is a symbolic link" --tenant personal
-  needs_a_worker_start || return 0
   prepare_guarded parent-data
   mv "$HOME_DIR/data" "$CASE/data-target"
   ln -s "$CASE/data-target" "$HOME_DIR/data"
@@ -623,7 +633,6 @@ test_a_link_in_a_parent_folder_is_refused() {
 
 test_linked_code_is_refused() {
   local ROOT=$ROOT
-  needs_a_worker_start || return 0
   prepare_guarded guard-code
   : > "$HOME_DIR/config/keep-ai-trailers"
   ln -s "$ROOT" "$CASE/code-link"
@@ -716,10 +725,10 @@ test_the_limit_closes_the_routes_to_outside() {
     echo x > \$path || echo kept:\$path
   done
   mv $common/objects/info $common/objects/moved || echo info-kept
+  git -C $WT commit -q --allow-empty -m one && echo committed
   mkdir -p $common/logs/refs/heads
   ln -sfn $CASE/work/credential $common/logs/refs/heads/evil
-  ln -sfn $CASE/work/credential $own/logs/HEAD
-  git -C $WT commit -q --allow-empty -m one && echo committed")
+  ln -sfn $CASE/work/credential $own/logs/HEAD")
   for path in "$common/objects/info/alternates" "$common/objects/info/http-alternates" "$common/refs/replace/x" \
     "$own/commondir" "$own/gitdir"; do
     assert_contains "$out" "kept:$path" "this route must stay closed: $out"
@@ -760,7 +769,7 @@ test_normal_git_work_runs_in_the_limit() {
   prepare_limited git-work
   remote="$CASE/scratch/origin.git"
   git init -q --bare "$remote"
-  git -C "$WT" remote add origin "$remote"
+  git -C "$WT" remote set-url origin "$remote"
   git -C "$WT" push -q origin HEAD:refs/heads/base
   git clone -q -b base "$remote" "$CASE/upstream"
   git -C "$CASE/upstream" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m upstream
