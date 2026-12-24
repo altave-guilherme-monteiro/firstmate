@@ -39,6 +39,7 @@ MIN_STEM_LETTERS = 4
 MIN_REASON_WORDS = 3
 READ_ATTEMPTS = 3
 SEARCH_LIMIT = 6
+OLD_FOLDERS = frozenset({"facts", "decisions"})
 SEARCH_WORD = re.compile(r"[a-z0-9]{4,}")
 KEY_SEGMENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 STOP_WORDS = frozenset(
@@ -1322,7 +1323,10 @@ def note_keys(root: Path, name: str) -> Iterator[str]:
 def note_counts(root: Path, name: str, words: set[str]) -> dict[str, int]:
     counts = {}
     for key in note_keys(root, name):
-        searched = f"{key}\n{(root / f'{key}.md').read_text(encoding='utf-8', errors='replace')}".lower()
+        lines = (root / f"{key}.md").read_text(encoding="utf-8", errors="replace").split("\n")
+        if key.split("/")[1] in OLD_FOLDERS:
+            lines = [line for line, shown in zip(lines, masked(lines)) if line == shown]
+        searched = "\n".join([key, *lines]).lower()
         counts[key] = sum(word in searched for word in words)
     return counts
 

@@ -83,8 +83,8 @@ Usage:
   fm-context.sh search <work|personal> <text>
       Print at most six keys of the folder of the tenant: the notes and current
       claims with the most words of the text, then by key. A note counts the
-      words of four or more letters or digits, also inside a longer word. A
-      claim matches as in find, and only in the tenant of scope=. Exit 3 when
+      words of four or more letters or digits, also inside a longer word, but
+      not in a line that get masks. A claim matches as in find, and only in the tenant of scope=. Exit 3 when
       there is no store or no folder of the tenant.
   fm-context.sh brief <tenant>/<subject> [limit=<tokens>]
       Print one line for each current claim of the subject, the disputed
@@ -140,6 +140,11 @@ die() {
   exit 1
 }
 
+no_store() {
+  printf 'fm-context: %s\n' "$*" >&2
+  exit "$NO_STORE_STATUS"
+}
+
 usage_error() {
   usage >&2
   exit 2
@@ -149,7 +154,7 @@ load_config() {
   local tenant=${1:-} line top own=""
   STORE=""
   SCOPE=""
-  [ -f "$CONFIG_FILE" ] || die "no store is configured: $CONFIG_FILE does not exist"
+  [ -f "$CONFIG_FILE" ] || no_store "no store is configured: $CONFIG_FILE does not exist"
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       ''|'#'*) ;;
@@ -160,10 +165,7 @@ load_config() {
     esac
   done < "$CONFIG_FILE"
   [ -z "$own" ] || STORE=$own
-  if [ -z "$STORE" ]; then
-    printf 'fm-context: no path= line in %s\n' "$CONFIG_FILE" >&2
-    exit "$NO_STORE_STATUS"
-  fi
+  [ -n "$STORE" ] || no_store "no path= line in $CONFIG_FILE"
   case "$STORE" in /*) ;; *) die "the store path must be absolute: $STORE" ;; esac
   [ -d "$STORE" ] || die "the store path is not a directory: $STORE"
   STORE=$(cd "$STORE" && pwd -P) || die "cannot open the store"

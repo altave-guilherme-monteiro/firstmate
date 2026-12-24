@@ -345,7 +345,34 @@ test_search_gives_claims_as_find_does() {
   pass "search gives current claims, and only of the tenant of scope="
 }
 
+test_search_without_a_store_file_has_its_own_status() {
+  local out rc
+  new_world search-unconfigured
+  rm "$HOME_DIR/config/context-store"
+  out=$(context search work packer 2>&1)
+  rc=$?
+  expect_code 3 "$rc" "search without a store file"
+  assert_contains "$out" "config/context-store" "the message names the file"
+  pass "search without a store file has its own status"
+}
+
+test_search_counts_no_word_of_a_hidden_line() {
+  local out value
+  new_world search-hidden
+  value=$(printf 'kq%05dzm77' "$RANDOM")
+  mkdir -p "$STORE/work/facts"
+  printf '%s\n' --- 'source: seed' --- 'the giraffe' "zebraword password: $value" > "$STORE/work/facts/old.md"
+  assert_contains "$(context get work/facts/old)" "possible secret" "get must mask the line"
+  out=$(context search work giraffe) || fail "search failed"
+  [ "$out" = work/facts/old ] || fail "a shown line must count: $out"
+  out=$(context search work zebraword) || fail "search failed"
+  [ -z "$out" ] || fail "a hidden line must count no word: $out"
+  pass "search counts no word of a line that get masks"
+}
+
 fm_test_run \
+  test_search_without_a_store_file_has_its_own_status \
+  test_search_counts_no_word_of_a_hidden_line \
   test_search_gives_the_six_best_keys \
   test_search_has_its_own_status_without_a_folder \
   test_search_reads_the_store_of_the_tenant \
