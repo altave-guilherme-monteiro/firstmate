@@ -96,6 +96,46 @@ ADDED_SECRETS = tuple(
         r"""\bauthorization\s*[:=]\s*["']?(?:(?:bearer|basic|token)\s+)?(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}""",
     )
 )
+def strong_value(length: int) -> str:
+    return rf"""["'`]?(?=[^\s"'`,]*\d)(?=[^\s"'`,]*[a-z])(?![^\s]*/)[^\s"'`,]{{{length},}}"""
+
+
+SHORT_STRONG = strong_value(6)
+LONG_STRONG = strong_value(8)
+OTHER_NAMES = secret_name(r"passcode|psk|palavra[ -]passe|chave de acesso|credenciais|contrasena")
+NUMBERED_NAMES = r"(?<![a-z0-9])(?:password|passwd|senha|secret|token)\d{1,2}"
+GAP = r"[^\S\n]+"
+LINE_START = r"^[^\S\n]*(?:[-+>][^\S\n]*)?"
+LINE_END = r"[^\S\n]*$"
+NOT_A_PIN_NAME = r"""(?!["'`]?gpio ?\d)"""
+FOLLOW_UP_SECRETS = tuple(
+    re.compile(pattern, re.MULTILINE)
+    for pattern in (
+        OTHER_NAMES + SECRET_OWNER + NAME_NOTE + SIGN + r"\s*" + VALUE_WITH_DIGIT,
+        NUMBERED_NAMES + SIGN + r"\s*" + VALUE_WITH_DIGIT,
+        SIGNED_NAMES + SECRET_OWNER + NAME_NOTE + r"\s*(?::=|=>)\s*" + VALUE_WITH_DIGIT,
+        LINE_START + ANY_NAME + rf"[^\S\n]*(?:\|[^\S\n]*{NOT_A_PIN_NAME}{VALUE_WITH_DIGIT}|[-,]{GAP}{SHORT_STRONG})"
+        + LINE_END,
+        r"\bprivate[ _-]?key" + SIGN + r"\s*" + LONG_STRONG,
+        rf"\bpwd{GAP}is{GAP}{SHORT_STRONG}",
+        LINE_START + rf"pwd{GAP}{SHORT_STRONG}{LINE_END}",
+        SIGNED_NAMES + rf"{GAP}(?:is|e){GAP}(?:now|agora){GAP}{SHORT_STRONG}",
+        rf"\blogin[^\S\n]*[:=][^\S\n]*[\w.@-]+{GAP}/{GAP}{LONG_STRONG}",
+        rf"""\bcurl\b[^\n]{{0,200}}?{GAP}(?:-u|--user)(?:{GAP}|=)?["']?[\w.@-]+:(?!\$){VALUE_WITH_DIGIT}""",
+        rf"""\bsshpass{GAP}-p[^\S\n]*["']?(?![$<]){VALUE_WITH_DIGIT}""",
+        rf"\bidentified{GAP}by{GAP}'(?=[^'\s]*\d)[^'\s]{{4,}}'",
+        rf"\bbearer{GAP}(?=[\w.~+/=-]*\d)(?=[\w.~+/=-]*[a-z])[\w.~+/=-]{{8,}}",
+        r"\botp[^\S\n]*[:=][^\S\n]*\d{6,8}\b",
+    )
+)
+MARKED_SECRETS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        rf"(?:\*\*|<b>|<strong>){ANY_NAME}(?:\*\*|</b>|</strong>)[^\S\n]*:?[^\S\n]*{NOT_A_PIN_NAME}{VALUE_WITH_DIGIT}",
+        r"<(?:password|passwd|senha|secret|token|pin)>(?=[^<\s]*\d)[^<\s]{4,}<",
+    )
+)
+INVISIBLE_OR_ESCAPE = re.compile(r"""[\u200b-\u200d\u2060\ufeff]|\\(?=["'])""")
 NO_VALUE = r"(?:none|null|nil|nada|nenhuma?)"
 TIME_UNIT = r"(?:second|minute|hour|day|week|month|year|segundo|minuto|hora|dia|semana|mes|ano)"
 CLOSING_SIGNS = r"""(?:[^\S\n]|["'`)\]}.;,|*_])*$"""
@@ -330,9 +370,10 @@ def matched_lines(patterns: Sequence[re.Pattern[str]], text: str) -> Iterator[in
 
 
 def slash_lines(text: str) -> Iterator[int]:
-    for match in VALUE_WITH_SLASH.finditer(without_accents(text)):
+    plain = without_accents(text)
+    for match in VALUE_WITH_SLASH.finditer(plain):
         if all(re.search(kind, match[1]) for kind in SECRET_CHARACTER_KINDS):
-            yield from lines_of(match, without_accents(text))
+            yield from lines_of(match, plain)
 
 
 def value_lines(rows: Sequence[str]) -> Iterator[int]:
@@ -360,21 +401,28 @@ def column_lines(rows: Sequence[str]) -> Iterator[int]:
             yield index
 
 
-def named_lines(lines: Sequence[str]) -> frozenset[int]:
-    numbers = [number for number, line in enumerate(lines) if line.strip()]
-    text = SPACE_RUN.sub(" ", "\n".join(lines[number] for number in numbers))
+def secret_lines(text: str) -> Iterator[int]:
     written = without_normal_values(fold(text))
     meant = without_normal_values(DECORATION.sub("", fold(CAMEL_JOINT.sub(" ", text))))
     rows = meant.split("\n")
-    found = chain(
+    return chain(
         matched_lines(NAMED_SECRETS, written),
         matched_lines(ADDED_SECRETS, meant),
+        matched_lines(FOLLOW_UP_SECRETS, written),
+        matched_lines(FOLLOW_UP_SECRETS, meant),
+        matched_lines(MARKED_SECRETS, written),
         slash_lines(text),
         slash_lines(DECORATION.sub("", text)),
         value_lines(rows),
         column_lines(rows),
     )
-    return frozenset(numbers[number] for number in found)
+
+
+def named_lines(lines: Sequence[str]) -> frozenset[int]:
+    numbers = [number for number, line in enumerate(lines) if line.strip()]
+    text = SPACE_RUN.sub(" ", "\n".join(lines[number] for number in numbers))
+    variants = {text, INVISIBLE_OR_ESCAPE.sub("", text)}
+    return frozenset(numbers[number] for variant in variants for number in secret_lines(variant))
 
 
 def raw_secret(line: str) -> Optional[str]:

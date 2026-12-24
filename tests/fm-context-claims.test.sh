@@ -426,13 +426,18 @@ test_add_refuses_a_possible_secret() {
   for name in DB_PASSWORD PASSWORD_PROD APP_SECRET_KEY api_token senha; do
     refuses_secret "name $name" "$word" origin=user "claim=The demo sets $name=$word in the file."
   done
-  pin=$(random_text 6 "$digits")
+  pin=$(random_text 4 "$digits")
   refuses_secret "PIN with is" "$pin" origin=user "claim=The PIN of the packer is $pin now."
   long=$(random_text 16 "$lower")
   refuses_secret "long value after a colon" "$long" origin=user "claim=The registry password: $long is in use."
   ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMP_ROOT/throwaway-key" || fail "cannot make a throwaway key"
   header=$(head -n 1 "$TMP_ROOT/throwaway-key")
   refuses_secret "private key" "BEGIN" origin=user "claim=The file starts with $header today."
+  for index in PEM PKCS8; do
+    ssh-keygen -q -t rsa -b 2048 -m "$index" -N '' -C '' -f "$TMP_ROOT/key-$index" || fail "cannot make a $index key"
+    header=$(head -n 1 "$TMP_ROOT/key-$index")
+    refuses_secret "private key in $index form" "BEGIN" origin=user "claim=The file starts with $header today."
+  done
   for token in "AKIA$(random_text 16 "$upper")" "ghp_$(random_text 36 "$lower")" \
     "github_pat_$(random_text 30 "$lower")" "glpat-$(random_text 20 "$lower")" "xoxb-$(random_text 12 "$digits")" \
     "sk-$(random_text 24 "$lower")" "AIza$(random_text 35 "$lower")" \
@@ -1111,6 +1116,57 @@ test_add_refuses_the_forms_of_the_review() {
   pass "add refuses each form that the review names"
 }
 
+test_add_refuses_the_forms_of_the_second_review() {
+  local value claim code digits=0123456789
+  value="kq$(random_text 5 "$digits")zm77"
+  code=$(random_text 6 "$digits")
+  new_world secret-second-review
+  for claim in $':\npassword | '"$value" $':\npassword - '"$value" $':\n- password, '"$value" \
+    " **Password** $value" " <b>Password</b>: $value" " <password>$value</password>" \
+    " {\\\"password\\\": \\\"$value\\\"}" " password := $value" " password => $value" \
+    " password1: $value" " private key: $value" " pwd is $value" $':\npwd '"$value" \
+    " passcode: $value" " psk: $value" " palavra-passe: $value" " chave de acesso: $value" \
+    " credenciais: $value" " contraseña: $value" " login: root / $value" " password is now $value" \
+    " pa"$'\xe2\x80\x8b'"ssword: $value"; do
+    refuses_secret "second review: ${claim%%"$value"*}" "$value" origin=user "claim=The demo sets$claim"
+  done
+  refuses_secret "one-time code" "$code" origin=user "claim=The demo sends otp: $code to the phone."
+  pass "add refuses each simple form that the second review names"
+}
+
+test_add_accepts_normal_text_beside_the_new_forms() {
+  local claim
+  new_world secret-second-normal
+  for claim in 'The demo keeps a password - ask the owner.' 'Each model has a limit of tokens: 200000 in total.' \
+    'The demo uses login: SSO / OAuth for each person.' 'The login page shows curl -u demo:PASSWORD as an example.' \
+    'The host opens with sshpass -p <password> in the manual.' 'The bearer of the card pays 2000 each day.' \
+    'The otp: 6 digits arrive by mail.' 'The value psk: ask the owner of the network.' \
+    'The command pwd is a part of each shell.' 'The private key: stored in the vault of the team.'; do
+    context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" >/dev/null || fail "normal text: $claim"
+  done
+  pass "add accepts normal text beside the new forms"
+}
+
+test_add_ends_fast_on_many_values_with_a_slash() {
+  local claim line='password Kq/77zm' started
+  new_world secret-slashes
+  claim="The demo sets"$'\n'"$(repeat "$line"$'\n' 6000)"
+  started=$SECONDS
+  refuses "possible secret" "many values with a slash" add "$SUBJECT" kind=fact how=told origin=user "claim=$claim"
+  [ $((SECONDS - started)) -lt 20 ] || fail "many values with a slash take $((SECONDS - started)) seconds"
+  pass "add ends fast on many values with a slash"
+}
+
+test_add_refuses_a_command_with_a_password() {
+  local value claim
+  value="kq$(random_text 5 0123456789)zm77"
+  new_world secret-commands
+  for claim in "curl -u root:$value host" "sshpass -p $value ssh host" "IDENTIFIED BY '$value'" "bearer $value"; do
+    refuses_secret "command: ${claim%%"$value"*}" "$value" origin=user "claim=The demo runs $claim"
+  done
+  pass "add refuses a command that holds a password"
+}
+
 test_add_ends_fast_on_a_long_run_of_spaces() {
   local spaces claim started
   new_world secret-spaces
@@ -1128,6 +1184,10 @@ fm_test_run \
   test_add_refuses_a_value_after_a_word_for_no_value \
   test_add_refuses_the_forms_of_the_review \
   test_add_ends_fast_on_a_long_run_of_spaces \
+  test_add_refuses_the_forms_of_the_second_review \
+  test_add_refuses_a_command_with_a_password \
+  test_add_accepts_normal_text_beside_the_new_forms \
+  test_add_ends_fast_on_many_values_with_a_slash \
   test_replace_into_a_duplicate_keeps_the_closing_evidence \
   test_replace_refuses_an_end_before_the_start \
   test_find_counts_its_last_line_in_the_limit \

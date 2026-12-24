@@ -298,6 +298,8 @@ The script applies the secret rule to the claim, the origin, the note, and each 
 The rule also finds a value in a table row, in a table column below its name, in JSON with quotation marks, and in an `Authorization` header.
 It finds a value after a bold name, a camel case name such as `dbPassword`, or a short name such as `pwd` or `pass`.
 It finds a value on the line after a name or a heading.
+It finds a value after more names, such as `passcode`, `psk`, `credenciais`, or `contraseña`.
+It finds a password in a `curl -u`, `sshpass -p`, or `IDENTIFIED BY` command, and a value after `bearer` or `otp`.
 A word for no value such as `none` is not a value when the line ends after it.
 The same is true for a `GPIO` pin name after `pin`, and for a number per unit of time after `token`.
 
@@ -307,6 +309,33 @@ It does not find a password that is a usual word. See [Measurements](#measuremen
 The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
 It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.
+
+**Known forms that the secret rule does not find:**
+
+| Form | Why it stays |
+|---|---|
+| A table row without a heading row, with the name, a second cell, and then the value | The second cell can describe the password, for example its hash algorithm. |
+| A value after `tokens` | A normal note gives a number of tokens or a model name there. |
+| A value after `chave` | `chave` is also the key of a map or of a database. |
+| A PIN with 3 digits, or a value with 3 characters | It is too short to tell from a count or a board pin. |
+| A value after `in` or `see`, or on the line after such words | The words give the place of the secret. |
+| A password that is a usual word | It is normal text. |
+| A value with `/` without a small letter, a capital letter, and a digit | It is a path. |
+
+**Normal text that the rule also refuses, since these forms were added.** Each needs a digit after the name:
+
+- A line with only a name, then `-` or `,`, then a word of letters and digits, for example the name of a hash algorithm.
+- A line with only a name, `|`, and a number or a date.
+- A name that ends in a number, such as `token2`, then `:` or `=` and a number.
+- A name, then `=>` or `:=`, and a value with a digit.
+- A new name, such as `psk`, `passcode`, or `credenciais`, then `:` and a value with a digit.
+- `private key` and `:` before a key type with 8 characters or more.
+- `pwd is` or `is now` before a word of letters and digits.
+- `login:`, a user, ` / `, and a word of letters and digits with 8 characters or more.
+- A `curl -u`, `sshpass -p`, or `IDENTIFIED BY` example with a digit in the password.
+- `bearer` before a word of letters and digits with 8 characters or more, such as `oauth2.0`.
+- `otp:` and a number with 6 to 8 digits.
+- A bold name before a number, without a sign.
 
 A planned change is its own claim, for example "The move to version 5.0 is planned for 2027-06-01." `review_by` can have the same date.
 These rules apply to a write. A read examines only the form, so a later stricter rule does not damage old claims.
