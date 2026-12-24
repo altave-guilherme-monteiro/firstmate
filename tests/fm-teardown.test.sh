@@ -6295,7 +6295,7 @@ test_an_examination_over_the_time_limit_refuses() {
 test_a_limit_that_is_not_a_number_from_1_refuses() {
   local case_dir value rc=0
   case_dir=$(make_nested_case bad-limit ignored)
-  for value in 0 '' 08 -1 +5 5s; do
+  for value in 0 '' 08 -1 +5 5s 1000000000 99999999999999999999; do
     rc=0
     FM_TEARDOWN_NESTED_SECS=$value run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
     { [ "$rc" -eq 1 ] && grep -q 'REFUSED: FM_TEARDOWN_NESTED_SECS' "$case_dir/stderr"; } \
@@ -6393,6 +6393,70 @@ test_the_refusal_names_the_kind_of_commit() {
   pass "the refusal says if the commit is in a stash, on another branch, or detached"
 }
 
+test_a_line_break_in_a_path_does_not_hide_a_repository() {
+  local label case_dir path shown rc
+  for label in inside at-end below stored clone; do
+    case_dir=$(make_nested_case "break-$label" ignored)
+    case "$label" in
+      inside) path="$case_dir/wt/vendor/od"$'\n'"d.git" ;;
+      at-end) path="$case_dir/wt/vendor/end.git"$'\n' ;;
+      below) path="$case_dir/wt/vendor/fol"$'\n'"der/bare.git" ;;
+      stored) path="$(git -C "$case_dir/wt" rev-parse --absolute-git-dir)/modules/od"$'\n'"d" ;;
+      clone) path="$case_dir/wt/vendor/cl"$'\n'"one" ;;
+    esac
+    mkdir -p "${path%/*}"
+    if [ "$label" = clone ]; then
+      git clone -q "$case_dir/inner.git" "$path"
+      printf 'marker-content\n' >> "$path/inner.txt"
+      git -C "$path" commit -q -am local
+    else
+      git init -q --bare "$path"
+      printf 'marker-content\n' >> "$case_dir/inner-seed/inner.txt"
+      git -C "$case_dir/inner-seed" commit -q -am local
+      git -C "$case_dir/inner-seed" push -q "$path" HEAD:refs/heads/only
+    fi
+    printf -v shown '%q' "$path"
+    rc=0
+    run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    { [ "$rc" -eq 1 ] && grep -qF -- "$shown: commits on no remote" "$case_dir/stderr"; } \
+      || fail "inside-break-$label: cleanup did not refuse with the complete name (status $rc): $(cat "$case_dir/stderr")"
+  done
+  pass "a line break in a path does not hide a repository, and the refusal shows the complete name"
+}
+
+test_a_remote_in_a_folder_that_cleanup_deletes_does_not_save() {
+  local label case_dir wt inner aside
+  for label in task-temp state launch pool-slot; do
+    case_dir=$(make_nested_case "deleted-$label" ignored)
+    wt="$case_dir/wt"
+    case "$label" in
+      task-temp)
+        aside="$case_dir/tasktmp/aside.git"
+        printf 'tasktmp=%s\n' "$case_dir/tasktmp" >> "$case_dir/state/task-x1.meta"
+        ;;
+      state) aside="$case_dir/state/task-x1.inbox/aside.git" ;;
+      launch) aside="$(TMPDIR=/tmp fm_test_tmproot 'fm-task-x1+')/aside.git" ;;
+      pool-slot)
+        wt=$(move_case_to_pool_slot "$case_dir" 1)
+        write_meta "$case_dir" no-mistakes ship "$wt"
+        aside="$case_dir/pool/1/aside.git"
+        ;;
+    esac
+    inner="$wt/vendor/nested"
+    mkdir -p "${aside%/*}"
+    git init -q --bare "$aside"
+    printf 'marker-content\n' >> "$inner/inner.txt"
+    git -C "$inner" commit -q -am local
+    git -C "$inner" remote add aside "$aside"
+    git -C "$inner" push -q aside HEAD:refs/heads/only
+    git -C "$inner" fetch -q aside
+    { nested_refused "$case_dir" vendor/nested \
+      && grep -q 'vendor/nested: commits on no remote' "$case_dir/stderr"; } \
+      || fail "inside-deleted-$label: a remote in a folder that cleanup deletes saved the commit: $(cat "$case_dir/stderr")"
+  done
+  pass "a remote in a folder that cleanup deletes does not count as a remote"
+}
+
 inside_red=''
 run_inside_case() {
   ( "$@" ) || inside_red="$inside_red [$*]"
@@ -6414,6 +6478,8 @@ run_inside_case test_a_bare_repository_in_the_copy_refuses
 run_inside_case test_a_remote_inside_the_copy_does_not_save_a_commit
 run_inside_case test_a_removed_submodule_keeps_its_commit_examined
 run_inside_case test_the_refusal_names_the_kind_of_commit
+run_inside_case test_a_line_break_in_a_path_does_not_hide_a_repository
+run_inside_case test_a_remote_in_a_folder_that_cleanup_deletes_does_not_save
 [ -z "$inside_red" ] || fail "red cases for repositories inside the copy:$inside_red"
 
 test_teardown_preserves_opencode_busy_plugin_on_pool_return
