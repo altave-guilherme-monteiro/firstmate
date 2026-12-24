@@ -6284,9 +6284,113 @@ test_a_repository_that_cannot_be_examined_refuses() {
 test_an_examination_over_the_time_limit_refuses() {
   local case_dir
   case_dir=$(make_nested_case slow ignored)
-  FM_TEARDOWN_NESTED_SECS=0 nested_refused "$case_dir" vendor/nested \
-    || fail "inside-slow: cleanup did not refuse after the time limit: $(cat "$case_dir/stderr")"
+  rm -f "$case_dir/wt/vendor/nested/.git/index"
+  mkfifo "$case_dir/wt/vendor/nested/.git/index"
+  FM_TEARDOWN_NESTED_SECS=2 nested_refused "$case_dir" vendor/nested \
+    && grep -q FM_TEARDOWN_NESTED_SECS "$case_dir/stderr" \
+    || fail "inside-slow: cleanup did not refuse and name the setting: $(cat "$case_dir/stderr")"
   pass "an examination over the time limit refuses cleanup"
+}
+
+test_a_limit_that_is_not_a_number_from_1_refuses() {
+  local case_dir value rc=0
+  case_dir=$(make_nested_case bad-limit ignored)
+  for value in 0 '' 08 -1 +5 5s; do
+    rc=0
+    FM_TEARDOWN_NESTED_SECS=$value run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+    [ "$rc" -eq 1 ] && grep -q 'REFUSED: FM_TEARDOWN_NESTED_SECS' "$case_dir/stderr" \
+      || fail "inside-limit: the limit '$value' did not refuse (status $rc): $(cat "$case_dir/stderr")"
+  done
+  rc=0
+  FM_TEARDOWN_NESTED_SECS=30 run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "inside-limit: a correct limit blocked a clean copy: $(cat "$case_dir/stderr")"
+  pass "a time limit that is not a plain number from 1 up refuses and names the setting"
+}
+
+test_a_failed_report_tool_cannot_hide_work() {
+  local case_dir
+  case_dir=$(make_nested_case tool ignored)
+  nested_work "$case_dir" vendor/nested untracked
+  (
+    sort() { return 2; }
+    export -f sort
+    nested_refused "$case_dir" vendor/nested
+  ) || fail "inside-tool: a failed tool hid the work: $(cat "$case_dir/stderr")"
+  pass "a failed tool in the report does not hide work"
+}
+
+test_a_bare_repository_in_the_copy_refuses() {
+  local case_dir bare
+  case_dir=$(make_nested_case bare ignored)
+  bare="$case_dir/wt/vendor/bare.git"
+  git init -q --bare "$bare"
+  printf 'marker-content\n' >> "$case_dir/inner-seed/inner.txt"
+  git -C "$case_dir/inner-seed" commit -q -am local
+  git -C "$case_dir/inner-seed" push -q "$bare" HEAD:refs/heads/only
+  nested_refused "$case_dir" vendor/bare.git \
+    || fail "inside-bare: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  pass "a bare repository in the copy with a commit on no remote refuses cleanup"
+}
+
+test_a_remote_inside_the_copy_does_not_save_a_commit() {
+  local case_dir inner
+  case_dir=$(make_nested_case remote-inside ignored)
+  inner="$case_dir/wt/vendor/nested"
+  git init -q --bare "$case_dir/wt/vendor/bare.git"
+  git -C "$inner" remote add inside ../bare.git
+  nested_work "$case_dir" vendor/nested commit
+  git -C "$inner" push -q inside HEAD:refs/heads/only
+  git -C "$inner" fetch -q inside
+  nested_refused "$case_dir" vendor/nested \
+    && grep -q 'vendor/nested: commits on no remote' "$case_dir/stderr" \
+    || fail "inside-remote: a remote inside the copy saved the commit: $(cat "$case_dir/stderr")"
+  pass "a remote inside the copy does not count as a remote"
+}
+
+test_a_removed_submodule_keeps_its_commit_examined() {
+  local case_dir rc=0
+  case_dir=$(make_nested_case deinit submodule)
+  nested_work "$case_dir" sub commit
+  git -C "$case_dir/wt" submodule --quiet deinit -f sub
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  [ "$rc" -eq 1 ] && grep -q 'modules/sub: commits on no remote' "$case_dir/stderr" \
+    || fail "inside-deinit: cleanup did not refuse: $(cat "$case_dir/stderr")"
+  case_dir=$(make_nested_case deinit-clean submodule)
+  git -C "$case_dir/wt" submodule --quiet deinit -f sub
+  rc=0
+  run_teardown "$case_dir" > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 0 "$rc" "inside-deinit: a clean removed submodule blocked cleanup: $(cat "$case_dir/stderr")"
+  pass "the Git folder of a removed submodule is examined for its commits"
+}
+
+test_the_refusal_names_the_kind_of_commit() {
+  local kind case_dir inner expected
+  for kind in stash branch detached; do
+    case_dir=$(make_nested_case "kind-$kind" ignored)
+    inner="$case_dir/wt/vendor/nested"
+    case "$kind" in
+      stash)
+        expected='a stash'
+        printf 'marker-content\n' >> "$inner/inner.txt"
+        git -C "$inner" stash -q
+        ;;
+      branch)
+        expected='another branch'
+        git -C "$inner" switch -q -c other
+        nested_work "$case_dir" vendor/nested commit
+        git -C "$inner" switch -q main
+        ;;
+      detached)
+        expected='a detached commit'
+        git -C "$inner" switch -q --detach
+        nested_work "$case_dir" vendor/nested commit
+        ;;
+    esac
+    nested_refused "$case_dir" vendor/nested \
+      && grep -q "commits on no remote: $expected" "$case_dir/stderr" \
+      || fail "inside-kind-$kind: the refusal does not say $expected: $(cat "$case_dir/stderr")"
+  done
+  pass "the refusal says if the commit is in a stash, on another branch, or detached"
 }
 
 inside_red=''
@@ -6304,6 +6408,12 @@ run_inside_case test_a_deeper_repository_with_a_git_file_refuses
 run_inside_case test_the_examination_runs_no_command_of_a_nested_repository
 run_inside_case test_a_repository_that_cannot_be_examined_refuses
 run_inside_case test_an_examination_over_the_time_limit_refuses
+run_inside_case test_a_limit_that_is_not_a_number_from_1_refuses
+run_inside_case test_a_failed_report_tool_cannot_hide_work
+run_inside_case test_a_bare_repository_in_the_copy_refuses
+run_inside_case test_a_remote_inside_the_copy_does_not_save_a_commit
+run_inside_case test_a_removed_submodule_keeps_its_commit_examined
+run_inside_case test_the_refusal_names_the_kind_of_commit
 [ -z "$inside_red" ] || fail "red cases for repositories inside the copy:$inside_red"
 
 test_teardown_preserves_opencode_busy_plugin_on_pool_return
