@@ -2916,8 +2916,8 @@ registered_lead_homes() {
 }
 
 stale_lead_row() {
-  local lead=$1 items=$2 now=$3 log mtime
-  [ "$(printf '%s' "$items" | jq 'length')" -gt 0 ] || return 0
+  local lead=$1 now=$2 log mtime
+  [ "$(jq '.items | length')" -gt 0 ] || return 0
   log="$STATE/$lead.status"
   [ -f "$log" ] || return 0
   mtime=$(stat -c %Y "$log" 2>/dev/null || stat -f %m "$log" 2>/dev/null || echo "$now")
@@ -2957,10 +2957,11 @@ command_list() {
   [ -z "$since" ] || sub_since=(--decided-since "$since")
   items=$(home_items_json "$now" "$since")
   drift=$(home_drift_rows "$items" "$now" | jq -sc '.')
-  parts=$(jq -nc --argjson items "$items" --argjson drift "$drift" '{items:$items, drift:$drift, unread_homes:[]}')
+  parts=$(printf '%s\n' "$items" "$drift" | jq -sc '{items:.[0], drift:.[1], unread_homes:[]}')
   if ! home_readable; then
-    parts=$(jq -nc --argjson acc "$parts" --argjson part "$(unreadable_home_part "$FM_HOME")" '
-      {items:$acc.items, drift:($acc.drift + $part.drift), unread_homes:$part.unread_homes}')
+    parts=$(printf '%s\n' "$parts" "$(unreadable_home_part "$FM_HOME")" | jq -sc '
+      . as [$acc, $part]
+      | {items:$acc.items, drift:($acc.drift + $part.drift), unread_homes:$part.unread_homes}')
   fi
   homes=$(jq -nc --arg home "$FM_HOME" '[{id:"main", home:$home}]')
   if [ "$all" = 1 ]; then
@@ -2968,22 +2969,24 @@ command_list() {
       [ -n "$lead" ] || continue
       part=''
       if [ -d "$home" ]; then
-        homes=$(jq -nc --argjson homes "$homes" --arg lead "$lead" --arg home "$home" '$homes + [{id:$lead, home:$home}]')
+        homes=$(printf '%s' "$homes" | jq -c --arg lead "$lead" --arg home "$home" '. + [{id:$lead, home:$home}]')
         part=$(env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_HOME="$home" \
           "$SCRIPT_DIR/fm-captain-hold.sh" list --json "${sub_since[@]+"${sub_since[@]}"}" 2>/dev/null) || part=''
       fi
       [ -n "$part" ] || part=$(unreadable_home_part "$home")
-      stale=$(stale_lead_row "$lead" "$(printf '%s' "$part" | jq -c '.items')" "$now_epoch")
-      parts=$(jq -nc --argjson acc "$parts" --argjson part "$part" --argjson stale "${stale:-null}" --arg lead "$lead" --arg home "$home" '
-        {items:($acc.items + $part.items),
-         drift:($acc.drift + $part.drift + (if $stale == null then [] else [$stale] end)),
-         unread_homes:($acc.unread_homes + [$part.unread_homes[] | {id:$lead, home:$home}])}')
+      stale=$(printf '%s' "$part" | stale_lead_row "$lead" "$now_epoch")
+      parts=$(printf '%s\n' "$parts" "$part" "${stale:-null}" | jq -sc --arg lead "$lead" --arg home "$home" '
+        . as [$acc, $part, $stale]
+        | {items:($acc.items + $part.items),
+           drift:($acc.drift + $part.drift + (if $stale == null then [] else [$stale] end)),
+           unread_homes:($acc.unread_homes + [$part.unread_homes[] | {id:$lead, home:$home}])}')
     done <<EOT
 $(registered_lead_homes)
 EOT
   fi
-  jq -nc --arg schema "$DECISIONS_LIST_SCHEMA" --arg now "$now" --argjson homes "$homes" --argjson parts "$parts" '
-    {schema:$schema, generated_at:$now, homes:$homes, unread_homes:$parts.unread_homes, items:$parts.items, drift:$parts.drift}'
+  printf '%s\n' "$homes" "$parts" | jq -sc --arg schema "$DECISIONS_LIST_SCHEMA" --arg now "$now" '
+    . as [$homes, $parts]
+    | {schema:$schema, generated_at:$now, homes:$homes, unread_homes:$parts.unread_homes, items:$parts.items, drift:$parts.drift}'
 }
 
 command_due() {
