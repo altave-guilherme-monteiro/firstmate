@@ -5034,24 +5034,6 @@ fi
   echo "error: task $ID has no brief at inaccessible data path $BRIEF" >&2
   exit 1
 }
-read_task_contract() {
-  local file=$1 task_id=$2 delivery=$3 contract problem
-  fm_contract_target_ok "$file" || return 1
-  if ! { contract=$(cat -- "$file") && fm_contract_checked "$contract" "$task_id" >/dev/null; }; then
-    echo "error: spawn refused: $file is not a valid contract" >&2
-    return 1
-  fi
-  problem=$(jq -r --arg worker "$task_id" --arg delivery "$delivery" '
-    if .worker != $worker then "contract.worker: must be \($worker)"
-    elif .delivery != $delivery then "contract.delivery: must be \($delivery) for this delivery mode"
-    else empty
-    end' <<<"$contract") || return 1
-  [ -z "$problem" ] || {
-    echo "error: spawn refused: $file: $problem" >&2
-    return 1
-  }
-  printf '%s\n' "$contract"
-}
 
 NAMED_HOSTS=
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
@@ -5109,7 +5091,10 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   CONTRACT=
   CONTRACT_FILE="$DATA/$ID/contract.json"
   if [ -e "$CONTRACT_FILE" ] || [ -L "$CONTRACT_FILE" ]; then
-    CONTRACT=$(read_task_contract "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || exit 1
+    CONTRACT=$(fm_contract_for_start "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || {
+      echo "error: spawn refused: $CONTRACT_FILE cannot start a worker" >&2
+      exit 1
+    }
     NAMED_HOSTS=$("$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$CONTRACT") "$ID" "$HARNESS") || exit 1
   fi
   if [ "$RELAUNCH" -eq 0 ]; then
