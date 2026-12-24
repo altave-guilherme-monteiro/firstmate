@@ -36,6 +36,7 @@ The data folder of the task is not a correct place, because the session writes i
 
 The launcher makes the folder one time, under a temporary name, and then renames it.
 Thus a launcher that stops in the middle leaves no part of it under the real name.
+The next start or cleanup of the task removes a folder that still has the temporary name, because its links keep disk space.
 In the store it writes a copy of `config`, `HEAD`, the refs, and the record of the copy with `HEAD` and `index`.
 It writes `objects/info/alternates`, which names the place where the limit mounts the snapshot.
 After the first session starts, no program outside opens a file in the store.
@@ -60,12 +61,18 @@ Git never changes a pack or a loose object in place, so `gc` outside can delete 
 The session cannot make a second name for such a file in its writable store, and it cannot write it or change its mode.
 An object that the shared repository gets later is not in the snapshot, so a fetch in the session stores it in the private store.
 
-The launcher checks the snapshot with `git rev-list --objects` for the refs that it copied, because a `gc` can run at the same time.
+The snapshot leaves out `tmp_*` files, because they belong to a Git command that still runs.
+The launcher checks the snapshot with `git rev-list --objects` for the refs that it copied and for the `HEAD` and the index of the copy, because a `gc` can run at the same time.
+A detached `HEAD` can be on a commit that no ref names.
 After a failure it makes the snapshot again, and after a second failure it refuses the start.
 Where a hard link is not possible, for example on a different file system, the launcher copies the file.
 A shared repository that has its own `alternates` is refused at the start, as a partial clone is.
 
+A snapshot file and the shared file are one file, so a change of its mode changes both.
+Cleanup therefore only removes the snapshot, and it runs no `chmod` on it.
+
 The cost: files that `gc` removes outside keep their disk space until the cleanup of the task.
+The worst case is one full repository of disk space for each task.
 
 Other forms were examined:
 
