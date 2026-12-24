@@ -490,6 +490,22 @@ tenant_case() {
     >"$HOME_DIR/config/tenants"
 }
 
+code_without_the_refusal() {
+  local code="$CASE/code-unrefused"
+  mkdir -p "$code"
+  cp -R "$ROOT/bin" "$ROOT/.agents" "$code/"
+  git -C "$code" init -q
+  git -C "$code" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m code
+  sed -e 's/^    refuse_open_route(options.tenant)$/    return 0/' "$ROOT/bin/fm-tenant-limit.py" >"$code/bin/fm-tenant-limit.py"
+  printf '%s' "$code"
+}
+
+spawn_with_tenant() {
+  local ROOT=$ROOT
+  ROOT=$(code_without_the_refusal)
+  spawn_ship "$1" --tenant personal "${@:2}"
+}
+
 add_note() {
   mkdir -p "$(dirname "$CASE/store/$1.md")"
   printf '%s\n' "$2" >"$CASE/store/$1.md"
@@ -534,7 +550,7 @@ assert_search_state() {
 
 assert_started_with_search() {
   local id=$1 state=$2 out rc
-  out=$(spawn_ship "$id" --tenant personal); rc=$?
+  out=$(spawn_with_tenant "$id"); rc=$?
   expect_code 0 "$rc" "the start must succeed: $out"
   assert_search_state "$id" "$state"
   STARTED=$out
@@ -545,7 +561,7 @@ test_a_result_without_an_answer_refuses_the_start() {
   store_case search-missing
   task_with_contract "$id" '{"personal/items/old-repair": "used"}'
   text='error: the memory search gives 2 results without an answer in contract.json: personal/facts/lockfile personal/facts/zebrafile'
-  out=$(spawn_ship "$id" --tenant personal); rc=$?
+  out=$(spawn_with_tenant "$id"); rc=$?
   expect_code 1 "$rc" "the start must refuse: $out"
   assert_contains "$out" "$text" "the refusal must name each result without an answer"
   assert_no_terminal_and_no_copy "$id"
@@ -658,7 +674,7 @@ test_a_home_without_the_start_check_runs_no_search() {
   store_case search-check-off
   rm -- "$HOME_DIR/config/start-check"
   task_with_contract "$id" '{}' work/items/a
-  out=$(spawn_ship "$id" --tenant personal); rc=$?
+  out=$(spawn_with_tenant "$id"); rc=$?
   expect_code 0 "$rc" "without config/start-check, a start is as before: $out"
   assert_no_grep "start_check=" "$HOME_DIR/state/$id.meta" "without the file, the record has no start check"
   pass "a home without config/start-check runs no search and no comparison"
@@ -667,7 +683,7 @@ test_a_home_without_the_start_check_runs_no_search() {
 assert_item_of_the_other_tenant_is_refused() {
   local id=$1 out rc
   shift
-  out=$(spawn_ship "$id" --tenant personal "$@"); rc=$?
+  out=$(spawn_with_tenant "$id" "$@"); rc=$?
   expect_code 1 "$rc" "the start must refuse: $out"
   assert_contains "$out" "error: item work/items/a belongs to tenant work, but this start has --tenant personal" \
     "the refusal must name the item and both tenants"
@@ -689,6 +705,19 @@ test_an_item_option_of_the_other_tenant_is_refused() {
   fm_test_spawn_brief "$HOME_DIR" "$id"
   assert_item_of_the_other_tenant_is_refused "$id" --item work/items/a
   pass "an item option of the other tenant is refused"
+}
+
+test_a_start_with_a_tenant_is_refused_before_the_item_and_the_search() {
+  local out rc id=tenant-open-route
+  store_case tenant-open-route
+  task_with_contract "$id" '{}' work/items/a
+  out=$(spawn_ship "$id" --tenant personal); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_contains "$out" "no session starts in the tenant limit" "the refusal must come from the tenant limit"
+  assert_not_contains "$out" "belongs to tenant" "the tenant limit must refuse before the item comparison"
+  assert_not_contains "$out" "memory search" "the tenant limit must refuse before the memory search"
+  assert_no_terminal_and_no_copy "$id"
+  pass "a start with a tenant is refused before the item comparison and the memory search"
 }
 
 test_a_refused_tool_answer_writes_one_event
@@ -731,6 +760,7 @@ test_a_task_without_a_contract_runs_no_search
 test_a_home_without_the_start_check_runs_no_search
 test_a_contract_item_of_the_other_tenant_is_refused
 test_an_item_option_of_the_other_tenant_is_refused
+test_a_start_with_a_tenant_is_refused_before_the_item_and_the_search
 test_without_a_tenant_file_the_search_uses_the_folder_of_the_item
 test_without_a_tenant_and_without_an_item_the_search_is_off
 
