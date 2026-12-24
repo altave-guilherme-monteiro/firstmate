@@ -1,6 +1,6 @@
 # 0006 - Evidence of a review and `proof-check`
 
-Status: proposed on 2026-12-23. The first three build tasks are active, and the other tasks are planned.
+Status: proposed on 2026-12-23. Build tasks P1 to P5 are active, and P6 is planned.
 [`../architecture/proof-check.md`](../architecture/proof-check.md) owns the design, the tests, and the decisions on the open questions.
 This record owns only the reasons.
 

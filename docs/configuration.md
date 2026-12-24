@@ -1470,6 +1470,38 @@ It does not cover another harness, and `bin/fm-spawn.sh` gives a warning for suc
 It does not cover a session that `bin/fm-spawn.sh` did not start, such as the Orchestrator session.
 It is a guard against accidents, and not a security limit: a command inside a script file does not match.
 
+## Uptime signal (config/uptime)
+
+The optional local, gitignored `config/uptime` file turns on the uptime signal of the registered leads in one home.
+Only its presence counts, and a lead home does not inherit it.
+With the file absent nothing changes.
+
+- After each liveness probe, the watcher adds one line to `state/uptime/<date>.tsv`.
+  After a successful automatic start, it adds a second line, `up`.
+- `bin/fm-uptime.sh show` prints each agent with its state: `up`, `pending`, `down`, `planned`, or `unknown`.
+  `pending` is an agent that was not present for less than two minutes.
+- The Orchestrator needs `config/machine-guard` also. The machine monitor then writes its line and a line of the machine each minute.
+  Without that file, the Orchestrator is `unknown`.
+  After the update that adds this signal, remove `state/.machine-monitor` one time, so that a new monitor starts, and then examine that `show` does not give `unknown`.
+- When the Orchestrator does not run for two minutes, the channels in `config/wedge-alarm` tell the user one time.
+  Add the `command:` line to `config/wedge-alarm` before you make `config/uptime`, because a failure without a channel also uses its one call.
+  To close it without this alarm, run `bin/fm-uptime.sh planned orchestrator <minutes>` first.
+- `bin/fm-uptime.sh planned <name> <minutes>` marks a planned stop before the stop, for 7 days at most.
+  While the mark is active, the watcher does not start that lead again.
+  The mark ends at its time, when the lead runs again after the stop, or when no stop comes in 10 minutes.
+  `planned <name> off` ends it immediately.
+  The check at the start of a session does not read the mark.
+- When a lead on another computer cannot be reached for two minutes, the watcher gives one `check: uptime` wake.
+  The next wake for that lead comes only after it was `up` again.
+  The two minutes start again after each time of more than two minutes without a watcher, so long turns can delay this wake.
+  The lead can still work there, so examine the other computer and the network, and do not start the lead on this computer.
+- A stopped lead on `cursor` or `agy` shows as `down`, but no wake comes, because the watcher cannot start it again.
+- `state/uptime/` holds the daily files, `planned-<name>` for each planned stop, and `alarm-<name>` for each sent alarm.
+  Only `bin/fm-uptime.sh` writes there, so use its `planned` command and never edit a file. The removal of a lead also removes its two marks.
+- No script removes old files of `state/uptime/` now. One lead adds about 50 KB each day, and the reader uses the newest eight files.
+
+[`architecture/uptime-signal.md`](architecture/uptime-signal.md) owns the rule for each state and the reasons.
+
 ## Commit check (config/commit-check)
 
 The optional local, gitignored `config/commit-check` file names, for each project, the format, lint, and fast test commands that run before each commit of a ship worker.
