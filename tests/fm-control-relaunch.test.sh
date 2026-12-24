@@ -3729,6 +3729,18 @@ test_relaunch_applies_the_model_and_the_effort_of_the_type() {
   pass "fm-control relaunch: the type gives the model and the effort, and an option wins"
 }
 
+test_relaunch_of_a_different_runtime_keeps_its_model_when_the_type_changes() {
+  local dir id=rl-type-other
+  dir=$(new_case type-other "$id")
+  add_typed_ship_task "$dir" "$id"
+  awk '!/^worker_type=/ { sub(/^harness=claude$/, "harness=codex"); print }
+    END { print "model=probe-model"; print "effort=high" }' "$dir/home/state/$id.meta" > "$dir/codex-meta"
+  mv "$dir/codex-meta" "$dir/home/state/$id.meta"
+  assert_relaunch_profile "$dir" "$id" probe-model high --worker-type back-end
+  [ "$(meta_field "$dir" "$id" worker_type)" = back-end@v1 ] || fail "$id: the relaunch gave no type"
+  pass "fm-control relaunch: a different runtime keeps its model when the type changes"
+}
+
 test_worker_type_applies_to_relaunch_only() {
   local dir out rc id=rl-type-verb
   dir=$(new_case type-verb "$id")
@@ -3906,3 +3918,4 @@ test_worker_type_applies_to_relaunch_only
 test_relaunch_refuses_a_type_before_the_old_agent_stops
 test_relaunch_keeps_and_removes_the_type
 test_relaunch_applies_the_model_and_the_effort_of_the_type
+test_relaunch_of_a_different_runtime_keeps_its_model_when_the_type_changes
