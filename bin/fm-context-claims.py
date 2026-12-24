@@ -111,12 +111,6 @@ LINE_START = r"^[^\S\n]*(?:[-+>][^\S\n]*)?"
 LINE_END = r"[^\S\n]*$"
 NOT_A_PIN_NAME = r"""(?!["'`]?gpio ?\d)"""
 COMMAND_VALUE = r"(?=\S*\d)\S{4,}"
-SHELL_VARIABLE = r"\$[A-Z0-9_]+"
-VARIABLE_AS_COMPLETE_VALUE = re.compile(
-    r"""((?:\b(?i:curl)\b[^\n]{0,200}?[ \t](?:-u|--user)(?:[ \t]+|=)?["'`]?[\w.@-]+:|\b(?i:sshpass)[ \t]+-p[ \t]*)["']?)"""
-    + SHELL_VARIABLE + r"""(?=["']?(?:[ \t\r]|$))|(\b(?i:identified[ \t]+by)[ \t]+')""" + SHELL_VARIABLE + r"(?=')",
-    re.ASCII,
-)
 FOLLOW_UP_SECRETS = tuple(
     re.compile(pattern, re.MULTILINE)
     for pattern in (
@@ -440,8 +434,7 @@ def numbered_secret_lines(lines: Sequence[str]) -> Iterator[int]:
     return (numbers[number] for number in secret_lines(text))
 
 
-def named_lines(written_lines: Sequence[str]) -> frozenset[int]:
-    lines = [VARIABLE_AS_COMPLETE_VALUE.sub(r"\1\2-", line) for line in written_lines]
+def named_lines(lines: Sequence[str]) -> frozenset[int]:
     cleaned =[INVISIBLE_OR_ESCAPE.sub("", line) for line in lines]
     found = set(numbered_secret_lines(lines))
     if cleaned != list(lines):
@@ -485,7 +478,8 @@ def command_clean(arguments: Sequence[str]) -> None:
         require_length(field, text, MAX_CLAIM_CHARACTERS if field == "claim" else MAX_TEXT_CHARACTERS)
         secret = secret_in(text) or secret_in(argument)
         if secret:
-            raise Refusal(f"{field} has a possible secret ({secret}); the text is not shown")
+            raise Refusal(f"{field} has a possible secret ({secret}); the text is not shown; "
+                          "write a usual value as a sentence, such as 'the token limit is 200000'")
 
 
 def require_length(name: str, text: str, limit: int, advice: str = "") -> None:
@@ -1444,6 +1438,7 @@ def note_counts(root: Path, name: str, words: set[str]) -> dict[str, int]:
 
 def command_search(arguments: Sequence[str]) -> None:
     root, name, with_claims, text = arguments
+    require_length("an argument", text, MAX_TEXT_CHARACTERS)
     counts = note_counts(Path(root), name, set(SEARCH_WORD.findall(text.lower())))
     if with_claims == "yes":
         wanted = set(content_words(text))

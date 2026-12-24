@@ -1207,14 +1207,26 @@ test_add_accepts_a_placeholder_and_a_pin_name_after_each_sign() {
   local claim out
   new_world secret-placeholder
   for claim in 'The manual shows curl -u demo:<password> for the host.' \
-    "The script runs sshpass -p \"\$PASS1\" for the host." "The SQL says IDENTIFIED BY '\$DB_PASS1'; for the user." \
-    "The script runs curl -u demo:\$PASS_2 for the host." \
+    "The script runs sshpass -p \"\$PASS\" for the host." "The SQL says IDENTIFIED BY '\${DB_PASS}' for the user." \
     'The lamp sets pin => gpio17.' 'The lamp sets pin := gpio17.' \
     'For the lamp the pin is now gpio17.' $'The board has:\npin - gpio17' $'The board has:\npin, gpio17'; do
     out=$(context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" 2>&1)
     assert_not_contains "$out" "possible secret" "normal text: $claim"
   done
   pass "add accepts a placeholder in a command and a pin name after each sign"
+}
+
+test_a_refused_argument_says_how_to_write_it() {
+  local out sentence='the token limit is 200000'
+  new_world secret-how-to-write
+  out=$(context set personal/items/plain source=user token_limit=200000 2>&1) && fail "a name, a sign and a number"
+  assert_contains "$out" "write a usual value as a sentence, such as '$sentence'" "the refusal says how to write it"
+  context set personal/items/plain source=user "note=$sentence" || fail "set must accept the sentence"
+  out=$(context search personal 'Change the password 2026 policy, token_limit=200000' 2>&1) ||
+    fail "search must not examine its goal for a secret: $out"
+  refuses "an argument has 16001 characters; 16000 is the limit" "a goal over the limit" \
+    search personal "$(repeat a 16001)"
+  pass "a refused argument says how to write a usual value, and search accepts such a goal"
 }
 
 test_add_ends_fast_on_a_long_run_of_spaces() {
@@ -1247,7 +1259,10 @@ test_add_refuses_a_value_that_only_begins_like_a_placeholder() {
     "sshpass -p ＄$value ssh host" "IDENTIFIED BY '＄ｋｑ７７７ｚｍ７７'" "IDENTIFIED BY \"$value\"" \
     "IDENTIFIED BY \`$value\`" "curl -u root:<name1> host" "IDENTIFIED BY '\${DB_PASS1}'" \
     "sshpass -p \$(DB_PASS1) ssh host" "sshpass -p \"\$PASS1\"$value ssh host" "sshpass -p \$PASS1. ssh host" \
-    "sshpass -p \$PASS1;$value ssh host" "sshpass -p \\\"\$PASS1\\\" ssh host"; do
+    "sshpass -p \$PASS1;$value ssh host" "sshpass -p \\\"\$PASS1\\\" ssh host" "sshpass -p \"\$PASS1\" ssh host" \
+    "sshpass -p \"\$PASS1 $value\" ssh host" "sshpass -p '\$PASS1 $value' ssh host" \
+    "curl -u root:\"\$PASS1 $value\" host" "curl -u \"root:\$PASS1 $value\" host" "IDENTIFIED BY '\$PASS1 $value'" \
+    "sshpass -p \"\$PASS1' $value\" ssh host"; do
     refuses_secret "not a placeholder: ${text%%"$value"*}" "$value" origin=user "claim=The demo runs $text"
   done
   pass "add refuses a value that only begins like a placeholder"
@@ -1340,6 +1355,7 @@ test_add_refuses_a_long_text_before_the_secret_check() {
 fm_test_run \
   test_add_refuses_a_long_text_before_the_secret_check \
   test_no_error_prints_a_received_value \
+  test_a_refused_argument_says_how_to_write_it \
   test_add_refuses_a_value_that_only_begins_like_a_placeholder \
   test_add_refuses_a_value_after_a_word_for_no_value \
   test_add_refuses_the_forms_of_the_review \

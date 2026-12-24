@@ -570,7 +570,8 @@ cmd_check() {
 
 case "${1:-}" in
   move) claims clean "${@:3}" || exit 1 ;;
-  get|set|add|confirm|contradict|replace|brief|find|search|review|import|list) claims clean "${@:2}" || exit 1 ;;
+  search) claims clean "${@:2:1}" || exit 1 ;;
+  get|set|add|confirm|contradict|replace|brief|find|review|import|list) claims clean "${@:2}" || exit 1 ;;
 esac
 
 case "${1:-}" in

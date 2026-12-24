@@ -303,12 +303,14 @@ It finds a password in a `curl -u`, `sshpass -p`, or `IDENTIFIED BY` command, an
 A word for no value such as `none` is not a value when the line ends after it.
 The same is true for a `GPIO` pin name after `pin` and a sign (`:`, `=`, `|`, `=>`, `:=`, `-`, `,`, or `is now`), and for a number per unit of time after `token`.
 A value with a digit after `curl -u`, `sshpass -p`, or `IDENTIFIED BY` is refused, also when it looks like a placeholder.
-The one exception is `$NAME1`: a dollar sign, then only `A` to `Z`, `0` to `9`, and `_`, in ASCII, as the complete value.
-The script examines this form on the text as written. A space, the end of the line, or a closing quotation mark comes after it.
+No placeholder with a digit is an exception, also not `$NAME1` or `<name1>`.
 When in doubt, the script refuses: a false refusal is better than an accepted secret.
 
 Each command examines its key and its other arguments with this rule before it reads or writes the store.
 The one exception is the old key of `move` for a note that the store has. `move` then shows the note by its number, never by its name.
+`set` also refuses a usual text that the rule takes for a secret, such as `token_limit=200000`.
+Write it as a sentence then, such as `the token limit is 200000`. The refusal says so.
+`search` stores nothing: it does not examine its goal with this rule. The goal has 16000 characters at most.
 No error of `fm-context.sh` prints a received value or the text of Git. `list`, `search`, and `check` print the keys of the store.
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
@@ -379,7 +381,7 @@ $ fm-context.sh add personal/tools kind=fact claim='The packer has a cache folde
 fm-context: the subject is not in the list of this tenant; it is not shown
 exit 1
 $ fm-context.sh add personal/build-tools kind=fact claim='The PIN of the packer is 4821 now.' how=told origin=user
-fm-context: claim has a possible secret (named secret); the text is not shown
+fm-context: claim has a possible secret (named secret); the text is not shown; write a usual value as a sentence, such as 'the token limit is 200000'
 exit 1
 ```
 
