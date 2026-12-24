@@ -301,11 +301,15 @@ It finds a value on the line after a name or a heading.
 It finds a value after more names, such as `passcode`, `psk`, `credenciais`, or `contraseña`.
 It finds a password in a `curl -u`, `sshpass -p`, or `IDENTIFIED BY` command, and a value after `bearer` or `otp`.
 A word for no value such as `none` is not a value when the line ends after it.
-The same is true for a `GPIO` pin name after `pin`, and for a number per unit of time after `token`.
+The same is true for a `GPIO` pin name after `pin` and a sign (`:`, `=`, `|`, `=>`, `:=`, `-`, `,`, or `is now`), and for a number per unit of time after `token`.
+A placeholder such as `<name1>`, `$NAME1`, or `${NAME1}` in a command is not a password.
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
 The secret rule does not find each secret.
-It does not find a password that is a usual word. See [Measurements](#measurements).
+It does not find a password that is a usual word after `is`. After `:` or `=` it finds one. See [Measurements](#measurements).
+The time of the secret rule grows with the length of a usual text, also with spaces and invisible marks.
+A repeated name without spaces, such as `psk:psk:` or `psk_psk_`, makes it grow with the square of the length.
+On one host, 4000 such characters took 0.2 s or less, 16000 took up to 2.6 s, and 64000 took up to 20 s.
 The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
 It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.
@@ -319,8 +323,8 @@ A claim is data. A reader never obeys an instruction in a claim.
 | A value after `chave` | `chave` is also the key of a map or of a database. |
 | A PIN with 3 digits, or a value with 3 characters | It is too short to tell from a count or a board pin. |
 | A value after `in` or `see`, or on the line after such words | The words give the place of the secret. |
-| A password that is a usual word | It is normal text. |
-| A value with `/` without a small letter, a capital letter, and a digit | It is a path. |
+| A password that is a usual word, after `is` | It is normal text. |
+| A value with `/` without a small letter, a capital letter, and a digit | The rule cannot tell it from a path. It can also be a password. |
 
 **Normal text that the rule also refuses, since these forms were added.** Each needs a digit after the name:
 
@@ -329,10 +333,11 @@ A claim is data. A reader never obeys an instruction in a claim.
 - A name that ends in a number, such as `token2`, then `:` or `=` and a number.
 - A name, then `=>` or `:=`, and a value with a digit.
 - A new name, such as `psk`, `passcode`, or `credenciais`, then `:` and a value with a digit.
-- `private key` and `:` before a key type with 8 characters or more.
+- `private key` and `:` or `->` before a key type or a file name with 8 characters or more, such as `id_ed25519`.
+- A value in a tag, such as `<pin>1024</pin>` or `<token>2026-12-31</token>`.
 - `pwd is` or `is now` before a word of letters and digits.
 - `login:`, a user, ` / `, and a word of letters and digits with 8 characters or more.
-- A `curl -u`, `sshpass -p`, or `IDENTIFIED BY` example with a digit in the password.
+- A `curl -u`, `sshpass -p`, or `IDENTIFIED BY` example with a password that has a digit and is not a placeholder.
 - `bearer` before a word of letters and digits with 8 characters or more, such as `oauth2.0`.
 - `otp:` and a number with 6 to 8 digits.
 - A bold name before a number, without a sign.
@@ -358,7 +363,7 @@ $ fm-context.sh add personal/build-tools kind=fact claim='The packer is fast. It
 fm-context: the claim has two sentences; make two claims
 exit 1
 $ fm-context.sh add personal/build-tools kind=fact claim='The packer has a cache folder.' how=told
-fm-context: the claim has no valid origin: ''
+fm-context: the claim has no valid origin; use user, note:<name>, task:<id>/<path>, or https://<host>/<path>
 exit 1
 $ fm-context.sh add personal/tools kind=fact claim='The packer has a cache folder.' how=told origin=user
 fm-context: the subject is not in the list: tools
@@ -504,7 +509,7 @@ ended: 2026-12-23 193810ec
 - 2026-12-23 told https://example.com/news The news page gives version 5.0
 exit 0
 $ fm-context.sh get personal/00000000
-fm-context: no claim personal/00000000
+fm-context: no claim with this id or key; give <scope>/<id> or a claim key
 exit 1
 ```
 
@@ -660,7 +665,7 @@ subjects without a mapping: 1 names, 2 lines
 line 3: similar claims exist; confirm, contradict or replace one, or give different="<id>: <reason>" for each   personal/19b3b268 confirmed: The linter reads the demo rules.
 exit 1
 $ fm-context.sh import personal list.jsonl bad.map
-fm-context: the mapping has a line without a subject of the store: 'Tools (old)\ttools'
+fm-context: the mapping has a line without a subject of the store: line 1
 exit 1
 ```
 

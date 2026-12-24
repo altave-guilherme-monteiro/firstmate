@@ -108,6 +108,7 @@ GAP = r"[^\S\n]+"
 LINE_START = r"^[^\S\n]*(?:[-+>][^\S\n]*)?"
 LINE_END = r"[^\S\n]*$"
 NOT_A_PIN_NAME = r"""(?!["'`]?gpio ?\d)"""
+NOT_A_PLACEHOLDER = r"""(?!["']?(?:\$\(|(?:<[^<>\s]*>|\$\{?[A-Za-z_]\w*\}?)["']?(?=[\s.,;)]|$)))"""
 FOLLOW_UP_SECRETS = tuple(
     re.compile(pattern, re.MULTILINE)
     for pattern in (
@@ -121,9 +122,9 @@ FOLLOW_UP_SECRETS = tuple(
         LINE_START + rf"pwd{GAP}{SHORT_STRONG}{LINE_END}",
         SIGNED_NAMES + rf"{GAP}(?:is|e){GAP}(?:now|agora){GAP}{SHORT_STRONG}",
         rf"\blogin[^\S\n]*[:=][^\S\n]*[\w.@-]+{GAP}/{GAP}{LONG_STRONG}",
-        rf"""\bcurl\b[^\n]{{0,200}}?{GAP}(?:-u|--user)(?:{GAP}|=)?["']?[\w.@-]+:(?!\$){VALUE_WITH_DIGIT}""",
-        rf"""\bsshpass{GAP}-p[^\S\n]*["']?(?![$<]){VALUE_WITH_DIGIT}""",
-        rf"\bidentified{GAP}by{GAP}'(?=[^'\s]*\d)[^'\s]{{4,}}'",
+        rf"""\bcurl\b[^\n]{{0,200}}?{GAP}(?:-u|--user)(?:{GAP}|=)?["']?[\w.@-]+:{NOT_A_PLACEHOLDER}{VALUE_WITH_DIGIT}""",
+        rf"""\bsshpass{GAP}-p[^\S\n]*{NOT_A_PLACEHOLDER}{VALUE_WITH_DIGIT}""",
+        rf"\bidentified{GAP}by{GAP}'{NOT_A_PLACEHOLDER}(?=[^'\s]*\d)[^'\s]{{4,}}'",
         rf"\bbearer{GAP}(?=[\w.~+/=-]*\d)(?=[\w.~+/=-]*[a-z])[\w.~+/=-]{{8,}}",
         r"\botp[^\S\n]*[:=][^\S\n]*\d{6,8}\b",
     )
@@ -143,7 +144,10 @@ NORMAL_VALUES = tuple(
     re.compile(rf"({before}){value}{CLOSING_SIGNS}", re.MULTILINE)
     for before, value in (
         (r"""(?:[:=|]|\b(?:is|e)\b)\s*["'`]*""", NO_VALUE),
-        (r"""\bpin\b["'`*_]*\s*[:=|]\s*["'`]*""", r"gpio ?\d{1,3}"),
+        (
+            r"""\bpin\b["'`*_]*(?:\s*(?:(?:=>|:=)(?=\s)|[:=|])|\s+-(?=\s)|\s*,(?=\s)|\s+is\s+now(?=\s))\s*["'`]*""",
+            r"gpio ?\d{1,3}",
+        ),
         (r"""\btoken["'`*_]*\s*[:=|]\s*["'`]*""", rf"\d[\d.,_]* (?:per|por|a) {TIME_UNIT}"),
     )
 )
@@ -369,8 +373,12 @@ def matched_lines(patterns: Sequence[re.Pattern[str]], text: str) -> Iterator[in
             yield from lines_of(match, text)
 
 
+def joined_spaces(text: str) -> str:
+    return SPACE_RUN.sub(" ", text)
+
+
 def slash_lines(text: str) -> Iterator[int]:
-    plain = without_accents(text)
+    plain = joined_spaces(without_accents(text))
     for match in VALUE_WITH_SLASH.finditer(plain):
         if all(re.search(kind, match[1]) for kind in SECRET_CHARACTER_KINDS):
             yield from lines_of(match, plain)
@@ -402,8 +410,8 @@ def column_lines(rows: Sequence[str]) -> Iterator[int]:
 
 
 def secret_lines(text: str) -> Iterator[int]:
-    written = without_normal_values(fold(text))
-    meant = without_normal_values(DECORATION.sub("", fold(CAMEL_JOINT.sub(" ", text))))
+    written = joined_spaces(without_normal_values(fold(text)))
+    meant = joined_spaces(without_normal_values(DECORATION.sub("", fold(CAMEL_JOINT.sub(" ", text)))))
     rows = meant.split("\n")
     return chain(
         matched_lines(NAMED_SECRETS, written),
@@ -418,11 +426,18 @@ def secret_lines(text: str) -> Iterator[int]:
     )
 
 
-def named_lines(lines: Sequence[str]) -> frozenset[int]:
+def numbered_secret_lines(lines: Sequence[str]) -> Iterator[int]:
     numbers = [number for number, line in enumerate(lines) if line.strip()]
-    text = SPACE_RUN.sub(" ", "\n".join(lines[number] for number in numbers))
-    variants = {text, INVISIBLE_OR_ESCAPE.sub("", text)}
-    return frozenset(numbers[number] for variant in variants for number in secret_lines(variant))
+    text = joined_spaces("\n".join(lines[number] for number in numbers))
+    return (numbers[number] for number in secret_lines(text))
+
+
+def named_lines(lines: Sequence[str]) -> frozenset[int]:
+    cleaned = [INVISIBLE_OR_ESCAPE.sub("", line) for line in lines]
+    found = set(numbered_secret_lines(lines))
+    if cleaned != list(lines):
+        found.update(numbered_secret_lines(cleaned))
+    return frozenset(found)
 
 
 def raw_secret(line: str) -> Optional[str]:
@@ -676,7 +691,9 @@ def checked_evidence(how: str, origin: str, note: str, date: str) -> Evidence:
     require_clean("origin", origin)
     require_clean("note", note)
     if not ORIGIN.fullmatch(origin):
-        raise Refusal(f"the claim has no valid origin: {origin!r}")
+        raise Refusal(
+            f"the claim has no valid origin; use {USER_ORIGIN}, note:<name>, task:<id>/<path>, or https://<host>/<path>"
+        )
     unchecked = origin == USER_ORIGIN or origin.startswith("note:") or not SEEN_RESULT.search(note)
     if How(how) is How.SEEN and unchecked:
         raise Refusal('seen needs a task: or https: origin, and note="<check> => <result>"')
@@ -875,7 +892,7 @@ def parse_fields(pairs: Sequence[str], known: frozenset[str]) -> dict[str, str]:
         if not separator or not re.fullmatch("[a-z_]+", name):
             raise Refusal("each argument after the subject has the form name=value")
         if name not in known:
-            raise Refusal(f"unknown field: {name}")
+            raise Refusal(f"unknown field; the fields are: {', '.join(sorted(known))}")
         if name in values:
             raise Refusal(f"the field is given two times: {name}")
         values = {**values, name: value}
@@ -956,7 +973,7 @@ def locate_claim(tenant: Tenant, reference: str) -> Claim:
     for claim in tenant.claims:
         if reference in (claim.key, f"{tenant.name}/{claim.id}"):
             return claim
-    raise Refusal(f"no claim {reference}")
+    raise Refusal("no claim with this id or key; give <scope>/<id> or a claim key")
 
 
 def require_current(tenant: Tenant, claim: Claim) -> None:
@@ -1259,21 +1276,22 @@ def command_moved(arguments: Sequence[str]) -> None:
     name = key.partition("/")[0]
     tenant = read_tenant(Path(root), name)
     identifiers = sorted(claim.id for claim in tenant.claims if key in claim.replaced_names)
-    moved = f"; moved to {' '.join(f'{name}/{identifier}' for identifier in identifiers)}" if identifiers else ""
-    raise Refusal(f"no note for the key: {key}{moved}")
+    if not identifiers:
+        raise Refusal("no note for the key; a key has the form <scope>/<folder>/<name>")
+    raise Refusal(f"no note for the key: {key}; moved to {' '.join(f'{name}/{identifier}' for identifier in identifiers)}")
 
 
 def read_mapping(tenant: Tenant, path: Path) -> dict[str, str]:
     subjects = listed_subjects(tenant)
     mapping: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8-sig", errors="surrogateescape").splitlines():
+    for number, line in enumerate(path.read_text(encoding="utf-8-sig", errors="surrogateescape").splitlines(), 1):
         if not line.strip():
             continue
         old_name, separator, subject = line.partition("\t")
         require_clean("a name in the mapping", old_name)
         require_clean("a subject in the mapping", subject)
         if not separator or not old_name or subject not in subjects:
-            raise Refusal(f"the mapping has a line without a subject of the store: {line!r}")
+            raise Refusal(f"the mapping has a line without a subject of the store: line {number}")
         if mapping.get(old_name, subject) != subject:
             raise Refusal(f"the mapping gives two subjects for {old_name!r}")
         mapping = {**mapping, old_name: subject}

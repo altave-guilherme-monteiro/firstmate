@@ -155,6 +155,10 @@ test_import_refuses_bad_lines_and_mappings() {
   printf '%s\n' 'no tab here' > "$MAP"
   refuses "the mapping has a line without a subject of the store" "a mapping line without a tab" \
     import personal "$LIST" "$MAP"
+  printf 'password\tabsentvalue\n' > "$MAP"
+  out=$(context import personal "$LIST" "$MAP" 2>&1)
+  assert_contains "$out" "the mapping has a line without a subject of the store: line 1" "the line is named by number"
+  assert_not_contains "$out" "absentvalue" "the error prints a received line"
   context set personal/subjects/other source=user || fail "second subject"
   printf '%s\t%s\n' Old build-tools Old other > "$MAP"
   refuses "the mapping gives two subjects" "two subjects for one name" import personal "$LIST" "$MAP"

@@ -123,7 +123,7 @@ review_by: $(days_from_today 30)
   [ "$(context get "$CLAIMS_DIR/78336660")" = "$out" ] || fail "get of the full key must print the same"
   [ "$(context get personal/78336660 kind)" = fact ] || fail "get of one field of a claim"
 
-  refuses "no claim personal/00000000" "absent claim" get personal/00000000
+  refuses "no claim with this id or key" "absent claim" get personal/00000000
   refuses "outside the scope" "claim of the other tenant" get work/00000000
   refuses "outside the scope" "brief of the other tenant" brief work/build-tools
   refuses "not in the list" "brief of an unknown subject" brief personal/tools
@@ -333,7 +333,7 @@ c7d03b16 replaced: The packer version of the demo project is 4.2. [build-tools]
   refuses "one or more words" "find without a word" find personal limit=60
   refuses "limit must be a number of tokens" "find with a bad limit" find personal packer limit=x
   refuses "replaced takes only yes" "find with a bad replaced" find personal packer replaced=no
-  refuses "unknown field: colour" "find with an unknown field" find personal packer colour=blue
+  refuses "unknown field; the fields are: " "find with an unknown field" find personal packer colour=blue
   pass "find gives the lines of the design"
 }
 
@@ -375,7 +375,7 @@ test_add_refuses_a_bad_form() {
   refuses "not a sentence" "no claim" add "$SUBJECT" kind=fact how=told origin=user
   refuses "kind must be one of" "unknown kind" add "$SUBJECT" kind=idea how=told origin=user claim='The packer is fast.'
   refuses "how must be one of" "unknown how" add "$SUBJECT" kind=fact how=guess origin=user claim='The packer is fast.'
-  refuses "no valid origin: ''" "no origin" add "$SUBJECT" kind=fact how=told claim='The packer has a cache folder.'
+  refuses "no valid origin; use user" "no origin" add "$SUBJECT" kind=fact how=told claim='The packer has a cache folder.'
   for label in /etc/demo agent task:x//etc/demo task:x/../../y 'note:Bad Label' http://example.com/a; do
     refuses "no valid origin" "origin $label" add "$SUBJECT" kind=fact how=told "origin=$label" claim='The packer is fast.'
   done
@@ -394,7 +394,7 @@ test_add_refuses_a_bad_form() {
     valid_from=20260101 claim='The packer is fast.'
   refuses "review_by is not a date" "bad review_by" add "$SUBJECT" kind=fact how=told origin=user \
     review_by=2026-02-30 claim='The packer is fast.'
-  refuses "unknown field: colour" "an unknown field" add "$SUBJECT" kind=fact how=told origin=user \
+  refuses "unknown field; the fields are: " "an unknown field" add "$SUBJECT" kind=fact how=told origin=user \
     colour=x claim='The packer is fast.'
   refuses "two times" "a repeated field" add "$SUBJECT" kind=fact kind=fact how=told origin=user claim='The packer is fast.'
   refuses "name=value" "an argument without =" add "$SUBJECT" kind=fact how=told origin=user 'The packer is fast.'
@@ -567,7 +567,7 @@ test_brief_stays_below_its_limit() {
   assert_not_contains "$out" " more; " "a large limit cuts nothing"
   refuses "limit must be a number of tokens" "a bad limit" brief "$SUBJECT" limit=0
   refuses "limit must be a number of tokens" "a limit that is no number" brief "$SUBJECT" limit=many
-  refuses "unknown field: replaced" "a field of find" brief "$SUBJECT" replaced=yes
+  refuses "unknown field; the fields are: " "a field of find" brief "$SUBJECT" replaced=yes
   pass "brief stays below its limit, counts the rest and shows disputed claims first"
 }
 
@@ -713,9 +713,9 @@ test_confirm_and_contradict_change_the_level() {
   out=$(context confirm "$key" how=told origin=user) || fail "the word of the user"
   [ "$out" = "$key disputed -> confirmed" ] || fail "$out"
 
-  refuses "no claim personal/00000000" "an absent claim" confirm personal/00000000 how=told origin=user
+  refuses "no claim with this id or key" "an absent claim" confirm personal/00000000 how=told origin=user
   refuses "outside the scope" "the other tenant" confirm work/c7d03b16 how=told origin=user
-  refuses "unknown field: claim" "confirm takes no claim" confirm "$key" how=told origin=user claim=x
+  refuses "unknown field; the fields are: " "confirm takes no claim" confirm "$key" how=told origin=user claim=x
   refuses "possible secret" "a secret in the note of a contradiction" \
     contradict "$key" how=told origin=user note="senha: kq$(repeat 7 3)zm"
 
@@ -1167,6 +1167,46 @@ test_add_refuses_a_command_with_a_password() {
   pass "add refuses a command that holds a password"
 }
 
+test_add_ends_fast_on_spaces_mixed_with_invisible_marks() {
+  local mark=$'\xe2\x80\x8b' claim started
+  new_world secret-marks
+  for claim in "password:$(repeat " $mark" 2000)x" "password$(repeat $'\n'"$mark" 16000)x"; do
+    started=$SECONDS
+    refuses "control or direction character" "invisible marks" add "$SUBJECT" kind=fact how=told origin=user "claim=$claim"
+    [ $((SECONDS - started)) -lt 4 ] || fail "invisible marks take $((SECONDS - started)) seconds"
+  done
+  pass "add ends fast on spaces mixed with invisible marks"
+}
+
+test_an_error_does_not_print_a_received_value() {
+  local value out
+  value="kq$(random_text 6 abcdefghij)zm"
+  new_world received
+  out=$(context add "$SUBJECT" kind=fact how=told "origin=https://example.com/password | $value" claim='The packer is fast.' 2>&1)
+  [ "$out" = "fm-context: the claim has no valid origin; use user, note:<name>, task:<id>/<path>, or https://<host>/<path>" ] ||
+    fail "the error must name the field and the rule"
+  for out in "$(context add "$SUBJECT" kind=fact how=told origin=user "$value=1" 2>&1)" \
+    "$(context get "personal/facts/$value" 2>&1)" \
+    "$(context confirm "personal/$value" how=told origin=user 2>&1)"; do
+    assert_contains "$out" "fm-context:" "the refusal"
+    assert_not_contains "$out" "$value" "the error prints a received value"
+  done
+  pass "an error does not print a received value"
+}
+
+test_add_accepts_a_placeholder_and_a_pin_name_after_each_sign() {
+  local claim out
+  new_world secret-placeholder
+  for claim in 'The manual shows curl -u demo:<password1> for the host.' \
+    "The script runs sshpass -p \"\$PASS1\" for the host." "The SQL says IDENTIFIED BY '\${DB_PASS1}' for the user." \
+    'The lamp sets pin => gpio17.' 'The lamp sets pin := gpio17.' \
+    'For the lamp the pin is now gpio17.' $'The board has:\npin - gpio17' $'The board has:\npin, gpio17'; do
+    out=$(context add "$SUBJECT" kind=fact how=told origin=user "claim=$claim" 2>&1)
+    assert_not_contains "$out" "possible secret" "normal text: $claim"
+  done
+  pass "add accepts a placeholder in a command and a pin name after each sign"
+}
+
 test_add_ends_fast_on_a_long_run_of_spaces() {
   local spaces claim started
   new_world secret-spaces
@@ -1188,6 +1228,9 @@ fm_test_run \
   test_add_refuses_a_command_with_a_password \
   test_add_accepts_normal_text_beside_the_new_forms \
   test_add_ends_fast_on_many_values_with_a_slash \
+  test_add_ends_fast_on_spaces_mixed_with_invisible_marks \
+  test_an_error_does_not_print_a_received_value \
+  test_add_accepts_a_placeholder_and_a_pin_name_after_each_sign \
   test_replace_into_a_duplicate_keeps_the_closing_evidence \
   test_replace_refuses_an_end_before_the_start \
   test_find_counts_its_last_line_in_the_limit \
