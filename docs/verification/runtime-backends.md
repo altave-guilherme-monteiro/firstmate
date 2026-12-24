@@ -3835,6 +3835,23 @@ Two `bin/fm-send.sh fm-<id>` steers, one before and one after the relaunch, were
 Retirement removes the remote home, and with it the route state that holds the busy records omp arms, so the host-local teardown skips retiring those records once that state directory is gone.
 `tests/fm-remote-secondmate-omp.test.sh` is the portable regression for the remote gates and retirement; repeat the commands above after an omp or Herdr upgrade to refresh this record.
 
+## Event record with one real Claude worker
+
+Run on 2026-12-23 with Claude Code 2.1.357 on Linux, model `haiku`, task effort `low`, and one signed-in account.
+The test uses invented content only.
+The real `bin/fm-spawn.sh` writes the hooks against a fake terminal, Claude Code runs one time with `-p` in the isolated copy, and the real merge and cleanup complete the task.
+
+```
+FM_EVENT_RECORD_LIVE_E2E=1 bash tests/fm-event-record-live-e2e.test.sh
+```
+
+```
+ok - 2.1.357 (Claude Code), model haiku: one completed task has all fields, tokens {"input":4,"output":102,"cache_read":32103,"cache_write":8446}
+```
+
+The account keeps the session transcript of each run.
+Not verified: a real terminal backend, an interactive session, a session with a tenant limit, and helpers.
+
 ## Busy inbox escalation
 
 Verified at `2026-10-03T19:20:07Z` on commit `23b0232908a5adc7fbf7339ef48c34a091a7a799` with Claude Code `2.1.288 (Claude Code)` on Herdr `0.9.1`, protocol `22`, in a named isolated lab session through `bin/fm-herdr-lab.sh`.

@@ -429,7 +429,7 @@ family_for_basename() {
     fm-backend-rex-composer-live-e2e.test.sh|\
     fm-watch-wedge-cap-live.test.sh|fm-read-repetition-live.test.sh|\
     fm-claude-tool-exclude-live.test.sh|fm-claude-grant-live.test.sh|fm-contract-check-live-e2e.test.sh|\
-    fm-proof-live-e2e.test.sh)
+    fm-proof-live-e2e.test.sh|fm-event-record-live-e2e.test.sh)
       printf '%s\n' live-harness-optin
       ;;
     fm-backend-herdr.test.sh|fm-backend-tmux-smoke.test.sh|fm-backend.test.sh|\

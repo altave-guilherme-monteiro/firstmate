@@ -580,6 +580,7 @@ The Orchestrator owns the KPIs and tells the user only what is not correct.
 
 The event record needs the tenant, item, type, effort, machine, account, token count, result, and lesson.
 [`event-record.md`](event-record.md) owns the design of these fields.
+`tests/fm-event-record-live-e2e.test.sh` proves them with one real Claude worker.
 Each day, the Orchestrator writes the values to one note in `kpi/`.
 [`uptime-signal.md`](uptime-signal.md) owns the design of the uptime signal and of this note.
 
