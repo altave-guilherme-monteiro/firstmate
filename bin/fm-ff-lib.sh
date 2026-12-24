@@ -546,14 +546,14 @@ FF_SEEN_HOMES=""
 #     ones that needed no advance to get there.
 # An undefined hook is simply not called.
 process_secondmate() {
-  local id=$1 home=$2 window=${3:-} base_mode=$4 nudge_requires_instr=${5:-no} home_real fm_root_real
+  local id=$1 home=$2 window=${3:-} base_mode=$4 nudge_requires_instr=${5:-no} home_real fm_root_real refusal
   [ -n "$id" ] || return 0
   [ -n "$home" ] || return 0
   fm_root_real=$(resolve_path "$FM_ROOT")
   home_real=$(resolve_path "$home")
   [ "$home_real" != "$fm_root_real" ] || return 0
-  if grep -Fxq -- "$id" "${FM_STATE_OVERRIDE:-$FM_HOME/state}/.home-path-reported" 2>/dev/null; then
-    echo "secondmate $id: skipped: bin/fm-home-paths.sh reported this lead after the home moved"
+  if refusal=$(fm_secondmate_home_path_refusal "${FM_STATE_OVERRIDE:-$FM_HOME/state}" "$id"); then
+    echo "secondmate $id: skipped: $refusal"
     return 0
   fi
   if ! validate_secondmate_home "$id" "$home"; then

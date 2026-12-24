@@ -324,6 +324,8 @@ test_sweep_skips_a_lead_that_the_path_step_reported() {
   add_sm_worktree "$w" sm-reported-not "$c1"
   bump_primary "$w" instr
   base=$(primary_head_commit "$w/main")
+  printf '%s\n' "$w/old-home" > "$w/home/state/.home-path"
+  printf '%s\t%s\n' "$w/old-home" "$w/home" > "$w/home/state/.home-path-pairs"
   printf 'sm-reported\n' > "$w/home/state/.home-path-reported"
 
   FM_ROOT="$w/main" FM_HOME="$w/home"
@@ -342,6 +344,43 @@ test_sweep_skips_a_lead_that_the_path_step_reported() {
   sweep_live_secondmate_metas "$w/home/state" "$base" yes >/dev/null
   assert_equals "$base" "$(head_of "$w/sm-reported")" "the lead did not move after the report was gone"
   pass "the sweep skips a lead that the path step reported"
+}
+
+push_config() {
+  FM_HOME="$1/home" FM_ROOT_OVERRIDE="$1/main" "$ROOT/bin/fm-config-push.sh" 2>&1
+}
+
+test_a_refused_path_step_changes_no_lead_home() {
+  local w c1 base out
+  w=$(new_world "refused run")
+  c1=$(head_of "$w/main")
+  add_sm_worktree "$w" sm-old "$c1"
+  bump_primary "$w" instr
+  base=$(primary_head_commit "$w/main")
+  mkdir -p "$w/home/config" "$w/sm-old/config"
+  printf 'codex\n' > "$w/home/config/crew-harness"
+  printf 'claude\n' > "$w/sm-old/config/crew-harness"
+  printf '%s\n' "$w/old-home" > "$w/home/state/.home-path"
+
+  FM_ROOT="$w/main" FM_HOME="$w/home"
+  FF_NUDGE_WINDOWS=""
+  FF_SEEN_HOMES=""
+  sweep_live_secondmate_metas "$w/home/state" "$base" yes > "$w/out" 2>&1
+  out=$(cat "$w/out")
+  assert_equals "$c1" "$(head_of "$w/sm-old")" "the lead moved after a refused path step"
+  assert_contains "$out" "secondmate sm-old: skipped: the home path changed" "the skipped lead is not named"
+  assert_equals "" "$FF_NUDGE_WINDOWS$FF_SEEN_HOMES" "the lead is in the list for messages or settings"
+
+  out=$(push_config "$w") || fail "the settings push failed: $out"
+  assert_contains "$out" "secondmate sm-old: skipped - the home path changed" "the settings push does not name the lead"
+  assert_equals claude "$(cat "$w/sm-old/config/crew-harness")" "the lead has the settings of the copy"
+
+  (cd "$w/home" && pwd -P) > "$w/home/state/.home-path"
+  sweep_live_secondmate_metas "$w/home/state" "$base" yes >/dev/null
+  assert_equals "$base" "$(head_of "$w/sm-old")" "the lead did not move with a correct path"
+  push_config "$w" >/dev/null || fail "the settings push failed with a correct path"
+  assert_equals codex "$(cat "$w/sm-old/config/crew-harness")" "the lead has no new settings with a correct path"
+  pass "a refused path step changes no lead home and gives it no settings"
 }
 
 # --- T8: bootstrap sweeps live homes, nudges only the real instruction change -
@@ -1466,6 +1505,7 @@ test_ff_inflight_feature_branch
 test_no_fetch_in_local_path
 test_sweep_nudge_requires_instruction_change
 test_sweep_skips_a_lead_that_the_path_step_reported
+test_a_refused_path_step_changes_no_lead_home
 test_bootstrap_sweep_nudges_only_instruction_change
 test_bootstrap_nudge_send_uses_state_override
 test_bootstrap_nudge_retry_rejects_malformed_marker_id
