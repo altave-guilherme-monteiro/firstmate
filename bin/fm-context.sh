@@ -21,6 +21,8 @@ CLAIM_TENANTS='work|personal'
 CLAIM_KEY_PATTERN="^($CLAIM_TENANTS)/claims/"
 OLD_KEY_PATTERN="^($CLAIM_TENANTS)/(facts|decisions)/"
 SHORT_CLAIM_PATTERN="^($CLAIM_TENANTS)/[0-9a-f]{8}\$"
+NO_FOLDER_STATUS=3
+NO_STORE_STATUS=1
 
 usage() {
   cat <<'USAGE'
@@ -78,6 +80,12 @@ Usage:
       Print the current claims of all subjects with the most words of the
       question. The limit is 500 tokens without a value. replaced=yes also
       prints replaced claims and hidden unverified claims.
+  fm-context.sh search <work|personal> <text>
+      Print at most six keys of the folder of the tenant: the notes and current
+      claims with the most words of the text, then by key. A note counts the
+      words of four or more letters or digits, also inside a longer word. A
+      claim matches as in find, and only in the tenant of scope=. Exit 3 when
+      there is no store or no folder of the tenant.
   fm-context.sh brief <tenant>/<subject> [limit=<tokens>]
       Print one line for each current claim of the subject, the disputed
       claims first. The limit is 1500 tokens without a value, at one token for
@@ -118,9 +126,12 @@ Claims (docs/architecture/knowledge-base.md owns the form and the level):
 Config, private and local, in $FM_HOME/config/context-store (or below
 FM_CONFIG_OVERRIDE). Blank lines and "#" lines are ignored:
   path=<absolute path of the store repository>
+  path.work=<absolute path>      the store of one tenant; a command that names
+  path.personal=<absolute path>  that tenant uses it in place of path=
   scope=<work|personal|kpi>    necessary for set and each claim command
 
-Exit status: 0 success, 1 refusal or defects, 2 incorrect usage.
+Exit status: 0 success, 1 refusal or defects, 2 incorrect usage, 3 search has
+no store or no folder of the tenant.
 USAGE
 }
 
@@ -135,7 +146,7 @@ usage_error() {
 }
 
 load_config() {
-  local line top
+  local tenant=${1:-} line top own=""
   STORE=""
   SCOPE=""
   [ -f "$CONFIG_FILE" ] || die "no store is configured: $CONFIG_FILE does not exist"
@@ -143,11 +154,16 @@ load_config() {
     case "$line" in
       ''|'#'*) ;;
       path=*) STORE=${line#path=} ;;
+      path.work=*|path.personal=*) [ "${line%%=*}" != "path.$tenant" ] || own=${line#*=} ;;
       scope=*) SCOPE=${line#scope=} ;;
       *) die "unknown line in $CONFIG_FILE: $line" ;;
     esac
   done < "$CONFIG_FILE"
-  [ -n "$STORE" ] || die "no path= line in $CONFIG_FILE"
+  [ -z "$own" ] || STORE=$own
+  if [ -z "$STORE" ]; then
+    printf 'fm-context: no path= line in %s\n' "$CONFIG_FILE" >&2
+    exit "$NO_STORE_STATUS"
+  fi
   case "$STORE" in /*) ;; *) die "the store path must be absolute: $STORE" ;; esac
   [ -d "$STORE" ] || die "the store path is not a directory: $STORE"
   STORE=$(cd "$STORE" && pwd -P) || die "cannot open the store"
@@ -201,7 +217,7 @@ is_claim_reference() {
 cmd_get() {
   local key level="" found
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
-  load_config
+  load_config "${1%%/*}"
   key=$1
   if is_claim_reference "$key"; then
     require_claim_tenant "${key%%/*}"
@@ -345,7 +361,7 @@ cmd_set() {
   [ "$#" -ge 1 ] || usage_error
   key=$1
   shift
-  load_config
+  load_config "${key%%/*}"
   resolve_note "$key"
   require_scope "$key"
   [[ ! $key =~ $CLAIM_KEY_PATTERN ]] || die "set does not write below claims/; use add: $key"
@@ -378,7 +394,7 @@ cmd_add() {
   tenant=${1%%/*}
   subject=${1#*/}
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   lock_store
   claims add "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$subject" "$@"
@@ -389,7 +405,7 @@ cmd_change() {
   shift
   [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
   tenant=${1%%/*}
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   lock_store
   claims "$verb" "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
@@ -401,7 +417,7 @@ cmd_brief() {
   tenant=${1%%/*}
   subject=${1#*/}
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   claims brief "$STORE" "$tenant" "$subject" "$@"
 }
@@ -411,9 +427,22 @@ cmd_find() {
   [ "$#" -ge 2 ] || usage_error
   tenant=$1
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   claims find "$STORE" "$tenant" "$@"
+}
+
+cmd_search() {
+  local tenant with_claims=no
+  [ "$#" -eq 2 ] || usage_error
+  tenant=$1
+  NO_STORE_STATUS=$NO_FOLDER_STATUS
+  load_config "$tenant"
+  [[ $tenant =~ ^($CLAIM_TENANTS)$ ]] || exit "$NO_FOLDER_STATUS"
+  refuse_links "$tenant"
+  [ -d "$STORE/$tenant" ] || exit "$NO_FOLDER_STATUS"
+  [ "$tenant" != "$SCOPE" ] || with_claims=yes
+  claims search "$STORE" "$tenant" "$with_claims" "$2"
 }
 
 cmd_import() {
@@ -421,7 +450,7 @@ cmd_import() {
   [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage_error
   tenant=$1
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   lock_store
   claims import "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
@@ -430,7 +459,7 @@ cmd_import() {
 cmd_move() {
   local key git_dir
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
-  load_config
+  load_config "${1%%/*}"
   key=$1
   [[ $key =~ $OLD_KEY_PATTERN ]] || die "move takes a note below facts/ or decisions/: $key"
   require_claim_tenant "${key%%/*}"
@@ -446,7 +475,7 @@ cmd_move() {
 
 cmd_review() {
   [ "$#" -eq 1 ] || usage_error
-  load_config
+  load_config "$1"
   require_claim_tenant "$1"
   claims review "$STORE" "$1"
 }
@@ -455,7 +484,7 @@ cmd_list() {
   local folder
   [ "$#" -le 1 ] || usage_error
   folder=${1:-}
-  load_config
+  load_config "${folder%%/*}"
   if [ -n "$folder" ]; then
     [[ $folder =~ $FOLDER_PATTERN ]] || die "invalid key: $folder"
     refuse_links "$folder"
@@ -535,7 +564,7 @@ cmd_check() {
 
 case "${1:-}" in
   confirm|contradict|replace) cmd_change "$@" ;;
-  get|set|add|brief|find|review|import|move|list|check)
+  get|set|add|brief|find|search|review|import|move|list|check)
     verb=$1
     shift
     "cmd_$verb" "$@"
