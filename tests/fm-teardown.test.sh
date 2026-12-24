@@ -6258,7 +6258,7 @@ test_the_examination_runs_no_command_of_a_nested_repository() {
   local case_dir inner
   case_dir=$(make_nested_case config ignored)
   inner="$case_dir/wt/vendor/nested"
-  printf 'marker-content\n' >> "$inner/inner.txt"
+  printf 'mark\n' > "$inner/inner.txt"
   printf '* filter=probe\n' > "$inner/.git/info/attributes"
   git -C "$inner" config core.fsmonitor "touch '$case_dir/ran-fsmonitor'; false"
   git -C "$inner" config filter.probe.clean "touch '$case_dir/ran-filter'; cat"
@@ -6267,7 +6267,8 @@ test_the_examination_runs_no_command_of_a_nested_repository() {
   [ ! -e "$case_dir/ran-fsmonitor" ] && [ ! -e "$case_dir/ran-filter" ] \
     || fail "inside-config: cleanup ran a command from the nested configuration"
   git -C "$inner" status >/dev/null 2>&1
-  [ -e "$case_dir/ran-filter" ] || fail "inside-config: the probe command cannot run, so this case proves nothing"
+  [ -e "$case_dir/ran-filter" ] && [ -e "$case_dir/ran-fsmonitor" ] \
+    || fail "inside-config: a probe command cannot run, so this case proves nothing"
   pass "cleanup examines a nested repository without a command from its configuration"
 }
 

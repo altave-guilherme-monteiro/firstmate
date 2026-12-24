@@ -2268,6 +2268,93 @@ read_worktree_dirt() {
   dirty=$(printf '%s\n' "$dirty_raw" | grep -vE '^\?\? (\.claude/|\.fm-(grok|kimi)-turnend$)' || true)
 }
 
+nested_repo_git() {
+  local repo=$1 left=$((NESTED_REPO_DEADLINE - SECONDS))
+  shift
+  [ "$left" -gt 0 ] || return 124
+  fm_run_timed "$left" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_OPTIONAL_LOCKS=0 \
+    git -C "$repo" -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
+    --git-dir="$repo/.git" --work-tree="$repo" "$@"
+}
+
+report_nested_names() {
+  local names
+  names=$(printf '%s\n' "$3" | sed '/^$/d' | sort -u)
+  [ -z "$names" ] || printf '  %s: %s: %s\n' "$1" "$2" "$(head -10 <<< "$names" | tr '\n' ' ')"
+}
+
+nested_repo_work() {
+  local repo=$1 common unsaved staged untracked filemode entries line info path tag mode oid stage executable hashed index=0 changed=
+  local -a heads=(--all --not) paths=() oids=()
+  common=$(nested_repo_git "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ "$common" != "$2" ] || heads=(HEAD --not --branches)
+  unsaved=$(nested_repo_git "$repo" rev-list -n1 "${heads[@]}" --remotes -- 2>/dev/null) || return 1
+  if nested_repo_git "$repo" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    staged=$(nested_repo_git "$repo" diff-index --cached --name-only HEAD -- 2>/dev/null) || return 1
+  else
+    staged=$(nested_repo_git "$repo" ls-files 2>/dev/null) || return 1
+  fi
+  untracked=$(nested_repo_git "$repo" ls-files --others --exclude-standard 2>/dev/null) || return 1
+  entries=$(nested_repo_git "$repo" ls-files -t -s 2>/dev/null) || return 1
+  filemode=$(nested_repo_git "$repo" config --bool core.filemode 2>/dev/null) || filemode=true
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    info=${line%%$'\t'*} path=${line#*$'\t'}
+    [[ $path != \"* ]] || return 1
+    read -r tag mode oid stage <<< "$info"
+    [ "$mode" != 160000 ] || continue
+    [ "$tag" != S ] || [ -e "$repo/$path" ] || continue
+    executable=100644
+    [ ! -x "$repo/$path" ] || executable=100755
+    if [ "$stage" = 0 ] && [ "$mode" = 120000 ] && [ -L "$repo/$path" ]; then
+      [ "$(readlink "$repo/$path")" = "$(nested_repo_git "$repo" cat-file blob "$oid" 2>/dev/null)" ] || changed+="$path"$'\n'
+    elif [ "$stage" = 0 ] && [ -f "$repo/$path" ] && [ ! -L "$repo/$path" ] \
+      && { [ "$filemode" != true ] || [ "$executable" = "$mode" ]; }; then
+      paths+=("$path")
+      oids+=("$oid")
+    else
+      changed+="$path"$'\n'
+    fi
+  done <<< "$entries"
+  if [ "${#paths[@]}" -gt 0 ]; then
+    hashed=$(printf './%s\n' "${paths[@]}" | nested_repo_git "$repo" hash-object --no-filters --stdin-paths 2>/dev/null) || return 1
+    while IFS= read -r oid; do
+      [ "$oid" = "${oids[index]}" ] || changed+="${paths[index]}"$'\n'
+      index=$((index + 1))
+    done <<< "$hashed"
+  fi
+  [ -z "$unsaved" ] || printf '  %s: commits on no remote\n' "$repo"
+  report_nested_names "$repo" 'uncommitted changes' "$staged"$'\n'"$changed"
+  report_nested_names "$repo" 'untracked files' "$(grep -v '/$' <<< "$untracked")"
+}
+
+validate_nested_repo_safety() {
+  local limit=${FM_TEARDOWN_NESTED_SECS:-60} project_common markers marker repo found work=
+  case "$limit" in ''|*[!0-9]*) limit=60 ;; esac
+  local NESTED_REPO_DEADLINE=$((SECONDS + limit))
+  if ! markers=$(fm_run_timed "$limit" find -H "$WT" -name .git -prune -print 2>/dev/null); then
+    echo "REFUSED: cannot search worktree $WT for repositories inside it." >&2
+    echo "Restore access to the copy, or get the captain's explicit OK to discard, then --force." >&2
+    return 1
+  fi
+  project_common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || project_common=
+  while IFS= read -r marker; do
+    [ -n "$marker" ] && [ "$marker" != "$WT/.git" ] || continue
+    repo=${marker%/.git}
+    if found=$(nested_repo_work "$repo" "$project_common"); then
+      [ -z "$found" ] || work+="$found"$'\n'
+    else
+      work+="  $repo: cannot be examined in time"$'\n'
+    fi
+  done <<< "$markers"
+  [ -n "$work" ] || return 0
+  echo "REFUSED: worktree $WT holds repositories with work that cleanup would lose." >&2
+  printf '%s' "$work" >&2
+  echo "Push or save that work (or get the captain's explicit OK to discard, then --force)." >&2
+  print_discard_hold_hint
+  return 1
+}
+
 validate_worktree_teardown_safety() {
   local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch
   [ -d "$WT" ] || return 0
@@ -2360,6 +2447,7 @@ validate_worktree_teardown_safety() {
       return 1
     fi
   fi
+  validate_nested_repo_safety
 }
 
 # Fix 1 (see script header): does the active-or-most-recent no-mistakes run in
