@@ -1000,6 +1000,25 @@ test_each_form_of_a_git_call_outside_is_safe_on_a_limited_copy() {
   pass "each form of a Git call outside is safe on a limited copy"
 }
 
+test_a_home_with_tenants_runs_no_nested_command_without_a_record() {
+  new_case no-record
+  write_tenants
+  hostile_repository "$WT/nested"
+  git -C "$WT" add nested 2> /dev/null
+  git -C "$WT/nested" config --unset filter.hostile.clean
+  git -C "$WT" status --porcelain > /dev/null 2>&1
+  assert_present "$CASE/ran" "a plain status must be able to run the command of the nested repository"
+  rm "$CASE/ran"
+  in_the_home bash -c "cd '$WT' && git status --porcelain" > /dev/null 2>&1
+  assert_absent "$CASE/ran" "a folder change must not run a command of a nested repository"
+  in_the_home git --no-optional-locks -C "$WT/" status --porcelain > /dev/null 2>&1
+  assert_absent "$CASE/ran" "an option before -C must not run a command of a nested repository"
+  in_the_home python3 -I -c 'import subprocess, sys; subprocess.run(["git", "-C", sys.argv[1], "status", "--porcelain"])' \
+    "$WT" > /dev/null 2>&1
+  assert_absent "$CASE/ran" "a Python program must not run a command of a nested repository"
+  pass "a home with tenants runs no nested command, also without a private record"
+}
+
 test_git_outside_reads_no_file_of_a_repository_that_the_session_made() {
   local clone
   new_case outside-clone
@@ -1038,7 +1057,6 @@ test_the_audit_refuses_each_form_of_an_unsafe_git_call() {
   local out
   new_case audit
   out=$("$ROOT/bin/fm-tenant-git-audit.py" --root "$ROOT" 2>&1) || fail "the audit refuses this code: $out"
-  local load=". \"\$SCRIPT_DIR/fm-wake-lib.sh\""
   audit_sample dash-c.sh "git -C \"\$WT\" status --porcelain"
   audit_sample git-dir.sh "git --git-dir=\"\$record\" --work-tree=\"\$WT\" diff HEAD"
   audit_sample git-dir-variable.sh "GIT_DIR=\"\$record\" git status"
@@ -1046,12 +1064,18 @@ test_the_audit_refuses_each_form_of_an_unsafe_git_call() {
   audit_sample github.sh 'gh pr create --fill'
   audit_sample python.py 'subprocess.run(["git", "-C", root, "status"])'
   audit_sample helper.sh 'timeout 5 git stash list'
-  audit_sample override.sh "$load; git -C \"\$WT\" status --ignore-submodules=none"
-  audit_sample cleared.sh "$load; env -i git -C \"\$WT\" status"
+  audit_sample override.sh "git -C \"\$WT\" rev-parse HEAD --local-env-vars"
+  audit_sample cleared.sh "env -i git -C \"\$WT\" rev-parse HEAD"
+  audit_sample program.sh "( cd \"\$WT\" && claude -p /cost )"
   mkdir -p "$CASE/audit-safe/bin"
-  printf '%s\n' "$load" "git -C \"\$WT\" status" > "$CASE/audit-safe/bin/guarded.sh"
+  printf '%s\n' "git -C \"\$WT\" status" > "$CASE/audit-safe/bin/listed.sh"
+  printf '%s\n' "listed.sh|git -C \"\$WT\" status" > "$CASE/audit-safe/bin/fm-tenant-git-audit.accepted"
   printf '%s\n' "git -C \"\$WT\" rev-parse HEAD" 'gh pr view 1 --json state' > "$CASE/audit-safe/bin/names.sh"
   out=$("$ROOT/bin/fm-tenant-git-audit.py" --root "$CASE/audit-safe" 2>&1) || fail "the audit refuses safe calls: $out"
+  printf '%s\n' "git -C \"\$WT\" status" >> "$CASE/audit-safe/bin/listed.sh"
+  out=$("$ROOT/bin/fm-tenant-git-audit.py" --root "$CASE/audit-safe" 2>&1) \
+    && fail "the audit must refuse a second copy of an accepted line"
+  assert_contains "$out" "bin/listed.sh:2:" "the audit does not name the new line"
   pass "the audit refuses each form of an unsafe Git call, and accepts the safe forms"
 }
 

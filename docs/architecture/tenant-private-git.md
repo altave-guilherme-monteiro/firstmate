@@ -179,18 +179,23 @@ A refusal keeps the store and names the reason.
 Cleanup of a limited task runs in this order:
 
 1. Stop the session.
-2. Collect.
+2. Collect. The export examines the nested repositories first.
 3. Examine: the report of the collect, and the check for landed work.
-4. Remove the copy and the folder of the task with the store and the snapshot.
+4. Remove each `.git` below the top folder of the copy, without Git in that folder.
+5. Return the copy and remove the folder of the task with the store and the snapshot.
 
 The check for landed work must not run before step 2, because the branch can be old then.
 When the collect or the examination fails, cleanup keeps the store and the copy.
 The session then stays stopped, and a relaunch starts it again.
+Cleanup of a ship task without `--force` also stops when the collect cannot run, because the copy is absent or a different task has the slot.
+Step 4 keeps a hostile nested repository out of the next task of the same slot.
 
 ### Work that does not come back
 
 The report says if the store has commits on other local refs, stash entries, a detached `HEAD` with its own commits, or staged content that no file holds.
 Remote-tracking refs do not count, because a normal fetch changes them.
+It also says if a nested repository or a submodule has a changed file, or a commit that no remote-tracking ref of that repository holds.
+A nested repository that the export cannot examine counts in the same way.
 Cleanup stops when the report has one of these.
 The report comes from inside the limit, so a session can make it false; a false report can lose only the work of that session.
 
@@ -227,8 +232,9 @@ These rules apply to each script outside that works in the copy of a limited tas
 `bin/fm-wake-lib.sh` calls it, and so does each other script outside that needs it.
 It also reads the records of the lead homes that the home records.
 
-The guard does three things:
+The guard does four things:
 
+- It sets `core.fsmonitor=false` in the environment for each repository, also when no private record exists.
 - It puts conditional includes of `bin/fm-tenant-safe.gitconfig` in the environment.
   They apply only to a limited copy and to the repositories inside it.
   Each process that a guarded script starts gets them: `git -C`, `--git-dir`, `GIT_DIR`, a folder change, `gh`, Python, and a helper script.
@@ -239,10 +245,14 @@ The guard does three things:
 
 A cleanup of a limited lead home that holds project clones therefore stops, because it cannot examine them.
 
-`bin/fm-tenant-git-audit.py` finds each `git` and `gh` call below `bin/`, and a test runs it.
-A new call fails the test when its script loads no guard and it can read files.
-A new flag or command that removes the settings also fails the test.
-The program holds the list of accepted exceptions, with the reason for each file.
+The hooks and submodule settings are not set for each repository, for two reasons.
+`diff.ignoreSubmodules=all` hides submodule work from the cleanup of a task that has no record.
+`core.hooksPath=/dev/null` can go to a worker through the environment and stop the hooks of its project.
+
+`bin/fm-tenant-git-audit.py` finds each call of `git`, `gh`, `treehouse`, and `no-mistakes` below `bin/`, each program that starts in a copy, and each line that removes the settings.
+A call that reads names only passes.
+Each other line must be on the list `bin/fm-tenant-git-audit.accepted`, and a test runs the audit.
+A new or changed line thus fails the test until a person adds it to the list.
 
 The limits:
 
@@ -274,7 +284,7 @@ These run in the session, so they do not differ between A, B, and C.
 | `bin/fm-tenant-lib.sh` | `fm_tenant_collect`, the environment, and the Git call with the recorded folders |
 | `bin/fm-wake-lib.sh` | It loads the guard for a home with tenants or a private record |
 | `bin/fm-update.sh`, `bin/fm-fleet-sync.sh`, `bin/fm-stow-cascade.sh`, `bin/fm-architecture-sync.sh`, `bin/fm-pipeline-trace.sh` | They load the guard |
-| `bin/fm-tenant-git-audit.py` | The audit of the calls outside |
+| `bin/fm-tenant-git-audit.py`, `bin/fm-tenant-git-audit.accepted` | The audit of the calls outside and its list |
 | `bin/fm-teardown.sh` | The order of cleanup above |
 | `bin/fm-review-diff.sh` | Collect before it reads |
 | `bin/fm-pipeline-spend.sh` | The start of the spend window is the start of the private record |

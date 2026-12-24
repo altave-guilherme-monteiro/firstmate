@@ -1,0 +1,214 @@
+fm-agy-trust.sh|unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CEILING_DIRECTORIES GIT_NAMESPACE GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT
+fm-architecture-sync.sh|git repository. Repeatable; every file lands in the same
+fm-architecture-sync.sh|git -C "$repo" ls-files --error-unmatch -- "$relpath" >/dev/null 2>&1 || {
+fm-architecture-sync.sh|dirty=$(git -C "$repo" status --porcelain -- "$relpath")
+fm-bearings-snapshot.sh|fm_run_timed "$FM_BEARINGS_PR_TIMEOUT" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh "$@"
+fm-bearings-snapshot.sh|PR_STATUS='unavailable (gh not found)'
+fm-bootstrap.sh|help=$(treehouse get --help 2>&1)
+fm-brief.sh|Wait on anything external - a pipeline gate, PR checks - with ONE blocking shell command that returns when the state changes: `no-mistakes axi run` or `respond` with `--wait`, `gh pr checks <pr> --watch`, or `until <condition>; do sleep 30; done` for anything else.
+fm-brief.sh|The one exception is `respond`: it sent its answer before it began waiting, so reattach with `no-mistakes axi run --wait` instead, and never send the same `respond` again, because it would answer whichever gate parks next without you reading it.
+fm-brief.sh|Before you append `blocked:` about the pipeline, run `no-mistakes daemon status` and
+fm-brief.sh|`no-mistakes axi status`. If the daemon socket refuses connections or is missing, append
+fm-brief.sh|Use absolute paths, `git -C <abs>`, or a `( cd <abs> && ... )` subshell.
+fm-brief.sh|2. Run \`no-mistakes doctor\`; if it reports the repo is not initialized here, run \`no-mistakes init\`."
+fm-brief.sh|1. ${BRANCH_STEP_LEAD}reate your branch: \`git checkout -b $BRANCH_Q --\`$SETUP2
+fm-claude-trust.sh|unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CEILING_DIRECTORIES GIT_NAMESPACE GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT
+fm-commit-check.sh|git -C "$wt" checkout-index -a --prefix="$dir/" || { echo "commit-check: refused. The staged files cannot be exported" >&2; return 1; }
+fm-config-inherit-lib.sh|git -C "$top" check-ignore -q -- "$rel_path" 2>/dev/null
+fm-context-claims.py|return subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True, errors="replace")
+fm-context.sh|git -C "$STORE" add -- "$1.md" && git -C "$STORE" commit -q --allow-empty -m "set $1" -- "$1.md"
+fm-context.sh|git -C "$STORE" reset -q -- "$1.md"
+fm-context.sh|changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*') || die "cannot read the store repository"
+fm-contract-check.sh|if ! { [ -n "$worktree" ] && copy=$(git -C "$worktree" rev-parse --verify HEAD 2>/dev/null) && dirty=$(git -C "$worktree" --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null); }; then
+fm-contributions.sh|fm_run_timed "$remaining" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh "$@" > "$out" 2> "$forge_err" || rc=$?
+fm-control.sh|status_output=$(git -C "$WT" status --porcelain 2>/dev/null) || die "task $ID's worktree status cannot be inspected; refusing to relaunch without accounting for local changes"
+fm-crew-state.sh|if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ] || [ "$(awk 'NF { l = $0 } END { print l }' "$LOG" 2>/dev/null)" != "$LOG_LINE" ]; then
+fm-doc-audience-check.sh|["git", "-C", str(root), "ls-files", "-z", "--", *patterns],
+fm-dod-lib.sh|printf ' %s' "The one push you may make is a durable copy to the personal backup remote \`$FM_REVIEW_BACKUP_REMOTE\`: \`git push $FM_REVIEW_BACKUP_REMOTE HEAD:refs/heads/$FM_REVIEW_BACKUP_PREFIX$id\`."
+fm-dod-lib.sh|pr_return_line="Only a drive call's return reports the green PR: \`no-mistakes axi status\` shows progress but never reports \`checks-passed\` while the ci step is still monitoring the PR for merge, so never wait on a status poll for the next gate or outcome.
+fm-dod-lib.sh|drive_block="Drive the run with ONE foreground \`no-mistakes axi run\` and let it block.
+fm-dod-lib.sh|${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - that is not a failure: reattach at once by re-running \`no-mistakes axi run\` without flags, and issue the same foreground call again, one at a time, until a gate or outcome comes back${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`."
+fm-dod-lib.sh|${pr_return_line}Whenever a drive call returns without a gate or an outcome - its own wait elapsed, or it was killed or timed out - reattach at once by re-running \`no-mistakes axi run\` without flags, backgrounded the same way${pr_reattach_clause} if it refuses because no run is active, read the finished outcome from \`no-mistakes axi status\`."
+fm-dod-lib.sh|Follow the guidance no-mistakes itself provides for the mechanics: it loads when you invoke /no-mistakes, and \`no-mistakes axi run --help\` plus the \`help\` lines in each \`axi\` response are authoritative and version-matched to the installed binary.
+fm-dod-lib.sh|When the decision comes back, feed it to the gate with \`no-mistakes axi respond\` and let the pipeline apply it - do not route the question to "the user" or implement the fix yourself.
+fm-dod-lib.sh|- NEVER pass \`--yes\` (or \`-y\`) to \`no-mistakes axi run\` or \`no-mistakes axi respond\`. It is banned fleet-wide.
+fm-dod-lib.sh|Publish from this copy with \`gerrit-axi\`, never with \`git push\`:
+fm-dod-lib.sh|1. Run \`git fetch origin\` so the server's branch tip is in this repository; \`gerrit-axi\` reads its base off the server and refuses when that tip is not here.
+fm-dod-lib.sh|Pass \`--skip pr,ci\` on every \`no-mistakes axi run\` for this task, and skip nothing else: \`review\`, \`test\`, \`document\`, \`lint\`, and \`push\` still run, and \`ci\` has no pipeline-opened PR to watch.
+fm-dod-lib.sh|nm_closes="This task closes issue #$closes: pass \`--closes $closes\` on every \`no-mistakes axi run\` that starts a run, including a new run after a failed or cancelled one, because a run started without it drops the closing reference from the PR body.
+fm-dod-lib.sh|draft_check="(\`gh-axi pr view <number>\` must print \`draft: no\`, where <number> is the PR number from your PR URL); if it is a draft, mark it ready with \`gh-axi pr ready <number>\`."
+fm-dod-lib.sh|nm_base="This task's base branch is \`$base\`, not the repository default: pass \`--base-branch $base_q\` on every \`no-mistakes axi run\` that starts a run, so the pipeline rebases onto, opens its PR against, and watches CI for that branch.
+fm-dod-lib.sh|Pass \`--skip push,pr,ci\` on every \`no-mistakes axi run\` for this task, and skip nothing else: \`review\`, \`test\`, \`document\`, and \`lint\` are the whole point of the run.
+fm-dod-lib.sh|1. After the run reaches its outcome, read \`branch_sync.next_action\` from \`no-mistakes axi status\`.
+fm-dod-lib.sh|2. When its code is \`recover_custody\`, run the exact command that status prints - \`no-mistakes axi sync --recover\` - and confirm \`branch_sync.state\` comes back \`custody_returned\` on a clean tree. The printed command is authoritative if it differs. The \`run_pipeline\` next action status reports after recovery is not an instruction to run again: the recovered head is the one the passed run validated, so publish it.
+fm-dod-lib.sh|3. Confirm with \`git log\` that \`$branch\` now carries every fix commit the run made, whether or not step 2 was needed.
+fm-dod-lib.sh|After publishing and immediately before your ready report, append one line \`note [at=<epoch>]: pipeline changes: {finding} - {fix it made}; {finding} - {fix it made}\` to the status file, one short clause per finding the run fixed, taken from the run's \`fixes\` table and the gate findings its drive calls returned (\`no-mistakes axi logs --step <step> --full\` has the detail); write \`note [at=<epoch>]: pipeline changes: none\` when it fixed nothing.
+fm-dod-lib.sh|[ -z "$nm_base" ] || nm_base="This task's base branch is \`$base\`, not the repository default: pass \`--base-branch $base_q\` on every \`no-mistakes axi run\` that starts a run, so the pipeline rebases onto that branch, and open the PR against it with \`--base $base_q\`.
+fm-ff-lib.sh|if git -C "$dir" fetch origin --prune --quiet 2>/dev/null; then
+fm-ff-lib.sh|if ! git -C "$dir" diff --quiet HEAD "$base" -- "$p" 2>/dev/null; then
+fm-ff-lib.sh|git -C "$dir" status --porcelain 2>/dev/null | awk -v marker="?? $SUB_HOME_MARKER" '$0 != marker { print; exit }'
+fm-ff-lib.sh|git -C "$dir" status --porcelain 2>/dev/null | head -1
+fm-ff-lib.sh|if GIT_INDEX_FILE="$index" git -C "$dir" read-tree -m "$ancestor" "$target_commit" "$local_commit" 2>/dev/null && ! GIT_INDEX_FILE="$index" git -C "$dir" ls-files -u | grep -q . && GIT_INDEX_FILE="$index" git -C "$dir" diff --cached --quiet "$target_commit" --; then
+fm-ff-lib.sh|git -C "$dir" fetch --quiet --no-tags -- "$FF_IMPORT_FROM" "$base" >/dev/null 2>&1 || true
+fm-ff-lib.sh|if git -C "$dir" reset --keep "$base" >/dev/null 2>&1; then
+fm-ff-lib.sh|if ! out=$(git -C "$dir" merge --ff-only "$base" 2>&1); then
+fm-fleet-sync.sh|FETCH_OUTPUT=$(git -C "$PROJ" fetch origin --prune --quiet 2>&1); rc=$?
+fm-fleet-sync.sh|FETCH_OUTPUT=$(git -C "$PROJ" fetch origin --prune --quiet 2>&1); rc=$?
+fm-fleet-sync.sh|FETCH_OUTPUT=$(git -C "$PROJ" fetch origin --prune --quiet 2>&1); rc=$?
+fm-fleet-sync.sh|if git -C "$PROJ" branch -D -- "$branch" >/dev/null 2>&1; then
+fm-fleet-sync.sh|git -C "$PROJ" merge --ff-only "$BASE" >"$out" 2>&1 &
+fm-fleet-sync.sh|done < <(git -C "$PROJ" status --porcelain=v1 -z -uall --no-renames 2>/dev/null)
+fm-fleet-sync.sh|oids=$(printf '%s\n' "${written[@]}" | git -C "$PROJ" hash-object --stdin-paths 2>/dev/null) || return 1
+fm-fleet-sync.sh|tlen=$(git -C "$PROJ" cat-file --filters "$cand:$path" 2>/dev/null | wc -c | tr -d ' ')
+fm-fleet-sync.sh|cmp -s -n "$plen" "$PROJ/$path" <(git -C "$PROJ" cat-file --filters "$cand:$path" 2>/dev/null) || continue
+fm-fleet-sync.sh|echo "$label: skipped: not a clone root (git would act on $proj_top)"
+fm-fleet-sync.sh|[ -z "$(git -C "$PROJ" status --porcelain 2>/dev/null | head -1)" ] || dirty=yes
+fm-fleet-sync.sh|if ! git -C "$PROJ" checkout --quiet "$DEFAULT" 2>/dev/null; then
+fm-git-strip-ai-trailers.sh|export GIT_CONFIG_COUNT=\$kept
+fm-git-strip-ai-trailers.sh|orig=\$(unset GIT_CONFIG_PARAMETERS; git rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || {
+fm-git-strip-ai-trailers.sh|if hooks_path=\$(unset GIT_CONFIG_PARAMETERS; git config --get --type=path core.hooksPath 2>/dev/null) && [ -z "\$hooks_path" ]; then
+fm-git-strip-ai-trailers.sh|(unset GIT_CONFIG_PARAMETERS; git rev-parse --path-format=absolute --git-path hooks >/dev/null)
+fm-git-strip-ai-trailers.sh|if ! printf 'export GIT_CONFIG_KEY_%s=core.hooksPath GIT_CONFIG_VALUE_%s=%s GIT_CONFIG_COUNT=%s\n' "$count" "$count" "$(quote_for_hook "$hooks_dir")" "$((count + 1))" >"$tmp" || ! mv -f "$tmp" "$out"; then
+fm-git-strip-ai-trailers.sh|unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+fm-graphify-setup.sh|`git check-ignore`, not file existence, so a repo that already ships a partial
+fm-graphify-setup.sh|`git add -f .claude/settings.json`. When the file already exists, tracked or
+fm-graphify-setup.sh|its own change in `git status`. The hook cannot help the session that ran
+fm-graphify-setup.sh|git -C "$DIR" check-ignore -q "$IGNORE_DIR/$PROBE" && continue
+fm-graphify-setup.sh|if git -C "$DIR" ls-files --error-unmatch "$IGNORE_FILE" >/dev/null 2>&1; then
+fm-graphify-setup.sh|if [ "$IGNORE_FILE_IS_OURS" = true ] && [ -e "$IGNORE_FILE" ] && ! git -C "$DIR" check-ignore -q "$IGNORE_FILE"; then
+fm-home-seed.sh|home=$(cd "$FM_ROOT" && treehouse get --lease --lease-holder "$id") || {
+fm-home-seed.sh|git clone --quiet "$FM_ROOT" "$home"
+fm-home-seed.sh|git clone --quiet "$url" "$dst"
+fm-home-seed.sh|echo "warning: failed to return treehouse-acquired home $abs_home during seed rollback; treehouse command not found" >&2
+fm-home-seed.sh|( cd "$FM_ROOT" && treehouse return --force "$abs_home" >/dev/null ) || {
+fm-home-seed.sh|( cd "$dst" && no-mistakes init && no-mistakes doctor ) || {
+fm-inventory.sh|git -C "$ROOT" ls-files -- "$@"
+fm-inventory.sh|UNUSUAL=$(git -C "$ROOT" ls-files -z -- .agents/skills skills "$TYPES" "$CHARTERS" .grok/hooks .claude/mods |
+fm-inventory.sh|{ git -C "$ROOT" grep -lE -e "(\`/?|(^|[[:space:](])/|skills/)$name([\`/[:space:].,;:)]|\$)" || true; } |
+fm-lead-residue-lib.sh|[ -z "$(git -C "$worktree" ls-files -- bin/fm-spawn.sh 2>/dev/null)" ] || lead=1
+fm-lead-residue-lib.sh|[ -z "$(git -C "$worktree" ls-files -- "$name" 2>/dev/null | head -n 1)" ] || continue
+fm-lead-residue-lib.sh|stashes=$(git -C "$repo" stash list) || return 1
+fm-lead-residue-lib.sh|dirty=$(git -C "$copy" status --porcelain --untracked-files=all) || return 1
+fm-lead-residue-lib.sh|done < <(cd "$copy" && find . -print0 || printf './unlisted\0')
+fm-lint.sh|done < <(git diff --name-only --diff-filter=ACMR -z "$merge_base" -- 2>/dev/null | LC_ALL=C sort -z)
+fm-lint.sh|done < <(git diff --name-status --diff-filter=ACDMR "$merge_base" -- 2>/dev/null)
+fm-lint.sh|if ! body=$(git show "$merge_base:$consumer" 2>/dev/null); then
+fm-live-lab.sh|env -i "${base[@]}" "$@"
+fm-live-lab.sh|git init -q -b main "$seed"
+fm-live-lab.sh|git -C "$seed" add -A
+fm-live-lab.sh|git -C "$seed" -c user.name=lab -c user.email=lab@example.invalid commit -q -m "seed notes"
+fm-live-lab.sh|git clone -q --bare "$seed" "$origin"
+fm-live-lab.sh|git clone -q "$origin" "$LAB/projects/notes"
+fm-live-lab.sh|git -C "$LAB" init -q -b main || die "cannot initialize the lab home"
+fm-live-lab.sh|git -C "$LAB" fetch -q "$source" "$ref" || die "cannot fetch $ref from $source"
+fm-live-lab.sh|git -C "$LAB" checkout -q -f -B main FETCH_HEAD || die "cannot check out $ref"
+fm-merge-local.sh|if [ -n "$(git -C "$PROJ" status --porcelain 2>/dev/null | head -1)" ]; then
+fm-merge-local.sh|git -C "$PROJ" read-tree -m -u "$before" "$MERGE_HEAD" || exit $?
+fm-merge-local.sh|git -C "$PROJ" update-ref -m "merge $BRANCH: Fast-forward" --stdin >/dev/null <<EOF || merge_status=$?
+fm-merge-local.sh|git -C "$PROJ" read-tree -m -u "$MERGE_HEAD" "$before" || {
+fm-on.sh|git -C "$FM_ROOT" ls-files --error-unmatch "bin/$COMMAND" >/dev/null 2>&1 || die "remote command is not tracked by this Firstmate checkout: $COMMAND"
+fm-park.sh|[ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || { echo "the local copy has uncommitted changes"; return 1; }
+fm-park.sh|local_head=$(git -C "$(fm_meta_get "$STATE/$id.meta" worktree)" rev-parse HEAD 2>/dev/null || true)
+fm-pipeline-trace.sh|status_out=$(no-mistakes axi status 2>/dev/null || true)
+fm-pr-check.sh|if REMOTE_HEAD=$(cd "$WT" && gh pr view "$URL" --json headRefOid -q .headRefOid 2>/dev/null) && fm_pr_head_valid "$REMOTE_HEAD"; then
+fm-pr-health.sh|fm_run_timed "$left" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh "$@"
+fm-pr-health.sh|url=$(cd "$wt" && gh_read "$deadline" pr view "$number" --json url -q .url 2>/dev/null) || return 1
+fm-pr-lib.sh|out=$( cd "$wt" && gh-axi pr list --state "$state" --head "$branch" --limit 1 2>/dev/null ) || return 1
+fm-pr-merge.sh|merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" --match-head-commit "$FM_PR_MERGE_HEAD" "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?
+fm-promote.sh|2. Inventory this worktree's scratch state with \`git status\` and \`git log\` before changing anything.
+fm-promote.sh|3. Return to a clean $PROMOTE_BASE_WORDS, then create your branch: \`git checkout -b $BRANCH_Q --\`.
+fm-proof.sh|changed=$(git -C "$TOP" --no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none 2>/dev/null) || stop refused 'copy: cannot be examined'
+fm-proof.sh|{ HEAD_AFTER=$(git -C "$TOP" rev-parse --verify HEAD 2>/dev/null) && git -C "$TOP" --no-optional-locks diff --name-only -z --no-renames --ignore-submodules=none "$EXAMINED_HEAD" -- > "$WORK/changed" 2>/dev/null && git -C "$TOP" ls-files -z --others --exclude-standard >> "$WORK/changed" 2>/dev/null; } || stop failed 'copy: cannot be examined after the command'
+fm-remote-doctor.sh|OPTIONAL_TOOLS=(tmux no-mistakes gh)
+fm-remote-doctor.sh|herdr | rex) REQUIRED_TOOLS=(git jq "$DOCTOR_BACKEND" tasks-axi treehouse) ;;
+fm-remote-doctor.sh|*) REQUIRED_TOOLS=(git jq backend tasks-axi treehouse) ;;
+fm-remote-entrypoint.sh|/usr/bin/env -i
+fm-remote-home-provision.sh|git clone --no-local --quiet -- "$FM_ROOT" "$STAGE_HOME" || die "could not clone the remote Firstmate home"
+fm-remote-home-provision.sh|git clone --no-local --quiet -- "$ORIGIN" "$DEST" || die "could not clone project $NAME on the remote host"
+fm-remote-home-provision.sh|(cd "$DEST" && no-mistakes init >/dev/null && no-mistakes doctor >/dev/null) || die "no-mistakes initialization failed for project $NAME"
+fm-remote-job-worker.sh|/usr/bin/env -i
+fm-remote-secondmate-control.sh|if git -C "$home" fetch --quiet --no-tags -- "$FM_ROOT" "$commit" 2>/dev/null && git -C "$home" cat-file -e "$commit^{commit}" 2>/dev/null; then
+fm-remote-secondmate-control.sh|if git -C "$home" remote get-url origin >/dev/null 2>&1 && git -C "$home" fetch --quiet --no-tags -- origin "$commit" 2>/dev/null && git -C "$home" cat-file -e "$commit^{commit}" 2>/dev/null; then
+fm-review-diff.sh|git -C "$WT" fetch --quiet origin "+refs/pull/$n/head:refs/fm-review/pull/$n/head" >/dev/null 2>&1 || return 1
+fm-review-diff.sh|git -C "$WT" fetch origin "+refs/heads/$DEFAULT:refs/remotes/origin/$DEFAULT" --quiet
+fm-review-diff.sh|if git -C "$WT" diff --quiet "$BASE...$COMPARE_REF" --; then
+fm-review-diff.sh|git -C "$WT" diff --stat "$BASE...$COMPARE_REF" --
+fm-review-diff.sh|git -C "$WT" diff "$BASE...$COMPARE_REF" --
+fm-role-lib.sh|FM_ROLE_PUB_DENIAL="cannot determine whether $proj shares firstmate's history (the code root $root has no readable history, or a shallow clone shares no root commit); fetch full history (git fetch --unshallow) before dispatching publishing work"
+fm-skill-gate.sh|if GIT_INDEX_FILE="$copy_index" git -C "$COPY" add -A >/dev/null 2>&1; then
+fm-skill-gate.sh|tree=$(GIT_INDEX_FILE="$copy_index" git -C "$COPY" write-tree 2>/dev/null) && status=0
+fm-skill-gate.sh|(cd "$COPY" && export DISABLE_AUTOUPDATER=1 &&
+fm-skill-gate.sh|changed=$(git -C "$COPY" -c core.quotePath=false diff --name-only "$baseline" "$now" 2>/dev/null)
+fm-spawn.sh|(cd "$PROJ_ABS" && treehouse return --force "$WT") >/dev/null 2>&1 || echo "warning: could not return the leased worktree $WT for $ID; run 'treehouse return --force $WT' from $PROJ_ABS" >&2
+fm-spawn.sh|herdr_slot_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) &&
+fm-spawn.sh|(cd "$PROJ_ABS" && treehouse return --force "$WT") >/dev/null 2>&1; then
+fm-spawn.sh|hc_slot_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) &&
+fm-spawn.sh|"$wt"/*) git -C "$wt" ls-files --error-unmatch -- "$path" >/dev/null 2>&1 && continue ;;
+fm-spawn.sh|unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_INDEX_FILE GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CEILING_DIRECTORIES GIT_NAMESPACE GIT_DISCOVERY_ACROSS_FILESYSTEM GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT
+fm-spawn.sh|treehouse --root "$SPAWN_TREEHOUSE_ROOT" "$@"
+fm-spawn.sh|treehouse "$@"
+fm-spawn.sh|echo "error: abacusai cannot launch under config/launch-env-allowlist: that file starts the worker under env -i, which is not verified safe for the abacusai login (the CLI has set its saved login aside as unreadable before). Remove that file or select another harness." >&2
+fm-spawn.sh|[ "$(git -C "$worktree" ls-files --stage -- "$path" 2>/dev/null | cut -c1-6)" = 160000 ] || return 1
+fm-spawn.sh|[ -z "$(git -C "$worktree/$path" status --porcelain 2>/dev/null)" ] || return 1
+fm-spawn.sh|status=$(git -C "$worktree" -c core.quotePath=false status --porcelain) || {
+fm-spawn.sh|if ! git -C "$worktree" fetch --quiet origin; then
+fm-spawn.sh|if ! git -C "$worktree" fetch --quiet origin "+refs/heads/$default:refs/remotes/origin/$default"; then
+fm-spawn.sh|if ! git -C "$worktree" reset --hard "$reset_ref" >/dev/null; then
+fm-spawn.sh|if [ "$HARNESS" = codex ] && { [ "$KIND" = secondmate ] || git -C "$PROJ_ABS" ls-files --error-unmatch .codex/config.toml >/dev/null 2>&1; }; then
+fm-spawn.sh|if [ "$HARNESS" = claude ] && [ "$KIND" != secondmate ] && git -C "$PROJ_ABS" ls-files --error-unmatch CLAUDE.local.md >/dev/null 2>&1; then
+fm-spawn.sh|T=$(fm_backend_t3code_thread_create "$T3CODE_PROJECT_ID" "$W" "$(git -C "$PROJ_ABS" branch --show-current 2>/dev/null || true)" "" "$T3CODE_MODEL_SELECTION") || {
+fm-spawn.sh|T=$(fm_backend_t3code_thread_create "$T3CODE_PROJECT_ID" "$W" "$(git -C "$WT" branch --show-current 2>/dev/null || true)" "$WT" "$T3CODE_MODEL_SELECTION") || {
+fm-spawn.sh|if git -C "$WT" ls-files --error-unmatch CLAUDE.local.md >/dev/null 2>&1 || [ -e "$channel" ] || [ -L "$channel" ]; then
+fm-spawn.sh|if git -C "$WT" ls-files --error-unmatch .codex/config.toml >/dev/null 2>&1; then
+fm-spawn.sh|T3CODE_ENV+=(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$GIT_HOOKS_DIR")
+fm-spawn.sh|LAUNCH_ENV_PREFIX='/usr/bin/env -i'
+fm-t3code-codex-env.sh|if [ ! -L "$WT/.codex" ] && [ ! -L "$WT/.codex/config.toml" ] && [ -f "$WT/.codex/config.toml" ] && ! git -C "$WT" ls-files --error-unmatch .codex/config.toml >/dev/null 2>&1 && [ "$(head -n 1 "$WT/.codex/config.toml")" = '# Generated by Firstmate T3 Code' ]; then
+fm-t3code-codex-env.sh|if [ ! -e "$JOURNAL" ] && [ ! -L "$JOURNAL" ] && ! git -C "$WT" ls-files --error-unmatch .codex/config.toml >/dev/null 2>&1; then
+fm-t3code-codex-env.sh|return subprocess.check_output(["git", "-C", root, *args], **kwargs)
+fm-t3code-codex-env.sh|if blob != entries[0].split()[1] or subprocess.call(["git", "-C", root, "diff", "--cached", "--quiet", "HEAD", "--", relative]) != 0:
+fm-teardown.sh|git -C "$wt" ls-files --error-unmatch -- "$path" >/dev/null 2>&1 && continue
+fm-teardown.sh|git -C "$WT" fetch --quiet origin "$ref" >/dev/null 2>&1 || return 1
+fm-teardown.sh|git -C "$WT" show --pretty=medium --no-ext-diff "$commit" 2>/dev/null | git patch-id --verbatim 2>/dev/null | awk 'NR == 1 { print $1 }'
+fm-teardown.sh|view=$(cd "$WT" && gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' 2>/dev/null) || return 1
+fm-teardown.sh|git -C "$WT" fetch --quiet origin "+refs/heads/$name:refs/remotes/origin/$name" >/dev/null 2>&1 || return 1
+fm-teardown.sh|merged_tree=$(git -C "$WT" merge-tree --write-tree "$ref" HEAD 2>/dev/null) || {
+fm-teardown.sh|echo "teardown: cannot inspect worktree $WT for $reason while git lock $lock is present; checking whether the lock is stale" >&2
+fm-teardown.sh|if out=$( ( cd "$cd_dir" && treehouse return --force "$dir" ) 2>&1 ); then
+fm-teardown.sh|if out=$( ( cd "$cd_dir" && treehouse return --force "$dir" ) 2>&1 ); then
+fm-teardown.sh|if out=$( ( cd "$cd_dir" && treehouse return --force "$dir" ) 2>&1 ); then
+fm-teardown.sh|git -C "$wt" clean -ffdq || {
+fm-teardown.sh|residue=$(git -C "$wt" status --porcelain --untracked-files=all) || residue_rc=$?
+fm-teardown.sh|if out=$( ( cd "$cd_dir" && treehouse destroy "$dir" --yes ) 2>&1 ); then
+fm-teardown.sh|if ! dirty_raw=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null); then
+fm-teardown.sh|echo "REFUSED: no-mistakes run for $ID is still parked after axi abort; confirm it stopped (no-mistakes axi status) or abort it manually (no-mistakes axi abort --run <id>) before retrying teardown." >&2
+fm-teardown.sh|if ! top=$(git -C "$copy" rev-parse --show-toplevel 2>/dev/null) || [ ! "$top" -ef "$copy" ] || ! changes=$(LC_ALL=C git --no-optional-locks -C "$copy" status --porcelain --untracked-files=all --ignore-submodules=none 2>&1) || [[ $'\n'$changes == *$'\n'warning:* ]] || ! stashes=$(git -C "$copy" stash list 2>/dev/null) || ! commits=$(git -C "$copy" rev-list --exclude=refs/stash --all --not --remotes -- 2>/dev/null); then
+fm-teardown.sh|submodules=$(git -C "$copy" submodule --quiet foreach pwd 2>/dev/null) || printf '%s: submodules cannot be examined\n' "$copy"
+fm-teardown.sh|git -C "$child_wt" ls-files --error-unmatch CLAUDE.local.md >/dev/null 2>&1 || rm -f "$child_wt/CLAUDE.local.md"
+fm-teardown.sh|if git -C "$WT" checkout --detach -q 2>/dev/null; then
+fm-teardown.sh|git -C "$WT" branch -D "$branch" >/dev/null 2>&1 || true
+fm-teardown.sh|if git -C "$WT" checkout --detach -q 2>/dev/null; then
+fm-teardown.sh|git -C "$WT" branch -D "$branch" >/dev/null 2>&1 || true
+fm-teardown.sh|git -C "$WT" ls-files --error-unmatch CLAUDE.local.md >/dev/null 2>&1 || rm -f "$WT/CLAUDE.local.md"
+fm-tenant-git-audit.py|r"|\bGIT_CONFIG_COUNT=|--local-env-vars"
+fm-tenant-lib.sh|export GIT_CONFIG_COUNT=$count
+fm-tenant-lib.sh|export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2" "GIT_CONFIG_COUNT=$((count + 1))"
+fm-tenant-lib.sh|command git ${options[@]+"${options[@]}"} rev-parse --absolute-git-dir 2>/dev/null
+fm-tenant-lib.sh|command git "$@"
+fm-tenant-limit.py|return ["git", *options, "--git-dir", str(git_dir), *arguments]
+fm-test-linux.sh|git -C "$root" diff --name-only --diff-filter=ACMR "$merge_base" --
+fm-test-linux.sh|git -C "$root" ls-files --others --exclude-standard
+fm-test-linux.sh|git clone -q --local --no-hardlinks "$root" "$scratch" || die "could not clone $root into the scratch directory"
+fm-test-linux.sh|done < <(git -C "$root" ls-files -z --cached --others --exclude-standard)
+fm-test-linux.sh|done < <(git -C "$scratch" ls-files -z)
+fm-test-run.sh|git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only "${base}...HEAD" 2>/dev/null
+fm-test-run.sh|git -C "$ROOT" -c core.quotePath=false diff "$CHANGED_RENAMES" --name-only HEAD 2>/dev/null
+fm-test-run.sh|git -C "$ROOT" -c core.quotePath=false ls-files --others --exclude-standard 2>/dev/null
+fm-test-run.sh|if ! git -C "$ROOT" diff "$CHANGED_RENAMES" --name-only "$BASE_REF...HEAD" >/dev/null 2>&1; then
+fm-tool-update-check.sh|elif ($t | has("git")) and (($t.git | type) != "object") then "tool \($t.name) git must be an object"
+fm-update.sh|if git -C "$FM_ROOT" fetch --quiet --no-tags "$SELF_UPDATE_REMOTE" "+refs/heads/$SELF_UPDATE_BRANCH:$primary_base" 2>/dev/null; then
+fm-wake-lib.sh|hash=$(printf '%s' "$identity" | git hash-object --stdin 2>/dev/null) || return 1
+fm-wake-lib.sh|id=$(printf '%s' "$resolved" | git hash-object --stdin 2>/dev/null) || return 1
+fm-watch.sh|triage_log "absorbed $label (no-mistakes run $run validating ($step), idle ${age}s): $win"
+fm-worker-account-lib.sh|local -a clean=(env -i "HOME=${HOME:-}" "PATH=${PATH:-}")
+fm-worker-type.sh|answer=$(cd "$COPY" && fm_run_timed "$ANSWER_SECS" claude plugin list --json < /dev/null 2> /dev/null) && printf '%s' "$answer" | jq -ec 'arrays' 2> /dev/null
+fm-worker-type.sh|answer=$(cd "$COPY" && fm_run_timed "$ANSWER_SECS" claude -p /cost --output-format stream-json --verbose "${OPTIONS[@]}" --settings "$NEW/settings.check.json" --no-session-persistence < /dev/null 2> /dev/null)

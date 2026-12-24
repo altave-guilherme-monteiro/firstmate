@@ -79,14 +79,17 @@ fm_tenant_copies() {
   done < <(fm_tenant_states)
 }
 
-fm_tenant_scope_settings() {
-  local key="includeIf.gitdir:$1.path" count=${GIT_CONFIG_COUNT:-0} index name
+fm_tenant_add_setting() {
+  local count=${GIT_CONFIG_COUNT:-0} index name
   for ((index = 0; index < count; index++)); do
     name=GIT_CONFIG_KEY_$index
-    [ "${!name:-}" != "$key" ] || return 0
+    [ "${!name:-}" != "$1" ] || return 0
   done
-  export "GIT_CONFIG_KEY_$count=$key" "GIT_CONFIG_VALUE_$count=$FM_TENANT_SAFE_CONFIG" \
-    "GIT_CONFIG_COUNT=$((count + 1))"
+  export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2" "GIT_CONFIG_COUNT=$((count + 1))"
+}
+
+fm_tenant_scope_settings() {
+  fm_tenant_add_setting "includeIf.gitdir:$1.path" "$FM_TENANT_SAFE_CONFIG"
 }
 
 fm_tenant_scope_copies() {
@@ -192,8 +195,9 @@ fm_tenant_guard_home() {
   FM_TENANT_SAFE_CONFIG="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/fm-tenant-safe.gitconfig"
   git() { fm_tenant_git "$@"; }
   export FM_TENANT_STATE FM_TENANT_SAFE_CONFIG
-  export -f git fm_tenant_git fm_tenant_states fm_tenant_copies fm_tenant_scope_settings fm_tenant_scope_copies \
-    fm_tenant_reads_names_only fm_tenant_work_folder fm_tenant_git_dir
+  export -f git fm_tenant_git fm_tenant_states fm_tenant_copies fm_tenant_add_setting fm_tenant_scope_settings \
+    fm_tenant_scope_copies fm_tenant_reads_names_only fm_tenant_work_folder fm_tenant_git_dir
+  fm_tenant_add_setting core.fsmonitor false
   fm_tenant_scope_copies "$(fm_tenant_copies)"
 }
 
