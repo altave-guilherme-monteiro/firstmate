@@ -91,6 +91,20 @@ assert_not_contains "$out" "FM-2 is In Progress" "an in-progress issue already r
 assert_not_contains "$out" "old-thing" "a Done backlog row is never scanned for divergence"
 pass "configured tracker: counts, per-bucket issue lines, and both divergence directions all report"
 
+without_item_rule=$out
+: > "$H/config/item-rule"
+out=$(FM_HOME="$H" FM_ROOT_OVERRIDE="$R" "$R/bin/fm-board-report.sh" 2>&1)
+expect_code 0 "$?" "board report with the item rule exits 0"
+assert_equals "$(printf '%s\n' "$without_item_rule" | grep -v 'no issue reference')" "$out" \
+  "the item rule removes only the lines of the items without an issue"
+rm "$H/config/item-rule"
+ln -s "$H/data/backlog.md" "$H/config/item-rule"
+out=$(FM_HOME="$H" FM_ROOT_OVERRIDE="$R" "$R/bin/fm-board-report.sh" 2>&1)
+expect_code 0 "$?" "board report with an incorrect item rule exits 0"
+assert_contains "$out" "config/item-rule must be a normal file" "the incorrect item rule is named"
+assert_contains "$out" "no-issue-here" "an incorrect item rule hides no line"
+pass "config/item-rule: a local item without an issue is not a divergence, and an incorrect file hides nothing"
+
 WORLD4=$(new_world empty-queries)
 split_pair "$WORLD4"
 : > "$H/config/youtrack-token"

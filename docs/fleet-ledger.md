@@ -62,7 +62,7 @@ Every member is present, and `null` means that the value is not known.
 | --------- | ----- | ----------------- |
 | `type`    | The worker type, `<type>@v<number>`, from the task record or else the worker contract | No type was given |
 | `tenant`  | Letters, digits, and hyphens, from the task record or else the worker contract | No tenant was given |
-| `item`    | The work item of the worker contract, one line of 200 characters at most without an email address | The task has no item |
+| `item`    | The work item of the worker contract or else the task record, one line of 200 characters at most without an email address | The task has no item |
 | `effort`  | The effort of the last start | The tool used its own default |
 | `machine` | The host name up to the first dot | The host name has an incorrect form |
 | `account` | The [label](configuration.md#account-labels-configaccount-labels) of the account of the recorded [sessions](#sessions-and-tokens), or without a recorded session of the account in the task record | No single label for all of them, or no recorded session and no pinned account |

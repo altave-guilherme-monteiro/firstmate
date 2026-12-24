@@ -280,7 +280,7 @@ def outcome:
 | {
     type: ($worker_type | if . == "" then $terms.type else . end | valid(type_name)),
     tenant: ($tenant | if . == "" then ($terms | try .record.tenant catch null) else . end | valid(tenant_name)),
-    item: ($terms.item | valid(item_line)),
+    item: (($terms.item | valid(item_line)) // ($item | valid(item_line))),
     effort: ($effort | valid(word)),
     machine: ($machine | valid(word)),
     account: ($account | valid(tenant_name)),
@@ -429,7 +429,7 @@ finished_record() {
     --rawfile message <(printf '%s' "$message") \
     --arg worker_type "$(meta_value "$task" worker_type)" --arg tenant "$(meta_value "$task" tenant)" \
     --arg effort "$(meta_value "$task" effort)" --arg machine "${machine%%.*}" --arg account "$account" \
-    --arg stale "$stale" \
+    --arg stale "$stale" --arg item "$(meta_value "$task" item)" \
     "$FINISHED_PROGRAM"
 }
 

@@ -1473,6 +1473,7 @@ families_for_changed_path() {
       printf '%s\n' "__script__:fm-lane-capacity-integration.test.sh"
       ;;
     bin/fm-item-rule-lib.sh)
+      printf '%s\n' "__script__:fm-board-report.test.sh"
       printf '%s\n' "__script__:fm-spawn-issue.test.sh"
       printf '%s\n' "__script__:fm-task-delivery.test.sh"
       ;;

@@ -186,6 +186,24 @@ test_task_finished_prefers_the_task_record() {
   pass "task.finished takes the task record before the contract, and reads a proof"
 }
 
+test_task_finished_takes_the_item_of_the_record_without_one_in_the_contract() {
+  local name record filter expected
+  while IFS='~' read -r name record filter expected; do
+    finished_case "$name"
+    task_record kind=ship "item=$record"
+    [ "$filter" = no-contract ] || contract_file "$filter"
+    clean_up
+    assert_equals "$expected" "$(finished .item)" "$name"
+  done <<'CASES'
+item-record-only~personal/items/b~no-contract~"personal/items/b"
+item-not-in-contract~personal/items/b~del(.item)~"personal/items/b"
+item-other-contract~personal/items/b~.worker = "other"~"personal/items/b"
+item-in-contract~personal/items/b~.~"work/items/a"
+item-incorrect-record~ask someone@example.com~no-contract~null
+CASES
+  pass "task.finished takes the item of the task record when the contract has none"
+}
+
 test_task_finished_takes_a_result_only_from_a_current_message_of_the_task() {
   local name filter expected
   while IFS='~' read -r name filter expected; do
@@ -903,6 +921,7 @@ test_flag_off_writes_nothing
 test_task_finished_records_each_field
 test_task_finished_is_null_without_sources
 test_task_finished_prefers_the_task_record
+test_task_finished_takes_the_item_of_the_record_without_one_in_the_contract
 test_task_finished_takes_a_result_only_from_a_current_message_of_the_task
 test_task_finished_refuses_incorrect_values
 test_a_damaged_source_does_not_stop_the_cleanup
