@@ -49,7 +49,7 @@ The session mounts no part of the shared Git folder itself.
 The `.git` file of the copy stays read-only in the session, as it is now.
 **Proved**: a `.git` file that names a folder of the session makes a Git call outside run a command of the session.
 Each Git call outside in the copy of a limited task therefore also gives `--git-dir` and `--work-tree` from the task record.
-The build adds a live case for the read-only file.
+A live case proves the read-only file.
 
 ### The snapshot of the objects
 
@@ -112,7 +112,7 @@ Choose A, with one line for the object name, one line for the report, and then t
 
 ## The collect step
 
-One function, `fm_tenant_collect <id>`, brings the branch back.
+One function, `fm_tenant_collect <state> <id> <copy> <branch>`, brings the branch back.
 It runs at these events, and at no other:
 
 1. The launcher runs it when the session ends. This is the normal path.
@@ -223,7 +223,20 @@ These rules apply to each script outside that works in the copy of a limited tas
 - It runs no Git in a folder inside the copy.
 - It treats each file of the copy as input of the session.
 
-The proof shows that this environment stops the nested repository case.
+In a home that has a private record, `bin/fm-wake-lib.sh` defines a `git` function that child shell scripts inherit.
+The function gives each `git -C <copy>` call on a limited copy the recorded folders and the three settings.
+The call fails when the record of a limited copy cannot be found.
+Cleanup also sets the three settings in the environment.
+
+These calls do not go through the function:
+
+- A call from a Python program.
+- A call that uses the current folder, or that has an option before `-C`.
+- A call from a script that does not load `bin/fm-wake-lib.sh` or `bin/fm-tenant-lib.sh`.
+
+The build did not examine each script for these forms, so this part of the rules is not complete.
+
+The proof shows that the environment stops the nested repository case.
 The effect of the hooks setting is not proved here.
 A configured filter of the shared config can still run on a file of the session.
 
@@ -244,12 +257,10 @@ These run in the session, so they do not differ between A, B, and C.
 | --- | --- |
 | `bin/fm-tenant-limit.py` | The mounts, the store, the snapshot, the export process |
 | `bin/fm-tenant-lib.sh` | `fm_tenant_collect`, the environment, and the Git call with the recorded folders |
+| `bin/fm-wake-lib.sh` | It defines that Git call for a home with a private record |
 | `bin/fm-teardown.sh` | The order of cleanup above |
 | `bin/fm-review-diff.sh` | Collect before it reads |
-| `bin/fm-pipeline-spend.sh` | It reads the reflog of the copy, so it needs a different source |
-
-At least 25 scripts call Git in a copy, and each one needs the four rules of the files of the copy when it runs outside.
-This list is not complete: the build examines each script, for example `bin/fm-control.sh`, `bin/fm-crew-state.sh`, `bin/fm-early-stop.sh`, `bin/fm-tangle-lib.sh`, `bin/fm-contract-check.sh`, and `bin/fm-commit-check.sh`.
+| `bin/fm-pipeline-spend.sh` | The start of the spend window is the start of the private record |
 
 ## Proofs and limits
 
