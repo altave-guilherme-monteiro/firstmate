@@ -357,6 +357,7 @@ family_for_basename() {
     fm-codex-stop-park.test.sh|\
     fm-watch-inbox-meta.test.sh|fm-watch-meta-index.test.sh|fm-watch-open-decisions.test.sh|fm-watch-decision-ttl.test.sh|\
     fm-watch-triage.test.sh|fm-watch-beacon-progress.test.sh|fm-watch-triage-pause.test.sh|\
+    fm-watch-triage-pause-recheck.test.sh|\
     fm-watch-triage-wedge-defer.test.sh|fm-watch-triage-busy.test.sh|fm-task-inbox.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh|fm-watch-wedge-cap.test.sh|\
     fm-watch-wedge-cap-unconfigured-parity.test.sh|fm-progress-sweep.test.sh)
@@ -1294,6 +1295,9 @@ families_for_changed_path() {
     tests/fm-backend-herdr-eventwait.test.py)
       printf '%s\n' real-herdr-gated
       printf '%s\n' backend-dispatch
+      ;;
+    tests/fm-watch-triage-pause.test.sh)
+      printf '%s\n' "__script__:fm-watch-triage-pause.test.sh" "__script__:fm-watch-triage-pause-recheck.test.sh"
       ;;
     tests/*.test.sh)
       # A single test file change selects only that script via basename family

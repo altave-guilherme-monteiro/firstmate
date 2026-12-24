@@ -363,7 +363,8 @@ tests/fm-watch-meta-index.test.sh	2703
 tests/fm-watch-open-decisions.test.sh	14439
 tests/fm-watch-recovery-loop.test.sh	61266
 tests/fm-watch-triage-busy.test.sh	174410
-tests/fm-watch-triage-pause.test.sh	1004419
+tests/fm-watch-triage-pause-recheck.test.sh	579000
+tests/fm-watch-triage-pause.test.sh	571000
 tests/fm-watch-triage-wedge-defer.test.sh	504484
 tests/fm-watch-triage.test.sh	633599
 tests/fm-watch-wedge-cap-live.test.sh	190

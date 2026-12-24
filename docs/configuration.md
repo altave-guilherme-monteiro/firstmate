@@ -1871,7 +1871,7 @@ The existing pause-ceiling decision still takes precedence when enabled.
 
 Without the file, the watcher retains its existing liveness gate, first-sight output, and changing-pane handling.
 The away-mode daemon is unchanged.
-`bin/fm-watch.sh` owns the classification and cadence mechanics, covered by `tests/fm-watch-triage-pause.test.sh`.
+`bin/fm-watch.sh` owns the classification and cadence mechanics, covered by `tests/fm-watch-triage-pause.test.sh` and `tests/fm-watch-triage-pause-recheck.test.sh`.
 
 ## Pause ceiling (config/pause-ceiling)
 
