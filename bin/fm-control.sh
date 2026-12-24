@@ -1407,7 +1407,7 @@ check_worker_type() {
     "$SCRIPT_DIR/fm-worker-type.sh" select "$ID" "$NEW_WORKER_TYPE" --relaunch) || return 1
   [ -n "$selected" ] || return 0
   prior=$(fm_meta_get "$META" worker_type)
-  if [ "${selected%@*}" != "${prior%@*}" ]; then
+  if [[ $TARGET_HARNESS == claude* ]] && [ "${selected%@*}" != "${prior%@*}" ]; then
     [ "$MODEL_SET" = 1 ] || TARGET_MODEL=default
     [ "$EFFORT_SET" = 1 ] || TARGET_EFFORT=default
   fi
