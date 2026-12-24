@@ -57,7 +57,7 @@ prompt() {
 
 run_session() {
   mkdir -p "$TMP_ROOT/session-bin"
-  printf '#!/usr/bin/env bash\nexec %q "${@:1:$#-1}" -p "$FM_LIVE_PROMPT" --model %q --output-format stream-json --verbose --no-session-persistence\n' \
+  printf $'#!/usr/bin/env bash\nexec %q "${@:1:$#-1}" -p "$FM_LIVE_PROMPT" --model %q --output-format stream-json --verbose --no-session-persistence\n' \
     "$CLAUDE_BIN" "$MODEL" > "$TMP_ROOT/session-bin/claude"
   chmod +x "$TMP_ROOT/session-bin/claude"
   (cd "$WT" && PATH="$TMP_ROOT/session-bin:$PATH" FM_LIVE_PROMPT=$(prompt) FM_TASK_ID="$ID" \
@@ -75,7 +75,7 @@ assert_stream() {
 }
 
 refusal_of() {
-  printf '([.[] | select(.type == "assistant") | .message.content[] | select(.type == "tool_use" and .input.file_path == "%s") | .id]) as $calls
+  printf $'([.[] | select(.type == "assistant") | .message.content[] | select(.type == "tool_use" and .input.file_path == "%s") | .id]) as $calls
     | [.[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result" and .is_error == true
         and (.tool_use_id | IN($calls[]))) | .content | tostring]' "$1"
 }
