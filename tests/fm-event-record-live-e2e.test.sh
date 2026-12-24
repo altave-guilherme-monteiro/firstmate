@@ -6,7 +6,7 @@ CHECKOUT=$(cd "${BASH_SOURCE[0]%/*}/.." && pwd -P) || exit 1
 
 fm_live_gate opt-in FM_EVENT_RECORD_LIVE_E2E claude jq git
 
-unset CLAUDECODE CLAUDE_CODE_SESSION_ID HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SESSION HC_SCOPE FM_TASK_ID FM_TASK_INBOX
+unset CLAUDECODE CLAUDE_CODE_SESSION_ID HC_TERMINAL_ID HC_TERMINAL_SOCKET HC_SESSION HC_SCOPE
 
 CLAUDE_BIN=$(command -v claude)
 MODEL=${FM_EVENT_RECORD_LIVE_MODEL:-haiku}
@@ -56,7 +56,7 @@ prepare_result() {
 }
 
 run_worker() {
-  (cd "$WT_DIR" && FM_HOME="$HOME_DIR" timeout 300 "$CLAUDE_BIN" \
+  (cd "$WT_DIR" && FM_HOME="$HOME_DIR" FM_TASK_ID="$ID" FM_TASK_INBOX="$HOME_DIR/state/$ID.inbox" timeout 300 "$CLAUDE_BIN" \
     -p "Run exactly this command one time: bash $TMP_ROOT/send.sh . Then reply with the one word done. Do nothing else." \
     --model "$MODEL" --setting-sources project,local --strict-mcp-config --mcp-config '{"mcpServers":{}}' \
     --allowedTools "Bash(bash $TMP_ROOT/send.sh)" </dev/null) > "$TMP_ROOT/claude.log" 2>&1 \

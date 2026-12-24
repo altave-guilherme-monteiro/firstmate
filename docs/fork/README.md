@@ -169,6 +169,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | `skill-gate` for Claude ship workers, opt-in with a `Skill gate:` task line | `bin/fm-skill-gate.sh`, `bin/fm-spawn.sh`, `bin/fm-brief.sh`, `docs/architecture/agent-hierarchy.md` |
 | `named-host`, opt-in with `limits.hosts` in the task contract | `bin/fm-named-host.sh`, `bin/fm-named-host.mjs`, `bin/fm-spawn.sh`, `bin/fm-contract.jq` |
 | Worker contract and `contract-check`, opt-in with `config/worker-contract` | `bin/fm-contract.jq`, `bin/fm-message.sh`, `bin/fm-contract-check.sh`, `bin/fm-worker-stop.sh`, `bin/fm-spawn.sh`, `bin/fm-brief.sh`, `docs/architecture/worker-contract.md` |
+| Event record fields of a completed task, such as tenant, account, tokens, and lesson, opt-in with `config/fleet-ledger` | `bin/fm-fleet-ledger.sh`, `bin/fm-busy-event.sh`, `bin/fm-tenant-limit.py`, `bin/fm-message.sh`, `docs/fleet-ledger.md`, `docs/architecture/event-record.md` |
 
 ## Upstream rule - Active
 
