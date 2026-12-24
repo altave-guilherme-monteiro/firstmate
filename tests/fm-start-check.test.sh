@@ -798,7 +798,7 @@ case_files() {
   find "$CASE" ! -name calls ! -name sign-in-checks \( -type f -exec cksum {} + -o -print \) | sort
 }
 
-run_check() {
+check_only() {
   local id=$1 before
   mkdir -p "$HOME_DIR/user-home"
   before=$(case_files)
@@ -812,12 +812,12 @@ test_a_check_prints_the_record_of_the_start_and_leaves_nothing() {
   local out rc id=check-permitted
   refusal_case check-permitted
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  run_check "$id"
+  check_only "$id"
   expect_code 0 "$CHECK_RC" "--check of a permitted start must succeed: $CHECK_OUT"
   out=$(spawn_ship "$id"); rc=$?
   expect_code 0 "$rc" "the later start must succeed: $out"
   assert_equals "$(start_check_record "$id" | jq -cS 'del(.at)')" "$(printf '%s\n' "$CHECK_OUT" | jq -cS 'del(.at)')" \
-    "--check must print the record of the start, and no other line"
+    "--check must print the record of the start, and no other line: $CHECK_OUT"
   pass "--check prints the record of the start and leaves nothing"
 }
 
@@ -825,7 +825,7 @@ test_a_refused_check_writes_no_event() {
   local id=check-refused
   refusal_case check-refused
   brief_needing "$id" no-such-program
-  run_check "$id"
+  check_only "$id"
   expect_code 1 "$CHECK_RC" "--check of a refused start must end as the start does: $CHECK_OUT"
   assert_contains "$CHECK_OUT" 'error: this start needs no-such-program, and this machine does not have it' \
     "--check must print the text of the refusal"
@@ -838,7 +838,7 @@ test_a_check_runs_the_refusals_of_the_brief() {
   refusal_case check-mode
   fm_test_spawn_brief "$HOME_DIR" "$id"
   printf 'Delivery contract: mode=direct-PR\n' >>"$HOME_DIR/data/$id/brief.md"
-  run_check "$id"
+  check_only "$id"
   expect_code 1 "$CHECK_RC" "--check must run the refusals before the launch brief: $CHECK_OUT"
   assert_contains "$CHECK_OUT" "delivery mismatch" "the refusal names the delivery mode"
   pass "--check runs the refusals of the brief"
@@ -848,7 +848,7 @@ test_a_check_with_a_tenant_shows_the_refusal_of_the_tenant_limit() {
   local id=check-tenant
   tenant_case check-tenant
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  run_check "$id" --tenant personal
+  check_only "$id" --tenant personal
   expect_code 1 "$CHECK_RC" "--check of a tenant start must show the refusal: $CHECK_OUT"
   assert_contains "$CHECK_OUT" "no session starts in the tenant limit at this time" "the refusal of the limit is the result"
   assert_equals "" "$(refused_events)" "--check must write no event"
@@ -859,12 +859,12 @@ test_a_check_without_a_start_check_is_refused() {
   local id=check-off flag text='error: --check applies only to a fresh ship or scout start in a home with config/start-check'
   new_case check-off
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  run_check "$id"
+  check_only "$id"
   expect_code 1 "$CHECK_RC" "--check without config/start-check must refuse: $CHECK_OUT"
   assert_contains "$CHECK_OUT" "$text" "the refusal names the condition"
   turn_on_start_check
   for flag in --relaunch --secondmate; do
-    run_check "$id" "$flag"
+    check_only "$id" "$flag"
     expect_code 1 "$CHECK_RC" "--check with $flag must refuse: $CHECK_OUT"
     assert_contains "$CHECK_OUT" "$text" "the refusal of $flag names the condition"
   done
@@ -892,7 +892,7 @@ test_a_check_of_a_text_only_worker_type_writes_no_status() {
   printf '#!/usr/bin/env bash\n' >"$FAKEBIN/codex"
   chmod +x "$FAKEBIN/codex"
   fm_test_spawn_brief "$HOME_DIR" "$id"
-  FAKE="$CASE/asked" run_check "$id" --worker-type back-end --harness codex
+  FAKE="$CASE/asked" check_only "$id" --worker-type back-end --harness codex
   expect_code 0 "$CHECK_RC" "--check of a typed start must succeed: $CHECK_OUT"
   assert_contains "$CHECK_OUT" "its rules are text only" "fixture: this runtime has no limit for the type"
   pass "--check of a text-only worker type writes no status line"
