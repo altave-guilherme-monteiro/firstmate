@@ -113,9 +113,8 @@ test_starts_are_refused() {
 }
 
 test_the_record_keeps_the_tenant() {
-  local out rc ROOT=$ROOT
+  local out rc
   new_case recorded
-  ROOT=$(code_without_the_refusal)
   write_tenants
   out=$(spawn_ship tenant-kept --tenant personal); rc=$?
   expect_code 0 "$rc" "a permitted start should succeed: $out"
@@ -149,39 +148,23 @@ check_task() {
   "$LIMIT" check --tenant personal --mode "$1" --copy "$2" 2>&1
 }
 
-OPEN_ROUTE="no session starts in the tenant limit"
-
-code_without_the_refusal() {
-  local code="$CASE/code-unrefused"
-  mkdir -p "$code"
-  cp -R "$ROOT/bin" "$ROOT/.agents" "$code/"
-  git -C "$code" init -q
-  git -C "$code" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m code
-  sed -e 's/^    refuse_open_route(options.tenant)$/    return 0/' "$ROOT/bin/fm-tenant-limit.py" > "$code/bin/fm-tenant-limit.py"
-  printf '%s' "$code"
-}
-
-test_no_session_starts_while_a_route_is_open() {
+test_a_start_a_relaunch_and_a_promotion_are_accepted_in_the_limit() {
   local out
-  new_case open-route
+  new_case open-start
   write_tenants
-  assert_refused tenant-route "$OPEN_ROUTE" --tenant personal
-  out=$(check_task direct-PR "$WT") && fail "a relaunch in the limit must be refused"
-  assert_contains "$out" "$OPEN_ROUTE" "the refusal of a relaunch gives no reason"
-  assert_contains "$out" "a link that a session puts into the Git folder" "the refusal does not name the open route"
+  out=$(spawn_ship tenant-open --tenant personal) || fail "a start in the limit should succeed: $out"
+  out=$(check_task direct-PR "$WT") || fail "a relaunch in the limit must pass the check: $out"
   fm_write_meta "$HOME_DIR/state/promoted.meta" kind=scout tenant=personal "project=$PROJ" "worktree=$WT"
+  fm_test_spawn_brief "$HOME_DIR" promoted
   out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" promoted --mode direct-PR --yolo off 2>&1) \
-    && fail "a promotion in the limit must be refused"
-  assert_contains "$out" "$OPEN_ROUTE" "the refusal of a promotion gives no reason"
-  assert_grep "kind=scout" "$HOME_DIR/state/promoted.meta" "a refused promotion must not change the record"
-  pass "no start, relaunch, or promotion in the limit while the link route is open"
+    || fail "a promotion in the limit should succeed: $out"
+  assert_grep "kind=ship" "$HOME_DIR/state/promoted.meta" "the promotion must change the record"
+  pass "a start, a relaunch, and a promotion are accepted in the limit"
 }
 
 test_a_limited_worker_gets_the_git_rules() {
-  local out record rule ROOT=$ROOT
-  local code=$ROOT
+  local out record rule
   new_case git-rules
-  ROOT=$(code_without_the_refusal)
   write_tenants
   out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
   record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
@@ -189,7 +172,6 @@ test_a_limited_worker_gets_the_git_rules() {
     assert_grep "$rule" "$record" "the rules do not name: $rule"
   done
   assert_no_grep 'packed-refs.lock' "$record" "the steps for a read-only Git folder must be gone"
-  ROOT=$code
   new_case no-git-rules
   out=$(spawn_ship plain-task) || fail "a start without the limit should succeed: $out"
   ! grep -rq 'Tenant limit: Git rules' "$HOME_DIR/state" || fail "a session without the limit must not get the rules"
@@ -225,8 +207,6 @@ test_a_copy_with_its_own_git_folder_is_refused_in_the_limit() {
   printf 'agents\n' > "$home/AGENTS.md"
   printf 'charter\n' > "$home/data/charter.md"
   : > "$CASE/launch.log"
-  local ROOT=$ROOT
-  ROOT=$(code_without_the_refusal)
   out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" FM_SKIP_SECONDMATE_SYNC=1 \
     fm_test_run_spawn "$HOME_DIR" "$home" "$FAKEBIN" "$id" "$home" --secondmate 2>&1) \
     && fail "a Scrum Master home with its own .git folder must be refused"
@@ -854,6 +834,23 @@ limit.collect(Path(sys.argv[3]), Path(sys.argv[4]), "limited", "wt-slow")' \
   pass "a collect that hangs stops at the time limit"
 }
 
+test_the_file_count_stops_at_the_time_limit() {
+  local out tree child level started
+  new_case deep-tree
+  tree=$(git -C "$PROJ" mktree < /dev/null)
+  for level in 1 2 3 4 5 6 7 8; do
+    child=$tree
+    tree=$(for entry in $(seq 40); do printf '040000 tree %s\td%s-%s\n' "$child" "$level" "$entry"; done | git -C "$PROJ" mktree)
+  done
+  started=$SECONDS
+  out=$(timeout 60 bash -c "$(declare -f limit_module); LIMIT='$LIMIT'; limit_module 'limit.COLLECT_SECONDS = 3
+limit.refuse_many_files(Path(sys.argv[3]), sys.argv[4], {})' '$PROJ/.git' '$tree'" 2>&1) \
+    && fail "a file count that passes the time limit must be refused"
+  [ $((SECONDS - started)) -lt 30 ] || fail "the file count did not stop at the time limit: $out"
+  assert_contains "$out" "could not count the files" "the refusal gives no reason: $out"
+  pass "the file count stops at the time limit"
+}
+
 make_record() {
   limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
@@ -1246,7 +1243,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_record_keeps_the_tenant
   test_a_limited_session_starts_no_worker
   test_selection_uses_the_record_and_the_scrum_master
-  test_no_session_starts_while_a_route_is_open
+  test_a_start_a_relaunch_and_a_promotion_are_accepted_in_the_limit
   test_a_local_only_task_is_refused_in_the_limit
   test_a_copy_with_its_own_git_folder_is_refused_in_the_limit
   test_a_limited_worker_gets_the_git_rules
@@ -1262,6 +1259,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_session_mounts_only_the_private_record
   test_the_private_record_reads_a_snapshot_of_the_objects
   test_a_script_outside_uses_the_recorded_git_folders
+  test_the_file_count_stops_at_the_time_limit
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_limit_refuses_the_other_tenant

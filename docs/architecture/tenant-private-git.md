@@ -1,8 +1,8 @@
 # A private Git record for a session in the tenant limit
 
 Item: `fm-tenant-private-git`.
-Status: design, not built.
-Until it is built, the code refuses each start, relaunch, and promotion in the tenant limit, as [tenant separation](tenant-separation.md) records.
+Status: built.
+[Tenant separation](tenant-separation.md) owns the tenant limit and its open routes.
 
 ## Problem
 
@@ -85,7 +85,7 @@ Other forms were examined:
 
 ### What this replaces
 
-It replaces the Git rule of the limit: the writable parts of the shared folder, the private log folders, the six steps in the launch message, and the refusal of the open route.
+It replaced the earlier Git rule of the limit: the writable parts of the shared folder, the private log folders, the six steps in the launch message, and the refusal of the open route.
 
 ## How the branch comes back
 
@@ -232,7 +232,7 @@ These calls do not go through the function:
 
 - A call from a Python program.
 - A call that uses the current folder, or that has an option before `-C`.
-- A call from a script that does not load `bin/fm-wake-lib.sh` or `bin/fm-tenant-lib.sh`.
+- A call from a script that does not load `bin/fm-wake-lib.sh`, except `bin/fm-review-diff.sh`.
 
 The build did not examine each script for these forms, so this part of the rules is not complete.
 
