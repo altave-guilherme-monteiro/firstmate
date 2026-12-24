@@ -112,7 +112,7 @@ SH
 chmod +x "$REMOTE_ROOT/bin/tmux"
 install_remote_herdr_fixture "$REMOTE_ROOT" "$HERDR_STATE" "$HERDR_LOG" \
   "$TMP_ROOT/herdr-send-fail" "$TMP_ROOT/herdr.sock"
-[ "$(grep -c '^ACCOUNT_HOME=\$(' "$REMOTE_ROOT/bin/fm-remote-entrypoint.sh")" = 1 ] \
+[ "$(grep -c '^ACCOUNT_HOME=[$](' "$REMOTE_ROOT/bin/fm-remote-entrypoint.sh")" = 1 ] \
   || fail "the remote entrypoint must set the account folder on exactly one line, so the test can replace it"
 perl -pi -e 's/^ACCOUNT_HOME=\$\(.*/ACCOUNT_HOME=\x27$ENV{HOME}\x27/' "$REMOTE_ROOT/bin/fm-remote-entrypoint.sh"
 git -C "$REMOTE_ROOT" init -q -b main
