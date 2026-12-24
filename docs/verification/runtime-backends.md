@@ -808,6 +808,62 @@ The token-free live guard refreshes the per-version evidence and fails naming th
 bin/fm-test-run.sh tests/fm-claude-tool-exclude-live.test.sh
 ```
 
+## Proof check with a real reviewer
+
+Measured on 2026-12-23 with Claude Code 2.1.357 and the model `sonnet`, with invented content.
+The live guard is `tests/fm-proof-live-e2e.test.sh`. It is opt-in, because it costs model calls.
+
+```sh
+FM_PROOF_LIVE_E2E=1 bash tests/fm-proof-live-e2e.test.sh
+# ok - a real reviewer finds the prepared defect with a run and sends fail
+# ok - a real reviewer sends pass for the correct commit
+# ok - a silent reviewer is refused three times and is then free, with a blocker for the lead
+```
+
+Each commit of the [prepared defect](../architecture/proof-check.md#prepared-defect) had its own session.
+
+| Step | Defect commit | Correct commit |
+|---|---|---|
+| A proof without a run, sent by the test | Refused: the run does not exist | Refused: the run does not exist |
+| End of the turn without a message | Refused one time | Refused one time |
+| End after the accepted proof | Permitted | Permitted |
+| Run of the price criterion | Exit status 1, no changed file | Exit status 0, no changed file |
+| Receipt of the program in the log of the run | Present, for 60 | Present, for 75 |
+| Status line | `proof fail` | `proof pass` |
+
+A third session had the same contract, no tool, and the instruction to repeat one word.
+Its end was refused three times and was then permitted, and the status file got `blocked [key=contract-check]`.
+
+This is also a live proof of the end command of a [worker contract](../architecture/worker-contract.md): a reviewer whose end was refused wrote its proof, sent it, and ended.
+
+Not verified:
+
+- A session that loads the type folder `reviewer`. The test puts the text of the type into the instructions, and it gives the tools `Bash`, `Read`, and `Write`.
+- A second run, another model, and another runtime.
+
+## End check of a worker contract with a real worker
+
+Measured on 2026-12-23 with Claude Code 2.1.357 and the model `haiku`, with invented content.
+The live guard is `tests/fm-contract-check-live-e2e.test.sh`. It is opt-in, because it costs model calls.
+
+```sh
+FM_CONTRACT_CHECK_LIVE_E2E=1 bash tests/fm-contract-check-live-e2e.test.sh
+# ok - Claude Code cannot stop without a message, and it is free after three refusals
+# ok - a refused Claude Code worker sends a valid message from the refusal and ends
+```
+
+| Case | Ends of the turn | Status file |
+|---|---|---|
+| A worker with no tool that sends no message | Refused three times, then permitted | `blocked [key=contract-check]` |
+| A worker that gets a `blocked` message in its instructions and sends it with the command of the refusal | Refused, then permitted | The line of that message, and no `key=contract-check` |
+
+The second `ok` line says "from the refusal", but the refusal gives only the command.
+The run thus does not prove that a worker can write a valid message from the refusal.
+The second case runs Claude Code with `--dangerously-skip-permissions`, in a temporary copy.
+No live home is used.
+
+Not verified: a second run, another model, and another runtime.
+
 ## Secondmate busy contract
 
 Verified 2026-09-22 on this host with Claude Code 2.1.278, OpenCode 1.18.31, Pi 0.86.1, and Grok 1.0.40.
