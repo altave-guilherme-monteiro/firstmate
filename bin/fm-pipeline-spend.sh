@@ -134,8 +134,12 @@ elif ! command -v no-mistakes >/dev/null 2>&1; then
 else
   # `--format=%gd --date=unix` prints <branch>@{<epoch>} newest first; the last
   # line is the oldest surviving entry, normally the branch's creation.
-  SINCE=$(git -C "$WT" reflog show --date=unix --format=%gd "refs/heads/$BRANCH" -- 2>/dev/null \
-    | tail -1 | sed -n 's/.*@{\([0-9][0-9]*\)}$/\1/p') || SINCE=
+  if [ -f "$STATE/tenant-git/$ID/start-refs" ]; then
+    SINCE=$(date -r "$STATE/tenant-git/$ID/start-refs" +%s) || SINCE=
+  else
+    SINCE=$(git -C "$WT" reflog show --date=unix --format=%gd "refs/heads/$BRANCH" -- 2>/dev/null \
+      | tail -1 | sed -n 's/.*@{\([0-9][0-9]*\)}$/\1/p') || SINCE=
+  fi
   OVERVIEW=$(fm_nm_run_checked "$WT" "$TIMEOUT" axi) || true
   REPO=$(fm_nm_strip_quotes "$(printf '%s\n' "$OVERVIEW" | sed -n 's/^repo:[[:space:]]*//p' | head -1)")
   if [ -z "$REPO" ]; then

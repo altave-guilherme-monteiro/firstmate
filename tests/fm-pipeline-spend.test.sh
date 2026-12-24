@@ -174,6 +174,24 @@ EOF
   pass 'known spend, including failed and cancelled invocations, is attributed to the task that ran it'
 }
 
+test_a_task_with_a_private_git_record_counts_from_the_start_of_the_record() {
+  local d out record
+  d=$(make_case private)
+  record="$d/home/state/tenant-git/task/start-refs"
+  mkdir -p "${record%/*}"
+  : > "$record"
+  python3 -c 'import os, sys; os.utime(sys.argv[1], (int(sys.argv[2]),) * 2)' "$record" $((BRANCH_EPOCH - 600))
+  seed_db "$d" current <<EOF
+repo r1 $d/project
+run early r1 fm/task completed -500
+inv early review cold ok 100 1 1 1 1 1 1 1 1
+EOF
+  out=$(recorded "$d") || fail "record failed for a task with a private Git record"
+  assert_equals '["early"]' "$(field "$out" '[.runs[].id]')" \
+    'a run before the first local branch entry counts, because the session made the branch in its own record'
+  pass 'the spend of a task with a private Git record counts from the start of the record'
+}
+
 test_repeated_review_rounds_in_a_resumed_session_are_not_double_counted() {
   local d out
   d=$(make_case resumed)
@@ -469,6 +487,7 @@ test_refusals() {
 }
 
 test_known_spend_including_failed_and_cancelled_is_attributed_to_the_task
+test_a_task_with_a_private_git_record_counts_from_the_start_of_the_record
 test_repeated_review_rounds_in_a_resumed_session_are_not_double_counted
 test_absent_spend_is_zero_or_unavailable_never_invented
 test_older_state_without_delta_columns_counts_only_provable_rounds
