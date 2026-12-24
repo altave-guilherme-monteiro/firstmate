@@ -2280,11 +2280,31 @@ nested_repo_git() {
 
 report_nested_names() {
   [ -n "${3//$'\n'/}" ] || return 0
-  printf '  %s: %s: %s\n' "$1" "$2" "$(printf '%s\n' "$3" | sed '/^$/d' | sort -u | head -10 | tr '\n' ' ')"
+  printf '  %q: %s: %s\n' "$1" "$2" "$(printf '%s\n' "$3" | sed '/^$/d' | sort -u | head -10 | tr '\n' ' ')"
+}
+
+nested_real_folder() {
+  CDPATH='' cd -- "$1" 2>/dev/null && pwd -P
+}
+
+nested_deleted_folders() {
+  local git_dir=$1 real
+  real=$(nested_real_folder "$WT") || return 1
+  NESTED_DELETED=("$real/")
+  ! fm_treehouse_pool_slot "$PROJ" "$WT" || NESTED_DELETED+=("${real%/*}/")
+  real=$(nested_real_folder "$git_dir") || return 1
+  NESTED_DELETED+=("$real/")
+  if [ -n "$TASK_TMP" ] && real=$(nested_real_folder "$TASK_TMP"); then
+    NESTED_DELETED+=("$real/")
+  fi
+  real=$(nested_real_folder "$STATE") || return 1
+  NESTED_DELETED+=("$real/$ID.")
+  real=$(nested_real_folder /tmp) || return 1
+  NESTED_DELETED+=("$real/fm-$ID+")
 }
 
 nested_url_saves() {
-  local repo=$1 url=$2 resolved
+  local repo=$1 url=$2 resolved folder
   case "$url" in
     file://*) url=${url#file://} ;;
     *::*) return 1 ;;
@@ -2293,9 +2313,9 @@ nested_url_saves() {
     *:*) [[ ${url%%:*} == */* ]] || return 0 ;;
   esac
   resolved=$(CDPATH='' cd -- "$repo" 2>/dev/null && CDPATH='' cd -- "$url" 2>/dev/null && pwd -P) || return 1
-  case "$resolved/" in
-    "$NESTED_COPY_ROOT"/*|"$NESTED_COPY_GIT_DIR"/*) return 1 ;;
-  esac
+  for folder in "${NESTED_DELETED[@]}"; do
+    [[ $resolved/ != "$folder"* ]] || return 1
+  done
 }
 
 nested_saving_remotes() {
@@ -2339,7 +2359,7 @@ nested_repo_commits() {
   done <<< "$remotes"
   unsaved=$(nested_repo_git "$repo" rev-list -n1 "${heads[@]}" ${saved[@]+"${saved[@]}"} -- 2>/dev/null) || return 1
   [ -z "$unsaved" ] \
-    || printf '  %s: commits on no remote: %s\n' "$repo" "$(nested_commit_kinds "$repo" ${saved[@]+"${saved[@]}"})"
+    || printf '  %q: commits on no remote: %s\n' "$repo" "$(nested_commit_kinds "$repo" ${saved[@]+"${saved[@]}"})"
 }
 
 nested_repo_files() {
@@ -2398,29 +2418,36 @@ nested_search() {
   fm_run_timed "$left" find -H "$@" 2>/dev/null
 }
 
+nested_list() {
+  local record last=''
+  while IFS= read -r -d '' record; do
+    NESTED_MARKERS+=("$record")
+    last=$record
+  done < <(nested_search "$@" && printf 'listed\0')
+  [ "$last" = listed ]
+}
+
 examine_nested_repos() {
-  local git_dir project_common markers stored marker repo found work=
+  local git_dir project_common marker repo found work=
   local unexamined="cannot be examined, or the examination took longer than FM_TEARDOWN_NESTED_SECS ($1 s)"
-  local -a stores=()
+  local -a stores=() NESTED_MARKERS=() NESTED_DELETED=()
   {
     git_dir=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null) \
       && project_common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
-      && NESTED_COPY_ROOT=$(CDPATH='' cd -- "$WT" && pwd -P) \
-      && NESTED_COPY_GIT_DIR=$(CDPATH='' cd -- "$git_dir" && pwd -P) \
-      && markers=$(nested_search "$WT" -name .git -prune -print -o -name HEAD -print)
-  } || { printf '  %s: %s\n' "$WT" "$unexamined"; return 1; }
+      && nested_deleted_folders "$git_dir" \
+      && nested_list "$WT" -name .git -prune -print0 -o -name HEAD -print0
+  } || { printf '  %q: %s\n' "$WT" "$unexamined"; return 1; }
   [ ! -d "$git_dir/modules" ] || stores+=("$git_dir/modules")
-  while IFS= read -r marker; do
+  for marker in "${NESTED_MARKERS[@]}"; do
     [[ $marker != */.git ]] || [ "$marker" = "$WT/.git" ] || [ ! -d "$marker/modules" ] || stores+=("$marker/modules")
-  done <<< "$markers" || return 1
+  done
   if [ "${#stores[@]}" -gt 0 ]; then
-    stored=$(nested_search "${stores[@]}" -name HEAD -print) \
-      || { printf '  %s: %s\n' "$git_dir/modules" "$unexamined"; return 1; }
-    markers+=$'\n'$stored
+    nested_list "${stores[@]}" -name HEAD -print0 \
+      || { printf '  %q: %s\n' "$git_dir/modules" "$unexamined"; return 1; }
   fi
-  while IFS= read -r marker; do
+  for marker in "${NESTED_MARKERS[@]}"; do
     case "$marker" in
-      ''|"$WT/.git") continue ;;
+      listed|"$WT/.git") continue ;;
       */.git) repo=${marker%/.git} ;;
       *)
         repo=${marker%/HEAD}
@@ -2430,17 +2457,17 @@ examine_nested_repos() {
     if found=$(nested_repo_work "$repo" "$project_common"); then
       [ -z "$found" ] || work+="$found"$'\n'
     else
-      work+="  $repo: $unexamined"$'\n'
+      work+="  $(printf '%q' "$repo"): $unexamined"$'\n'
     fi
-  done <<< "$markers" || return 1
+  done
   printf '%s' "$work"
   echo examined
 }
 
 validate_nested_repo_safety() {
   local limit=${FM_TEARDOWN_NESTED_SECS-60} report
-  if ! [[ $limit =~ ^[1-9][0-9]*$ ]]; then
-    echo "REFUSED: FM_TEARDOWN_NESTED_SECS must be a whole number of seconds from 1 up, not '$limit'." >&2
+  if ! [[ $limit =~ ^[1-9][0-9]{0,8}$ ]]; then
+    echo "REFUSED: FM_TEARDOWN_NESTED_SECS must be a whole number of seconds from 1 to 999999999, not '$limit'." >&2
     return 1
   fi
   report=$(NESTED_REPO_DEADLINE=$((SECONDS + limit)); examine_nested_repos "$limit") \
