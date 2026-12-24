@@ -386,7 +386,9 @@ The stub exists only after the launcher ran.
 
 Each of the first two checks for the stub folder before the return.
 The message names `fm-tenant-limit.py release`, which needs only `state/tenant-git/<id>/`.
-It runs steps 3 to 6, and then the person returns the slot.
+It has no task record and collects no branch, so each commit and each changed file of the session counts as unsaved.
+When it finds none, it runs steps 4 to 6, and then the person returns the slot.
+Otherwise it stops, and the slot stays held.
 
 ### Lead homes
 
