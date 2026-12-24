@@ -1233,6 +1233,16 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
   printf '%s %s %s\n' "$id" "$how" "$origin_state"
 }
 
+origin_repository() {
+  local meta="$STATE/$1.meta" project
+  [ -n "$1" ] && [ -f "$meta" ] || return 0
+  [ "$(meta_value "$meta" kind)" != secondmate ] && [ -z "$(meta_value "$meta" home)" ] || return 0
+  project=$(meta_value "$meta" project)
+  project=${project%/}
+  [ ! -e "$project/.fm-secondmate-home" ] || return 0
+  printf '%s' "${project##*/}"
+}
+
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
@@ -1305,22 +1315,21 @@ command_hold() {
     [ -n "$title" ] || title=$spec_title
     [ -n "$title" ] || fail "--title is required to create task $id"
     validate_one_line title "$title"
-    if [ -z "$repo" ] && [ -n "$origin" ] && [ -f "$STATE/$origin.meta" ]; then
-      repo=$(meta_value "$STATE/$origin.meta" project)
-      repo=${repo%/}
-      repo=${repo##*/}
+    [ -n "$repo" ] || repo=$(origin_repository "$origin")
+    local repo_args=()
+    if [ -n "$repo" ]; then
+      validate_one_line repo "$repo"
+      repo_args=(--repo "$repo")
     fi
-    [ -n "$repo" ] || repo=firstmate
-    validate_one_line repo "$repo"
     [ -z "$origin" ] || body=$(printf 'Origin: %s' "$origin")
     # tasks-axi add never passes --due. Beads due.required would refuse this
     # create, and captain holds have no due semantics, so waive it for this
     # call only. --kind captain stays metadata; Beads native type is task.
     if [ -n "$body" ]; then
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" --body "$body" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} --body "$body" >/dev/null \
         || fail "could not create task $id"
     else
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} >/dev/null \
         || fail "could not create task $id"
     fi
   fi
