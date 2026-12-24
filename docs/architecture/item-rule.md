@@ -1,6 +1,6 @@
 # Item rule
 
-Status: proposed on 2026-12-23. Nothing is built.
+Status: proposed on 2026-12-23, corrected after the first review. Nothing is built.
 This document is the design of task D16 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the rule "no item, no work" and how a start enforces it.
 [`agent-hierarchy.md`](agent-hierarchy.md#internal-tracker---planned) owns what an item and a task are.
@@ -9,7 +9,7 @@ It owns the rule "no item, no work" and how a start enforces it.
 
 - Each ship and each scout names the item that it serves. A start without an item is refused.
 - A card in an external tracker is optional.
-- The file `config/item-rule` turns the rule on for a home. Without the file, nothing changes, and the present card rule stays.
+- The file `config/item-rule` turns the rule on for a home. Without the file, the present card rule stays, in the code and in the text.
 - The start proves that the lead named an item in the correct form. It does not read the context store.
 - The user turns the rule on after the private rules agree with it. That is task D17.
 
@@ -31,13 +31,14 @@ Each line was read in commit `5c87deb5`.
 | Place | What it says or does | Change |
 |---|---|---|
 | `bin/fm-spawn.sh`, header and the check after `--yolo` | With `config/youtrack-token`, a ship start needs `--issue` or `--no-issue "<reason>"`. A scout does not. | With `config/item-rule`, the item check replaces it |
-| `AGENTS.md` section 7, Intake | Each task resolves to a tracker issue. "Work never starts off-board." | The item comes first. The rules for the content of a card stay, for a task that has a card. |
+| `AGENTS.md` section 7, Intake | Each task resolves to a tracker issue. "Work never starts off-board." | Two cases: with `config/item-rule`, the item comes first and a card is optional. Without it, the present text applies. The rules for the content of a card stay in both. |
 | `AGENTS.md` sections 6 and 7, design documents | The card mirrors the design document | None. It applies when a card exists. |
-| `docs/fork/README.md`, Dispatch rules | "Company work without issue" stops, and a programme lead maintains the issues | An item in place of an issue |
+| `docs/fork/README.md`, Dispatch rules | "Company work without issue" stops, and a programme lead maintains the issues | The same two cases |
+| `docs/fork/README.md`, Roles | The assistant lead "does not need a YouTrack issue for personal work" | Add: with `config/item-rule`, personal work needs an item |
 | `docs/fork/README.md`, Fork additions | The row of the card gate | One more row, for the item rule |
-| [`agent-hierarchy.md`](agent-hierarchy.md), Internal tracker | The current rules still require a card | Point to this document |
+| [`agent-hierarchy.md`](agent-hierarchy.md), Internal tracker | The current rules still require a card | Say that this applies to a home without `config/item-rule`, and point to this document |
 | [`agent-hierarchy.md`](agent-hierarchy.md) and [`0002`](../decisions/0002-agent-hierarchy.md), decision 6 | An item is mandatory, and a card is optional | None. This design does it. The consequence in `0002` says that the card rule stays until a later change, and that is this one. |
-| `operational-home-layout` skill, list of the configuration | The tracker files | One line for `config/item-rule` |
+| `operational-home-layout` skill, list of the configuration | The tracker files | One line for `config/item-rule`. The user adds it, because a guard refuses an edit of this file by a worker. |
 | `bin/fm-board-report.sh` | Reports each local task without a card as a divergence | With `config/item-rule`, no such line, because a card is optional |
 | Lead charters and the types `organizer` and `requirements-writer` | A card needs the approval of the user | None. The approval stays. |
 | `bin/fm-brief.sh`, `docs/fork/brief-include.md` | Nothing about a card | None. The worker does not need the item. |
@@ -45,11 +46,15 @@ Each line was read in commit `5c87deb5`.
 
 The private rules of the user also contain the card rule. They are not in this repository, and D17 changes them.
 
+Each changed text keeps the card rule for a home without `config/item-rule`.
+This is important for a scout, because the present code check does not cover it, and only the text does.
+
 ## What an item is
 
 An item is a note of the context store, for a result that the user wants.
 Its key is `work/items/<name>` or `personal/items/<name>`.
 `<name>` starts with a letter, a digit, or `_`, and then has only letters, digits, `.`, `_`, and `-`. The complete key has 200 characters at most.
+`<name>` does not contain `..` and does not end with `.md`, because the key rules of the context store forbid both.
 The Scrum Master of the tenant makes the note, and the key goes to the lead in the plan.
 One item can have many tasks, and each task has one item.
 
@@ -62,10 +67,20 @@ Maintenance, a repair of the tool, and a short question also need an item.
 The Scrum Master keeps one permanent item for each such group, for example `personal/items/tool-maintenance`.
 A start thus needs no exception and no written reason.
 
+## The file that turns the rule on
+
+| `config/item-rule` | Result |
+|---|---|
+| Absent | The rule is off |
+| A normal file, with any content or none | The rule is on |
+| All other things, for example a link (also a broken one) or a folder | Each ship and scout start and each promotion is refused: `error: config/item-rule must be a normal file` |
+
+A file that is not correct thus never turns the rule off without a message.
+
 ## How a start proves the item
 
 **Source:** `--item <key>`, or the field `item` in `data/<task-id>/contract.json`.
-When both exist, they must be equal.
+With the rule on, the value of each source is examined, and two values must be equal.
 **Time:** after the contract is read, and before `launch-brief.md`, the terminal, the copy, and the task record.
 
 | Refusal | Text | Next step of the lead |
@@ -79,9 +94,13 @@ A value in a message has no control character, and 200 characters at most.
 - A lead start (`--secondmate`) needs no item, because a lead is not a task.
 - `--relaunch` keeps the recorded item, and refuses `--item`. A task from before the rule has no item, and its relaunch is permitted.
 - In a batch, one `--item` applies to each pair.
-- A promotion of a scout keeps the item of the record.
+- A promotion of a scout keeps the item of the record. With the rule on, a scout without an item is not promoted until `bin/fm-promote.sh` gets `--item <key>`. `--item` is refused when the record has a different item.
 - `--issue` stays, and it records the optional card. `--no-issue` is not necessary with the rule on.
-- Without `config/item-rule`, `--item` is still examined and recorded, so a lead can start to use it before the rule is on.
+
+With the rule off:
+
+- `--item` is optional. When it is there, its form is examined, it must be equal to an item in the contract, and it is recorded.
+- An item that is only in `contract.json` is not examined and not recorded. `bin/fm-contract.jq` accepts each text there now, so a start that passes now also passes later.
 
 The record gets one new line, `item=<key>`.
 
@@ -114,7 +133,7 @@ When a task has a card, these rules stay in each home:
 - The fields and values of the tracker are not changed.
 
 `config/item-rule` goes to the list of settings that each lead home gets from the root home (`FM_INHERITABLE_CONFIG` in `bin/fm-config-inherit-lib.sh`).
-One file thus turns the rule on, and its deletion turns it off again. No data changes.
+One file in the root home thus turns the rule on in all of them, and its deletion turns it off again. No data changes.
 
 ## Later, in D17
 
@@ -129,7 +148,7 @@ The user must approve these points in the private rules. D16 does not change the
 The build of D16 does not need C6, because the file is absent. Two conditions come before point 5: each open company item has a key (C6), and each lead gets the key in its plan.
 Until then, a home with the file would refuse correct company work.
 
-## Choices for the review
+## Choices, accepted in the review
 
 | Question | Recommendation | Alternative |
 |---|---|---|
@@ -142,10 +161,10 @@ Until then, a home with the file would refuse correct company work.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
-| I1 | S5 | **`bin/fm-spawn.sh`**, `bin/fm-config-inherit-lib.sh`, `docs/configuration.md`, `tests/fm-spawn-issue.test.sh`, `tests/fm-secondmate-sync.test.sh` | Add `--item`, `config/item-rule`, the three refusals, and the record | With the file, a start without an item is refused before `launch-brief.md` exists, and a start with an item and no card passes, also with a tracker. Without the file, each present case of the card check gives the same result. |
-| I2 | I1 | `AGENTS.md`, `docs/fork/README.md`, `docs/architecture/agent-hierarchy.md`, `docs/architecture/start-check.md`, `.agents/skills/operational-home-layout/SKILL.md` | Write the rule in each place of the table above | The document check passes, and no text says that a card is always necessary |
+| I1 | S5 | **`bin/fm-spawn.sh`**, `bin/fm-promote.sh`, `bin/fm-config-inherit-lib.sh`, `docs/configuration.md`, `tests/fm-spawn-issue.test.sh`, the promotion test, `tests/fm-secondmate-sync.test.sh` | Add `--item`, `config/item-rule`, the refusals, and the record, in the start and in the promotion | With the file, a start without an item is refused before `launch-brief.md` exists, and a start with an item and no card passes, also with a tracker. A scout without an item is not promoted. A link at `config/item-rule` refuses the start. Without the file, each present case of the card check gives the same result, and a contract with a free text as item still starts. |
+| I2 | I1 | `AGENTS.md`, `docs/fork/README.md`, `docs/architecture/agent-hierarchy.md`, `docs/architecture/start-check.md` | Write the two cases in each place of the table above | The document check passes. Each text says which case applies, and a home without the file keeps the card rule for a ship and a scout. |
 | I3 | I1 | `bin/fm-fleet-ledger.sh`, `bin/fm-board-report.sh`, and their tests | Use `item=` of the record when the contract has no item, and stop the report of a task without a card | A task without a contract has its item in the event. The board report is unchanged without the file. |
-| I4 | D17 | **`bin/fm-spawn.sh`**, `AGENTS.md`, and the test | Remove the card check and `--no-issue` | A start without a card is permitted in each home |
+| I4 | D17 | **`bin/fm-spawn.sh`**, `AGENTS.md`, and the test | Remove the card check, `--no-issue`, and the text for a home without the file | A start without a card is permitted in each home |
 
 I1 and I2 go in one PR, because a rule without its text confuses each lead.
 Only one task at a time changes `bin/fm-spawn.sh`, so I1 waits for S5 and then takes its place in the order of [`start-check.md`](start-check.md#build-tasks).
