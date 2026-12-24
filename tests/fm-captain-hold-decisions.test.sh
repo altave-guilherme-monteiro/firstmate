@@ -582,10 +582,34 @@ test_list_gives_no_row_for_an_unregistered_lead() {
   pass "list gives no row for a lead that is not in the registry"
 }
 
+unfiled_of_a_silent_lead() {
+  local main=$1
+  fm_write_meta "$main/state/away.meta" "kind=secondmate" "home=/remote/away"
+  printf 'needs-decision [at=1] [key=away-choice]: which plan\n' > "$main/state/away.status"
+  captain "$main" "$T0" list --json --all-homes | jq -r '[.drift[] | "\(.type)=\(.task)"] | join(",")'
+}
+
+test_list_keeps_the_row_of_a_remote_lead() {
+  local main
+  main=$(make_home remote-main)
+  printf -- '- away - charter (host: example-host; scope: x; projects: ; added 2026-10-31)\n' > "$main/data/secondmates.md"
+  assert_eq "$(unfiled_of_a_silent_lead "$main")" "unfiled=away" "drift rows of a remote lead"
+  pass "list keeps the unfiled row of a lead on another computer"
+}
+
+test_list_keeps_the_row_of_a_lead_without_a_registry() {
+  local main
+  main=$(make_home no-registry-main)
+  assert_eq "$(unfiled_of_a_silent_lead "$main")" "unfiled=away" "drift rows without a registry"
+  pass "list drops no row when the registry is absent"
+}
+
 fm_test_run \
   test_list_reads_the_lead_homes_at_the_same_time \
   test_list_keeps_the_order_around_a_failed_home \
   test_list_gives_no_row_for_an_unregistered_lead \
+  test_list_keeps_the_row_of_a_remote_lead \
+  test_list_keeps_the_row_of_a_lead_without_a_registry \
   test_list_of_many_homes_with_long_questions_is_complete \
   test_list_of_one_home_above_the_argument_limit_is_complete \
   test_a_hold_takes_no_repository_from_the_record_of_a_home \

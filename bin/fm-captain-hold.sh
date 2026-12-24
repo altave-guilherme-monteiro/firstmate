@@ -2878,7 +2878,7 @@ drift_row() {
 }
 
 home_drift_rows() {
-  local items=$1 now=$2 id origin key title verb note f known watch resolve leads
+  local items=$1 now=$2 id origin key title verb note f known watch resolve
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   while IFS=$'\t' read -r id origin key title; do
     [ -n "$id" ] || continue
@@ -2895,11 +2895,10 @@ EOT
 $(printf '%s' "$items" | jq -r '[.[] | select(.held and .watch_key != null and .origin != null)] | unique_by(.task) | .[] | [.task, .origin, .watch_key] | @tsv')
 EOT
   known=$(printf '%s' "$items" | jq -r '[.[].task] | unique | .[]')
-  leads=$(registered_lead_homes | cut -f1)
   for f in "$STATE"/*.status; do
     [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
-    ! unregistered_lead "$origin" "$leads" || continue
+    ! unregistered_lead "$origin" "$DATA/secondmates.md" || continue
     while IFS=$'\t' read -r key verb note; do
       [ "$verb" = needs-decision ] && [ -n "$key" ] || continue
       list_has_line "$known" "$key" && continue
@@ -2919,8 +2918,9 @@ registered_lead_homes() {
   sed -n 's/^- \([A-Za-z0-9._-]*\) .*(home: \([^;)]*\);.*/\1\t\2/p' "$registry"
 }
 
-unregistered_lead() {  # <task-id> <registered-lead-ids>
-  [ "$(meta_value "$STATE/$1.meta" kind)" = secondmate ] && ! list_has_line "$2" "$1"
+unregistered_lead() {  # <task-id> <registry>
+  [ -f "$2" ] && [ -r "$2" ] && [ "$(meta_value "$STATE/$1.meta" kind)" = secondmate ] \
+    && ! awk -v id="$1" '$1 == "-" && $2 == id { found = 1 } END { exit !found }' "$2"
 }
 
 read_lead_home() {  # <home> <output-file> [list-arg...]
