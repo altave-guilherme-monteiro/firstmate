@@ -474,13 +474,17 @@ make_store() {
   printf 'path=%s\nscope=personal\n' "$CASE/store" >"$HOME_DIR/config/context-store"
 }
 
-store_case() {
-  tenant_case "$1"
+add_store_notes() {
   make_store
   add_note personal/items/old-repair 'repair of the zebrafile'
   add_note personal/facts/lockfile 'the lockfile'
   add_note personal/facts/zebrafile 'the zebrafile'
   add_note work/facts/zebrafile 'repair the zebrafile lockfile'
+}
+
+store_case() {
+  tenant_case "$1"
+  add_store_notes
 }
 
 task_with_contract() {
@@ -519,8 +523,37 @@ test_a_result_without_an_answer_refuses_the_start() {
   assert_contains "$out" "$text" "the refusal must name each result without an answer"
   assert_no_terminal_and_no_copy "$id"
   assert_absent "$HOME_DIR/data/$id/launch-brief.md" "a refused start writes no launch brief"
-  assert_one_refused_event "$id" search 1 "$text"
+  assert_one_refused_event "$id" search 1 'the memory search has results without an answer'
+  assert_not_contains "$(refused_events)" "lockfile" "the event must hold no name or text of a note"
   pass "a result without an answer refuses the start"
+}
+
+test_without_a_tenant_file_the_search_uses_the_folder_of_the_item() {
+  local out rc id=search-item-folder
+  refusal_case search-item-folder
+  add_store_notes
+  task_with_contract "$id" '{"personal/items/old-repair": "used"}' personal/items/a
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "the start must refuse: $out"
+  assert_contains "$out" \
+    'error: the memory search gives 2 results without an answer in contract.json: personal/facts/lockfile personal/facts/zebrafile' \
+    "the search must use the folder of the item"
+  assert_no_terminal_and_no_copy "$id"
+  pass "without config/tenants the search uses the folder of the item"
+}
+
+test_without_a_tenant_and_without_an_item_the_search_is_off() {
+  local out rc id=search-no-item record
+  refusal_case search-no-item
+  add_store_notes
+  task_with_contract "$id" '{}'
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "the start must succeed: $out"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" |
+    jq -e '.answers.search == {state: "off", why: "this start has no tenant and no item"}' >/dev/null ||
+    fail "the search must be off without a tenant and an item: $record"
+  pass "without a tenant and without an item the search is off"
 }
 
 test_answers_for_all_results_permit_the_start() {
@@ -667,5 +700,7 @@ test_a_task_without_a_contract_runs_no_search
 test_a_home_without_the_start_check_runs_no_search
 test_a_contract_item_of_the_other_tenant_is_refused
 test_an_item_option_of_the_other_tenant_is_refused
+test_without_a_tenant_file_the_search_uses_the_folder_of_the_item
+test_without_a_tenant_and_without_an_item_the_search_is_off
 
 echo "# all fm-start-check tests passed"
