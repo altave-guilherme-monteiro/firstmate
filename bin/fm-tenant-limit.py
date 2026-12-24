@@ -571,14 +571,17 @@ def read_export_line(stream: IO[bytes], pattern: re.Pattern[bytes]) -> str:
 
 
 def refuse_many_files(common: Path, tip: str, quarantine: Mapping[str, str]) -> None:
-    command = guarded_command(common, "ls-tree", "-r", "--name-only", tip)
+    listed = guarded_command(common, "ls-tree", "-r", "--name-only", tip)
+    command = ["timeout", "--signal=KILL", str(COLLECT_SECONDS), *listed]
     with subprocess.Popen(
         command, stdout=subprocess.PIPE, env=guarded_environment(quarantine), preexec_fn=limit_memory
     ) as listing:
         count = sum(1 for _ in itertools.islice(listing.stdout or (), COLLECT_FILES + 1))
-        listing.kill()
-    if count > COLLECT_FILES:
-        raise TenantError(f"the tip has more than {COLLECT_FILES} files, so the collect does not accept it")
+        if count > COLLECT_FILES:
+            listing.kill()
+            raise TenantError(f"the tip has more than {COLLECT_FILES} files, so the collect does not accept it")
+    if listing.returncode != 0:
+        raise TenantError("the collect could not count the files of the tip in the time and memory limits")
 
 
 def import_export(arguments: list[str], common: Path, quarantine: Mapping[str, str]) -> tuple[str, str]:
