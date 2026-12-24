@@ -548,6 +548,7 @@ The script's own header and `--help` own its CLI, exit codes, and the checked ta
 ## Context store (config/context-store)
 
 The optional local, gitignored `config/context-store` names the private context store of this home and the one top folder that this home can write.
+A home that works for two tenants can name one store for each tenant.
 Without the file, [`bin/fm-context.sh`](../bin/fm-context.sh) refuses each command.
 The script's `--help` owns the file format, the commands, and the refusals.
 Secondmate homes do not inherit the file, because each home has its own write scope.
