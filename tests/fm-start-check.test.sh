@@ -668,12 +668,56 @@ test_a_task_without_a_contract_runs_no_search() {
 }
 
 test_a_home_without_the_start_check_runs_no_search() {
-  local id=search-check-off
-  store_case search-check-off
-  rm -- "$HOME_DIR/config/start-check"
+  local out rc id=search-check-off
+  refusal_case search-check-off
+  add_store_notes
+  task_with_contract "$id" '{}' personal/items/a
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "fixture: with config/start-check, the same start must refuse: $out"
+  assert_contains "$out" "error: the memory search gives 3 results" "fixture: the search must refuse"
+  mv "$HOME_DIR/config/start-check" "$CASE/start-check"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "without config/start-check, a start is as before: $out"
+  assert_not_contains "$out" "memory search" "without the file, the start prints no text of the search"
+  assert_no_grep "start_check=" "$HOME_DIR/state/$id.meta" "without the file, the record has no start check"
+  pass "a home without config/start-check runs no search"
+}
+
+test_an_item_option_gives_the_folder_of_the_search() {
+  local out rc id=search-item-option
+  refusal_case search-item-option
+  add_store_notes
   task_with_contract "$id" '{}' work/items/a
-  assert_refused_by_the_tenant_limit "$id"
-  pass "without config/start-check, the tenant limit refuses, with no text of the search or the comparison"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "fixture: without --item, the search must refuse: $out"
+  assert_contains "$out" "without an answer in contract.json: work/facts/zebrafile" \
+    "fixture: without --item, the item of the contract gives the folder"
+  out=$(spawn_ship "$id" --item personal/items/a); rc=$?
+  expect_code 1 "$rc" "the search must refuse: $out"
+  assert_contains "$out" "error: the memory search gives 3 results without an answer in contract.json: personal/" \
+    "--item must give the folder of the search"
+  assert_not_contains "$out" "work/facts/zebrafile" "the item of the contract must not give the folder"
+  assert_no_terminal_and_no_copy "$id"
+  pass "an item option comes before the item of the contract in the search"
+}
+
+test_an_unknown_search_is_shown_and_recorded() {
+  local out rc record id=search-unknown line='start check: search unknown: the memory search did not answer'
+  refusal_case search-unknown
+  add_store_notes
+  task_with_contract "$id" '{}' personal/items/a
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 1 "$rc" "fixture: with a good store, the search must refuse: $out"
+  assert_not_contains "$out" "$line" "fixture: a search with an answer prints no such line"
+  mv "$CASE/store/.git" "$CASE/store-git"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "an unknown search must not refuse: $out"
+  assert_contains "$out" "$line" "the lead must see the reason"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" |
+    jq -e '.answers.search == {state: "unknown", why: "the memory search did not answer"}' >/dev/null ||
+    fail "the record must hold the unknown search: $record"
+  pass "an unknown search is shown to the lead and recorded"
 }
 
 test_an_item_of_the_other_tenant_is_refused() {
@@ -742,6 +786,8 @@ test_a_store_without_the_folder_of_the_tenant_is_off
 test_a_home_without_a_context_store_starts_as_before
 test_a_task_without_a_contract_runs_no_search
 test_a_home_without_the_start_check_runs_no_search
+test_an_item_option_gives_the_folder_of_the_search
+test_an_unknown_search_is_shown_and_recorded
 test_an_item_of_the_other_tenant_is_refused
 test_an_item_option_with_a_tenant_is_refused_by_the_tenant_limit
 test_a_start_with_a_tenant_is_refused_before_the_item_and_the_search
