@@ -88,6 +88,10 @@ CALLS='[.[] | select(.type == "assistant" or .type == "user") | .message.content
 test_a_real_session_has_the_limits_of_its_type() {
   local init='[.[] | select(.type == "system" and .subtype == "init")][0]'
   start_worker
+  assert_grep "model=$(jq -r .model "$CHECKOUT/docs/fork/worker-types/back-end/type.json")" \
+    "$HOME_DIR/state/$ID.meta" "the task record has no model of the type"
+  assert_grep "effort=$(jq -r .effort "$CHECKOUT/docs/fork/worker-types/back-end/type.json")" \
+    "$HOME_DIR/state/$ID.meta" "the task record has no effort of the type"
   run_session
   assert_stream "($init.skills | sort) == ($SKILLS | map(\"worker-type:\" + .) | sort)" \
     "the session has other skills than the type permits" "$init.skills"
