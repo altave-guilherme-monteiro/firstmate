@@ -178,7 +178,8 @@ test_no_session_starts_while_a_route_is_open() {
 }
 
 test_a_limited_worker_gets_the_git_rules() {
-  local out record rule ROOT=$ROOT code=$ROOT
+  local out record rule ROOT=$ROOT
+  local code=$ROOT
   new_case git-rules
   ROOT=$(code_without_the_refusal)
   write_tenants
