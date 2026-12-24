@@ -1277,7 +1277,6 @@ assert_contains "$(cat "$TMP_ROOT/other-owner.err")" "expected '$suffixed_sessio
 printf '%s\n' "$REMOTE_ROOT" > "$ACCOUNT_DIR/.firstmate/remote-herdr-owner"
 pass "the remote side reads the owner record of the test account folder"
 
-# host is explicit, and the local route remains alongside it.
 FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$LOCAL_HOME" \
   "$ROOT/bin/fm-home-summary-refresh.sh" >/dev/null \
   || fail "local fixture did not publish its home ledger"
