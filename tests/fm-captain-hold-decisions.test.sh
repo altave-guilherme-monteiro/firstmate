@@ -513,7 +513,79 @@ test_a_hold_takes_no_repository_from_the_record_of_a_home() {
   pass "a hold takes a repository only from a record of a project"
 }
 
+add_lead() {
+  printf -- '- %s - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$2" "$3" >> "$1/data/secondmates.md"
+}
+
+meet_stub() {
+  printf '%s\n' "#!$BASH" 'homes=${FM_HOME%/*}' 'name=${FM_HOME##*/}' \
+    'case "$name" in meet-one) peer=meet-two ;; meet-two) peer=meet-one ;; *) exec "$REAL_TASKS_AXI" "$@" ;; esac' \
+    ': > "$homes/$name.started"' \
+    'tries=100' \
+    'while [ ! -e "$homes/$peer.started" ] && [ ! -e "$homes/meet.missed" ]; do' \
+    '  tries=$((tries - 1))' \
+    '  [ "$tries" -gt 0 ] || : > "$homes/meet.missed"' \
+    '  sleep 0.1' \
+    'done' \
+    'exec "$REAL_TASKS_AXI" "$@"' > "$1"
+  chmod +x "$1"
+}
+
+test_list_reads_the_lead_homes_at_the_same_time() {
+  local main one two out
+  main=$(make_home meet-main)
+  one=$(make_home meet-one)
+  two=$(make_home meet-two)
+  add_lead "$main" one "$one"
+  add_lead "$main" two "$two"
+  captain "$one" "$T0" hold one-call --title "One" --reason "r" --repo sample >/dev/null
+  captain "$two" "$T0" hold two-call --title "Two" --reason "r" --repo sample >/dev/null
+  meet_stub "$main/fakebin/tasks-axi"
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  [ ! -e "$TMP_ROOT/meet.missed" ] || fail "the reads of the lead homes did not overlap"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" "one-call,two-call" "items in registry order"
+  pass "list --all-homes reads the lead homes at the same time"
+}
+
+test_list_keeps_the_order_around_a_failed_home() {
+  local main first broken last out
+  main=$(make_home order-main)
+  first=$(make_home order-first)
+  broken=$(make_home order-broken)
+  last=$(make_home order-last)
+  add_lead "$main" first "$first"
+  add_lead "$main" broken "$broken"
+  add_lead "$main" last "$last"
+  captain "$main" "$T0" hold main-call --title "Main" --reason "r" --repo sample >/dev/null
+  captain "$first" "$T0" hold first-call --title "First" --reason "r" --repo sample >/dev/null
+  captain "$last" "$T0" hold last-call --title "Last" --reason "r" --repo sample >/dev/null
+  rm "$broken/data/backlog.md"
+  mkdir "$broken/data/backlog.md"
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  assert_eq "$(printf '%s' "$out" | jq -r '[.homes[].id] | join(",")')" "main,first,broken,last" "homes"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" "main-call,first-call,last-call" "items"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.drift[] | "\(.type)=\(.home)"] | join(",")')" "unreadable_home=$broken" "drift"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.unread_homes[].id] | join(",")')" "broken" "unread homes"
+  pass "list --all-homes keeps the order around a failed home"
+}
+
+test_list_gives_no_row_for_an_unregistered_lead() {
+  local main lead out
+  main=$(make_home stopped-main)
+  lead=$(make_home stopped-lead)
+  : > "$main/data/secondmates.md"
+  fm_write_meta "$main/state/stopped.meta" "kind=secondmate" "home=$lead"
+  printf 'needs-decision [at=1] [key=old-choice]: which plan\n' > "$main/state/stopped.status"
+  touch -d '2026-11-01 00:00:00' "$main/state/stopped.status"
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  assert_eq "$(printf '%s' "$out" | jq -c '[.drift, .unread_homes, [.homes[].id]]')" '[[],[],["main"]]' "rows of a stopped lead"
+  pass "list gives no row for a lead that is not in the registry"
+}
+
 fm_test_run \
+  test_list_reads_the_lead_homes_at_the_same_time \
+  test_list_keeps_the_order_around_a_failed_home \
+  test_list_gives_no_row_for_an_unregistered_lead \
   test_list_of_many_homes_with_long_questions_is_complete \
   test_list_of_one_home_above_the_argument_limit_is_complete \
   test_a_hold_takes_no_repository_from_the_record_of_a_home \
