@@ -53,8 +53,10 @@
 #
 # start_refused appends one task.start_refused record, only while
 # config/start-check also exists. <answer> is one of the six answers of the start
-# check, and <exit> is 1 or 75. For the answer login, the record holds a fixed
-# text in place of <why>, because <why> can name an account.
+# check, and <exit> is 1 or 75. For the answer tenant, the record holds a fixed
+# text in place of <why>, because <why> can hold a private path. For the answer
+# login, <why> is the name of the result, not-signed-in or no-answer; the record
+# holds the fixed text of that name, and unknown for any other value.
 #
 # cleaned_up also appends one task.finished record before task.cleaned_up,
 # except for a secondmate. It reads the task record, data/<task>/contract.json,
@@ -474,13 +476,13 @@ case "$cmd" in
     append task.pr_ready "$2" '{pr: $pr}' --arg pr "$3" || rc=1
     ;;
   start_refused)
-    why=$5
-    if [ "$3" = login ]; then
-      case "$why" in
-        *'did not answer'*) why='the sign-in check did not answer' ;;
-        *) why='the named account is not signed in' ;;
-      esac
-    fi
+    case "$3:$5" in
+      tenant:*) why='the tenant limit refused the start' ;;
+      login:not-signed-in) why='the named account is not signed in' ;;
+      login:no-answer) why='the sign-in check did not answer' ;;
+      login:*) why=unknown ;;
+      *) why=$5 ;;
+    esac
     append task.start_refused "$2" '{answer: $answer, exit: ($exit | tonumber), why: ($why | split("\n")[0][0:300])}' \
       --arg answer "$3" --arg exit "$4" --arg why "$why" || rc=1
     ;;

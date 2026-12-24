@@ -351,12 +351,23 @@ a second line" || fail "start_refused failed"
 
 test_a_refused_login_has_only_a_fixed_text() {
   refused_case refused-login on on
-  refused login 1 'error: /accounts/person@example.com is not signed in' || fail "start_refused failed"
-  refused login 1 'error: the sign-in check of the /accounts/person@example.com account did not answer in 30 s' ||
-    fail "start_refused failed"
+  local why
+  for why in not-signed-in no-answer 'error: /accounts/person@example.com gave no answer within 30 s'; do
+    refused login 1 "$why" || fail "start_refused failed for $why"
+  done
   [ "$(ledger_rows .why)" = '"the named account is not signed in"
-"the sign-in check did not answer"' ] || fail "a login event must have a fixed text: $(ledger_rows .)"
-  pass "a refused login writes no account name"
+"the sign-in check did not answer"
+"unknown"' ] || fail "a login event must have the text of its named result: $(ledger_rows .)"
+  pass "a refused login writes no account name, and an unknown result stays unknown"
+}
+
+test_a_refused_tenant_writes_no_account_folder() {
+  refused_case refused-tenant on on
+  refused tenant 1 'error: tenant limit: tenant work: the account folder /accounts/person@example.com is on no write= line' ||
+    fail "start_refused failed"
+  [ "$(ledger_rows .why)" = '"the tenant limit refused the start"' ] ||
+    fail "a tenant event must have a fixed text: $(ledger_rows .)"
+  pass "a refused tenant writes no account folder"
 }
 
 test_a_refused_start_writes_nothing_when_off_or_incorrect() {
@@ -902,6 +913,7 @@ test_zero_bytes_in_the_record_do_not_hide_the_last_start
 test_an_event_after_a_torn_line_starts_on_its_own_line
 test_a_refused_start_writes_one_event
 test_a_refused_login_has_only_a_fixed_text
+test_a_refused_tenant_writes_no_account_folder
 test_a_refused_start_writes_nothing_when_off_or_incorrect
 test_a_lead_gets_no_task_finished
 test_a_failed_finished_event_does_not_stop_the_cleanup

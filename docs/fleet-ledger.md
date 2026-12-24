@@ -38,8 +38,10 @@ Readers must ignore members and events they do not recognize, so later versions 
 | `task.start_refused` | `answer`, `exit`, `why`                      | The start check refuses or delays a start, so the task has no record. Written only while `config/start-check` also exists. |
 
 `task.start_refused` members: `answer` is `tenant`, `login`, `tools`, `search`, `memory`, or `place`, the name of the answer of the [start check](architecture/start-check.md#record-of-a-start); `exit` is `1` for a refusal and `75` for a delay; `why` is the first line of the refusal, with 300 characters at most.
-For the answer `login`, `why` is `the named account is not signed in` or `the sign-in check did not answer`, because the refusal can name an account.
-The other texts can contain a private path, as status texts can.
+For the answer `tenant`, `why` is `the tenant limit refused the start`, because the refusal can name an account folder.
+For the answer `login`, the caller gives the name of the result of the sign-in check: `not-signed-in` or `no-answer`.
+`why` is then `the named account is not signed in` or `the sign-in check did not answer`, and `unknown` for any other value.
+The texts of the other four answers can contain a private path, as status texts can.
 A new attempt that is refused again writes a new event.
 `bin/fm-spawn.sh` does not write this event at this time.
 
