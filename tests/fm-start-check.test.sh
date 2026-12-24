@@ -464,6 +464,57 @@ test_gh_without_a_stored_login_is_unknown_and_starts() {
   pass "gh without a stored login is unknown and starts"
 }
 
+assert_tools_unknown_for_gh() {
+  local id=$1 record
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e '.answers.tools.state == "unknown" and .answers.tools.why == "gh has no stored login for github.com" and (.answers.tools.programs | index("gh") != null)' >/dev/null ||
+    fail "the record must hold the unknown gh account: $record"
+}
+
+test_a_direct_pr_to_github_without_a_gh_login_is_unknown_and_starts() {
+  local out rc id=start-gh-direct
+  new_case gh-direct
+  turn_on_start_check
+  publish_to_github
+  : >"$FAKEBIN/gh.signed-out"
+  rm -- "$FAKEBIN/no-mistakes"
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" \
+    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" "$PROJ" --mode direct-PR --yolo off); rc=$?
+  expect_code 0 "$rc" "a direct-PR start without a gh login must not refuse: $out"
+  assert_tools_unknown_for_gh "$id"
+  pass "a direct-PR start to github.com without a gh login is unknown and starts"
+}
+
+test_a_brief_that_needs_gh_gets_the_account_check() {
+  local out rc id=start-gh-needed
+  new_case gh-needed
+  turn_on_start_check
+  : >"$FAKEBIN/gh.signed-out"
+  brief_needing "$id" 'gh'
+  out=$(FM_FAKE_LAUNCH_LOG="$CASE/launch.log" \
+    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" "$PROJ" --mode local-only --yolo off); rc=$?
+  expect_code 0 "$rc" "a needed gh without a login must not refuse: $out"
+  assert_tools_unknown_for_gh "$id"
+  pass "a brief that needs gh gets the account check"
+}
+
+test_the_gh_account_name_goes_into_no_file_and_no_output() {
+  local out rc record id=start-gh-name
+  refusal_case gh-name
+  publish_to_github
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  out=$(spawn_ship "$id"); rc=$?
+  expect_code 0 "$rc" "a start with a stored gh account should succeed: $out"
+  record=$(start_check_record "$id")
+  printf '%s\n' "$record" | jq -e '.answers.tools.state == "yes" and (.answers.tools.programs | index("gh") != null)' >/dev/null ||
+    fail "the gh account must be examined: $record"
+  assert_not_contains "$out" "invented-gh-account" "the start must not print the account name"
+  ! grep -rq 'invented-gh-account' "$HOME_DIR" "$CASE/launch.log" "$CASE/calls" ||
+    fail "the account name must go into no file"
+  pass "the gh account name goes into no file and no output"
+}
+
 test_a_start_that_publishes_nothing_needs_no_publish_program() {
   local out rc record id=start-local
   new_case local
@@ -722,6 +773,9 @@ test_a_start_without_a_program_of_the_brief_is_refused
 test_an_invalid_needs_line_is_refused
 test_the_record_lists_each_examined_program
 test_gh_without_a_stored_login_is_unknown_and_starts
+test_a_direct_pr_to_github_without_a_gh_login_is_unknown_and_starts
+test_a_brief_that_needs_gh_gets_the_account_check
+test_the_gh_account_name_goes_into_no_file_and_no_output
 test_a_start_that_publishes_nothing_needs_no_publish_program
 test_a_permitted_start_writes_the_launch_brief
 test_a_task_without_a_brief_is_refused_before_the_sign_in_check
