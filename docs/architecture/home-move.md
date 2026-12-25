@@ -72,6 +72,7 @@ These items do not move:
 - A worker must finish, or its lead must close it, before a move.
 - The user must correct `config/context-store`, `config/tenants`, and the account folders when the new machine has a different user folder.
 - A lead home from the pool of `treehouse` has no entry in the pool of the new machine.
+- The old folders in the pool of worker copies stay on the old machine, and the script does not name them.
 - Timers and programs outside the homes do not move.
 - The command runs on the machine that has the open homes, and that machine must have an SSH name for the other one.
   A return thus needs a connection in the opposite direction.

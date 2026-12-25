@@ -54,7 +54,7 @@ A line number is a line in `bin/` at the commit above.
 | `.fm-secondmate-parent`, the field `parent_home=` | `fm-home-seed.sh:996` | `fm-secondmate-parent-lib.sh:41-60`, and through it `fm-parent-channel-lib.sh`, `fm-wake-lib.sh`, `fm-captain-hold.sh`, `fm-inactive-reconcile.sh`, `fm-teardown.sh`, `fm-pr-merge.sh`, and `fm-promote.sh` | Reports go to the old home without an error. | Write the path relative to the lead home. The library accepts a relative path and gives the absolute one. The report is refused when the parent home does not exist. |
 
 - A relative path is correct only when the homes move together.
-  When one home moves alone, the `move` command of G2 must write the two records again.
+  The `move` command of G2 thus moves all local homes together, and it has no form for one home.
 - A lead home with older code cannot read a relative path.
   `fm-home-seed.sh` thus writes the relative path only when the code of the lead home can read it, and an absolute path in all other cases.
   The start step corrects an absolute path.
@@ -229,7 +229,7 @@ All rows are built. [`../verification/supervision.md`](../verification/supervisi
 | H4 | H3 | `docs/verification/supervision.md`, `docs/architecture/agent-hierarchy-build-plan.md` | Prove the row G1 in a laboratory home | A copied home with one lead and one worker starts below a different path. An order to the lead gets its reply in the copy, and the old home has no changed file. |
 
 - H4 proves a local lead. G3 proves a lead on a different computer.
-- G2 must name the old folder in the pool of worker copies. The pool uses the path of the project clone as its key, so a copy gets a new folder and does not use the old one.
+- The old folder in the pool of worker copies stays on the old machine, and the script of G2 does not name it. The pool uses the path of the project clone as its key, so a copy gets a new folder and does not use the old one.
 - H1 and H2 both change `bin/fm-wake-lib.sh`, but in different functions, so they can be built at the same time.
 - One test must guard against a new fixed path: it makes the records with the real scripts and searches the complete home for its own path.
   Each found file must be in one of the tables of this document.
