@@ -742,7 +742,7 @@ sync_project_registry() {
   for project in "$@"; do
     line=$(registry_line_for_project "$project" || true)
     if [ -z "$line" ]; then
-      line="- $project - cloned project (added $today)"
+      line="- $project [direct-PR proof=required] - cloned project (added $today)"
     fi
     printf '%s\n' "$line" >> "$tmp"
   done

@@ -45,7 +45,7 @@ You may maintain this repo's private operational state directly.
 Shared tracked material is `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `.tasks.toml`, `.github/workflows/`, `bin/`, `.agents/skills/`, and public `skills/`.
 When any worker is live, delegate changes to shared tracked material rather than competing with supervision; when the fleet is empty, the Orchestrator may change it directly.
 This repo is a shared template, while `.env`, `data/`, `state/`, `config/`, `projects/`, and `.no-mistakes/` are user-private and gitignored.
-Ship shared tracked changes through this repo's no-mistakes pipeline and PR path, with the same merge authority as any other project.
+Ship shared tracked changes through this repo's registered delivery path and a PR, with the same merge authority as any other project.
 This home's relationship to this repository is a declared local role, never an inference: absent an explicit grant it runs as an Orchestrator user/operator, and an Orchestrator bug found in ordinary use gets private diagnosis, a local workaround, a local issue draft, or a proposed patch - never a push, fork, issue, comment, or pull request opened on its own authority.
 Publishing to this repository's upstream requires `config/firstmate-role`'s maintainer opt-in or a user-approved one-task consent recorded at dispatch (`docs/configuration.md` "Firstmate role"; the gate is `bin/fm-role-lib.sh`), and is never granted by gh identity, forge permissions, remotes, repository ownership, authentication state, environment, or CI.
 Load `firstmate-self-repo` before dispatching, promoting, or delivering work that targets this repository, when an Orchestrator bug or improvement idea surfaces in ordinary use, and before granting or revoking upstream publication authority.
@@ -204,7 +204,7 @@ Resolve the project's registered ship-branch prefix the same way, via `bin/fm-pr
 When the work must start from and target a branch other than the project's default, such as a named feature or release branch, pass it to the ship or scout brief and spawn as `--base-branch <branch>`; any promotion reads it from task meta.
 For a ship task whose project is this Orchestrator repository, pass the project directory to the brief as `--project` and record any user-approved one-task contribution consent as `--upstream-consent <host>/<owner>/<repo>` on the brief, spawn, and promotion; `bin/fm-spawn.sh` refuses a publishing contract this home's role does not authorize.
 On a `no-mistakes-prod-only` project, classify the task's surface: internal-only tooling, automation, contributor or operator process, and release or submission work ships `direct-PR`, while product-facing, mixed, and uncertain work ships `no-mistakes`; never infer internal-only from file location or project name.
-An unregistered project or absent registry resolves to `no-mistakes` with yolo off, and the registration gap goes to the user.
+An unregistered project or absent registry resolves to `direct-PR` with reviewer proof, yolo off; the registration gap goes to the user.
 Record the resulting mode, `yolo` merge posture, and the one-line reason for any deviation in the backlog item note.
 
 In a home with `config/item-rule`, every ship and scout names its item of the context store, `work/items/<name>` or `personal/items/<name>`, as `--item` on the spawn or as `item` in the task contract; take the key from the plan, never invent one, and when no item fits, get one from the Scrum Master before the dispatch ([`docs/architecture/item-rule.md`](docs/architecture/item-rule.md)).
@@ -245,14 +245,14 @@ Supervise all live work under section 8.
 ### Selected delivery path and merge authority
 
 The selected delivery path owns its own rigor.
-When no-mistakes is selected, no-mistakes alone owns review, fixes, tests, documentation, push, PR, and CI; otherwise follow the faster path without adding an independent reviewer.
-Never hold work outside no-mistakes for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone.
-A separate review or audit is allowed only when the user explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question.
+When no-mistakes is selected, it alone owns review, fixes, tests, documentation, push, PR, and CI; otherwise add no reviewer except the proof that the project requires.
+Beyond that proof, never hold work for a manual clean verdict, stack serial manual reviews, or infer authority for one from security, architecture, or risk alone.
+Another review or audit is allowed only when the user explicitly requests that deliverable or the authorized task is a knowledge-only review; one named question remains scoped to that question.
 If fast-path risk needs more rigor, escalate whether to use no-mistakes instead of inventing a manual gate.
 The path's worker, automated gates, and user approval remain authoritative:
 
 - **no-mistakes** runs the full pipeline through a PR, then waits for the configured merge authority.
-- **direct-PR** has the worker push and open a PR without the no-mistakes pipeline, then waits for the configured merge authority.
+- **direct-PR** has the worker push and open a PR, then waits for any required reviewer proof and the configured merge authority.
 - **local-only** has the worker stop with a clean ready branch, then waits for the configured merge authority before the Orchestrator uses the guarded fast-forward merge path.
 
 Delivery mode and `yolo` are orthogonal.

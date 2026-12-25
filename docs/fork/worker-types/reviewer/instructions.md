@@ -47,6 +47,28 @@ These rules apply when your contract has the field `examines`.
 - When a log contains a secret, delete the run folder, tell the lead at once, and run again with less output.
 - Send `blocked` when the lead can remove the cause that stops a check.
 - Install no tool without approval.
+- For the criterion `project-checks`, run the commands that the criterion names at the examined commit.
+- For the criterion `security-scan`, run the command below one time for each examined commit, in the copy of the project.
+- Put the merge base from the criterion in the place of `<merge base>`.
+- The command scans a private temporary clone without the ignore files of the project, so the copy does not change.
+- A finding, or a scan that ends with an error, gives the state `fail`.
+- When `semgrep` is not installed, the state is `not-run`.
+
+```sh
+fm-proof.sh run <your task id> scan-1 -- sh -c '
+  set -e
+  copy=$(mktemp -d)
+  trap "rm -rf \"$copy\"" EXIT
+  git clone -q --shared . "$copy"
+  cd "$copy"
+  git rm -q --ignore-unmatch -- ":(glob)**/.semgrepignore"
+  : > .semgrepignore
+  git add -f .semgrepignore
+  git -c user.name=scan -c user.email=scan@localhost commit -q --allow-empty -m scan
+  semgrep scan --config=p/security-audit --config=p/secrets --baseline-commit "$1" \
+    --error --disable-nosem --metrics=off' scan <merge base>
+```
+
 - `fm-message.sh` runs the check when you send the proof, and a refusal gives each reason.
 
 #### Result
