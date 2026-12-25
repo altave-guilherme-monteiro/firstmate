@@ -1526,7 +1526,7 @@ ROWS
   assert_contains "$err" 'unknown mode "owner=me"' "a keyed token in the mode slot stopped warning as an unknown mode"
   printf '%s\n' '- fp [direct-PR owner=me] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   err=$(FM_HOME="$home" "$PROJECT_MODE" fp 2>&1 >/dev/null)
-  [ -z "$err" ] || fail "a keyed token that is not near the forge key warned: $err"
+  assert_contains "$err" 'unknown token "owner=me"' "an unknown keyed token beside the mode gave no warning"
 
   # A near miss of the forge key keeps the old stdout and exit status; only
   # stderr gains one warning that names the token and the right spelling.

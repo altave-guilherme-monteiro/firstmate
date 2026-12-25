@@ -3439,6 +3439,14 @@ Firstmate passes it to `bin/fm-brief.sh --pr manual` at intake the same way it p
 The generated brief then has the worker pass `--skip pr,ci` on every `no-mistakes axi run`, write the PR title and body itself, open or update the PR with `gh-axi`, and wait for the PR's checks; `bin/fm-dod-lib.sh` owns that text.
 The token is the thin registry form of no-mistakes' own keep-text option, [kunchenguid/no-mistakes#1648](https://github.com/kunchenguid/no-mistakes/issues/1648), and is meant to map onto it once that exists.
 
+## Reviewer proof (data/projects.md proof= token)
+
+A project registered `[direct-PR proof=required]` merges a `direct-PR` task only with a reviewer proof for the exact head of its pull request.
+`proof=required` is the one accepted value: `bin/fm-project-mode.sh --proof <name>` reads it back, and its header owns the grammar and refusals.
+On `[no-mistakes-prod-only proof=required]` the token applies to the `direct-PR` tasks only.
+Give each home the current code before you add the token, because older code ignores it without a warning.
+[`docs/architecture/delivery-path.md`](architecture/delivery-path.md) owns the merge rule and the waiver.
+
 ## GitHub Enterprise hosts (config/github-hosts)
 
 `config/github-hosts` is an optional local, gitignored file naming the GitHub Enterprise hosts whose pull request URLs this home accepts, one lowercase hostname per line, such as `leadsonline.ghe.com`.

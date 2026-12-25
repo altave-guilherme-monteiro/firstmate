@@ -8,7 +8,8 @@
 # yolo=off with a refusal like gerrit, and is refused on local-only; and the
 # plain (no --forge/--raw) output stays exactly two words, because tests/fm-secondmate-safety.test.sh and
 # tests/fm-secondmate-lifecycle-e2e.test.sh assert that shape with strict
-# string equality.
+# string equality. The pr= and proof= bindings, the warning for an unknown token,
+# and the answers for an unregistered project are covered here too.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -40,6 +41,19 @@ cat > "$DATA/projects.md" <<'EOF'
 - hand-forgejo [no-mistakes forge=forgejo pr=manual] - a bound forge (added 2026-01-01)
 - hand-empty [no-mistakes pr=] - an empty value (added 2026-01-01)
 - hand-auto [no-mistakes pr=auto] - auto is the absence of the token, not a value (added 2026-01-01)
+- proved [direct-PR proof=required] - a merge needs a reviewer proof (added 2026-01-01)
+- proved-first [proof=required direct-PR +yolo branch=] - proof token first, order must not matter (added 2026-01-01)
+- proved-prod [no-mistakes-prod-only proof=required] - the direct-PR leg needs the proof (added 2026-01-01)
+- proved-forgejo [direct-PR forge=forgejo proof=required] - firstmate merges there too (added 2026-01-01)
+- proved-pipeline [no-mistakes proof=required] - the pipeline owns the review (added 2026-01-01)
+- proved-default [proof=required] - no mode means no-mistakes (added 2026-01-01)
+- proved-local [local-only proof=required] - local-only opens no PR (added 2026-01-01)
+- proved-gerrit [direct-PR forge=gerrit proof=required] - firstmate never submits there (added 2026-01-01)
+- proved-external [direct-PR forge=external proof=required] - firstmate never merges there (added 2026-01-01)
+- proved-empty [direct-PR proof=] - an empty value (added 2026-01-01)
+- proved-other [direct-PR proof=none] - none is the absence of the token (added 2026-01-01)
+- proved-typo [direct-PR prof=required] - a typing error in the key (added 2026-01-01)
+- extra [direct-PR later] - a word after the mode (added 2026-01-01)
 EOF
 
 run_mode() {
@@ -160,5 +174,45 @@ assert_contains "$err" "pr=manual" "the unknown pr value refusal did not name th
 err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --pr hand-direct 2>&1 >/dev/null)
 assert_contains "$err" "only a no-mistakes ship takes it" "the direct-PR refusal did not say why"
 pass "fm-project-mode: pr=manual refuses another mode, a bound forge, an empty value, and an unknown value, but leaves --forge answerable"
+
+run_proof() {
+  FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --proof "$1" 2>/dev/null
+}
+
+for name in proved proved-first proved-prod proved-forgejo; do
+  [ "$(run_proof "$name")" = required ] || fail "$name: proof=required did not resolve: $(run_proof "$name")"
+  err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --proof "$name" 2>&1 >/dev/null)
+  [ -z "$err" ] || fail "$name: a registered proof=required warned: $err"
+done
+[ "$(run_mode proved)" = "direct-PR off" ] || fail "proof=required changed the two-word output: $(run_mode proved)"
+[ "$(run_mode proved-first)" = "direct-PR on" ] || fail "proof=required placed first displaced the mode or +yolo: $(run_mode proved-first)"
+[ "$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --branch-prefix proved-first 2>/dev/null)" = "" ] \
+  || fail "proof=required displaced the empty branch= override"
+for name in legacy flagged reviewed hand; do
+  [ "$(run_proof "$name")" = none ] || fail "$name: an entry without the token must answer none: $(run_proof "$name")"
+done
+pass "fm-project-mode: proof=required binds in any token order, and an entry without it answers none"
+
+for name in proved-pipeline proved-default proved-local proved-gerrit proved-external proved-empty proved-other; do
+  for flag in "" --proof; do
+    # shellcheck disable=SC2086 # An empty flag must expand to nothing.
+    out=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" $flag "$name" 2>/dev/null)
+    status=$?
+    [ "$status" -eq 3 ] || fail "$name did not refuse${flag:+ under $flag} (status $status, got '$out')"
+    [ -z "$out" ] || fail "a refused $name still handed the caller a posture: '$out'"
+  done
+  err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --proof "$name" 2>&1 >/dev/null)
+  assert_contains "$err" "proof=" "$name: the refusal did not name the token"
+done
+pass "fm-project-mode: proof= refuses another mode, a forge that firstmate does not merge on, and another value"
+
+for row in "proved-typo prof=required" "extra later"; do
+  name=${row%% *}
+  [ "$(run_mode "$name")" = "direct-PR off" ] || fail "$name: an unknown token changed the posture: $(run_mode "$name")"
+  [ "$(run_proof "$name")" = none ] || fail "$name: an unknown token bound a proof: $(run_proof "$name")"
+  err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --proof "$name" 2>&1 >/dev/null)
+  assert_contains "$err" "unknown token \"${row#* }\"" "$name: the unknown token gave no warning"
+done
+pass "fm-project-mode: an unknown token changes nothing and gives a warning"
 
 echo "# fm-project-mode.test.sh: all assertions passed"
