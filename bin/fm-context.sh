@@ -181,8 +181,11 @@ load_config() {
   case "$STORE" in /*) ;; *) die "the store path must be absolute: $STORE" ;; esac
   [ -d "$STORE" ] || die "the store path is not a directory: $STORE"
   STORE=$(cd "$STORE" && pwd -P) || die "cannot open the store"
+  [ ! -d "$STORE/.git" ] || export GIT_COMMON_DIR="$STORE/.git"
   top=$(git -C "$STORE" rev-parse --show-toplevel 2>/dev/null) || top=""
   [ "$top" = "$STORE" ] || die "the store path is not the top of a Git repository: $STORE"
+  [ ! -e "$STORE/.git/commondir" ] && [ ! -L "$STORE/.git/commondir" ] ||
+    die "the store repository takes its configuration from a different folder"
 }
 
 valid_key() {
@@ -360,7 +363,7 @@ release_write() {
 require_committed_claims() {
   local changed
   [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || return 0
-  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*' 2>/dev/null) \
+  changed=$(git -C "$STORE" status --porcelain --ignore-submodules=all --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*' 2>/dev/null) \
     || die "cannot read the store repository"
   [ -z "$changed" ] || die "a claim changed without this script; commit or revert the change in $SCOPE/claims"
 }

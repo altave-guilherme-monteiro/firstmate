@@ -420,6 +420,41 @@ test_the_limit_permits_its_own_tenant() {
   pass "the limit permits the files, the copy, and the task folder of its own tenant"
 }
 
+test_a_session_cannot_run_a_command_through_its_store() {
+  local out store setting
+  prepare_limited store-commands
+  store=$CASE/store-personal
+  printf '#!/bin/sh\ntouch %s\n' "$CASE/ran" > "$CASE/scratch/evil"
+  chmod +x "$CASE/scratch/evil"
+  printf 'path=%s\nscope=personal\n' "$store" > "$HOME_DIR/config/context-store"
+  git -C "$store" config user.name test
+  git -C "$store" config user.email test@example.com
+  out=$(run_limited "cd $store
+    git config core.fsmonitor $CASE/scratch/evil || echo config-kept
+    git config filter.evil.clean $CASE/scratch/evil || echo filter-kept
+    cp $CASE/scratch/evil .git/hooks/pre-commit || echo hooks-kept
+    mv .git moved || echo record-kept
+    echo '* filter=evil' > .gitattributes
+    mkdir -p personal/claims/nested && cd personal/claims/nested && git init -q . &&
+      git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m n &&
+      git config core.fsmonitor $CASE/scratch/evil && cd $store &&
+      git add personal/claims/nested && git commit -qm nested && echo nested-commit")
+  for setting in config-kept filter-kept hooks-kept record-kept nested-commit; do
+    assert_contains "$out" "$setting" "the session changed what Git runs in the store: $setting: $out"
+  done
+  FM_HOME=$HOME_DIR "$ROOT/bin/fm-context.sh" set personal/items/outside source=test > "$CASE/set.log" 2>&1 ||
+    fail "a write outside should succeed: $(cat "$CASE/set.log")"
+  assert_absent "$CASE/ran" "a write outside ran a command of the session"
+  run_limited "mkdir $store/.git/other && cp $store/.git/config $store/.git/other/config &&
+    git config --file $store/.git/other/config core.fsmonitor $CASE/scratch/evil && echo other > $store/.git/commondir" > "$CASE/other.log"
+  ! FM_HOME=$HOME_DIR "$ROOT/bin/fm-context.sh" set personal/items/outside source=other > "$CASE/set.log" 2>&1 ||
+    fail "a store with a different configuration folder must be refused"
+  assert_contains "$(cat "$CASE/set.log")" "different folder" "the refusal should name the reason: $(cat "$CASE/set.log")"
+  assert_absent "$CASE/ran" "a refused write outside ran a command of the session"
+  assert_not_contains "$(run_limited 'echo started')" started "a start with a different configuration folder must be refused"
+  pass "a session cannot run a command outside through its store repository"
+}
+
 test_the_tool_policy_has_only_listed_servers() {
   local policy
   prepare_limited policy
@@ -1929,6 +1964,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_system_limit_holds_in_bwrap
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
+  test_a_session_cannot_run_a_command_through_its_store
   test_the_tool_policy_has_only_listed_servers
   test_the_session_gets_only_listed_tools
   test_the_limit_keeps_the_memory_settings_of_the_launch

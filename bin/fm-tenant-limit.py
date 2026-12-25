@@ -1051,9 +1051,26 @@ def git_mounts(folder: Path, worktree: Path, record: Path, common: Path) -> tupl
     )
 
 
+def repository_mounts(folder: Path) -> tuple[Mount, ...]:
+    record = folder / ".git"
+    if not os.path.lexists(record):
+        return ()
+    config, hooks = record / "config", record / "hooks"
+    if record.is_symlink() or not record.is_dir() or not config.is_file() or not hooks.is_dir():
+        raise TenantError(f"the repository {folder} needs its own .git folder with a config file and a hooks folder")
+    if os.path.lexists(record / "commondir"):
+        raise TenantError(f"the repository {folder} takes its configuration from a different folder: {record}/commondir")
+    return (
+        Mount(record, record, Access.WRITE),
+        Mount(config, config, Access.READ),
+        Mount(hooks, hooks, Access.READ),
+    )
+
+
 def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
     readable = tuple(Mount(path, path, Access.READ) for path in tenant.read + tenant.tool)
-    return readable + tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
+    writable = tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
+    return readable + writable + tuple(mount for path in tenant.write for mount in repository_mounts(path))
 
 
 def session_folder(task: Task) -> Path:
