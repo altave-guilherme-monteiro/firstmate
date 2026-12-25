@@ -64,3 +64,4 @@ This record owns only the reasons.
 - A deck in a different form is not measured, and it thus does not get a review.
 - Nothing prevents a reviewer that searches for the source. Its instructions and its copy make that unlikely.
 - No start is refused for a missing skill, because no presentation skill is installed.
+- A deck does not pass without the slide check. No program enforces that.
