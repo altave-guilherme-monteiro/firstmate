@@ -218,7 +218,8 @@ The head is necessary: in a test, a waiver without it also merged a later commit
 It uses the present reader of PR 46, `fm-captain-hold.sh released <hold> --approves`, which compares the exact text. Thus no new reader is necessary.
 A search for one word is not sufficient: "Do not merge without reviewer proof" contains the same words.
 The waiver is not permitted in away mode. It does not waive a red check, and it does not replace the approval.
-It also does not waive the rule of the [examined head](proof-check.md#examined-head-at-the-merge): a review of a different head still stops the merge.
+It also covers a proof of that head with the verdict `fail` or `not-run`, so the lead tells the user that verdict before the answer.
+It does not waive the rule of the [examined head](proof-check.md#examined-head-at-the-merge): a review of a different head still stops the merge.
 
 ### Repository without CI
 

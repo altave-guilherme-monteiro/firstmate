@@ -204,8 +204,8 @@
 # result of such a review that is damaged stops the merge. For such a task
 # --auto, a delayed GitLab merge, --update-branch, and a GitHub base branch
 # whose rules do not prove that it has no merge queue are refused, also with the
-# waiver. --allow-no-proof --instruction <hold-id> waives only an absent proof:
-# that hold must be released with the exact answer
+# waiver. --allow-no-proof --instruction <hold-id> waives the proof for one head,
+# also when a proof there failed or did not run a criterion: that hold must be released with the exact answer
 # `Merge <pr-url> without reviewer proof at <live head>`. The waiver is
 # attended-only, and it waives no red check, no examined head of a review
 # record, and no approval of the merge. A yolo posture does not replace the
