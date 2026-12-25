@@ -695,6 +695,7 @@ META="$STATE/$ID.meta"
 
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 # Role partition: merging is MAIN-owned while attended; the Pi supervision
 # branch reports the green PR and never merges (contract: bin/fm-lease-lib.sh;
 # no-op in homes without a branch actor). While the away-posture record exists
@@ -817,17 +818,21 @@ REVIEW_PROOF_HEAD="select(.type == \"proof\" and .of == \$task) | .head"
 REVIEW_ORDERED_HEAD=".examines | objects | select(.task == \$task) | .head"
 REVIEW_COMMIT='if type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$") then . else "none" end'
 
+review_file() {
+  local folder=${1%/*}
+  fm_tenant_file "$STATE" "${folder##*/}" read "$1"
+}
+
 review_head() {
   [ -f "$1" ] || return 0
-  jq -rs --arg task "$ID" "select(length == 1) | .[0] | objects | $2 | $REVIEW_COMMIT" "$1" 2>/dev/null || true
+  jq -rs --arg task "$ID" "select(length == 1) | .[0] | objects | $2 | $REVIEW_COMMIT" "$(review_file "$1")" 2>/dev/null || true
 }
 
 review_record_files() {
-  local file files=()
+  local file
   for file in "$DATA"/*/contract.json "$DATA"/*/result.json; do
-    [ ! -f "$file" ] || files+=("$file")
+    [ ! -f "$file" ] || ! grep -qF -- "\"$ID\"" "$(review_file "$file")" 2>/dev/null || printf '%s\n' "$file"
   done
-  [ "${#files[@]}" -eq 0 ] || grep -lF -- "\"$ID\"" "${files[@]}" 2>/dev/null || true
 }
 
 review_unreadable_files() {

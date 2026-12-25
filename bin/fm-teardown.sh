@@ -1888,7 +1888,7 @@ backlog_done_args() {
   case "$KIND" in
     scout)
       if [ "$BACKLOG_TRANSITION" = retain ]; then
-        if [ -f "$DATA/$ID/report.md" ]; then
+        if [ -f "$(fm_tenant_file "$STATE" "$ID" read "$DATA/$ID/report.md")" ]; then
           data_relative=$(fm_backlog_data_relative "$DATA") || return 1
           BACKLOG_DONE_ARGS=(--report "$data_relative/$ID/report.md")
         fi
@@ -4085,7 +4085,7 @@ cleanup_firstmate_home_children() {
       else
         validate_child_worktree_for_removal "$child_wt" "$child_proj" >/dev/null || return 1
         if [ -d "$sub_state/tenant-git/$child_id" ]; then
-          fm_tenant_clean "$sub_state" "$child_id" "$child_wt" "$(meta_value "$child_meta" branch)" --force || return 1
+          fm_tenant_clean "$sub_state" "$child_id" "$child_wt" "$(meta_value "$child_meta" branch)" "$home/data" --force || return 1
         fi
         rm -f "$child_wt/.claude/settings.local.json" "$child_wt/.opencode/plugins/fm-turn-end.js" \
           "$child_wt/.opencode/plugins/fm-busy-state.js" \
@@ -4219,7 +4219,7 @@ fi
 
 if [ "$KIND" = scout ] && [ "$FORCE" != "--force" ]; then
   REPORT="$DATA/$ID/report.md"
-  if [ ! -f "$REPORT" ]; then
+  if [ ! -f "$(fm_tenant_file "$STATE" "$ID" read "$REPORT")" ]; then
     echo "REFUSED: scout task $ID has no report at $REPORT." >&2
     echo "The report is the work product. Have the crewmate write it, or use --force after explicit discard approval." >&2
     exit 1
@@ -4607,7 +4607,7 @@ elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
     tenant_branch=
     [ "$KIND" != ship ] || tenant_branch=$(meta_value "$META" branch)
     [ "$KIND" != ship ] || tenant_branch=${tenant_branch:-fm/$ID}
-    fm_tenant_clean "$STATE" "$ID" "$WT" "$tenant_branch" ${FORCE:+--force} || {
+    fm_tenant_clean "$STATE" "$ID" "$WT" "$tenant_branch" "$DATA" ${FORCE:+--force} || {
       echo "REFUSED: the copy of task $ID was not cleaned, so the slot does not go back." >&2
       exit 1
     }
@@ -4756,7 +4756,7 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
 # agent config, the trust setting, and this task's sessions), so it needs a
 # recursive removal rather than the file rm above.
 rm -rf "$STATE/$ID.kiro-home" "$STATE/$ID.worker-type" "$STATE/$ID.worker-type.new" \
-  "$STATE/$ID.worker-type.hooks.json" "$STATE/tenant-git/$ID" "$STATE/tenant-git/.$ID.new"
+  "$STATE/$ID.worker-type.hooks.json" "$STATE/tenant-git/$ID" "$STATE/tenant-git/.$ID.new" "$STATE/tenant-read/$ID"
 chmod u+w "$STATE/$ID.git-hooks" 2>/dev/null || true
 # A task's polytoken config dir and sessions roots are directory trees (the
 # mirrored worker config and the versioned session tree the launch wrote

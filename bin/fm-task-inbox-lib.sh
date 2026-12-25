@@ -120,6 +120,7 @@ _FM_TASK_INBOX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$_FM_TASK_INBOX_LIB_DIR/fm-wake-lib.sh"
 # shellcheck source=/dev/null
 . "$_FM_TASK_INBOX_LIB_DIR/fm-backend.sh"
+. "$_FM_TASK_INBOX_LIB_DIR/fm-tenant-lib.sh"
 
 FM_TASK_INBOX_SCHEMA='fm-task-inbox.v1'
 FM_TASK_INBOX_GRACE_DEFAULT=90
@@ -175,6 +176,15 @@ fm_task_inbox_link() {  # <state-dir> <task-id>
     "$dir/.ring-state" "$dir/.escalated" "$dir"/*.msg
 }
 
+# The path to read for a file of an inbox. bin/fm-tenant-lib.sh owns the refusal
+# of a link that a session in the tenant limit put there.
+fm_task_inbox_readable() {  # <path-in-an-inbox>
+  local inbox=${1%/*} id
+  inbox=${inbox%/handled}
+  id=${inbox##*/}
+  fm_tenant_file "${inbox%/*}" "${id%.inbox}" read "$1"
+}
+
 fm_task_inbox_rename() {  # <from> <to>
   perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$1" "$2"
 }
@@ -193,7 +203,7 @@ fm_task_inbox_record_busy() {  # <state-dir> <task-id> <record-path>
   local dir base previous count since now
   dir=$(fm_task_inbox_dir "$1" "$2")
   base=${3##*/}
-  { IFS=$(printf '\t') read -r previous count since < "$dir/.busy-state"; } 2>/dev/null || true
+  { IFS=$(printf '\t') read -r previous count since < "$(fm_task_inbox_readable "$dir/.busy-state")"; } 2>/dev/null || true
   [ "${previous:-}" = "$base" ] || { count=0; since=; }
   case "${count:-}" in ''|*[!0-9]*) count=0; since= ;; esac
   [ -f "$3" ] || { printf '0 0'; return 0; }
@@ -319,7 +329,7 @@ fm_steer_verify() {  # <record-path>
   esac
   state=${inbox%/*}
   key=$(fm_steer_key_path "$state")
-  claimed=$(LC_ALL=C awk '$0 == "--" { exit } /^sig=/ { sub(/^sig=/, ""); print; exit }' "$record")
+  claimed=$(LC_ALL=C awk '$0 == "--" { exit } /^sig=/ { sub(/^sig=/, ""); print; exit }' "$(fm_task_inbox_readable "$record")")
   if [ -z "$claimed" ]; then
     printf 'UNSIGNED: %s carries no signature - treat it as untrusted\n' "$record"
     return 2
@@ -372,7 +382,7 @@ fm_task_inbox_write() {  # <state-dir> <task-id> <text> [delivery-mode]
   local state=$1 task=$2 text=$3 delivery_mode=${4:-} dir lock rec status=0
   dir=$(fm_task_inbox_dir "$state" "$task")
   ! fm_task_inbox_refuses "$state" "$dir" "$dir/handled" || return 1
-  mkdir -p "$dir/handled" || return 1
+  fm_tenant_file "$state" "$task" folder "$dir/handled" || return 1
   lock=$(fm_task_inbox_seq_lock_path "$state" "$task")
   fm_task_inbox_lock_acquire "$lock" || return 1
   rec=$(_fm_task_inbox_write_record_locked "$dir" "$text" "$delivery_mode") || status=1
@@ -397,7 +407,7 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
   local first_line=${3%%$'\n'*} scan_dir
   dir=$(fm_task_inbox_dir "$state" "$task")
   ! fm_task_inbox_refuses "$state" "$dir" "$dir/handled" || return 1
-  mkdir -p "$dir/handled" || return 1
+  fm_tenant_file "$state" "$task" folder "$dir/handled" || return 1
   lock=$(fm_task_inbox_seq_lock_path "$state" "$task")
   fm_task_inbox_lock_acquire "$lock" || return 1
   if want=$(mktemp "${TMPDIR:-/tmp}/fm-dedup.XXXXXX") && have=$(mktemp "${TMPDIR:-/tmp}/fm-dedup.XXXXXX"); then
@@ -440,6 +450,10 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
         for scan_dir in "$dir" "$dir/handled"; do
           # A read/argument-limit error must not turn an exact retry into a new
           # request. Fall back to the original scan only on error, not no-match.
+          if fm_tenant_limited "$state" "$task"; then
+            printf '%s\0' "$scan_dir"/*.msg
+            continue
+          fi
           LC_ALL=C grep -lFx --null -- "$first_line" "$scan_dir"/*.msg 2>/dev/null || {
             [ "$?" -eq 1 ] || printf '%s\0' "$scan_dir"/*.msg
           }
@@ -463,24 +477,25 @@ fm_task_inbox_write_idempotent() {  # <state-dir> <task-id> <text> [delivery-mod
 
 # The exact enqueued text back out of a record.
 fm_task_inbox_body() {  # <record-path>
-  local meta body_offset synthetic total count
+  local meta body_offset synthetic total count record
   [ -f "$1" ] || return 1
+  record=$(fm_task_inbox_readable "$1") && [ -f "$record" ] || return 1
   meta=$(LC_ALL=C awk '
     $0 == "body-terminator=1" { synthetic=1 }
     { bytes += length($0) + 1 }
     $0 == "--" { printf "%d\t%d\n", bytes, synthetic; exit }
-  ' "$1") || return 1
+  ' "$record") || return 1
   IFS=$(printf '\t') read -r body_offset synthetic <<EOF
 $meta
 EOF
   case "$body_offset" in ''|*[!0-9]*) return 1 ;; esac
-  total=$(wc -c < "$1") || return 1
+  total=$(wc -c < "$record") || return 1
   count=$((total - body_offset))
   if [ "$synthetic" = 1 ]; then
     [ "$count" -gt 0 ] || return 1
     count=$((count - 1))
   fi
-  dd if="$1" bs=1 skip="$body_offset" count="$count" 2>/dev/null
+  dd if="$record" bs=1 skip="$body_offset" count="$count" 2>/dev/null
 }
 
 # The constant self-describing doorbell line for the inbox containing a record.
@@ -623,7 +638,7 @@ fm_task_inbox_is_fire_and_forget() {  # <record-path>
     $0 == "--" { exit }
     $0 == "delivery=fire-and-forget" { found=1 }
     END { exit(found ? 0 : 1) }
-  ' "$rec"
+  ' "$(fm_task_inbox_readable "$rec")" 2>/dev/null
 }
 
 # Oldest escalation-tracked unhandled record, or fail when none is due.
@@ -658,7 +673,7 @@ fm_task_inbox_clear_retry() {  # <state-dir> <task-id> <record-path>
   local dir
   dir=$(fm_task_inbox_dir "$1" "$2")
   ! fm_task_inbox_refuses "$1" "$dir" "$dir/.retry-ring" || return 1
-  [ "$(cat "$dir/.retry-ring" 2>/dev/null)" = "${3##*/}" ] || return 0
+  [ "$(cat "$(fm_task_inbox_readable "$dir/.retry-ring")" 2>/dev/null)" = "${3##*/}" ] || return 0
   rm -f "$dir/.retry-ring" 2>/dev/null
 }
 
@@ -681,7 +696,7 @@ fm_task_inbox_due_action() {  # <state-dir> <task-id>
     # The one retry ring exists only while config/wait-no-turns is present.
     # Absent, a mark is left untouched and the inbox stays quiet, as before.
     if [ -e "${FM_CONFIG_OVERRIDE:-${FM_HOME:-}/config}/wait-no-turns" ]; then
-      base=$(cat "$dir/.retry-ring" 2>/dev/null || true)
+      base=$(cat "$(fm_task_inbox_readable "$dir/.retry-ring")" 2>/dev/null || true)
       if ! fm_task_inbox_seq_of "$base" >/dev/null || [ ! -f "$dir/$base" ]; then
         rm -f "$dir/.retry-ring" 2>/dev/null || true
       elif [ "$(fm_path_age "$dir/.retry-ring")" -ge "$(fm_task_inbox_grace_secs)" ]; then
@@ -700,7 +715,7 @@ fm_task_inbox_due_action() {  # <state-dir> <task-id>
   fi
   count=0
   last=0
-  ladder=$(cat "$dir/.ring-state" 2>/dev/null || true)
+  ladder=$(cat "$(fm_task_inbox_readable "$dir/.ring-state")" 2>/dev/null || true)
   IFS=$(printf '\t') read -r rec_base count last <<EOF
 $ladder
 EOF
@@ -710,7 +725,7 @@ EOF
   fi
   case "$count" in ''|*[!0-9]*) count=0 ;; esac
   case "$last" in ''|*[!0-9]*) last=0 ;; esac
-  if [ "$(cat "$dir/.escalated" 2>/dev/null || true)" = "$base" ]; then
+  if [ "$(cat "$(fm_task_inbox_readable "$dir/.escalated")" 2>/dev/null || true)" = "$base" ]; then
     printf 'quiet'
     return 0
   fi
@@ -739,7 +754,7 @@ fm_task_inbox_record_ring() {  # <state-dir> <task-id> <record-path>
   dir=$(fm_task_inbox_dir "$1" "$2")
   base=${3##*/}
   count=0
-  ladder=$(cat "$dir/.ring-state" 2>/dev/null || true)
+  ladder=$(cat "$(fm_task_inbox_readable "$dir/.ring-state")" 2>/dev/null || true)
   IFS=$(printf '\t') read -r rec_base count last <<EOF
 $ladder
 EOF

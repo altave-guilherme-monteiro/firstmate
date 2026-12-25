@@ -327,7 +327,7 @@ publish() {
     mkdir -p "${2%/*}" \
       && STAGED=$(mktemp "${2%/*}/.staging.XXXXXX") \
       && cat "$1" > "$STAGED" \
-      && mv -f "$STAGED" "$2"
+      && perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$STAGED" "$2"
   } 2>/dev/null || stop_incomplete "$3"
 }
 
@@ -384,13 +384,13 @@ prepare_change() {
     || refuse "$SAME_COMMAND" 'draft.new_contract: must be the complete new contract'
   jq '.new_contract' "$WORK/draft.json" > "$WORK/requested.json"
   if same_terms "$WORK/requested.json" "$base"; then
-    base="$DATA/$ID/contract.v$((version - 1)).json"
+    base=$(fm_tenant_file "$STATE" "$ID" read "$DATA/$ID/contract.v$((version - 1)).json")
     { [ -z "$(contract_problems "$base")" ] && ! same_terms "$WORK/requested.json" "$base"; } \
       || refuse "$SAME_COMMAND" 'draft.new_contract: does not differ from the contract'
   else
     KEPT="$DATA/$ID/contract.v$version.json"
     check_contract_file "$KEPT"
-    [ ! -e "$KEPT" ] || cmp -s "$KEPT" "$current" \
+    [ ! -e "$KEPT" ] || cmp -s "$(fm_tenant_file "$STATE" "$ID" read "$KEPT")" "$current" \
       || refuse 'move that file away, and run the same command again' "${KEPT##*/}: holds a different contract"
     VERSION=$((version + 1))
   fi

@@ -412,6 +412,20 @@ STORE="$CONFIG_DIR_REAL/.claude.json"
 # it is reached. Writing to the resolved path is what keeps the link itself in
 # place, since staging beside the link and renaming would replace it with a
 # regular file and break that layout.
+# An account of a tenant is a folder that its sessions can write, so a link there
+# is refused. The change is made on a private copy, and fm_tenant_file opens and
+# replaces the store without a link in any part of its path.
+TENANT_STATE=${FM_TRUST_TENANT_STATE:-}
+if [ -n "$TENANT_STATE" ]; then
+  # shellcheck source=bin/fm-tenant-lib.sh
+  . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/fm-tenant-lib.sh"
+  TENANT_STORE=$STORE
+  STORE=$(fm_tenant_file "$TENANT_STATE" "$FM_TRUST_TENANT_TASK" read "$TENANT_STORE" tenant)
+  [ -n "$STORE" ] || refuse "'$TENANT_STORE' cannot be read"
+  [ -f "$STORE" ] || { [ ! -e "$TENANT_STORE" ] && [ ! -L "$TENANT_STORE" ]; } \
+    || refuse "'$TENANT_STORE' is a link or is not a regular file"
+  mkdir -p "${STORE%/*}" || refuse "'${STORE%/*}' cannot be made"
+fi
 if [ -L "$STORE" ]; then
   STORE_REAL=$(real_file "$STORE") || true
   [ -n "$STORE_REAL" ] || refuse "'$STORE' is a symlink whose target cannot be resolved"
@@ -603,6 +617,10 @@ then
   else
     refuse "could not record trust for '$TARGET_REAL' in '$STORE'"
   fi
+fi
+if [ -n "$TENANT_STATE" ]; then
+  fm_tenant_file "$TENANT_STATE" "$FM_TRUST_TENANT_TASK" write "$TENANT_STORE" tenant < "$STORE" \
+    || refuse "could not record trust in '$TENANT_STORE'"
 fi
 
 echo "trusted: $TARGET_REAL"

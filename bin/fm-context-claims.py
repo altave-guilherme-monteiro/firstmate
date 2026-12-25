@@ -1255,7 +1255,7 @@ def require_committed_note(root: Path, key: str) -> None:
     relative = f"{key}.md"
     refuse_links(root, relative)
     untracked = git(root, "ls-files", "--error-unmatch", "--", relative).returncode
-    if untracked or git(root, "status", "--porcelain", "--ignore-submodules=all", "--", relative).stdout:
+    if untracked or git(root, "status", "--porcelain", "--", relative).stdout:
         shown = shown_note(root, key)
         raise Refusal(f"{shown} has a change without a commit; commit it or remove the change first")
 

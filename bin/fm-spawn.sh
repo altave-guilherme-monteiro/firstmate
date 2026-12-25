@@ -2404,7 +2404,7 @@ clear_relaunch_harness_wiring() {
         "$wt"/*) git -C "$wt" ls-files --error-unmatch -- "$path" >/dev/null 2>&1 && continue ;;
       esac
     fi
-    rm -f -- "$path" || return 1
+    fm_tenant_file "$state" "$id" remove "$path" || return 1
   done <<EOF
 $(fm_control_harness_wiring_paths "$harness" "$wt" "$state" "$id" "$kind")
 EOF
@@ -4632,7 +4632,8 @@ claude_task_channel_dirs() {  # <kind> <state-dir> <data-dir> <code-root> <task-
     data_real=$(cd "$data_dir" && pwd -P) || return 1
     root_real=$(cd "$code_root" && pwd -P) || return 1
     [ -d "$root_real/.agents/skills" ] || return 1
-    mkdir -p "$state_real/operational-inbox" "$state_real/$id.inbox/handled" "$data_real/$id" || return 1
+    mkdir -p "$state_real/operational-inbox" "$data_real/$id" || return 1
+    fm_tenant_file "$state_real" "$id" folder "$state_real/$id.inbox/handled" || return 1
     dirs=("$state_real/operational-inbox" "$state_real/$id.inbox" "$data_real/$id" "$root_real/.agents/skills")
     ;;
   esac
@@ -7150,7 +7151,7 @@ claude*)
   else
     spawn_trust_args=("$WT" "$PROJ_ABS")
   fi
-  if ! "$FM_ROOT/bin/fm-claude-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
+  if ! FM_TRUST_TENANT_STATE="${TENANT:+$STATE}" FM_TRUST_TENANT_TASK="$ID" "$FM_ROOT/bin/fm-claude-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
     echo "error: could not pre-register Claude workspace trust for $WT; refusing to launch a claude worker that would wedge on the trust dialog; $(spawn_endpoint_hint)" >&2
     exit 1
   fi
@@ -7514,8 +7515,9 @@ BUSY_GEN=
       claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
       printf '{%s%s,%s}\n' "$session_keys" "$claude_grant" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
-      mkdir -p "$WT/.claude"
+      fm_tenant_file "$STATE_REAL" "$ID" folder "$WT/.claude" "$TENANT" || exit 1
       WORKER_HOOKS="$WT/.claude/settings.local.json"
+      [ -z "$TENANT" ] || WORKER_HOOKS="$STATE_REAL/$ID.tenant-hooks.json"
       [ -z "$WORKER_TYPE" ] || WORKER_HOOKS="$STATE_REAL/$ID.worker-type.hooks.json"
       printf '{%s}\n' "$hooks_json" >"$WORKER_HOOKS"
       exclude_path '.claude/settings.local.json'
@@ -7529,6 +7531,9 @@ BUSY_GEN=
           ${SKILL_GATE:+"$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" "$SKILL_GATE"} || exit 1
       if [ -n "$WORKER_TYPE" ]; then
         WORKER_TYPE_OPTIONS=$(worker_type_run build "${WORKER_TYPE%@*}" "$ID" "$WT" "$WORKER_HOOKS") || exit 1
+      elif [ -n "$TENANT" ]; then
+        fm_tenant_file "$STATE_REAL" "$ID" write "$WT/.claude/settings.local.json" "$TENANT" < "$WORKER_HOOKS" || exit 1
+        rm -f "$WORKER_HOOKS"
       fi
     fi
     ;;

@@ -256,7 +256,7 @@ fm_contract_publish() {
   fm_contract_target_ok "$path" || return 1
   staged=$(mktemp "${path%/*}/.contract.XXXXXX") \
     && printf '%s\n' "$content" > "$staged" \
-    && mv -f -- "$staged" "$path" && return 0
+    && perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$staged" "$path" && return 0
   [ -z "$staged" ] || rm -f -- "$staged"
   echo "error: could not write $path" >&2
   return 1

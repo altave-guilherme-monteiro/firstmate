@@ -222,14 +222,11 @@ It includes the two `status` calls of cleanup.
 | --- | --- |
 | Copy of a limited task | The stub and the function |
 | Project clone, for a limited task | The session mounts no part of the shared Git folder; a test proves it |
-| Context store of the tenant | In the limit, `.git` is a mount of its own, and its `config` and `hooks` are read-only; `bin/fm-context.sh` uses only this config and does not look into nested repositories; a test proves it |
+| Context store of the tenant | The complete repository is read-only in the limit; a test proves it |
 
-A start is refused when a `write=` folder is a repository without its own `.git` folder, `config` file, and `hooks` folder, or with a `commondir` file.
-A session changes no Git setting of its store.
+A start is refused when a `write=` folder is a Git repository, or when the store is not on a `read=` line.
 No script outside starts Git in the other folders that a session writes: the task folder, the scratch folder, the inbox, and the account folder.
 
-A person or an agent that runs Git directly in a context store does not have the protection of `bin/fm-context.sh`.
-A session can add a `commondir` file or a nested repository there, and such a call can then run its config.
 A call that runs in the session of the worker needs no change.
 
 ## Build steps
@@ -245,7 +242,7 @@ Changes of `bin/fm-spawn.sh` merge one at a time.
 | 3 | One pool for each tenant, with its stub | `fm-wake-lib.sh`, `fm-tenant-limit.py`, `fm-spawn.sh` |
 | 4 | The refusals at the start | `fm-tenant-limit.py` |
 | 5 | In one change: stub, check, lock, cleanup, stopped starts. The guard and the audit are removed | `fm-tenant-limit.py`, `fm-tenant-lib.sh`, `fm-teardown.sh`, `fm-spawn.sh` |
-| 6 | The other calls of the supervisor | `fm-tenant-limit.py`, `fm-context.sh`, `fm-context-claims.py` |
+| 6 | The other calls of the supervisor, with [one shared function](tenant-separation.md#calls-outside-on-paths-of-a-session) | `fm-tenant-limit.py`, `fm-tenant-lib.sh`, and the scripts of that list |
 | 7 | Remove the refusal of each start | `fm-tenant-limit.py` |
 
 ## Conditions before the limit opens

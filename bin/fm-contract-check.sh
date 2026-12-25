@@ -356,6 +356,8 @@ examine() {
   }
   for file in "$DATA/$ID/result.json" "$DATA/$ID/messages"/*.json; do
     [ -f "$file" ] || continue
+    file=$(fm_tenant_file "$STATE" "$ID" read "$file")
+    [ -f "$file" ] || continue
     if message_covers "$file"; then
       printf '%s' "$TYPE"
       return 0

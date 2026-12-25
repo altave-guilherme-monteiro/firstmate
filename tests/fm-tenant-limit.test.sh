@@ -35,14 +35,14 @@ write_tenants() {
 scrum_master=personal-scrum-master
 write=$CASE/personal/account
 read=$CASE/personal/credential
-write=$CASE/store-personal
+read=$CASE/store-personal
 read=$CASE/notes/personal.md
 tool=$FAKEBIN
 
 [work]
 write=$CASE/work/account
 read=$CASE/work/credential
-write=$CASE/store-work
+read=$CASE/store-work
 tool=$FAKEBIN
 CONF
 }
@@ -212,7 +212,7 @@ test_a_limited_worker_gets_the_git_rules() {
   write_tenants
   out=$(spawn_ship tenant-rules --tenant personal) || fail "a permitted start should succeed: $out"
   record=$(grep -rl 'Tenant limit: Git rules' "$HOME_DIR/state/operational-inbox") || fail "the launch message has no rules"
-  for rule in 'Only the branch of this task comes back' 'commits on that branch' 'a stash entry, and a detached HEAD'; do
+  for rule in 'The context store is read-only' 'Only the branch of this task comes back' 'commits on that branch' 'a stash entry, and a detached HEAD'; do
     assert_grep "$rule" "$record" "the rules do not name: $rule"
   done
   assert_no_grep 'packed-refs.lock' "$record" "the steps for a read-only Git folder must be gone"
@@ -337,6 +337,12 @@ deny=$CASE/work"
 mcp=name with spaces"
   assert_bad_config "invalid or repeated tenant" "[personal]
 [personal]"
+  printf 'path=%s\nscope=personal\n' "$CASE/store-personal" > "$HOME_DIR/config/context-store"
+  assert_bad_config "must be on a read= line" "[personal]
+write=$CASE/store-personal"
+  assert_bad_config "must be on a read= line" "[personal]
+write=$CASE/store-personal/personal"
+  rm "$HOME_DIR/config/context-store"
   assert_bad_config "no tenant is configured" ""
   pass "an unsafe or invalid configuration is refused"
 }
@@ -351,11 +357,20 @@ run_limited() {
     "${@/#/--visible=}" -- "$command" < /dev/null 2>&1
 }
 
+write_records() {
+  local name id=${1:-limited}
+  mkdir -p "$HOME_DIR/data/$id"
+  for name in brief.md launch-brief.md contract.json; do
+    printf 'outside-%s\n' "$name" > "$HOME_DIR/data/$id/$name"
+  done
+}
+
 prepare_limited() {
   new_case "$1"
   rm "$FAKEBIN/bwrap"
   write_tenants
-  mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$HOME_DIR/data/limited"
+  mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME"
+  write_records
 }
 
 without_the_lock() {
@@ -397,62 +412,46 @@ test_the_limit_permits_its_own_tenant() {
   local out
   prepare_limited own
   out=$(run_limited "cat $CASE/personal/credential $CASE/store-personal/personal/facts/note.md $CASE/notes/personal.md
-    git -C $CASE/store-personal -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m own && echo store-commit
     echo login > $CASE/personal/account/state && echo account-write
     echo x > $WT/file && git -C $WT add file && git -C $WT -c user.name=t -c user.email=t@example.com commit -qm x && echo commit-made
     echo x > $CASE/personal/credential || echo read-only-kept
     git -C $WT config core.fsmonitor evil && echo git-config-private
-    echo report > $HOME_DIR/data/limited/report.md && echo report-written
-    printf 'path=$CASE/store-personal\nscope=personal\n' > $CASE/scratch/context-store
-    FM_HOME=$HOME_DIR FM_CONFIG_OVERRIDE=$CASE/scratch $ROOT/bin/fm-context.sh set personal/items/new source=test && echo context-written")
+    echo report > $HOME_DIR/data/limited/report.md && echo report-written")
   assert_contains "$out" "$PERSONAL_MARKER-credential" "the own credential should be readable: $out"
   assert_contains "$out" "$PERSONAL_MARKER-note" "the own note should be readable"
   assert_contains "$out" "$PERSONAL_MARKER-plan" "the listed note of the mixed folder should be readable"
-  assert_contains "$out" store-commit "the own store repository should accept a commit: $out"
   assert_contains "$out" account-write "the account folder should be writable: $out"
   assert_contains "$out" commit-made "a commit should succeed: $out"
   assert_contains "$out" read-only-kept "a read= path must stay read-only"
   assert_contains "$out" git-config-private "the session should write its own Git configuration: $out"
   ! git -C "$PROJ" config --get core.fsmonitor > /dev/null || fail "the shared Git configuration must not change"
   assert_contains "$out" report-written "the task folder should be writable"
-  assert_contains "$out" context-written "the context tool should write to the own repository: $out"
   assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd 2>/dev/null' | without_the_lock)" "$CASE" "no mount descriptor may stay open in the session"
   pass "the limit permits the files, the copy, and the task folder of its own tenant"
 }
 
-test_a_session_cannot_run_a_command_through_its_store() {
-  local out store setting
-  prepare_limited store-commands
+test_the_context_store_is_read_only_in_the_limit() {
+  local out store part
+  prepare_limited store-kept
   store=$CASE/store-personal
-  printf '#!/bin/sh\ntouch %s\n' "$CASE/ran" > "$CASE/scratch/evil"
-  chmod +x "$CASE/scratch/evil"
-  printf 'path=%s\nscope=personal\n' "$store" > "$HOME_DIR/config/context-store"
   git -C "$store" config user.name test
   git -C "$store" config user.email test@example.com
-  out=$(run_limited "cd $store
-    git config core.fsmonitor $CASE/scratch/evil || echo config-kept
-    git config filter.evil.clean $CASE/scratch/evil || echo filter-kept
-    cp $CASE/scratch/evil .git/hooks/pre-commit || echo hooks-kept
-    mv .git moved || echo record-kept
-    echo '* filter=evil' > .gitattributes
-    mkdir -p personal/claims/nested && cd personal/claims/nested && git init -q . &&
-      git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m n &&
-      git config core.fsmonitor $CASE/scratch/evil && cd $store &&
-      git add personal/claims/nested && git commit -qm nested && echo nested-commit")
-  for setting in config-kept filter-kept hooks-kept record-kept nested-commit; do
-    assert_contains "$out" "$setting" "the session changed what Git runs in the store: $setting: $out"
+  out=$(run_limited "cat $store/personal/facts/note.md
+    cd $store
+    for part in new.md personal/facts/note.md .git/config .git/hooks/pre-commit .git/reads.log .git/logs/HEAD .git/fm-context.pending; do
+      ln -s $CASE/work/credential \$part.link 2>/dev/null && echo made-\$part
+      echo x 2>/dev/null >> \$part && echo wrote-\$part
+    done
+    mv .git moved 2>/dev/null && echo moved-record
+    git commit -q --allow-empty -m own 2>/dev/null && echo store-commit
+    echo end")
+  assert_contains "$out" "$PERSONAL_MARKER-note" "the session should read its store: $out"
+  assert_contains "$out" end "the session should get to its end: $out"
+  for part in made- wrote- moved- store-commit; do
+    assert_not_contains "$out" "$part" "the session changed its context store: $out"
   done
-  FM_HOME=$HOME_DIR "$ROOT/bin/fm-context.sh" set personal/items/outside source=test > "$CASE/set.log" 2>&1 ||
-    fail "a write outside should succeed: $(cat "$CASE/set.log")"
-  assert_absent "$CASE/ran" "a write outside ran a command of the session"
-  run_limited "mkdir $store/.git/other && cp $store/.git/config $store/.git/other/config &&
-    git config --file $store/.git/other/config core.fsmonitor $CASE/scratch/evil && echo other > $store/.git/commondir" > "$CASE/other.log"
-  ! FM_HOME=$HOME_DIR "$ROOT/bin/fm-context.sh" set personal/items/outside source=other > "$CASE/set.log" 2>&1 ||
-    fail "a store with a different configuration folder must be refused"
-  assert_contains "$(cat "$CASE/set.log")" "different folder" "the refusal should name the reason: $(cat "$CASE/set.log")"
-  assert_absent "$CASE/ran" "a refused write outside ran a command of the session"
-  assert_not_contains "$(run_limited 'echo started')" started "a start with a different configuration folder must be refused"
-  pass "a session cannot run a command outside through its store repository"
+  assert_equals "" "$(git -C "$store" status --porcelain)" "the store must not change"
+  pass "a limited session reads its context store and changes no part of it"
 }
 
 test_the_tool_policy_has_only_listed_servers() {
@@ -722,6 +721,7 @@ guard_in_session() {
   mv "$HOME_DIR/config/tenants" "$CASE/tenants"
   spawn_ship "$id" > "$CASE/spawn.log" || fail "the start should succeed: $(cat "$CASE/spawn.log")"
   mv "$CASE/tenants" "$HOME_DIR/config/tenants"
+  write_records "$id"
   git -C "$PROJ" worktree remove --force "$pooled"
   git -C "$PROJ" worktree move "$WT" "$pooled"
   WT=$pooled
@@ -744,6 +744,7 @@ prepare_guarded() {
 
 assert_refused_in_session() {
   local out
+  write_records "$1"
   out=$(run_wrapped "echo guard-exit" "$1")
   assert_contains "$out" "$2 is a symbolic link" "the start must be refused: $out"
   assert_contains "$out" "Use the real path" "the refusal should say what to do"
@@ -1107,7 +1108,7 @@ test_a_second_session_and_a_cleanup_wait_for_the_first() {
   out=$(run_limited true) && fail "a second session on the copy must be refused"
   assert_contains "$out" "still runs" "the refusal gives no reason: $out"
   out=$(limit_module 'limit.SESSION_END_SECONDS = 1.0; sys.argv[1:] = sys.argv[3:]; sys.exit(limit.main())' \
-    clean --state "$HOME_DIR/state" --id limited --worktree "$WT" --branch "" --force 2>&1) \
+    clean --state "$HOME_DIR/state" --data "$HOME_DIR/data" --id limited --worktree "$WT" --branch "" --force 2>&1) \
     && fail "a cleanup during a session must be refused"
   assert_contains "$out" "still runs" "the refusal gives no reason: $out"
   assert_present "$WT/started" "a refused cleanup must keep the files"
@@ -1124,7 +1125,7 @@ test_a_second_session_and_a_cleanup_wait_for_the_first() {
 clean_limited() {
   local branch=$1
   shift
-  env PATH="$FAKEBIN:$PATH" "$LIMIT" clean --state "$HOME_DIR/state" --id limited --worktree "$WT" --branch "$branch" "$@" 2>&1
+  env PATH="$FAKEBIN:$PATH" "$LIMIT" clean --state "$HOME_DIR/state" --data "$HOME_DIR/data" --id limited --worktree "$WT" --branch "$branch" "$@" 2>&1
 }
 
 test_the_removal_follows_no_link_and_can_run_again() {
@@ -1313,7 +1314,7 @@ test_the_function_reads_the_files_in_the_limit() {
 
 test_the_private_record_reads_a_snapshot_of_the_objects() {
   local folder common name tip out
-  new_case record
+  new_case record-snapshot
   git -C "$WT" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m gone
   tip=$(git -C "$WT" rev-parse HEAD)
   common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
@@ -1626,6 +1627,8 @@ for mount in limit.task_mounts(task, base / "private"):
 
 test_the_session_folder_of_a_type_is_read_only() {
   CASE="$TMP_ROOT/mounts-case"
+  HOME_DIR=$CASE
+  write_records
   mkdir -p "$CASE/state"
   [ -z "$(session_mounts "$CASE")" ] || fail "a task without a type has a mount of a session folder"
   mkdir "$CASE/state/limited.worker-type" "$CASE/state/other.worker-type"
@@ -1634,10 +1637,143 @@ test_the_session_folder_of_a_type_is_read_only() {
   pass "the limit shows the session folder of the task, read-only"
 }
 
+record_mounts() {
+  limit_module 'base = Path(sys.argv[3])
+task = limit.Task("limited", "ship", base / "state", base / "data", base / "wt", base / "code", base / "tmp",
+                  base / "launch", ())
+for mount in limit.ordered(limit.task_mounts(task, base / "private")):
+    if base / "data" in mount.target.parents:
+        print(mount.access.name, mount.target.relative_to(base))' "$1" 2>&1
+}
+
+test_the_start_records_are_read_only() {
+  local name out
+  CASE="$TMP_ROOT/start-records"
+  HOME_DIR=$CASE
+  write_records
+  mkdir -p "$CASE/state"
+  out=$(record_mounts "$CASE")
+  assert_equals "WRITE data/limited" "$(printf '%s\n' "$out" | head -n 1)" "the task folder comes first: $out"
+  for name in brief.md launch-brief.md contract.json; do
+    assert_contains "$out" "READ data/limited/$name" "the session can replace a start record"
+    mv "$CASE/data/limited/$name" "$CASE/kept"
+    assert_contains "$(record_mounts "$CASE")" "has no $name" "a start without the record lets the session make it"
+    mv "$CASE/kept" "$CASE/data/limited/$name"
+  done
+  pass "each start record is read-only in the limit, and an absent one refuses the start"
+}
+
+outside_file() {
+  bash -c '. "$1/bin/fm-tenant-lib.sh"; shift; fm_tenant_file "$@"' _ "$ROOT" "$HOME_DIR/state" limited "$@"
+}
+
+prepare_outside_calls() {
+  new_case "$1"
+  mkdir -p "$HOME_DIR/state/tenant-git/limited" "$HOME_DIR/data/limited" "$CASE/target"
+  printf 'kept\n' > "$CASE/target/file"
+}
+
+test_the_shared_function_refuses_a_link_in_each_part() {
+  local own path out
+  prepare_outside_calls shared-function
+  own=$HOME_DIR/data/limited
+  ln -s "$CASE/target/file" "$own/leaf"
+  ln -s "$CASE/target" "$own/part"
+  for path in "$own/leaf" "$own/part/file"; do
+    out=$(outside_file read "$path" 2> /dev/null) || fail "a refused read must print a path"
+    [ -n "$out" ] && [ ! -e "$out" ] || fail "a read followed the link $path: $out"
+  done
+  printf 'new\n' | outside_file write "$own/leaf" || fail "a write replaces a link at the last part"
+  assert_equals new "$(cat "$own/leaf")" "the write should make its own file"
+  [ ! -L "$own/leaf" ] || fail "the link must not stay"
+  ! printf 'new\n' | outside_file write "$own/part/file" 2> /dev/null || fail "a write followed a linked folder"
+  ! outside_file folder "$own/part/more" 2> /dev/null || fail "a folder was made through a link"
+  ! outside_file remove "$own/part/file" 2> /dev/null || fail "a removal followed a linked folder"
+  assert_equals file "$(ls -A "$CASE/target")" "the other folder must not change"
+  assert_equals kept "$(cat "$CASE/target/file")" "the other file must not change"
+  mkfifo "$own/pipe"
+  out=$(outside_file read "$own/pipe" 2> /dev/null)
+  [ ! -e "$out" ] || fail "a read took a file that is not regular"
+  printf 'text\n' > "$own/plain"
+  touch -d @1000 "$own/plain"
+  out=$(outside_file read "$own/plain")
+  assert_equals "text 1000" "$(cat "$out") $(stat -c %Y "$out")" "a read gives the text and the time of the file"
+  rm "$own/plain"
+  out=$(outside_file read "$own/plain")
+  [ ! -e "$out" ] || fail "an earlier copy must not stay after the file went away"
+  pass "the shared function refuses a link in each part of a path"
+}
+
+test_the_inbox_calls_follow_no_link_of_a_session() {
+  local inbox out
+  prepare_outside_calls inbox-links
+  inbox=$HOME_DIR/state/limited.inbox
+  mkdir -p "$inbox"
+  printf 'schema=fm-task-inbox.v1\n--\nkept\n' > "$CASE/target/file"
+  ln -s "$CASE/target/file" "$inbox/001.msg"
+  ln -s "$CASE/target" "$inbox/handled"
+  out=$(FM_HOME=$HOME_DIR bash -c '. "$1/bin/fm-task-inbox-lib.sh"
+    fm_task_inbox_body "$2/001.msg"
+    fm_task_inbox_write "${2%/*}" limited hello && echo sent' _ "$ROOT" "$inbox" 2>&1)
+  assert_not_contains "$out" kept "a read of a message followed a link: $out"
+  assert_not_contains "$out" sent "a send used a linked folder: $out"
+  assert_equals file "$(ls -A "$CASE/target")" "the other folder must not change"
+  rm "$inbox/001.msg" "$inbox/handled"
+  out=$(FM_HOME=$HOME_DIR bash -c '. "$1/bin/fm-task-inbox-lib.sh"
+    fm_task_inbox_body "$(fm_task_inbox_write "${2%/*}" limited hello)"' _ "$ROOT" "$inbox" 2>&1)
+  assert_equals hello "$out" "a send and a read with no link should operate"
+  pass "the inbox calls follow no link of a session"
+}
+
+test_the_trust_entry_follows_no_link_of_a_session() {
+  local account out
+  prepare_outside_calls trust-link
+  account=$CASE/personal/account
+  printf '{"other": true}\n' > "$CASE/work/account/.claude.json"
+  ln -s "$CASE/work/account/.claude.json" "$account/.claude.json"
+  out=$(CLAUDE_CONFIG_DIR=$account FM_TRUST_TENANT_STATE=$HOME_DIR/state FM_TRUST_TENANT_TASK=limited \
+    "$ROOT/bin/fm-claude-trust.sh" "$WT" "$PROJ" 2>&1) && fail "a linked account file must be refused: $out"
+  assert_equals '{"other": true}' "$(cat "$CASE/work/account/.claude.json")" "the file of the other account changed"
+  rm "$account/.claude.json"
+  out=$(CLAUDE_CONFIG_DIR=$account FM_TRUST_TENANT_STATE=$HOME_DIR/state FM_TRUST_TENANT_TASK=limited \
+    "$ROOT/bin/fm-claude-trust.sh" "$WT" "$PROJ" 2>&1) || fail "a plain account file should get the entry: $out"
+  assert_grep hasTrustDialogAccepted "$account/.claude.json" "the entry is absent"
+  pass "the trust entry follows no link of a session"
+}
+
+relaunch_limited() {
+  printf 'fm-limited\n' > "$FAKEBIN/.spawn-window"
+  FM_FAKE_LAUNCH_LOG="$CASE/again.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" \
+    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" limited --relaunch
+}
+
+test_a_new_start_writes_no_settings_through_a_link() {
+  local out ROOT=$ROOT
+  new_case settings-link
+  ROOT=$(code_without_the_refusal)
+  write_tenants
+  out=$(spawn_ship limited --tenant personal) || fail "the first start should succeed: $out"
+  sed -i '3i case "$*" in *"#{pane_current_command}"*) echo bash; exit 0 ;; esac' "$FAKEBIN/tmux"
+  mkdir -p "$CASE/target"
+  printf 'kept\n' > "$CASE/target/settings.local.json"
+  rm -rf "$WT/.claude"
+  ln -s "$CASE/target" "$WT/.claude"
+  out=$(relaunch_limited) && fail "a new start through a linked folder must be refused: $out"
+  assert_equals kept "$(cat "$CASE/target/settings.local.json")" "the new start changed a file through the linked folder"
+  rm "$WT/.claude"
+  mkdir "$WT/.claude"
+  ln -s "$CASE/target/settings.local.json" "$WT/.claude/settings.local.json"
+  out=$(relaunch_limited) || fail "a new start should replace a linked settings file: $out"
+  assert_equals kept "$(cat "$CASE/target/settings.local.json")" "the new start wrote through the linked file"
+  assert_grep UserPromptSubmit "$WT/.claude/settings.local.json" "the copy has no settings of the start"
+  pass "a new start writes no settings through a link of a session"
+}
+
 prepare_typed() {
   new_case "$1"
   write_tenants
-  mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$HOME_DIR/data/limited" "$HOME_DIR/state/limited.worker-type"
+  mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$HOME_DIR/state/limited.worker-type"
+  write_records
   printf '{"PreToolUse":[]}\n' > "$HOME_DIR/state/limited.worker-type/kept-hooks.json"
 }
 
@@ -1948,6 +2084,11 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_start_gives_the_account_folder_to_the_limit
   test_the_launcher_gives_one_tool_list
   test_the_session_folder_of_a_type_is_read_only
+  test_the_start_records_are_read_only
+  test_the_shared_function_refuses_a_link_in_each_part
+  test_the_inbox_calls_follow_no_link_of_a_session
+  test_the_trust_entry_follows_no_link_of_a_session
+  test_a_new_start_writes_no_settings_through_a_link
   test_the_sources_of_a_type_stay_outside_other_tenants
   test_an_accepted_hook_form_starts_in_the_limit
   test_each_other_hook_form_refuses_the_start
@@ -1964,7 +2105,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_system_limit_holds_in_bwrap
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
-  test_a_session_cannot_run_a_command_through_its_store
+  test_the_context_store_is_read_only_in_the_limit
   test_the_tool_policy_has_only_listed_servers
   test_the_session_gets_only_listed_tools
   test_the_limit_keeps_the_memory_settings_of_the_launch

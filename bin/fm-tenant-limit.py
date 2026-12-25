@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import fcntl
+import hashlib
 import ipaddress
 import itertools
 import json
@@ -30,7 +32,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import IO, NoReturn
+from typing import IO, BinaryIO, NoReturn
 
 SCRIPT = Path(__file__).resolve()
 OBJECT_NAME = re.compile(rb"[0-9a-f]{40}(?:[0-9a-f]{24})?")
@@ -263,6 +265,7 @@ ACCOUNT_SHARED = "projects"
 ACCOUNT_PRIVATE = ("shell-snapshots", "session-env")
 ACCOUNT_FILES = (".claude.json", ".credentials.json")
 READ_ONLY_RECORDS = ("brief.md", "launch-brief.md", "contract.json")
+STORE_LINE = re.compile(r"path(\.[a-z]+)?=/")
 
 
 class TenantError(Exception):
@@ -272,6 +275,13 @@ class TenantError(Exception):
 class Access(Enum):
     READ = "--ro-bind-fd"
     WRITE = "--bind-fd"
+
+
+class FileAction(Enum):
+    READ = "read"
+    WRITE = "write"
+    FOLDER = "folder"
+    REMOVE = "remove"
 
 
 @dataclass(frozen=True)
@@ -328,6 +338,88 @@ def open_without_links(path: Path, leaf_flags: int = WALK_FLAGS) -> int:
             os.close(descriptor)
             raise refused_link(path, walked)
     return descriptor
+
+
+def open_folder(path: Path) -> int:
+    descriptor = os.open(path.anchor, WALK_FLAGS)
+    walked = Path(path.anchor)
+    for name in path.parts[1:]:
+        parent, walked = descriptor, walked / name
+        try:
+            with suppress(FileExistsError):
+                os.mkdir(name, dir_fd=parent)
+            descriptor = os.open(name, WALK_FLAGS, dir_fd=parent)
+        finally:
+            os.close(parent)
+        if not stat.S_ISDIR(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            raise refused_link(path, walked)
+    return descriptor
+
+
+def make_folder(path: Path) -> None:
+    os.close(open_folder(path))
+
+
+def open_file(path: Path) -> int:
+    try:
+        descriptor = open_without_links(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise refused_link(path, path) from None
+        raise
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
+        raise TenantError(f"{path} is not a file")
+    return descriptor
+
+
+def replace_file(path: Path, source: BinaryIO, times: tuple[int, int] | None = None) -> None:
+    fresh = f".{path.name[:100]}.{secrets.token_hex(8)}"
+    parent = open_folder(path.parent)
+    try:
+        descriptor = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600, dir_fd=parent)
+        try:
+            with open(descriptor, "wb") as stream:
+                shutil.copyfileobj(source, stream)
+                stream.flush()
+                if times:
+                    os.utime(stream.fileno(), ns=times)
+            os.rename(fresh, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+        except BaseException:
+            os.unlink(fresh, dir_fd=parent)
+            raise
+    finally:
+        os.close(parent)
+
+
+def remove_file(path: Path) -> None:
+    with suppress(FileNotFoundError):
+        parent = open_without_links(path.parent)
+        try:
+            os.unlink(path.name, dir_fd=parent)
+        finally:
+            os.close(parent)
+
+
+def snapshot_file(path: Path, folder: Path) -> None:
+    snapshot = folder / hashlib.sha256(os.fsencode(path.parent)).hexdigest()[:16] / path.name
+    print(snapshot)
+    try:
+        with open(open_file(path), "rb") as source:
+            found = os.fstat(source.fileno())
+            replace_file(snapshot, source, (found.st_atime_ns, found.st_mtime_ns))
+    except (OSError, TenantError) as error:
+        remove_file(snapshot)
+        if not isinstance(error, FileNotFoundError):
+            raise
+
+
+def remove_links(folder: Path) -> None:
+    for _, folders, files, descriptor in os.fwalk(folder, follow_symlinks=False):
+        for name in (*folders, *files):
+            if stat.S_ISLNK(os.stat(name, dir_fd=descriptor, follow_symlinks=False).st_mode):
+                os.unlink(name, dir_fd=descriptor)
 
 
 def refuse_links(path: Path) -> None:
@@ -423,6 +515,23 @@ def validate_tenants(tenants: Mapping[str, Tenant]) -> None:
                 refuse_overlap(granted, other, f"tenant {tenant.name}")
 
 
+def refuse_writable_store(tenants: Mapping[str, Tenant], setting: Path) -> None:
+    if not setting.is_file():
+        return
+    lines = setting.read_text(encoding="utf-8").splitlines()
+    stores = [Path(line.split("=", 1)[1]).resolve() for line in lines if STORE_LINE.match(line)]
+    for tenant in tenants.values():
+        for path in tenant.write:
+            if any(related(path, store) for store in stores):
+                raise TenantError(f"tenant {tenant.name}: the context store {path} must be on a read= line")
+
+
+def refuse_writable_repository(tenant: Tenant) -> None:
+    for path in tenant.write:
+        if os.path.lexists(path / ".git"):
+            raise TenantError(f"tenant {tenant.name}: {path} is a Git repository, so it must be on a read= line")
+
+
 def load_tenants(config: Path) -> dict[str, Tenant]:
     try:
         with open(open_without_links(config.absolute(), os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as stream:
@@ -430,6 +539,7 @@ def load_tenants(config: Path) -> dict[str, Tenant]:
     except (OSError, UnicodeDecodeError) as error:
         raise TenantError(f"cannot read {config}: {error}") from error
     validate_tenants(tenants)
+    refuse_writable_store(tenants, config.with_name("context-store"))
     return tenants
 
 
@@ -506,6 +616,7 @@ def validate_launch(tenant: Tenant, harness: str, backend: str, raw: bool, accou
         raise TenantError(f"the worker runtime {harness} has no proven tenant limit")
     if backend not in SUPPORTED_BACKENDS:
         raise TenantError(f"the terminal backend {backend} has no proven tenant limit")
+    refuse_writable_repository(tenant)
     validate_account(tenant, account)
     validate_program(tenant, harness)
     probe_host()
@@ -993,6 +1104,22 @@ def clean_copy(folder: Path, copy: Path, refuse: Callable[[Path, Path], None]) -
 def command_clean(options: argparse.Namespace) -> int:
     folder, copy = absolute(options.state) / "tenant-git" / options.id, absolute(options.worktree)
     clean_copy(folder, copy, partial(refuse_lost_work, options=options))
+    for writable in (absolute(options.data) / options.id, absolute(options.state) / f"{options.id}.inbox"):
+        remove_links(writable)
+    return 0
+
+
+def command_file(options: argparse.Namespace) -> int:
+    path = absolute(options.path)
+    match FileAction(options.action):
+        case FileAction.READ:
+            snapshot_file(path, absolute(options.state) / "tenant-read" / options.id)
+        case FileAction.WRITE:
+            replace_file(path, sys.stdin.buffer)
+        case FileAction.FOLDER:
+            make_folder(path)
+        case FileAction.REMOVE:
+            remove_file(path)
     return 0
 
 
@@ -1003,6 +1130,7 @@ def command_release(options: argparse.Namespace) -> int:
     folder = state / "tenant-git" / options.id
     clean_copy(folder, copy, refuse_any_work)
     shutil.rmtree(folder)
+    shutil.rmtree(state / "tenant-read" / options.id, ignore_errors=True)
     print(f"The slot can go back now: treehouse return --force {shlex.quote(str(copy))}")
     return 0
 
@@ -1051,26 +1179,10 @@ def git_mounts(folder: Path, worktree: Path, record: Path, common: Path) -> tupl
     )
 
 
-def repository_mounts(folder: Path) -> tuple[Mount, ...]:
-    record = folder / ".git"
-    if not os.path.lexists(record):
-        return ()
-    config, hooks = record / "config", record / "hooks"
-    if record.is_symlink() or not record.is_dir() or not config.is_file() or not hooks.is_dir():
-        raise TenantError(f"the repository {folder} needs its own .git folder with a config file and a hooks folder")
-    if os.path.lexists(record / "commondir"):
-        raise TenantError(f"the repository {folder} takes its configuration from a different folder: {record}/commondir")
-    return (
-        Mount(record, record, Access.WRITE),
-        Mount(config, config, Access.READ),
-        Mount(hooks, hooks, Access.READ),
-    )
-
-
 def tenant_mounts(tenant: Tenant) -> tuple[Mount, ...]:
     readable = tuple(Mount(path, path, Access.READ) for path in tenant.read + tenant.tool)
     writable = tuple(Mount(path, path, Access.WRITE) for path in tenant.write)
-    return readable + writable + tuple(mount for path in tenant.write for mount in repository_mounts(path))
+    return readable + writable
 
 
 def session_folder(task: Task) -> Path:
@@ -1102,7 +1214,10 @@ def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     if task.kind == "secondmate":
         return mounts
     own = task.data / task.identifier
-    return (*mounts, Mount(own, own, Access.WRITE))
+    if absent := [name for name in READ_ONLY_RECORDS if not os.path.lexists(own / name)]:
+        raise TenantError(f"task {task.identifier} has no {absent[0]}, so its session could make that record")
+    records = (Mount(own / name, own / name, Access.READ) for name in READ_ONLY_RECORDS)
+    return (*mounts, Mount(own, own, Access.WRITE), *records)
 
 
 def ordered(mounts: Sequence[Mount]) -> list[Mount]:
@@ -1447,7 +1562,7 @@ def prepare_private(task: Task, tenant: Tenant, harness: str, ledger: Path) -> P
     private = task.launch_dir / f"tenant.{os.getpid()}"
     for folder in (private, private / "net", private / "state", private / "state/operational-inbox"):
         folder.mkdir(mode=0o700)
-    (task.state / f"{task.identifier}.inbox/handled").mkdir(parents=True, exist_ok=True)
+    make_folder(task.state / f"{task.identifier}.inbox/handled")
     write_private(private / "policy.json", tool_policy(tenant), 0o400)
     write_git_identity(private / "net" / INNER_GIT_CONFIG.name)
     write_tool_shim(private / "net" / SHIM_DIR, harness)
@@ -1762,6 +1877,7 @@ def command_run(options: argparse.Namespace) -> int:
         raise TenantError(f"unknown tenant: {options.tenant}")
     probe_host()
     tenant, task = tenants[options.tenant], task_from(options)
+    refuse_writable_repository(tenant)
     if task.kind == "secondmate":
         raise TenantError(f"{task.identifier} is a Scrum Master, and its session does not start in the tenant limit")
     refuse_links(task.worktree / ".git")
@@ -1926,7 +2042,7 @@ def prepare_writes(task: Task, ledger: Path) -> Path:
     private = task.launch_dir / f"writes.{os.getpid()}"
     for name in ("", "state", "state/operational-inbox", *ACCOUNT_PRIVATE):
         (private / name).mkdir(mode=0o700)
-    (task.state / f"{task.identifier}.inbox/handled").mkdir(parents=True, exist_ok=True)
+    make_folder(task.state / f"{task.identifier}.inbox/handled")
     write_private(private / "busy-shim", busy_shim(task, ledger), 0o500)
     status = f"{task.identifier}.status"
     with suppress(FileNotFoundError):
@@ -2048,12 +2164,19 @@ def build_parser() -> argparse.ArgumentParser:
     clean_parser = commands.add_parser("clean", help="Bring the branch back, then remove the files of the copy.")
     for name in ("state", "id", "worktree", "branch"):
         clean_parser.add_argument(f"--{name}", required=True)
+    clean_parser.add_argument("--data", required=True, help="The folder of the task folders.")
     clean_parser.add_argument("--force", action="store_true", help="Discard the work that does not come back.")
     clean_parser.set_defaults(run=command_clean)
     release_parser = commands.add_parser("release", help="Free the copy of a start that stopped and left no work.")
     for name in ("state", "id", "worktree"):
         release_parser.add_argument(f"--{name}", required=True)
     release_parser.set_defaults(run=command_release)
+    file_parser = commands.add_parser("file", help="Use one path that a session can write, and refuse each link in it.")
+    file_parser.add_argument("--state", required=True)
+    file_parser.add_argument("--id", required=True)
+    file_parser.add_argument("action", choices=[action.value for action in FileAction])
+    file_parser.add_argument("path")
+    file_parser.set_defaults(run=command_file)
     inner_parser = commands.add_parser("inner", help="Internal: the first process in the limit.")
     inner_parser.add_argument("--mounted", action="append", default=[], help="Device, file number, and path of a mount.")
     inner_parser.add_argument("command")

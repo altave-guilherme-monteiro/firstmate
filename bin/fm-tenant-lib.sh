@@ -44,9 +44,33 @@ fm_tenant_collect_ended() {
 }
 
 fm_tenant_clean() {
-  local state=$1 id=$2 copy=$3 branch=$4
-  shift 4
-  "$FM_TENANT_LIMIT" clean --state "$state" --id "$id" --worktree "$copy" --branch "$branch" "$@"
+  local state=$1 id=$2 copy=$3 branch=$4 data=$5
+  shift 5
+  "$FM_TENANT_LIMIT" clean --state "$state" --id "$id" --worktree "$copy" --branch "$branch" --data "$data" "$@"
+}
+
+fm_tenant_limited() {
+  [ -d "$1/tenant-git/$2" ] || grep -q '^tenant=.' "$1/$2.meta" 2>/dev/null
+}
+
+# fm_tenant_file <state> <task-id> <read|write|folder|remove> <path> [<tenant>]
+# Each use from outside of a path that the session of a task can write. For a
+# task in the tenant limit, a link in any part of the path is refused when the
+# path opens. read prints the path to read: a private copy for such a task. A
+# read that is refused or absent prints a path that does not exist. write takes
+# the text on standard input. A task with no limit gets the plain call.
+fm_tenant_file() {
+  local state=$1 id=$2 action=$3 path=$4 tenant=${5:-}
+  if [ -n "$tenant" ] || fm_tenant_limited "$state" "$id"; then
+    "$FM_TENANT_LIMIT" file --state "$state" --id "$id" "$action" "$path" || [ "$action" = read ]
+    return
+  fi
+  case "$action" in
+    read) printf '%s\n' "$path" ;;
+    write) cat > "$path" ;;
+    folder) mkdir -p "$path" ;;
+    remove) rm -f "$path" ;;
+  esac
 }
 
 fm_tenant_states() {
@@ -196,6 +220,8 @@ Tenant limit: Git rules for this session
 This session has its own Git record. Only the branch of this task comes back to the repository.
 Put all your work in commits on that branch.
 A different branch, a stash entry, and a detached HEAD do not come back.
+The context store is read-only for this session.
+To save a fact, put the fact in your result message. The home outside writes it to the store.
 RULES
 }
 

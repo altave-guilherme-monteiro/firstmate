@@ -348,8 +348,8 @@ test_staging_file_is_removed() {
   for step in 'exit 1' 'kill -TERM "$PPID"; exit 1'; do
     home=$(new_home)
     fake=$(mktemp -d "$TMP_ROOT/fake.XXXXXX")
-    printf '#!/usr/bin/env bash\n%s\n' "$step" > "$fake/mv"
-    chmod +x "$fake/mv"
+    printf '#!/usr/bin/env bash\n%s\n' "$step" > "$fake/perl"
+    chmod +x "$fake/perl"
     output=$(PATH="$fake:$PATH" send "$home" "$(question_draft)") && fail "$step: sent: $output"
     [ -d "$home/data/$ID/messages" ] || fail "$step: the send stopped before the write: $output"
     [ -z "$(find "$home/data/$ID" -name '.staging.*')" ] || fail "$step: a staging file stays"

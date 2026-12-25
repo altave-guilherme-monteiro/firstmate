@@ -566,7 +566,7 @@ Without the file, each launch is unchanged, and `--tenant` is refused.
 [personal]
 scrum_master=personal-scrum-master
 write=/home/me/.claude-personal
-write=/home/me/context-personal
+read=/home/me/context-personal
 read=/home/me/notes/personal-plan.md
 tool=/home/me/.local/bin
 tool=/home/me/.local/share/claude
@@ -574,7 +574,7 @@ mcp=https://gmailmcp.googleapis.com/*
 
 [work]
 write=/home/me/.claude-work
-write=/home/me/context-work
+read=/home/me/context-work
 tool=/home/me/.local/bin
 tool=/home/me/.local/share/claude
 ```
@@ -594,7 +594,9 @@ The list of tools must include `jq` when it is not in a system folder.
 A tenant worker sees a new `machine-guard` file only after a relaunch.
 A path that is on no list is not visible to the session, so a new credential or a new note is refused until a line names it.
 Use a `write=` line for a folder and not for one file, because some programs replace a file when they write it.
-Each tenant has its own store repository, and each list names only its own.
+Each tenant has its own store repository, and each list names only its own with a `read=` line.
+A start is refused when the store is on no `read=` line, or when a `write=` line names a Git repository.
+A start also needs `brief.md`, `launch-brief.md`, and `contract.json` in the folder of the task, and all three are read-only in the session.
 A note folder with work content is not named: name each personal note of a mixed folder with its own `read=` line, and give no line to a digest note.
 A file with an incorrect line, or with a private path that overlaps the other tenant, refuses each launch.
 

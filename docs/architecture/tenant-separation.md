@@ -96,8 +96,10 @@ The start is also refused when a path contains the home folder of the user, or i
 The history of one Git repository contains the notes of both tenants.
 The store thus has two repositories, one for each tenant. The user decided this on 2026-12-22.
 Each repository keeps the top folder of its tenant (`work/` or `personal/`), so the keys do not change.
-Each list has a `write=` line for the repository of its own tenant, and no line for the other one.
-`bin/fm-context.sh` operates in the limit, because the `path=` of its configuration is the repository of the tenant.
+Each list has a `read=` line for the repository of its own tenant, and no line for the other one.
+The complete repository is read-only in the limit, so `bin/fm-context.sh` can show and search notes there, and it can write none.
+A session that wants to save a fact puts it in its result message, and the home outside writes the fact with `bin/fm-context.sh`.
+The start refuses a store that is not on a `read=` line, and it refuses each Git repository on a `write=` line.
 A session of one tenant cannot read the objects, the history, or the folders of the other repository.
 The start refuses a configuration where one store repository is on the lists of two tenants.
 
@@ -187,16 +189,17 @@ The default folder is refused, because it contains the sessions of all agents.
 | `/proc` of other processes | Closed | The session has its own process list. |
 | Symbolic links | Closed | A link to a path outside has no target in the session. |
 | Git history of the store | Closed | See "Context store". |
-| Git settings and hooks of the store | Closed for scripts | They are read-only in the session. [The design](tenant-private-git.md#each-git-call-of-the-supervisor) names what stays open for a direct Git call. |
+| Git settings and hooks of the store | Closed | The complete store is read-only in the session. |
 | Other copies of the store, and old sessions | Closed for files | They are not on the list. |
 | Terminal tool and system manager | Closed | The sockets are not visible. |
 | Input into the pane shell | Closed | The session has a different terminal. |
 | Browser profile, debug port, and local sockets | Closed | See "Browser and connectors". |
 | SSH to another machine | Closed | The relay refuses private addresses and port 22. |
 | Hard link in a permitted folder | **Open** | A process outside can link a private file into a permitted folder. |
-| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The session does not see the common Git folder, so it cannot write a Git hook or configuration there, which decreases this risk. The files of the copy stay a route, for example a nested repository with its own settings. [A private Git record](tenant-private-git.md) says which Git calls outside have a protection and which do not. |
+| Scripts outside that use files of the session | Closed for the listed calls | See "Calls outside on paths of a session" and [the private Git record](tenant-private-git.md). A program that is on no list, or a person who runs a file of a live copy, has no protection. |
 | A repository with its own `.git` inside a copy | **Open** | A Git call by a person or an agent in such a folder of a live copy runs the config of the session. [The design](tenant-private-git.md#a-call-in-a-nested-repository) closes this for scripts only. |
-| Links in the writable parts of the Git folder | Closed | Each session has [its own Git record](tenant-private-git.md). A program outside runs no Git in the private store and opens no file in it. |
+| Links in the writable parts of the Git folder | Closed | Each session has [its own Git record](tenant-private-git.md). `bin/fm-tenant-limit.py` opens files of that record from outside, and it refuses a link in each part of the path when it opens the path. |
+| Links in the other folders of the session | Closed for the listed calls | See "Calls outside on paths of a session". |
 | Branches | Closed | The session writes only the refs of its private store. A collect brings back only the recorded branch of the task, and never a default branch. |
 | The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
 | A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
@@ -206,6 +209,52 @@ The default folder is refused, because it contains the sessions of all agents.
 
 The separation is thus not complete.
 It stops each direct read, and it does not stop all hostile content.
+
+## Calls outside on paths of a session
+
+The rule: nothing that a limited session can write is followed or executed by a call outside.
+Three parts enforce it:
+
+- The records that the start reads are read-only in the limit: `brief.md`, `launch-brief.md`, and `contract.json`. The start is refused when one of them is absent, because the session could then make it.
+- The context store is read-only in the limit.
+- `fm_tenant_file` in `bin/fm-tenant-lib.sh` opens each other path that lies in a folder of the session. It opens one part of the path after the other from the root, with no link permitted, so no time stays between a check and the use.
+
+`fm_tenant_file` has four actions.
+`read` makes a copy in `state/tenant-read/<id>/`, which the session does not see, and prints the path of that copy.
+`write` puts a new file in the folder that it opened, and replaces the old name.
+`folder` makes each missing folder, and `remove` removes one name.
+A task without a tenant gets the plain command.
+
+These calls use the function:
+
+| Path that the session can write | Calls outside |
+| --- | --- |
+| `.claude` and `.claude/settings.local.json` in the copy | `fm-spawn.sh`: new folder, new settings, removal of the old settings |
+| `.claude.json` in the account folder | `fm-claude-trust.sh`: read and write of the trust entry |
+| Session transcripts in the account folder | `fm-fleet-ledger.sh`: read of the use |
+| Inbox: messages, `handled/`, `.busy-state`, `.ring-state`, `.retry-ring`, `.escalated` | `fm-task-inbox-lib.sh`, `fm-spawn.sh`: reads, and the new `handled/` folder |
+| `result.json` | `fm-fleet-ledger.sh`, `fm-kpi-note.sh`, `fm-proof.sh`, `fm-contract-check.sh`, `fm-pr-merge.sh`: reads |
+| Proof record and its evidence files | `fm-proof.sh`: reads |
+| `contract.v<n>.json` | `fm-message.sh`: reads |
+| `report.md` | `fm-teardown.sh`: test that the report is a regular file |
+| Ship instructions of a promotion | `fm-promote.sh`: read |
+| Copy and private Git record | `fm-tenant-limit.py`: collect and clean, with the same open function |
+
+These calls touch such a path without the function, and each has a reason:
+
+| Call | Reason |
+| --- | --- |
+| New message, new mark, and removal of a mark in the inbox, new contract version, new ship instructions | A rename or a removal of the last name follows no link, and the folder is a mount that the session cannot replace. |
+| `fm-teardown.sh`: removal of `.claude/settings.local.json` and `.opencode/plugins/` | It runs after the clean step, when the session has ended and the copy holds only its `.git` file. |
+| `fm-control.sh` with the list of settings paths | It compares names and opens nothing. |
+| `fm-fleet-snapshot.sh`, `fm-inactive-reconcile.sh`, `fm-captain-hold.sh`, `fm-classify-lib.sh`, `fm-park.sh`, `fm-progress-sweep.sh` | They look only at the presence, the name, or the time of a file. |
+| `fm-record-export.py` | It opens each part of the path with no link permitted. |
+| `fm-tenant-limit.py`: record of the session path | It records only a path without a link in the account folder. `fm-fleet-ledger.sh` opens the path later with the function. |
+| `fm-worker-type.sh` | A start with a worker type and a tenant is refused. |
+| `fm-skill-gate.sh`, `fm-commit-check.sh`, and the check that a message arrived | They run in the session. |
+| `fm-crew-state.sh`, `fm-pipeline-spend.sh` | They read no validation record for a limited copy. |
+
+A new call outside on a path of a session must use the function or get a line in this table.
 
 ## Effect on a Scrum Master
 
