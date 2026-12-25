@@ -157,7 +157,7 @@ This work starts after D9 and one week of stable workers on the selected machine
 | Task | Surface | Work | Proof |
 |---|---|---|---|
 | G1 | Tracked | Remove fixed home paths from the generated records. | A copied home starts below a different path. [`home-paths.md`](home-paths.md) has the parts and the proof. |
-| G2 | Tracked | Add `sync`, `update`, `move`, and `copy`. | A move and a return lose no item, message, or task |
+| G2 | Tracked | Add `sync`, `update`, `move`, and `copy`. | A move and a return lose no item, message, or task. [`home-move.md`](home-move.md) owns the design and the limits. |
 | G3 | Private | Move the permanent agents after the approval of the user. | The user continues the same conversation from another machine |
 
 ## Actions that only the user can do

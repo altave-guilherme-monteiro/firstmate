@@ -489,17 +489,19 @@ With an `early-stop` line in `config/machine-guard`, the early stop is active.
 The early stop does not use a priority, because no task has a priority field now.
 [`../configuration.md`](../configuration.md) owns the format of both settings and the rules of the early stop.
 
-### Move all permanent agents - Planned
+### Move all permanent agents - Partial
 
 | Command | Function |
 |---|---|
-| `sync` | Copies the context store, the roles, and the state to the reserve machine each hour |
-| `update` | Gives all agents the same version of the roles, skills, and hooks |
-| `move` | Stops new starts, saves the state, synchronizes, starts the agents on the new machine, compares both sides, and locks the old copy |
-| `copy` | Makes the same copy, but the new agents stay stopped |
+| `sync` | Copies the context store, the roles, and the state to a locked reserve on another machine |
+| `update` | Gives the locked copy the same version of the roles, skills, and hooks |
+| `move` | Locks the homes here, copies, compares both sides, and opens the homes on the new machine |
+| `copy` | Makes the same copy, but it stays locked |
 
+`bin/fm-home-move.sh` has these commands, and [`home-move.md`](home-move.md) owns the design.
+A `sync` each hour needs a timer, which does not exist.
 Credentials do not move.
-The user logs in on each machine.
+The user logs in on each machine and starts the Orchestrator there.
 Only one copy of the permanent agents can run at one time.
 [`../remote-secondmates.md`](../remote-secondmates.md) owns the current support for a full lead home on a remote machine.
 The current code can choose another machine, but only the lead of that machine can start the worker there.

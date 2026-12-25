@@ -78,6 +78,11 @@ if [ "${1:-}" = "status" ]; then
   exit 0
 fi
 
+if [ -e "$STATE/.home-locked" ]; then
+  echo "error: this home is locked by bin/fm-home-move.sh ($(head -n 1 "$STATE/.home-locked")); start the agents in the other copy, and operate read-only here" >&2
+  exit 1
+fi
+
 me=$(fm_session_lock_anchor_pid) || {
   if fm_win_boundary_applies; then
     # Here the parent link does not reach the harness at all, so "not in the
