@@ -164,9 +164,9 @@ A lead copies them into the worker instructions, and only the skill gate blocks 
 | Technical | Back end | Services and contracts | sonnet, low | `ponytail`, engineering standard | `skill-gate`, `commit-check` |
 | Technical | DevOps | Continuous integration, images, and hosts | sonnet, medium | `ponytail`, engineering standard, programme knowledge | `skill-gate`, `commit-check`, `named-host` |
 | Technical | Reviewer | Final proof. It never edits. | opus, medium | `playwright-cli`, `ponytail-review`, engineering standard | `proof-check` |
-| Systems | Systems architect | Architecture and decision records | opus, medium | architecture decision, system requirement, `codebase-graph` | `commit-check` |
+| Systems | Systems architect | Architecture and decision records | opus, medium | architecture decision, system requirement | `commit-check` |
 | Systems | Requirements writer | Requirements, estimates, and tracker cards | opus, medium | requirement import, estimate, task staging | `commit-check`, `card-shape` |
-| Systems | Researcher | State of the art, causes, and conflicts | opus, medium | `deep-research`, `diagnostic-reasoning`, `codebase-graph` | Common hooks only |
+| Systems | Researcher | State of the art, causes, and conflicts | opus, medium | `deep-research`, `diagnostic-reasoning` | Common hooks only |
 | Scrum Master | Organizer | Digests, board reviews, and summaries | sonnet, low | digest, tracker use, notes format | `card-shape` |
 
 The names without code marks are skills that stay outside this public repository.
