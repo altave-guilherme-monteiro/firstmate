@@ -999,6 +999,28 @@ tests/fm-supervision-host-hook.test.sh
 tests/fm-backend-herdr.test.sh
 ```
 
+## Start of a copied home, 2026-12-25
+
+Verified on Linux (WSL 2) with tmux 3.4, the real scripts, a real project copy from `treehouse`, and a stand-in for the model:
+
+```sh
+bash tests/fm-home-copy.test.sh
+```
+
+Observed output:
+
+```text
+ok - a copied home starts, and the lead and the worker answer in the copy
+```
+
+- The session start of the copy corrected its records and started the lead without a command.
+- An order to the lead and an order to the worker each got the answer in the copy.
+- No file below the old path was made again, and the old homes kept each byte.
+- On tmux, a worker needs an empty window with its old name before `bin/fm-control.sh <task-id> relaunch`, because a missing window does not prove that the agent stopped.
+
+A real model did not run in the copied home.
+The test guards this result, and [`../architecture/home-paths.md`](../architecture/home-paths.md) owns the records.
+
 ## Wedge-alarm channels
 
 The two real notification channels were bounded manually on 2026-07-10 on macOS 26.5.2 with Herdr 0.7.3.

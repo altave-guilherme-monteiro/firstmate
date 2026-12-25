@@ -1,6 +1,6 @@
 # Fixed home paths in generated records
 
-Status: proposed on 2026-12-23. The inventory is of `main` at commit `e2bd6e42`. Row H2 is built.
+Status: proposed on 2026-12-23. The inventory is of `main` at commit `e2bd6e42`. All rows are built.
 This document is the inventory for task G1 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the list of records that hold the absolute path of a home, and the correction for each one.
 [`../configuration.md`](../configuration.md) owns the layout of a home.
@@ -114,6 +114,8 @@ These records hold the old path, but the present code writes them again before t
 | Settings and hooks of an agent in `state/<id>.*`, for example `claude-settings.json`, `git-hooks/`, and the files of the other worker tools | `fm-spawn.sh:7005-7770` | Each start of the agent |
 | `.fm-busy-stop` in a lead home | `fm-spawn.sh:7083-7088` | Each start of the lead |
 | `home` in `state/home-summary.json` | `fm-fleet-snapshot.sh:1001`, `1095`, `1230` | Each refresh |
+| `state/operational-inbox/`, the first message of each start | `fm-operational-input.sh` | Each start of an agent writes a new message. The old one is history. |
+| The text of a finished network check in `state/.wake-queue` | `fm-startup-network.sh:365` | Each start of a session. An old row that nobody read stays before the new one. |
 
 An agent that still runs keeps the old files and the old instructions.
 Thus each agent of the home must be stopped before the copy and started after the start step.
@@ -217,7 +219,7 @@ Use the real path in `FM_HOME` before the move.
 
 ## Build rows
 
-H1, H2, and H3 are built. H4 is planned.
+All rows are built. [`../verification/supervision.md`](../verification/supervision.md#start-of-a-copied-home-2026-12-25) has the proof of H4.
 
 | Row | Needs | Files | Work | Test |
 |---|---|---|---|---|
