@@ -37,7 +37,7 @@ flowchart LR
 | Session settings in the `--settings` option | `bin/fm-spawn.sh` | Join | The option takes one value. A worker with a type gets one settings file, as a lead has today. |
 | Hooks in `.claude/settings.local.json` of the copy | `bin/fm-spawn.sh` | Replace, only for a task with a type | The worker can change that file, and a change is active immediately. |
 | `activity` and `resource-guard` hooks | `bin/fm-spawn.sh` | Join | The same entries go into the settings file. |
-| `skill-gate` (D5) | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), not merged | Join | The type supplies the value of the gate. See [Hooks](#hooks). |
+| `skill-gate` (D5) | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), merged | Join | The type supplies the value of the gate. See [Hooks](#hooks). |
 | `commit-check` (D12) | [PR 31](https://github.com/guilherme-r-monteiro/firstmate/pull/31), not merged | Keep | It is a Git hook and not a session hook, and it is already outside the copy. |
 | Excluded tools | `config/crew-exclude-tools` | Keep | It removes a tool from each worker of a home. A type gives the list of permitted tools, and the exclusion wins. |
 | Brief additions of a home | `config/brief-include.md` | Keep | They are standing instructions for each task. They are not the rules of one type. |
