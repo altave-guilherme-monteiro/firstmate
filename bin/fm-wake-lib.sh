@@ -2118,6 +2118,24 @@ fm_treehouse_spawn_root() {  # <home>
   printf '%s\n' "$printed"
 }
 
+# A limited task takes its slot from a pool of its own tenant, below the pool
+# root of its home. The .git file there names no repository, so Git that searches
+# upward from a slot finds none. docs/architecture/tenant-private-git.md owns it.
+fm_treehouse_tenant_root() {  # <home-root-or-empty> <tenant>
+  local base=$1 root
+  if [ -z "$base" ]; then
+    case "${TREEHOUSE_ROOT:-}" in
+      /*) base=$TREEHOUSE_ROOT ;;
+      *) base=${HOME:?}/.treehouse ;;
+    esac
+  fi
+  root=$base/fm-tenant/$2
+  mkdir -p "$root" || return 1
+  root=$(CDPATH='' cd -- "$root" && pwd -P) || return 1
+  [ -f "$root/.git" ] || printf 'no repository\n' > "$root/.git" || return 1
+  printf '%s\n' "$root"
+}
+
 # A Treehouse slot has the managed pool's fixed <pool>/<slot>/<repo> layout.
 # Require both its pool state and the same Git common directory as the recorded
 # project; an ordinary linked worktree is not evidence that Treehouse owns it.

@@ -572,7 +572,7 @@ cmd_gate() {
 # copy at the forge head, a worker that finished its turn and reported, and no
 # instruction waiting for it. Prints the first refusal and returns 1.
 park_preflight() {  # <id>
-  local id=$1 meta kind pr wt crew secs backend
+  local id=$1 meta kind pr wt changes crew secs backend
   meta="$STATE/$id.meta"
   [ -f "$meta" ] || { echo "no task record"; return 1; }
   backend=$(fm_backend_of_meta "$meta")
@@ -592,7 +592,8 @@ park_preflight() {  # <id>
   [ ! -e "$(record_path "$id")" ] || { echo "already parked"; return 1; }
   wt=$(fm_meta_get "$meta" worktree)
   [ -n "$wt" ] && [ -d "$wt" ] || { echo "the local copy is missing"; return 1; }
-  [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || { echo "the local copy has uncommitted changes"; return 1; }
+  changes=$(git -C "$wt" status --porcelain 2>/dev/null) || { echo "the local copy cannot be examined"; return 1; }
+  [ -z "$changes" ] || { echo "the local copy has uncommitted changes"; return 1; }
   agent_quiet "$id" || return 1
   secs=$(step_secs 60) || { echo "the tick ran out of time"; return 1; }
   crew=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE fm_run_timed "$secs" "$CREW_STATE_BIN" "$id" 2>/dev/null | head -1 || true)

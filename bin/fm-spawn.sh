@@ -2247,6 +2247,10 @@ spawn_abort_cleanup() {
       echo "warning: the worktree $WT stays leased to $ID after the failed spawn; once inspected, run 'treehouse return --force $WT' from $PROJ_ABS" >&2
     fi
   fi
+  if [ "$status" -ne 0 ] && [ -n "${TENANT:-}" ] && [ -d "$STATE/tenant-git/$ID" ] &&
+    [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+    echo "warning: $WT keeps the files of the limited session of $ID; once inspected, run '$SCRIPT_DIR/fm-tenant-limit.py release --state $STATE --id $ID --worktree $WT'" >&2
+  fi
   # A kept terminal can restart in the slot even after every process exits.
   # Return its lease only if no launch was sent, the exact endpoint is closed,
   # and the copy is clean. A worker may leave unpublished commits in a clean
@@ -4895,6 +4899,10 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ];
     echo "error: could not resolve which Treehouse pool this home's clone of $PROJ_ABS uses" >&2
     exit 1
   }
+  [ -z "$TENANT" ] || SPAWN_TREEHOUSE_ROOT=$(fm_treehouse_tenant_root "$SPAWN_TREEHOUSE_ROOT" "$TENANT") || {
+    echo "error: could not make the Treehouse pool of tenant $TENANT" >&2
+    exit 1
+  }
 fi
 if [ -n "$SPAWN_PROJECT_CAPACITY" ]; then
   if ! fm_project_capacity_occupants "$SPAWN_TREEHOUSE_PROJECT_LOCK" "$PROJ_ABS" "$STATE" "$ID"; then
@@ -7091,6 +7099,15 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
     SPAWN_SLOT_CLAIMED=1
   fi
 fi
+case "$WT/" in
+  */fm-tenant/*)
+    [ -n "$TENANT" ] || {
+      echo "error: $WT is in the pool of a tenant, and task $ID has no tenant; $(spawn_endpoint_hint)" >&2
+      exit 1
+    }
+    ;;
+esac
+[ -z "$TENANT" ] || fm_tenant_check_task "$TENANT" "$MODE" "$WT" || exit 1
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != t3code ]; then
   freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" "$PROJ_ABS" "$MODE" || exit 1
 fi

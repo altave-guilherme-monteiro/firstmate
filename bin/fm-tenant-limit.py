@@ -11,6 +11,7 @@ import os
 import pwd
 import re
 import resource
+import secrets
 import select
 import shlex
 import shutil
@@ -24,7 +25,7 @@ import threading
 import time
 import tty
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from enum import Enum
 from functools import partial
@@ -61,9 +62,26 @@ ONLY_FLAGS = {
     "ls-files": frozenset({"--error-unmatch", "--stage", "--cached", "-s", "-c", "-z", "--"}),
 }
 REFUSED_STARTS = (
+    "--no-index",
     "--ignore-submodules", "--ext-diff", "--textconv", "--filters", "--recurse-submodules",
     "--show-toplevel", "--show-prefix", "--show-cdup", "--is-inside-work-tree",
 )
+TOP_FOLDER_CALL = ("rev-parse", "--show-toplevel")
+INSIDE_CALL = ("rev-parse", "--is-inside-work-tree")
+STATUS_CALL = ("status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty")
+COMMIT_RANGE = re.compile(r"[^-:.][^:]*\.\.\.?[^:]*[^:.]")
+STUB_FILE = "limited-copy"
+STUB_MODE = 0o555
+OPEN_MODE = 0o700
+POOL_FOLDER = "fm-tenant"
+SAVED_POINTER = "gitfile"
+REMOVAL_MARK = "removal-started"
+SESSION_LOCK = "session"
+SESSION_END_SECONDS = 60.0
+SUBMODULE_MODE = "160000 "
+MOUNT_ESCAPES = {ord("\\"): "\\134", ord(" "): "\\040", ord("\t"): "\\011", ord("\n"): "\\012"}
+OPEN_FOLDERS = "find . -mindepth 1 -path ./.git -prune -o -type d ! -perm -u+rwx -execdir chmod u+rwx {} ;"
+REMOVE_ENTRIES = "find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf --one-file-system -- {} +"
 ADDED_WORDS = {
     "status": ("--ignore-submodules=dirty",),
     "diff": ("--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv"),
@@ -580,7 +598,7 @@ def complete_record(common: Path, record: Path, folder: Path) -> None:
                 raise
 
 
-def private_record(folder: Path, record: Path, common: Path) -> Path:
+def private_record(folder: Path, record: Path, common: Path, pointer: Path) -> Path:
     staging = folder.with_name(f".{folder.name}.new")
     shutil.rmtree(staging, ignore_errors=True)
     if folder.is_dir():
@@ -594,8 +612,106 @@ def private_record(folder: Path, record: Path, common: Path) -> Path:
     started = git_output(common, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads")
     (staging / "start-refs").write_text(started, encoding="utf-8")
     (staging / "store" / "objects" / "info" / "alternates").write_text(f"{folder / 'objects'}\n", encoding="utf-8")
+    (staging / "store" / record.relative_to(common) / "commondir").write_text(f"{common}\n", encoding="utf-8")
+    shutil.copyfile(pointer, staging / SAVED_POINTER)
     staging.rename(folder)
     return folder
+
+
+def saved_git(folder: Path, copy: Path) -> tuple[Path, Path]:
+    saved = folder / SAVED_POINTER
+    if not saved.is_file():
+        raise TenantError(f"there is no private record in {folder}")
+    record = (copy / saved.read_text(encoding="utf-8").removeprefix("gitdir:").strip()).resolve()
+    return record, Path(git_output(record, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+
+
+def is_stub(copy: Path) -> bool:
+    pointer = copy / ".git"
+    return stat.S_ISDIR(os.lstat(pointer).st_mode) and os.listdir(pointer) in ([STUB_FILE], [])
+
+
+def is_linked(folder: Path, copy: Path) -> bool:
+    pointer = copy / ".git"
+    regular = stat.S_ISREG(os.lstat(pointer).st_mode)
+    return regular and pointer.read_bytes() == (folder / SAVED_POINTER).read_bytes()
+
+
+def refuse_foreign_pointer(folder: Path, copy: Path) -> None:
+    if os.path.lexists(copy / ".git") and not is_stub(copy) and not is_linked(folder, copy):
+        raise TenantError(f"{copy / '.git'} is not the entry that the limit made, so nothing changes")
+
+
+def place_stub(folder: Path, copy: Path) -> None:
+    pointer = copy / ".git"
+    refuse_foreign_pointer(folder, copy)
+    if pointer.is_file():
+        pointer.unlink()
+    pointer.mkdir(exist_ok=True)
+    pointer.chmod(OPEN_MODE)
+    (pointer / STUB_FILE).touch()
+    pointer.chmod(STUB_MODE)
+    plain = ["git", "-C", str(copy), "rev-parse", "--git-dir"]
+    if subprocess.run(plain, capture_output=True, check=False, env=guarded_environment({})).returncode == 0:
+        raise TenantError(f"a plain Git call in {copy} still finds a repository, so the start is stopped")
+
+
+def restore_pointer(folder: Path, copy: Path) -> None:
+    pointer, fresh = copy / ".git", copy / ".git.new"
+    if os.path.lexists(pointer) and is_stub(copy):
+        pointer.chmod(OPEN_MODE)
+        shutil.rmtree(pointer)
+    if not os.path.lexists(pointer):
+        shutil.copyfile(folder / SAVED_POINTER, fresh)
+        fresh.rename(pointer)
+
+
+def remove_files(folder: Path, copy: Path) -> None:
+    refuse_links(copy)
+    refuse_foreign_pointer(folder, copy)
+    copy.chmod(OPEN_MODE)
+    environment = guarded_environment({"PATH": "/usr/bin:/bin"})
+    for command in (OPEN_FOLDERS, REMOVE_ENTRIES):
+        subprocess.run(command.split(), cwd=copy, env=environment, check=True, stdin=subprocess.DEVNULL)
+    if left := [name for name in os.listdir(copy) if name != ".git"]:
+        raise TenantError(f"{copy} still has files after the removal: {left[0]!r}")
+    restore_pointer(folder, copy)
+
+
+def holds_mount(process: Path, target: str) -> bool:
+    with suppress(OSError):
+        lines = (process / "mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+        return any(line.split(" ")[4] == target for line in lines)
+    return False
+
+
+def wait_for_session_end(copy: Path) -> None:
+    target = str(copy / ".git").translate(MOUNT_ESCAPES)
+    deadline = time.monotonic() + SESSION_END_SECONDS
+    while any(holds_mount(entry, target) for entry in Path("/proc").iterdir() if entry.name.isdigit()):
+        if time.monotonic() > deadline:
+            raise TenantError(f"a process of the session still runs in {copy}, so nothing changes")
+        time.sleep(END_PAUSE_SECONDS)
+
+
+@contextmanager
+def session_lock(folder: Path, seconds: float) -> Iterator[int]:
+    if not folder.is_dir():
+        raise TenantError(f"there is no private record in {folder}")
+    descriptor = os.open(folder / SESSION_LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    deadline = time.monotonic() + seconds
+    try:
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TenantError(f"a session of task {folder.name} still runs, so nothing changes") from None
+                time.sleep(END_PAUSE_SECONDS)
+        yield descriptor
+    finally:
+        os.close(descriptor)
 
 
 def refuse_branch(common: Path, worktree: Path, branch: str) -> None:
@@ -697,7 +813,7 @@ def import_export(arguments: list[str], common: Path, quarantine: Mapping[str, s
 
 
 def collect(folder: Path, worktree: Path, identifier: str, branch: str) -> str:
-    record, common = linked_git(worktree)
+    record, common = saved_git(folder, worktree)
     with (folder / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         refuse_branch(common, worktree, branch)
@@ -748,17 +864,12 @@ def checked_call(words: Sequence[str]) -> list[str]:
     return [name, *ADDED_WORDS.get(name, ()), *rest]
 
 
-def task_record(state: Path, identifier: str) -> tuple[Path, Path, Path]:
+def task_copy(state: Path, identifier: str) -> Path:
     lines = (state / f"{identifier}.meta").read_text(encoding="utf-8").splitlines()
-    fields = dict(line.split("=", 1) for line in lines if "=" in line)
-    copy, project = Path(fields.get("worktree", "")), Path(fields.get("project", ""))
-    if not copy.is_absolute() or not project.is_absolute():
-        raise TenantError(f"the task record of {identifier} does not name a copy and a project")
-    common = git_path(project, "--git-common-dir")
-    for pointer in common.glob("worktrees/*/gitdir"):
-        if Path(pointer.read_text(encoding="utf-8").strip()) == copy / ".git":
-            return copy, pointer.parent, common
-    raise TenantError(f"the Git record of {copy} cannot be found in {common}")
+    copy = Path(dict(line.split("=", 1) for line in lines if "=" in line).get("worktree", ""))
+    if not copy.is_absolute():
+        raise TenantError(f"the task record of {identifier} does not name a copy")
+    return copy
 
 
 def excludes_file() -> Path | None:
@@ -769,7 +880,8 @@ def excludes_file() -> Path | None:
     return path if path.is_file() else None
 
 
-def read_call_arguments(folder: Path, copy: Path, common: Path, words: Sequence[str]) -> list[str]:
+def read_call_arguments(folder: Path, copy: Path, git: tuple[Path, Path], words: Sequence[str]) -> list[str]:
+    record, common = git
     snapshot, excludes = folder / "objects", excludes_file()
     return [
         find_bwrap(),
@@ -782,7 +894,7 @@ def read_call_arguments(folder: Path, copy: Path, common: Path, words: Sequence[
         *("--ro-bind", str(copy), str(copy)),
         *(("--ro-bind", str(excludes), str(excludes)) if excludes else ()),
         *("git", "-c", "core.fsmonitor=false", "-c", f"core.excludesFile={excludes or os.devnull}"),
-        *("-C", str(copy), *words),
+        *("-C", str(copy), f"--git-dir={record}", f"--work-tree={copy}", *words),
     ]
 
 
@@ -799,18 +911,29 @@ def run_bounded(command: Sequence[str], folder: Path, seconds: float, source: in
     return process.returncode
 
 
+def fixed_answer(copy: Path, words: Sequence[str]) -> str:
+    return {TOP_FOLDER_CALL: str(copy.resolve()), INSIDE_CALL: "true"}.get(tuple(words), "")
+
+
+def compares_commits(call: Sequence[str]) -> bool:
+    revisions = itertools.takewhile("--".__ne__, call[1:])
+    return call[0] == "diff" and any(COMMIT_RANGE.fullmatch(word) for word in revisions)
+
+
 def run_copy_git(state: Path, identifier: str, words: Sequence[str]) -> int:
+    copy, folder = task_copy(state, identifier), state / "tenant-git" / identifier
+    git = saved_git(folder, copy)
+    if not is_stub(copy):
+        raise TenantError(f"{copy} does not have the stub of the limit, so it cannot be examined")
+    if answer := fixed_answer(copy, words):
+        print(answer)
+        return 0
     call = checked_call(words)
-    copy, record, common = task_record(state, identifier)
-    folder = state / "tenant-git" / identifier
-    if not (folder / "store").is_dir():
-        raise TenantError(f"task {identifier} has no private record in {folder}")
     empty = folder / "empty"
     empty.mkdir(exist_ok=True)
-    if call[0] in READ_CALLS:
-        arguments = read_call_arguments(folder, copy, common, call)
-        return run_bounded(arguments, empty, READ_SECONDS, subprocess.DEVNULL)
-    return run_bounded(guarded_command(record, *call), empty, CALL_SECONDS, None)
+    if call[0] in READ_CALLS and not compares_commits(call):
+        return run_bounded(read_call_arguments(folder, copy, git, call), empty, READ_SECONDS, subprocess.DEVNULL)
+    return run_bounded(guarded_command(git[0], *call), empty, CALL_SECONDS, None)
 
 
 def command_git(options: argparse.Namespace) -> int:
@@ -823,8 +946,63 @@ def command_git(options: argparse.Namespace) -> int:
 
 
 def command_collect(options: argparse.Namespace) -> int:
-    folder = absolute(options.state) / "tenant-git" / options.id
-    print(collect(folder, absolute(options.worktree), options.id, options.branch))
+    folder, copy = absolute(options.state) / "tenant-git" / options.id, absolute(options.worktree)
+    if options.ended:
+        with session_lock(folder, SESSION_END_SECONDS):
+            wait_for_session_end(copy)
+            print(collect(folder, copy, options.id, options.branch))
+        return 0
+    print(collect(folder, copy, options.id, options.branch))
+    return 0
+
+
+def refuse_lost_work(folder: Path, copy: Path, options: argparse.Namespace) -> None:
+    if not options.branch:
+        return
+    report = collect(folder, copy, options.id, options.branch).split(" ", 1)[1]
+    if report != "none" and not options.force:
+        raise TenantError(f"task {options.id} has work that does not come back from its private record: {report}")
+
+
+def refuse_any_work(folder: Path, copy: Path) -> None:
+    git = saved_git(folder, copy)
+    absent = f"release-{secrets.token_hex(16)}"
+    _, report = import_export(export_arguments(folder, copy, *git, absent), git[1], {})
+    changed = subprocess.run(
+        read_call_arguments(folder, copy, git, STATUS_CALL),
+        capture_output=True,
+        check=True,
+        env=guarded_environment({}),
+        timeout=READ_SECONDS,
+    ).stdout
+    if report != "none" or changed:
+        raise TenantError(f"the session left work in {copy}, so the slot is kept: {report}, changed files: {bool(changed)}")
+
+
+def clean_copy(folder: Path, copy: Path, refuse: Callable[[Path, Path], None]) -> None:
+    with session_lock(folder, SESSION_END_SECONDS):
+        wait_for_session_end(copy)
+        mark = folder / REMOVAL_MARK
+        if not mark.exists():
+            refuse(folder, copy)
+            mark.touch()
+        remove_files(folder, copy)
+
+
+def command_clean(options: argparse.Namespace) -> int:
+    folder, copy = absolute(options.state) / "tenant-git" / options.id, absolute(options.worktree)
+    clean_copy(folder, copy, partial(refuse_lost_work, options=options))
+    return 0
+
+
+def command_release(options: argparse.Namespace) -> int:
+    state, copy = absolute(options.state), absolute(options.worktree)
+    if os.path.lexists(state / f"{options.id}.meta"):
+        raise TenantError(f"task {options.id} has a task record, so its cleanup removes the copy")
+    folder = state / "tenant-git" / options.id
+    clean_copy(folder, copy, refuse_any_work)
+    shutil.rmtree(folder)
+    print(f"The slot can go back now: treehouse return --force {shlex.quote(str(copy))}")
     return 0
 
 
@@ -838,12 +1016,37 @@ def linked_git(copy: Path) -> tuple[Path, Path]:
     return own, common
 
 
-def git_mounts(folder: Path, worktree: Path, common: Path) -> tuple[Mount, ...]:
-    snapshot, pointer = folder / "objects", worktree / ".git"
+def refuse_foreign_pool(copy: Path, tenant: str) -> None:
+    for root in copy.parents:
+        if root.name == tenant and root.parent.name == POOL_FOLDER and (root / ".git").is_file():
+            return
+    raise TenantError(f"{copy} is not in the pool of tenant {tenant}, which is a folder {POOL_FOLDER}/{tenant}")
+
+
+def refuse_repositories(copy: Path, record: Path) -> None:
+    staged = git_output(record, "ls-files", "--stage").splitlines()
+    if os.path.lexists(copy / ".gitmodules") or any(line.startswith(SUBMODULE_MODE) for line in staged):
+        raise TenantError(f"{copy} has submodules, and a tenant start does not support that")
+    for root, folders, files in os.walk(copy):
+        if Path(root) != copy and ".git" in (*folders, *files):
+            raise TenantError(f"{copy} has a nested repository, and a tenant start does not support that: {root}")
+
+
+def refuse_copy(copy: Path, tenant: str) -> None:
+    if os.path.lexists(copy / ".git") and is_stub(copy):
+        refuse_foreign_pool(copy, tenant)
+        return
+    record, _ = linked_git(copy)
+    refuse_foreign_pool(copy, tenant)
+    refuse_repositories(copy, record)
+
+
+def git_mounts(folder: Path, worktree: Path, record: Path, common: Path) -> tuple[Mount, ...]:
+    snapshot = folder / "objects"
     return (
         Mount(folder / "store", common, Access.WRITE),
         Mount(snapshot, snapshot, Access.READ),
-        Mount(pointer, pointer, Access.READ),
+        Mount(folder / "store" / record.relative_to(common), worktree / ".git", Access.WRITE),
     )
 
 
@@ -1354,7 +1557,7 @@ def bind_in(server: socket.socket, folder: Path) -> None:
         os.close(descriptor)
 
 
-def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], options: argparse.Namespace) -> int:
+def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], options: argparse.Namespace, lock: int) -> int:
     command, harness, ledger = options.command, options.harness, Path(options.config).with_name("fleet-ledger")
     private = prepare_private(task, tenant, harness, ledger)
     relay = StatusRelay(task, private, tenant, ledger, options.account)
@@ -1364,7 +1567,8 @@ def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], options: argpa
             start_server(server, serve_proxy)
             arguments, descriptors = limit_arguments(tenant, task, git, private, command)
             relay.thread.start()
-            code = run_command(arguments, limited_environment(os.environ, task.scratch, tenant), descriptors)
+            held = [arguments[0], "--sync-fd", str(lock), *arguments[1:]]
+            code = run_command(held, limited_environment(os.environ, task.scratch, tenant), (*descriptors, lock))
             relay.stop()
             return code
         finally:
@@ -1528,7 +1732,7 @@ def command_check(options: argparse.Namespace) -> int:
             "the task record, which is read-only there. Use a different delivery mode, or no limit."
         )
     if options.copy:
-        linked_git(Path(options.copy))
+        refuse_copy(Path(options.copy), options.tenant)
     refuse_open_route(options.tenant)
 
 
@@ -1540,18 +1744,26 @@ def command_run(options: argparse.Namespace) -> int:
         raise TenantError(f"unknown tenant: {options.tenant}")
     probe_host()
     tenant, task = tenants[options.tenant], task_from(options)
+    if task.kind == "secondmate":
+        raise TenantError(f"{task.identifier} is a Scrum Master, and its session does not start in the tenant limit")
     refuse_links(task.worktree / ".git")
-    record, common = linked_git(task.worktree)
+    refuse_copy(task.worktree, tenant.name)
     folder = task.state / "tenant-git" / task.identifier
-    git = git_mounts(folder, task.worktree, common)
+    record, common = saved_git(folder, task.worktree) if folder.is_dir() else linked_git(task.worktree)
+    git = git_mounts(folder, task.worktree, record, common)
     typed = os.path.lexists(session_folder(task))
     copied = type_sources(Path(options.config).with_name("worker-types.json")) if typed else ()
     validate_task(tenants, tenant, task, git, (*copied, common))
-    private_record(folder, record, common)
-    if typed:
-        refuse_hidden_hooks(tenant, task, git)
-    code = run_limited(tenant, task, git, options)
-    collect_at_end(folder, task)
+    private_record(folder, record, common, task.worktree / ".git")
+    with session_lock(folder, 0.0) as lock:
+        wait_for_session_end(task.worktree)
+        if (folder / REMOVAL_MARK).exists():
+            raise TenantError(f"the cleanup of task {task.identifier} started, so its session does not start again")
+        place_stub(folder, task.worktree)
+        if typed:
+            refuse_hidden_hooks(tenant, task, git)
+        code = run_limited(tenant, task, git, options, lock)
+        collect_at_end(folder, task)
     return code
 
 
@@ -1813,7 +2025,17 @@ def build_parser() -> argparse.ArgumentParser:
     collect_parser = commands.add_parser("collect", help="Bring the branch of a task back from its private record.")
     for name in ("state", "id", "worktree", "branch"):
         collect_parser.add_argument(f"--{name}", required=True)
+    collect_parser.add_argument("--ended", action="store_true", help="Wait for the end of the session first.")
     collect_parser.set_defaults(run=command_collect)
+    clean_parser = commands.add_parser("clean", help="Bring the branch back, then remove the files of the copy.")
+    for name in ("state", "id", "worktree", "branch"):
+        clean_parser.add_argument(f"--{name}", required=True)
+    clean_parser.add_argument("--force", action="store_true", help="Discard the work that does not come back.")
+    clean_parser.set_defaults(run=command_clean)
+    release_parser = commands.add_parser("release", help="Free the copy of a start that stopped and left no work.")
+    for name in ("state", "id", "worktree"):
+        release_parser.add_argument(f"--{name}", required=True)
+    release_parser.set_defaults(run=command_release)
     inner_parser = commands.add_parser("inner", help="Internal: the first process in the limit.")
     inner_parser.add_argument("--mounted", action="append", default=[], help="Device, file number, and path of a mount.")
     inner_parser.add_argument("command")

@@ -51,10 +51,12 @@ new_case() {
   CASE="$TMP_ROOT/$1"
   HOME_DIR="$CASE/home"
   PROJ="$CASE/project"
-  WT="$CASE/wt"
+  WT="$CASE/pools/fm-tenant/personal/project-pool/1/project"
   FAKEBIN=$(fm_test_make_spawn_fakebin "$CASE/fake")
   make_tools "$FAKEBIN"
   fm_test_spawn_home "$HOME_DIR" claude
+  mkdir -p "${WT%/*}"
+  printf 'no repository\n' > "$CASE/pools/fm-tenant/personal/.git"
   fm_git_worktree "$PROJ" "$WT" "wt-$1"
   make_tenant_files personal "$PERSONAL_MARKER"
   make_tenant_files work "$WORK_MARKER"
@@ -64,6 +66,11 @@ new_case() {
   : > "$CASE/launch.log"
   git config --file "$CASE/identity" user.name test
   git config --file "$CASE/identity" user.email test@example.com
+}
+
+plain_copy() {
+  WT="$CASE/plain-copy"
+  git -C "$PROJ" worktree add -q -b "plain-${CASE##*/}" "$WT"
 }
 
 spawn_ship() {
@@ -88,6 +95,7 @@ assert_refused() {
 test_no_configuration_changes_nothing() {
   local out rc
   new_case unconfigured
+  plain_copy
   out=$(spawn_ship tenant-off); rc=$?
   expect_code 0 "$rc" "a start without the private file should succeed: $out"
   assert_no_grep "tenant=" "$HOME_DIR/state/tenant-off.meta" "the task record must not have a tenant"
@@ -210,6 +218,7 @@ test_a_limited_worker_gets_the_git_rules() {
   assert_no_grep 'packed-refs.lock' "$record" "the steps for a read-only Git folder must be gone"
   ROOT=$code
   new_case no-git-rules
+  plain_copy
   out=$(spawn_ship plain-task) || fail "a start without the limit should succeed: $out"
   ! grep -rq 'Tenant limit: Git rules' "$HOME_DIR/state" || fail "a session without the limit must not get the rules"
   pass "a worker in the limit gets the exact Git steps in its launch message"
@@ -336,7 +345,7 @@ run_limited() {
   local command=$1
   shift
   env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
-    "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
+    "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind "${KIND:-ship}" --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
     --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" --account "$CASE/personal/account" \
     "${@/#/--visible=}" -- "$command" < /dev/null 2>&1
@@ -347,6 +356,10 @@ prepare_limited() {
   rm "$FAKEBIN/bwrap"
   write_tenants
   mkdir -p "$CASE/scratch" "$CASE/launch-$LONG_NAME" "$HOME_DIR/data/limited"
+}
+
+without_the_lock() {
+  grep -v -- "-> $HOME_DIR/state/tenant-git/limited/session\$"
 }
 
 assert_only_outside() {
@@ -375,7 +388,7 @@ test_the_limit_refuses_the_other_tenant() {
   assert_contains "$out" "starts no workers" "a worker start in the limit should be refused: $out"
   run_limited "env -u FM_TENANT_LIMITED FM_HOME=$HOME_DIR $ROOT/bin/fm-spawn.sh nested $CASE/project --scout" > "$CASE/unmarked.log"
   assert_absent "$HOME_DIR/state/nested.meta" "a start without the marker must make no record outside"
-  assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd /proc/[0-9]*/root/home 2>&1')" "$HOME_DIR" \
+  assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd /proc/[0-9]*/root/home 2>&1' | without_the_lock)" "$HOME_DIR" \
     "no process in the limit may have an open file of the records"
   pass "the limit refuses the files, links, history, records, and environment of the other tenant"
 }
@@ -400,10 +413,10 @@ test_the_limit_permits_its_own_tenant() {
   assert_contains "$out" commit-made "a commit should succeed: $out"
   assert_contains "$out" read-only-kept "a read= path must stay read-only"
   assert_contains "$out" git-config-private "the session should write its own Git configuration: $out"
-  ! git -C "$WT" config --get core.fsmonitor > /dev/null || fail "the shared Git configuration must not change"
+  ! git -C "$PROJ" config --get core.fsmonitor > /dev/null || fail "the shared Git configuration must not change"
   assert_contains "$out" report-written "the task folder should be writable"
   assert_contains "$out" context-written "the context tool should write to the own repository: $out"
-  assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd 2>/dev/null')" "$CASE" "no mount descriptor may stay open in the session"
+  assert_not_contains "$(run_limited 'ls -l /proc/[0-9]*/fd 2>/dev/null' | without_the_lock)" "$CASE" "no mount descriptor may stay open in the session"
   pass "the limit permits the files, the copy, and the task folder of its own tenant"
 }
 
@@ -669,10 +682,14 @@ run_wrapped() {
 }
 
 guard_in_session() {
-  local id=$1
+  local id=$1 pooled=$WT
+  plain_copy
   mv "$HOME_DIR/config/tenants" "$CASE/tenants"
   spawn_ship "$id" > "$CASE/spawn.log" || fail "the start should succeed: $(cat "$CASE/spawn.log")"
   mv "$CASE/tenants" "$HOME_DIR/config/tenants"
+  git -C "$PROJ" worktree remove --force "$pooled"
+  git -C "$PROJ" worktree move "$WT" "$pooled"
+  WT=$pooled
   cat > "$FAKEBIN/claude" <<'AGENT'
 #!/usr/bin/env bash
 hook=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' .claude/settings.local.json)
@@ -777,15 +794,16 @@ test_a_linked_credential_path_is_refused() {
 }
 
 test_the_session_mounts_only_the_private_record() {
-  local common out
+  local common record out
   new_case git-mounts
   common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
-  out=$(limit_module 'for mount in limit.git_mounts(Path(sys.argv[3]), Path(sys.argv[4]), Path(sys.argv[5])):
-    print(mount.access.name, mount.source, mount.target)' "$CASE/folder" "$WT" "$common" 2>&1) \
+  record=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
+  out=$(limit_module 'for mount in limit.git_mounts(*map(Path, sys.argv[3:])):
+    print(mount.access.name, mount.source, mount.target)' "$CASE/folder" "$WT" "$record" "$common" 2>&1) \
     || fail "no Git mounts: $out"
   assert_equals "WRITE $CASE/folder/store $common
 READ $CASE/folder/objects $CASE/folder/objects
-READ $WT/.git $WT/.git" "$out" "the session gets the private store in place of the shared folder, and no other part"
+WRITE $CASE/folder/store/${record#"$common/"} $WT/.git" "$out" "the session gets the private store in place of the shared folder, and no other part"
   pass "the session mounts only its private record and the read-only snapshot"
 }
 
@@ -801,10 +819,10 @@ test_a_session_writes_only_its_private_record() {
   echo x > $common/hooks/post-checkout
   echo '[alias]' >> $common/config
   ln -sfn $CASE/work/credential $common/logs/HEAD")
-  assert_contains "$out" "kept:pointer" "the .git file of the copy must stay read-only: $out"
+  assert_contains "$out" "kept:pointer" "the session must not replace the Git folder of its copy: $out"
   assert_contains "$out" committed "a commit must work in the private record: $out"
   assert_contains "$out" branched "a branch must work in the private record: $out"
-  assert_equals "$before" "$(git -C "$WT" rev-parse wt-git-private-live)" "the shared branch must not move"
+  assert_equals "$before" "$(git -C "$PROJ" rev-parse wt-git-private-live)" "the shared branch must not move"
   assert_equals "$config" "$(cksum < "$common/config")" "the shared configuration must not change"
   assert_absent "$common/refs/heads/side" "a branch of the session got to the shared repository"
   assert_absent "$common/hooks/post-checkout" "a hook of the session got to the shared repository"
@@ -819,29 +837,30 @@ collect() {
 }
 
 test_the_collect_brings_only_the_branch_back() {
-  local out branch=wt-collect tip other
+  local out branch=wt-collect tip other record
   prepare_limited collect
+  record=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
   out=$(run_limited "echo one > $WT/one && git -C $WT add one && git -C $WT commit -qm one && git -C $WT branch side && echo done") \
     || fail "the session failed: $out"
   out=$(collect "$branch") || fail "the collect failed: $out"
   tip=$(git --git-dir="$HOME_DIR/state/tenant-git/limited/store" rev-parse "$branch")
   assert_equals "$tip none" "$out" "the collect gives the tip and the report"
-  assert_equals "$tip" "$(git -C "$WT" rev-parse "$branch")" "the branch must come back"
-  assert_equals "" "$(git -C "$WT" status --porcelain)" "the record of the copy must show the new commit as clean"
-  ! git -C "$WT" rev-parse -q --verify refs/heads/side > /dev/null || fail "only the branch of the task comes back"
-  git -C "$WT" fsck --connectivity-only > /dev/null 2>&1 || fail "the shared repository must stay complete"
+  assert_equals "$tip" "$(git -C "$PROJ" rev-parse "$branch")" "the branch must come back"
+  assert_equals "" "$(git "--git-dir=$record" "--work-tree=$WT" status --porcelain)" "the record of the copy must show the new commit as clean"
+  ! git -C "$PROJ" rev-parse -q --verify refs/heads/side > /dev/null || fail "only the branch of the task comes back"
+  git -C "$PROJ" fsck --connectivity-only > /dev/null 2>&1 || fail "the shared repository must stay complete"
   out=$(collect "$branch") || fail "a second collect with no new work must pass: $out"
   run_limited "git -C $WT commit -q --amend -m amended" > /dev/null
   out=$(collect "$branch") || fail "an amended commit must come back: $out"
   run_limited "git -C $WT branch side2 && git -C $WT commit -q --allow-empty -m two && echo two > $WT/one && git -C $WT stash -q" > /dev/null
   out=$(collect "$branch") || fail "the collect failed: $out"
   assert_contains "$out" stash "the report must name a stash entry: $out"
-  other=$(git -C "$WT" -c user.name=t -c user.email=t@example.com commit-tree -m other "$branch^{tree}")
-  git -C "$WT" update-ref "refs/heads/$branch" "$other"
+  other=$(git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit-tree -m other "$branch^{tree}")
+  git -C "$PROJ" update-ref "refs/heads/$branch" "$other"
   run_limited "git -C $WT commit -q --allow-empty -m three" > /dev/null
   out=$(collect "$branch") && fail "a branch that a different process moved must be refused"
-  assert_equals "$other" "$(git -C "$WT" rev-parse "$branch")" "a refused collect must not move the branch"
-  assert_equals "" "$(find "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" -name 'tenant-quarantine*')" \
+  assert_equals "$other" "$(git -C "$PROJ" rev-parse "$branch")" "a refused collect must not move the branch"
+  assert_equals "" "$(find "$PROJ/.git" -name 'tenant-quarantine*')" \
     "a refused collect must leave no quarantine folder"
   out=$(collect main) && fail "the default branch must be refused"
   assert_contains "$out" "default branch" "the refusal gives no reason: $out"
@@ -855,22 +874,22 @@ test_the_session_end_collects_and_a_refused_collect_leaves_nothing() {
   printf 'branch=%s\n' "$branch" > "$HOME_DIR/state/limited.meta"
   out=$(run_limited "git -C $WT commit -q --allow-empty -m one && echo done; exit 3") && fail "the exit status must stay: $out"
   store="$HOME_DIR/state/tenant-git/limited/store"
-  assert_equals "$(git --git-dir="$store" rev-parse "$branch")" "$(git -C "$WT" rev-parse "$branch")" \
+  assert_equals "$(git --git-dir="$store" rev-parse "$branch")" "$(git -C "$PROJ" rev-parse "$branch")" \
     "the branch must come back when the session ends: $out"
-  before=$(git -C "$WT" rev-parse "$branch")
+  before=$(git -C "$PROJ" rev-parse "$branch")
   printf 'branch=\n' > "$HOME_DIR/state/limited.meta"
   run_limited "git -C $WT commit -q --allow-empty -m two" > /dev/null
   out=$(limit_module 'limit.COLLECT_FILES = -1
 limit.collect(Path(sys.argv[3]), Path(sys.argv[4]), "limited", sys.argv[5])' \
     "$HOME_DIR/state/tenant-git/limited" "$WT" "$branch" 2>&1) && fail "a tip with too many files must be refused"
   assert_contains "$out" "files" "the refusal gives no reason: $out"
-  assert_equals "$before" "$(git -C "$WT" rev-parse "$branch")" "a refused collect must not move the branch"
+  assert_equals "$before" "$(git -C "$PROJ" rev-parse "$branch")" "a refused collect must not move the branch"
   assert_equals "" "$(find "$common" -name 'tenant-quarantine*')" "a refused collect must leave no quarantine folder"
-  ! git -C "$WT" cat-file -e "$(git --git-dir="$store" rev-parse "$branch")" 2> /dev/null \
+  ! git -C "$PROJ" cat-file -e "$(git --git-dir="$store" rev-parse "$branch")" 2> /dev/null \
     || fail "a refused collect must leave no object in the shared repository"
   find "$store/objects" -type f -path '*/??/*' -delete
   out=$(collect "$branch") && fail "a store with a lost object must be refused: $out"
-  assert_equals "$before" "$(git -C "$WT" rev-parse "$branch")" "a refused collect must not move the branch"
+  assert_equals "$before" "$(git -C "$PROJ" rev-parse "$branch")" "a refused collect must not move the branch"
   pass "the session end collects the branch, and a refused collect leaves the shared repository as it was"
 }
 
@@ -886,8 +905,8 @@ test_the_review_diff_collects_before_it_reads_the_local_branch() {
   printf 'worktree=%s\nproject=%s\nbranch=%s\n' "$WT" "$PROJ" "$branch" > "$HOME_DIR/state/limited.meta"
   out=$(review_diff) || fail "the review diff failed: $out"
   assert_contains "$out" reviewed-file "the review must show the work of the session: $out"
-  other=$(git -C "$WT" -c user.name=t -c user.email=t@example.com commit-tree -m other "$branch^{tree}")
-  git -C "$WT" update-ref "refs/heads/$branch" "$other"
+  other=$(git -C "$PROJ" -c user.name=t -c user.email=t@example.com commit-tree -m other "$branch^{tree}")
+  git -C "$PROJ" update-ref "refs/heads/$branch" "$other"
   out=$(review_diff) && fail "a refused collect must stop the review: $out"
   assert_contains "$out" "did not come back" "the refusal gives no reason: $out"
   pass "the review diff collects the branch first, and stops when the collect fails"
@@ -907,7 +926,7 @@ test_cleanup_collects_before_it_examines_the_work() {
   out=$(teardown_limited) && fail "cleanup must refuse work that is not landed: $out"
   assert_contains "$out" kept-work "cleanup must examine the collected branch: $out"
   assert_present "$HOME_DIR/state/tenant-git/limited" "a refused cleanup must keep the private record"
-  git -C "$WT" push -q origin HEAD:refs/heads/wt-teardown
+  git -C "$PROJ" push -q origin wt-teardown:refs/heads/wt-teardown
   run_limited "git -C $WT branch side && git -C $WT switch -q side && git -C $WT commit -q --allow-empty -m aside \
     && git -C $WT switch -q wt-teardown" > /dev/null
   out=$(teardown_limited) && fail "cleanup must refuse work that does not come back: $out"
@@ -959,10 +978,11 @@ test_cleanup_refuses_nested_work_and_removes_nested_git_folders() {
   assert_contains "$out" "private record: nested" "the refusal must name the work: $out"
   assert_present "$hostile/.git" "a refused cleanup must not remove a nested Git folder"
   run_limited "rm $hostile/file" > /dev/null
-  git -C "$WT" push -q origin HEAD:refs/heads/wt-nested-cleanup
+  git -C "$PROJ" push -q origin wt-nested-cleanup:refs/heads/wt-nested-cleanup
   out=$(teardown_limited) || fail "cleanup without unsaved work must finish: $out"
   assert_absent "$hostile/.git" "cleanup must remove each nested Git folder before the slot goes back"
-  assert_present "$WT/.git" "cleanup must keep the Git file of the copy"
+  assert_equals .git "$(ls -A "$WT")" "cleanup must remove each file of the session"
+  [ -f "$WT/.git" ] || fail "cleanup must put the Git file of the copy back"
   assert_absent "$CASE/ran" "cleanup must not run a command of the session"
   pass "cleanup refuses unsaved nested work, and removes each nested Git folder"
 }
@@ -978,13 +998,13 @@ test_cleanup_keeps_the_record_when_the_collect_cannot_run() {
   assert_present "$HOME_DIR/state/tenant-git/limited" "a refused cleanup must keep the private record"
 
   prepare_limited taken-slot
-  mkdir -p "$CASE/pool/1"
-  git -C "$PROJ" worktree move "$WT" "$CASE/pool/1/wt"
-  WT="$CASE/pool/1/wt"
-  printf '{}\n' > "$CASE/pool/treehouse-state.json"
+  mkdir -p "$CASE/pools/fm-tenant/personal/pool/1"
+  git -C "$PROJ" worktree move "$WT" "$CASE/pools/fm-tenant/personal/pool/1/wt"
+  WT="$CASE/pools/fm-tenant/personal/pool/1/wt"
+  printf '{}\n' > "$CASE/pools/fm-tenant/personal/pool/treehouse-state.json"
   run_limited "git -C $WT commit -q --allow-empty -m only-in-store" > /dev/null
   record_task wt-taken-slot
-  printf 'task=other\nhome=%s\n' "$HOME_DIR" > "$CASE/pool/1/.fm-slot-owner"
+  printf 'task=other\nhome=%s\n' "$HOME_DIR" > "$CASE/pools/fm-tenant/personal/pool/1/.fm-slot-owner"
   out=$(teardown_limited) && fail "cleanup must refuse when a different task has the slot: $out"
   assert_contains "$out" "private record" "the refusal gives no reason: $out"
   assert_present "$HOME_DIR/state/tenant-git/limited" "a refused cleanup must keep the private record"
@@ -1001,7 +1021,7 @@ test_a_branch_that_the_session_never_made_is_no_failure() {
   run_limited "git -C $WT switch -q --detach && git -C $WT commit -q --allow-empty -m loose" > /dev/null
   out=$(collect fm/never-made) || fail "a collect without the branch must pass: $out"
   assert_equals "$zero detached-head" "$out" "work outside the branch must be named"
-  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  common="$PROJ/.git"
   assert_absent "$common/refs/heads/fm/never-made" "a collect must not make the branch"
   assert_equals "" "$(find "$common" -name 'tenant-quarantine*')" "the collect must leave no quarantine folder"
   pass "a branch that the session never made is no failure, and the other work is still named"
@@ -1012,29 +1032,131 @@ in_the_home() {
     bash -c ". '$ROOT/bin/fm-wake-lib.sh' && \"\$@\"" _ "$@"
 }
 
-test_a_script_outside_uses_the_recorded_git_folders() {
-  local record
-  new_case outside-git
-  record=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  mkdir -p "$HOME_DIR/state/tenant-git/limited"
-  printf 'worktree=%s\nproject=%s\n' "$WT" "$PROJ" > "$HOME_DIR/state/limited.meta"
-  git init -q "$WT/nested"
-  git -C "$WT/nested" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m nested
-  git -C "$WT" add nested 2> /dev/null
-  git -C "$WT" -c user.name=t -c user.email=t@example.com commit -qm nested
-  git -C "$WT/nested" config core.fsmonitor "touch $CASE/ran; false"
-  git -C "$WT" status --porcelain > /dev/null 2>&1
-  assert_present "$CASE/ran" "a plain status must be able to run the command of the nested repository"
-  rm "$CASE/ran"
-  in_the_home git -C "$WT" status --porcelain > /dev/null 2>&1 || fail "the status of a limited copy failed"
-  assert_absent "$CASE/ran" "a script outside must not run a command of the session"
-  assert_equals "$record" "$(in_the_home bash -c "git -C '$WT' rev-parse --path-format=absolute --git-dir")" \
-    "a child script must get the recorded Git folder too"
-  printf 'gitdir: %s\n' "$CASE/other.git" > "$WT/.git"
-  assert_equals "$record" "$(in_the_home git -C "$WT" rev-parse --path-format=absolute --git-dir)" \
-    "a changed .git file of the copy must not choose the Git folder"
+test_git_outside_works_only_through_the_function() {
+  local out nested="projects/clone"
+  prepare_limited outside-git
+  run_limited "echo two > $WT/two && git -C $WT add two && git -C $WT commit -qm two && echo new > $WT/new &&
+    git init -q $WT/$nested && git -C $WT/$nested commit -q --allow-empty -m one &&
+    git -C $WT/$nested config core.fsmonitor 'touch $CASE/ran; false' && git -C $WT config core.fsmonitor 'touch $CASE/ran; false'" \
+    > /dev/null || fail "the session failed"
+  record_task wt-outside-git
+  for out in "git -C '$WT' status" "cd '$WT' && git status" "env -C '$WT' git status" \
+    "python3 -I -c 'import subprocess, sys; sys.exit(subprocess.run([\"git\", \"-C\", \"$WT\", \"status\"]).returncode)'"; do
+    bash -c "$out" > /dev/null 2>&1 && fail "a plain Git call finds a repository in the copy: $out"
+  done
+  out=$(in_the_home git -C "$WT" status --porcelain) || fail "the status of a limited copy failed"
+  assert_equals "?? new
+?? projects/" "$out" "the status shows the work of the session"
+  assert_contains "$(in_the_home bash -c "cd '$WT' && git status --porcelain")" "?? new" "a child script gets the function"
+  in_the_home git -C "$WT/$nested" status > "$CASE/out" 2>&1 && fail "a call in a folder of the session must be refused"
+  assert_grep "a session made this folder" "$CASE/out" "the refusal gives no reason"
+  assert_absent "$CASE/ran" "a call outside ran a command of the session"
   assert_equals .git "$(in_the_home git -C "$PROJ" rev-parse --git-dir)" "a different repository stays as before"
-  pass "a script outside uses the recorded Git folders of a limited copy, with the safe settings"
+  pass "Git outside works on a limited copy only through the function"
+}
+
+test_a_second_session_and_a_cleanup_wait_for_the_first() {
+  local out launcher started
+  prepare_limited lock
+  run_limited "touch $WT/started; sleep 30" > "$CASE/first.log" &
+  launcher=$!
+  for _ in $(seq 100); do [ -e "$WT/started" ] && break; sleep 0.1; done
+  assert_present "$WT/started" "the first session did not start"
+  out=$(run_limited true) && fail "a second session on the copy must be refused"
+  assert_contains "$out" "still runs" "the refusal gives no reason: $out"
+  out=$(limit_module 'limit.SESSION_END_SECONDS = 1.0; sys.argv[1:] = sys.argv[3:]; sys.exit(limit.main())' \
+    clean --state "$HOME_DIR/state" --id limited --worktree "$WT" --branch "" --force 2>&1) \
+    && fail "a cleanup during a session must be refused"
+  assert_contains "$out" "still runs" "the refusal gives no reason: $out"
+  assert_present "$WT/started" "a refused cleanup must keep the files"
+  pkill -KILL -P "$launcher"
+  kill -KILL "$launcher"
+  started=$SECONDS
+  out=$(clean_limited "" --force) || fail "a cleanup after a killed launcher must finish: $out"
+  [ $((SECONDS - started)) -lt 20 ] || fail "the session did not end with its launcher"
+  ! pgrep -f "touch $WT/started" > /dev/null || fail "a process of the session lives after the lock is free"
+  assert_equals .git "$(ls -A "$WT")" "the cleanup must remove each file"
+  pass "a second session and a cleanup wait for the first session, also after a killed launcher"
+}
+
+clean_limited() {
+  local branch=$1
+  shift
+  env PATH="$FAKEBIN:$PATH" "$LIMIT" clean --state "$HOME_DIR/state" --id limited --worktree "$WT" --branch "$branch" "$@" 2>&1
+}
+
+test_the_removal_follows_no_link_and_can_run_again() {
+  local out folder
+  prepare_limited removal
+  folder="$HOME_DIR/state/tenant-git/limited"
+  mkdir -p "$CASE/outside/deep"
+  echo keep > "$CASE/outside/deep/file"
+  chmod 750 "$CASE/outside"
+  run_limited "cd $WT && ln -s $CASE/outside link && ln -s $CASE/outside/deep/file ' -rf' && mkdir -p closed/deep &&
+    echo x > closed/deep/file && ln -s $CASE/outside closed/deep/link && printf x > \$'line\nbreak' &&
+    chmod 000 closed/deep closed" > /dev/null || fail "the session failed"
+  touch "$folder/removal-started"
+  chmod u+w "$WT/.git" && rm -r "$WT/.git"
+  out=$(clean_limited "") || fail "an interrupted cleanup must run again: $out"
+  assert_equals .git "$(ls -A "$WT")" "the cleanup must remove each file"
+  assert_equals "keep 750" "$(cat "$CASE/outside/deep/file") $(stat -c %a "$CASE/outside")" "the cleanup followed a link"
+  git -C "$WT" rev-parse HEAD > /dev/null || fail "the Git file of the copy did not come back"
+  clean_limited "" > /dev/null || fail "a second cleanup must pass"
+  out=$(run_limited true) && fail "a session after the start of the removal must be refused"
+  assert_contains "$out" "does not start again" "the refusal gives no reason: $out"
+  pass "the removal follows no link, opens closed folders, and can run again"
+}
+
+release_limited() {
+  env PATH="$FAKEBIN:$PATH" "$LIMIT" release --state "$HOME_DIR/state" --id limited --worktree "$WT" 2>&1
+}
+
+test_a_stopped_start_gives_its_slot_back_only_without_work() {
+  local out
+  prepare_limited release
+  run_limited "echo x > $WT/new" > /dev/null
+  out=$(release_limited) && fail "a slot with a new file must stay"
+  assert_contains "$out" "left work" "the refusal gives no reason: $out"
+  run_limited "rm $WT/new && git -C $WT commit -q --allow-empty -m one" > /dev/null
+  out=$(release_limited) && fail "a slot with a new commit must stay"
+  assert_contains "$out" "left work" "the refusal gives no reason: $out"
+  run_limited "git -C $WT reset -q --hard HEAD~1" > /dev/null
+  : > "$HOME_DIR/state/limited.meta"
+  out=$(release_limited) && fail "a slot with a task record must stay"
+  rm "$HOME_DIR/state/limited.meta"
+  out=$(release_limited) || fail "a slot without work must go back: $out"
+  assert_contains "$out" "treehouse return" "the release names the next command: $out"
+  assert_absent "$HOME_DIR/state/tenant-git/limited" "the release must remove the record"
+  git -C "$WT" rev-parse HEAD > /dev/null || fail "the Git file of the copy did not come back"
+  pass "a stopped start gives its slot back only without work"
+}
+
+test_a_copy_that_the_limit_cannot_hold_is_refused() {
+  local out
+  prepare_limited unfit
+  plain_copy
+  out=$(run_limited true) && fail "a copy outside the pool of the tenant must be refused"
+  assert_contains "$out" "is not in the pool of tenant personal" "the refusal gives no reason: $out"
+  WT="$CASE/pools/fm-tenant/work/pool/1/wt"
+  mkdir -p "${WT%/*}"
+  : > "$CASE/pools/fm-tenant/work/.git"
+  git -C "$PROJ" worktree add -q -b other-tenant "$WT"
+  out=$(run_limited true) && fail "a copy in the pool of the other tenant must be refused"
+  assert_contains "$out" "is not in the pool of tenant personal" "the refusal gives no reason: $out"
+  WT="$CASE/pools/fm-tenant/personal/project-pool/1/project"
+  git init -q "$WT/deep/nested"
+  out=$(run_limited true) && fail "a copy with a nested repository must be refused"
+  assert_contains "$out" "nested repository" "the refusal gives no reason: $out"
+  rm -r "$WT/deep"
+  : > "$WT/.gitmodules"
+  out=$(run_limited true) && fail "a copy with submodules must be refused"
+  assert_contains "$out" submodules "the refusal gives no reason: $out"
+  rm "$WT/.gitmodules"
+  assert_absent "$HOME_DIR/state/tenant-git/limited" "a refused start must make no record"
+  [ -f "$WT/.git" ] || fail "a refused start must not change the copy"
+  out=$(KIND=secondmate run_limited true) && fail "a Scrum Master must be refused"
+  assert_contains "$out" "is a Scrum Master" "the refusal gives no reason: $out"
+  pass "a copy that the limit cannot hold is refused before it changes"
 }
 
 test_a_collect_that_hangs_stops_at_the_time_limit() {
@@ -1068,143 +1190,8 @@ limit.refuse_many_files(Path(sys.argv[3]), sys.argv[4], {})' '$PROJ/.git' '$tree
   pass "the file count stops at the time limit"
 }
 
-hostile_repository() {
-  local repo=$1
-  git init -q "$repo"
-  echo x > "$repo/f"
-  git -C "$repo" add f
-  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qm one
-  git -C "$repo" config core.fsmonitor "touch $CASE/ran; false"
-  git -C "$repo" config filter.hostile.clean "touch $CASE/ran; cat"
-  printf 'f filter=hostile\n' > "$repo/.gitattributes"
-  TOUCHED=2000
-}
-
-TOUCHED=2000
-
-assert_no_command_of_the_session() {
-  local repo=$1 form=$2
-  shift 2
-  rm -f "$CASE/ran"
-  TOUCHED=$((TOUCHED + 1))
-  touch -t "${TOUCHED}01010000" "$repo/f"
-  "$@" > /dev/null 2>&1 || fail "the call with $form failed"
-  assert_absent "$CASE/ran" "a call with $form ran a command of the session"
-}
-
-test_each_form_of_a_git_call_outside_is_safe_on_a_limited_copy() {
-  local record nested
-  new_case outside-forms
-  record=$(git -C "$WT" rev-parse --path-format=absolute --git-dir)
-  mkdir -p "$HOME_DIR/state/tenant-git/limited"
-  printf 'worktree=%s\nproject=%s\n' "$WT" "$PROJ" > "$HOME_DIR/state/limited.meta"
-  nested="$WT/nested"
-  hostile_repository "$nested"
-  git -C "$WT" add nested 2> /dev/null
-  git -C "$WT" -c user.name=t -c user.email=t@example.com commit -qm nested
-  rm -f "$CASE/ran"
-  touch -t 199901010000 "$nested/f"
-  git -C "$WT" status --porcelain > /dev/null 2>&1
-  assert_present "$CASE/ran" "a plain status must be able to run a command of the nested repository"
-  printf 'git -C "%s" status --porcelain\n' "$WT" > "$CASE/helper.sh"
-  assert_no_command_of_the_session "$nested" "git -C" in_the_home git -C "$WT" status --porcelain
-  assert_no_command_of_the_session "$nested" "--git-dir" \
-    in_the_home git "--git-dir=$record" "--work-tree=$WT" status --porcelain
-  assert_no_command_of_the_session "$nested" GIT_DIR \
-    in_the_home env "GIT_DIR=$record" "GIT_WORK_TREE=$WT" git status --porcelain
-  assert_no_command_of_the_session "$nested" "a folder change" \
-    in_the_home bash -c "cd '$WT' && git status --porcelain"
-  assert_no_command_of_the_session "$nested" "a program that gh starts" \
-    in_the_home env -C "$WT" git status --porcelain
-  assert_no_command_of_the_session "$nested" Python in_the_home python3 -I -c \
-    'import subprocess, sys; subprocess.run(["git", "-C", sys.argv[1], "diff", "HEAD"], check=True)' "$WT"
-  assert_no_command_of_the_session "$nested" "a helper script" in_the_home bash "$CASE/helper.sh"
-  assert_equals "" "$(in_the_home git -C "$PROJ" config diff.ignoreSubmodules)" \
-    "the settings must not change a different repository"
-  pass "each form of a Git call outside is safe on a limited copy"
-}
-
-test_a_home_with_tenants_runs_no_nested_command_without_a_record() {
-  new_case no-record
-  write_tenants
-  hostile_repository "$WT/nested"
-  git -C "$WT" add nested 2> /dev/null
-  git -C "$WT/nested" config --unset filter.hostile.clean
-  git -C "$WT" status --porcelain > /dev/null 2>&1
-  assert_present "$CASE/ran" "a plain status must be able to run the command of the nested repository"
-  rm "$CASE/ran"
-  in_the_home bash -c "cd '$WT' && git status --porcelain" > /dev/null 2>&1
-  assert_absent "$CASE/ran" "a folder change must not run a command of a nested repository"
-  in_the_home git --no-optional-locks -C "$WT/" status --porcelain > /dev/null 2>&1
-  assert_absent "$CASE/ran" "an option before -C must not run a command of a nested repository"
-  in_the_home python3 -I -c 'import subprocess, sys; subprocess.run(["git", "-C", sys.argv[1], "status", "--porcelain"])' \
-    "$WT" > /dev/null 2>&1
-  assert_absent "$CASE/ran" "a Python program must not run a command of a nested repository"
-  pass "a home with tenants runs no nested command, also without a private record"
-}
-
-test_git_outside_reads_no_file_of_a_repository_that_the_session_made() {
-  local clone
-  new_case outside-clone
-  mkdir -p "$HOME_DIR/state/tenant-git/limited"
-  printf 'worktree=%s\nproject=%s\n' "$WT" "$PROJ" > "$HOME_DIR/state/limited.meta"
-  clone="$WT/projects/clone"
-  mkdir -p "$WT/projects"
-  hostile_repository "$clone"
-  rm -f "$CASE/ran"
-  touch -t 199901010000 "$clone/f"
-  in_the_home git -C "$clone" status --porcelain > "$CASE/out" 2>&1 \
-    && fail "a status in a repository of the session must be refused"
-  assert_grep "a session made this repository" "$CASE/out" "the refusal gives no reason"
-  assert_absent "$CASE/ran" "the refused status ran a command of the session"
-  in_the_home git --no-optional-locks -C "$clone" status --porcelain > /dev/null 2>&1 \
-    && fail "a status with an option before -C must be refused"
-  in_the_home bash -c "cd '$clone' && git status --porcelain" > /dev/null 2>&1 \
-    && fail "a status after a folder change must be refused"
-  in_the_home git "--git-dir=$clone/.git" "--work-tree=$clone" status --porcelain > /dev/null 2>&1 \
-    && fail "a status with --git-dir must be refused"
-  assert_absent "$CASE/ran" "a refused status ran a command of the session"
-  in_the_home git -C "$clone" rev-parse HEAD > /dev/null || fail "a call that reads only names must pass"
-  assert_absent "$CASE/ran" "the name read ran a command of the session"
-  pass "Git outside reads no file of a repository that a session made"
-}
-
-audit_sample() {
-  local name=$1 text=$2 root="$CASE/audit-$1" out
-  mkdir -p "$root/bin"
-  printf '%s\n' "$text" > "$root/bin/$name"
-  out=$("$ROOT/bin/fm-tenant-git-audit.py" --root "$root" 2>&1) && fail "the audit must refuse the sample $name: $text"
-  assert_contains "$out" "bin/$name:1:" "the audit does not name the call of $name"
-}
-
-test_the_audit_refuses_each_form_of_an_unsafe_git_call() {
-  local out
-  new_case audit
-  out=$("$ROOT/bin/fm-tenant-git-audit.py" --root "$ROOT" 2>&1) || fail "the audit refuses this code: $out"
-  audit_sample dash-c.sh "git -C \"\$WT\" status --porcelain"
-  audit_sample git-dir.sh "git --git-dir=\"\$record\" --work-tree=\"\$WT\" diff HEAD"
-  audit_sample git-dir-variable.sh "GIT_DIR=\"\$record\" git status"
-  audit_sample folder.sh "( cd \"\$WT\" && git add -A )"
-  audit_sample github.sh 'gh pr create --fill'
-  audit_sample python.py 'subprocess.run(["git", "-C", root, "status"])'
-  audit_sample helper.sh 'timeout 5 git stash list'
-  audit_sample override.sh "git -C \"\$WT\" rev-parse HEAD --local-env-vars"
-  audit_sample cleared.sh "env -i git -C \"\$WT\" rev-parse HEAD"
-  audit_sample program.sh "( cd \"\$WT\" && claude -p /cost )"
-  mkdir -p "$CASE/audit-safe/bin"
-  printf '%s\n' "git -C \"\$WT\" status" > "$CASE/audit-safe/bin/listed.sh"
-  printf '%s\n' "listed.sh|git -C \"\$WT\" status" > "$CASE/audit-safe/bin/fm-tenant-git-audit.accepted"
-  printf '%s\n' "git -C \"\$WT\" rev-parse HEAD" 'gh pr view 1 --json state' > "$CASE/audit-safe/bin/names.sh"
-  out=$("$ROOT/bin/fm-tenant-git-audit.py" --root "$CASE/audit-safe" 2>&1) || fail "the audit refuses safe calls: $out"
-  printf '%s\n' "git -C \"\$WT\" status" >> "$CASE/audit-safe/bin/listed.sh"
-  out=$("$ROOT/bin/fm-tenant-git-audit.py" --root "$CASE/audit-safe" 2>&1) \
-    && fail "the audit must refuse a second copy of an accepted line"
-  assert_contains "$out" "bin/listed.sh:2:" "the audit does not name the new line"
-  pass "the audit refuses each form of an unsafe Git call, and accepts the safe forms"
-}
-
 make_record() {
-  limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4]))))' \
+  limit_module 'print(limit.private_record(Path(sys.argv[3]), *limit.linked_git(Path(sys.argv[4])), Path(sys.argv[4]) / ".git"))' \
     "$HOME_DIR/state/tenant-git/$1" "$2"
 }
 
@@ -1218,6 +1205,7 @@ task_with_a_record() {
   git -C "$WT" add tracked
   git -C "$WT" -c user.name=t -c user.email=t@example.com commit -qm tracked
   make_record task "$WT" > /dev/null || fail "the record cannot be made"
+  limit_module 'limit.place_stub(*map(Path, sys.argv[3:]))' "$HOME_DIR/state/tenant-git/task" "$WT"
   printf 'worktree=%s\nproject=%s\n' "$WT" "$PROJ" > "$HOME_DIR/state/task.meta"
 }
 
@@ -1234,15 +1222,15 @@ test_the_function_runs_only_the_calls_of_the_table() {
   local head word
   local -a call
   task_with_a_record copy-calls
-  head=$(git -C "$WT" rev-parse HEAD)
+  head=$(git -C "$PROJ" rev-parse wt-copy-calls)
   git init -q "$CASE/other"
-  printf 'gitdir: %s\n' "$CASE/other/.git" > "$WT/.git"
   assert_equals "$head" "$(GIT_DIR="$CASE/other/.git" copy_git rev-parse HEAD)" \
-    "the record comes from the task record, not from the copy or the caller"
+    "the record comes from the task record, not from the caller"
+  assert_equals "$WT" "$(copy_git rev-parse --show-toplevel)" "the top folder is the copy"
   copy_git diff --quiet HEAD HEAD 2> /dev/null || true
   for word in 'checkout --detach' 'add -A' 'commit -m x' 'config core.editor x' 'worktree add x' \
     'remote add x y' 'stash push' 'read-tree -m -u HEAD' 'ls-files --others' 'cat-file --filters HEAD' \
-    'rev-parse --show-toplevel' 'status --ignore-submodules=none' '-C . status' '-c a.b=c rev-parse HEAD'; do
+    'rev-parse --show-toplevel HEAD' 'status --ignore-submodules=none' '-C . status' '-c a.b=c rev-parse HEAD'; do
     read -ra call <<< "$word"
     assert_call_refused "tenant limit" copy_git "${call[@]}"
   done
@@ -1254,7 +1242,11 @@ test_the_function_runs_only_the_calls_of_the_table() {
     'limit.CALL_BYTES = 10; sys.argv[1:] = sys.argv[3:]; sys.exit(limit.main())' \
     git --state "$HOME_DIR/state" --id task -- rev-parse HEAD
   printf 'worktree=%s\nproject=%s\n' "$PROJ" "$PROJ" > "$HOME_DIR/state/task.meta"
-  assert_call_refused "Git record" copy_git rev-parse HEAD
+  assert_call_refused "does not have the stub" copy_git rev-parse HEAD
+  chmod -R u+w "$WT/.git" && rm -r "$WT/.git"
+  printf 'gitdir: %s\n' "$CASE/other/.git" > "$WT/.git"
+  printf 'worktree=%s\nproject=%s\n' "$WT" "$PROJ" > "$HOME_DIR/state/task.meta"
+  assert_call_refused "does not have the stub" copy_git rev-parse HEAD
   pass "the function runs only the calls of the table, on the record of the task, with limits"
 }
 
@@ -1314,7 +1306,7 @@ test_the_private_record_reads_a_snapshot_of_the_objects() {
 }
 
 test_normal_git_work_runs_in_the_limit() {
-  local out remote head record
+  local out remote head store
   prepare_limited git-work
   remote="$CASE/scratch/origin.git"
   git init -q --bare "$remote"
@@ -1332,10 +1324,10 @@ test_normal_git_work_runs_in_the_limit() {
     git rebase -q origin/base; echo rebased
     git push -q origin HEAD:refs/heads/fm/new; echo pushed") || fail "normal Git work must run in the limit: $out"
   assert_contains "$out" pushed "normal Git work must run in the limit: $out"
-  record="$HOME_DIR/state/tenant-git/limited/store/worktrees/$(basename "$(git -C "$WT" rev-parse --git-dir)")"
-  head=$(git --git-dir="$record" rev-parse HEAD)
+  store="$HOME_DIR/state/tenant-git/limited/store"
+  head=$(git --git-dir="$store" rev-parse fm/new)
   [ "$(git -C "$remote" rev-parse refs/heads/fm/new)" = "$head" ] || fail "the push did not arrive"
-  git --git-dir="$record" merge-base --is-ancestor origin/base HEAD || fail "the rebase did not put the work on the new base"
+  git --git-dir="$store" merge-base --is-ancestor origin/base fm/new || fail "the rebase did not put the work on the new base"
   pass "a commit, a new branch, a fetch, a rebase, and a push run in the limit with packed refs"
 }
 
@@ -1421,7 +1413,7 @@ while [ ! -e "$WT/stop" ]; do
   sleep 0.02
 done
 FLIP
-  run_limited "bash $WT/flip.sh" > "$CASE/flip.log" &
+  bash "$WT/flip.sh" > "$CASE/flip.log" 2>&1 &
   flipper=$!
   for _ in $(seq 200); do [ -L "$guard" ] && break; sleep 0.01; done
   for _ in $(seq 30); do
@@ -1558,7 +1550,7 @@ $CASE/hidden/guard.sh" "/bin/sh -c $guard" "/bin/bash -ec $guard" "guard.sh" "./
     "/usr/bin/python3 -r guard" "/usr/bin/python3 guard.py" "$FAKEBIN/node guard.js" "/usr/bin/timeout 5 $guard" \
     "/usr/bin/nice -n 5 $guard" "/usr/bin/nice /bin/bash guard.sh" "$FAKEBIN/renamed-shell guard.sh" \
     "/bin/bash $FAKEBIN/absent.sh" "/bin/bash $FAKEBIN" "$guard local.conf" "$guard --config=local.conf" \
-    "$guard ../hidden/guard.sh"; do
+    "$guard ../../../../../../hidden/guard.sh"; do
     assert_hook_refused "$form" "$(command_hook "$command")"
   done
   assert_hook_refused "$form" "$(jq -cn --arg c "$guard" '{type: "command", command: $c, args: ["a b"]}')"
@@ -1920,11 +1912,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_session_mounts_only_the_private_record
   test_the_private_record_reads_a_snapshot_of_the_objects
   test_the_function_runs_only_the_calls_of_the_table
-  test_a_script_outside_uses_the_recorded_git_folders
   test_the_file_count_stops_at_the_time_limit
-  test_each_form_of_a_git_call_outside_is_safe_on_a_limited_copy
-  test_git_outside_reads_no_file_of_a_repository_that_the_session_made
-  test_the_audit_refuses_each_form_of_an_unsafe_git_call
   test_the_system_limit_is_refused_where_it_cannot_work
   test_the_system_limit_gives_the_session_its_list
 test_the_end_of_a_limited_session_ends_each_process
@@ -1953,6 +1941,14 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_session_end_collects_and_a_refused_collect_leaves_nothing
   test_the_review_diff_collects_before_it_reads_the_local_branch
   test_cleanup_collects_before_it_examines_the_work
+  test_the_report_names_unsaved_work_in_a_nested_repository
+  test_cleanup_refuses_nested_work_and_removes_nested_git_folders
+  test_cleanup_keeps_the_record_when_the_collect_cannot_run
+  test_git_outside_works_only_through_the_function
+  test_a_second_session_and_a_cleanup_wait_for_the_first
+  test_the_removal_follows_no_link_and_can_run_again
+  test_a_stopped_start_gives_its_slot_back_only_without_work
+  test_a_copy_that_the_limit_cannot_hold_is_refused
   test_a_branch_that_the_session_never_made_is_no_failure
   test_a_collect_that_hangs_stops_at_the_time_limit
   test_normal_git_work_runs_in_the_limit

@@ -1327,7 +1327,7 @@ EOF
     fi
     pending=$((pending - 1))
     [ "$bound" -gt 0 ] \
-      && GIT_TERMINAL_PROMPT=0 fm_run_timed "$bound" git -C "$dir" fetch --quiet --no-prune --no-tags --no-recurse-submodules \
+      && GIT_TERMINAL_PROMPT=0 fm_run_timed "$bound" bash -c 'git "$@"' _ -C "$dir" fetch --quiet --no-prune --no-tags --no-recurse-submodules \
         "$remote" "+refs/heads/*:refs/remotes/$remote/*" </dev/null >/dev/null 2>&1 \
       || FM_DOD_REFRESH_FAILED="$FM_DOD_REFRESH_FAILED${FM_DOD_REFRESH_FAILED:+, }$remote$label"
   done <<EOF

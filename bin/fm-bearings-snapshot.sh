@@ -107,6 +107,8 @@ FLEET="$SCRIPT_DIR/fm-fleet-snapshot.sh"
 # shellcheck source=bin/fm-landed-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-landed-lib.sh"  # FM_LANDED_JQ_DEFS: the shared landed selector
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "${FM_STATE_OVERRIDE:-${FM_HOME:-$SCRIPT_DIR/..}/state}"
 
 # Bounds (overridable for tests / large fleets).
 FM_BEARINGS_LANDED=${FM_BEARINGS_LANDED:-6}

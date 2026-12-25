@@ -391,7 +391,9 @@ load_libraries() {
     && . "$SCRIPT_DIR/fm-dod-lib.sh" \
     && . "$SCRIPT_DIR/fm-watch-doorbell.sh" \
     && . "$SCRIPT_DIR/fm-timeout-lib.sh" \
-    && . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
+    && . "$SCRIPT_DIR/fm-task-inbox-lib.sh" \
+    && . "$SCRIPT_DIR/fm-tenant-lib.sh" \
+    && fm_tenant_guard_home "$STATE"
 }
 
 main() {

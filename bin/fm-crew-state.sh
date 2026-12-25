@@ -256,6 +256,8 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "$STATE"
 
 ID=${1:-}
 [ -n "$ID" ] || { echo "usage: fm-crew-state.sh <id>" >&2; exit 2; }
@@ -286,6 +288,7 @@ case "$NM_TIMEOUT" in ''|*[!0-9]*) NM_TIMEOUT=10 ;; esac
 FM_CREW_STATE_RUNS_LIMIT=${FM_CREW_STATE_RUNS_LIMIT:-200}
 case "$FM_CREW_STATE_RUNS_LIMIT" in ''|*[!0-9]*) FM_CREW_STATE_RUNS_LIMIT=200 ;; esac
 SEP=' · '
+LIMITED_COPY=
 
 # Emit the one canonical line and exit 0. Detail is optional.
 emit() {  # <state> <source> [detail]
@@ -296,6 +299,7 @@ emit() {  # <state> <source> [detail]
   fi
   line="state: $state${SEP}source: $2"
   [ -n "$detail" ] && line="$line${SEP}$detail"
+  [ -z "$LIMITED_COPY" ] || line="$line${SEP}validation state not available for a copy in the tenant limit"
   printf '%s\n' "$line"
   exit 0
 }
@@ -1121,6 +1125,7 @@ runs_list_once() {
 
 # CREW_BRANCH is empty at detached HEAD (a just-spawned crew, or a scout's
 # scratch worktree); with no branch there is no run to attribute to this crew.
+[ "$KIND" != ship ] || [ "$(meta_value mode)" != no-mistakes ] || LIMITED_COPY=$(fm_tenant_limited_copy "$WT") || LIMITED_COPY=
 CREW_BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null || true)
 
 # 0 if the active axi-status run's head field matches this worktree's code
@@ -1675,7 +1680,7 @@ if [ "$KIND" != secondmate ]; then
         # still the log's last line; otherwise nothing is gated or latched.
         if [ "$BUSY_VERDICT" = "unknown codex-unverified" ] \
           && fm_dod_should_gate_ship_done "$KIND" "$(meta_value mode)" "$LOG_LINE"; then
-          if [ -n "$(git -C "$WT" status --porcelain 2>/dev/null)" ] \
+          if ! copy_dirt=$(git -C "$WT" status --porcelain 2>/dev/null) || [ -n "$copy_dirt" ] \
             || [ "$(awk 'NF { l = $0 } END { print l }' "$LOG" 2>/dev/null)" != "$LOG_LINE" ]; then
             emit unknown pane "harness state unavailable ($BUSY_VERDICT)${SEP}work resumed after done"
           fi

@@ -1300,10 +1300,12 @@ fi
 # validator rather than probing or closing an ambient current window.
 WT=$(fm_meta_get "$META" worktree)
 PROJ=$(fm_meta_get "$META" project)
-if [ -d "$STATE/tenant-git/$ID" ]; then
-  . "$SCRIPT_DIR/fm-tenant-lib.sh"
-  fm_tenant_guard_git
-fi
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "$STATE"
+TENANT_RECORD=
+TENANT_REMOVAL_STARTED=
+[ ! -d "$STATE/tenant-git/$ID" ] || TENANT_RECORD="$STATE/tenant-git/$ID"
+[ ! -e "$STATE/tenant-git/$ID/removal-started" ] || TENANT_REMOVAL_STARTED=1
 T_ORCA=
 if [ "$TEARDOWN_WINDOWLESS" = 1 ]; then
   BACKEND=tmux
@@ -1799,7 +1801,7 @@ pr_is_merged() {
     fm_pr_head_valid "$head" || return 1
     resolved_url=$FM_PR_URL
   else
-    view=$(cd "$WT" && gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' 2>/dev/null) || return 1
+    view=$(cd "$(fm_pr_call_folder "$WT")" && gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' 2>/dev/null) || return 1
     state=${view%%$'\t'*}
     remainder=${view#*$'\t'}
     [ "$state" != "$view" ] || return 1
@@ -2509,6 +2511,7 @@ nested_examination() {
 
 validate_nested_repo_safety() {
   local report
+  [ -z "$TENANT_RECORD" ] || return 0
   nested_limit_valid || return 1
   report=$(nested_examination "$WT" nested_task_scope) && [ "$report" = examined ] && return 0
   echo "REFUSED: worktree $WT holds repositories with work that cleanup would lose, or not all of it was examined." >&2
@@ -3455,12 +3458,6 @@ remove_firstmate_home() {  # <home> <label> <task-id> <backend>
       restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
       return 1
     }
-    if [ -d "${sub_state:-$STATE}/tenant-git/$expected_id" ]; then
-      fm_tenant_strip_nested_git "$abs_home_path" || {
-        restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
-        return 1
-      }
-    fi
     teardown_treehouse_return "$abs_home_path" "$FM_ROOT" "$label" || {
       echo "error: treehouse return failed for $label $abs_home_path; lease may still be held" >&2
       restore_firstmate_home_process_events "$abs_home_path" "$label" "$process_event_backup" || return $?
@@ -4087,6 +4084,9 @@ cleanup_firstmate_home_children() {
         require_owned_worktree_slot_record "$child_id" "$child_wt" || return 1
       else
         validate_child_worktree_for_removal "$child_wt" "$child_proj" >/dev/null || return 1
+        if [ -d "$sub_state/tenant-git/$child_id" ]; then
+          fm_tenant_clean "$sub_state" "$child_id" "$child_wt" "$(meta_value "$child_meta" branch)" --force || return 1
+        fi
         rm -f "$child_wt/.claude/settings.local.json" "$child_wt/.opencode/plugins/fm-turn-end.js" \
           "$child_wt/.opencode/plugins/fm-busy-state.js" \
           "$child_wt/.fm-grok-turnend" "$child_wt/.fm-kimi-turnend"
@@ -4097,9 +4097,6 @@ cleanup_firstmate_home_children() {
         fi
         if [ -n "$child_proj" ] && [ -d "$child_proj" ] && command -v treehouse >/dev/null 2>&1; then
           teardown_scrub_scratch_copy "$child_wt" || return 1
-          if [ -d "$sub_state/tenant-git/$child_id" ]; then
-            fm_tenant_strip_nested_git "$child_wt" || return 1
-          fi
           child_pool_slot=0
           fm_treehouse_pool_slot "$child_proj" "$child_wt" && child_pool_slot=1
           if teardown_treehouse_return "$child_wt" "$child_proj" "child worktree"; then
@@ -4460,10 +4457,10 @@ fi
 # A worker can write after the first proof, including while its run is concluded
 # or its processes exit. Inspect the stopped copy before dropping its branch or
 # returning it on either backend path.
-if [ -d "$STATE/tenant-git/$ID" ] && [ "$KIND" = ship ] && [ "$FORCE" != "--force" ] &&
+if [ -n "$TENANT_RECORD" ] && [ -z "$TENANT_REMOVAL_STARTED" ] && [ "$KIND" = ship ] && [ "$FORCE" != "--force" ] &&
    teardown_owns_worktree && [ -d "$WT" ]; then
   tenant_branch=$(meta_value "$META" branch)
-  tenant_collected=$(fm_tenant_collect "$STATE" "$ID" "$WT" "${tenant_branch:-fm/$ID}") || {
+  tenant_collected=$(fm_tenant_collect_ended "$STATE" "$ID" "$WT" "${tenant_branch:-fm/$ID}") || {
     echo "REFUSED: the branch of task $ID did not come back from its private record; the copy and the record are kept." >&2
     exit 1
   }
@@ -4474,7 +4471,7 @@ if [ -d "$STATE/tenant-git/$ID" ] && [ "$KIND" = ship ] && [ "$FORCE" != "--forc
   fi
 fi
 
-if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ]; then
+if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ] && [ -z "$TENANT_REMOVAL_STARTED" ]; then
   validate_worktree_teardown_safety || exit 1
 fi
 
@@ -4606,9 +4603,12 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
 elif [ "$KIND" != secondmate ] && ! teardown_owns_worktree; then
   :
 elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
-  if [ -d "$STATE/tenant-git/$ID" ]; then
-    fm_tenant_strip_nested_git "$WT" || {
-      echo "REFUSED: a nested Git folder in $WT cannot be removed, so the slot does not go back." >&2
+  if [ -n "$TENANT_RECORD" ]; then
+    tenant_branch=
+    [ "$KIND" != ship ] || tenant_branch=$(meta_value "$META" branch)
+    [ "$KIND" != ship ] || tenant_branch=${tenant_branch:-fm/$ID}
+    fm_tenant_clean "$STATE" "$ID" "$WT" "$tenant_branch" ${FORCE:+--force} || {
+      echo "REFUSED: the copy of task $ID was not cleaned, so the slot does not go back." >&2
       exit 1
     }
   fi
@@ -4633,7 +4633,7 @@ elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
   # the project. teardown_treehouse_return tolerates transient and stale git locks
   # left by a killed crew process; see the script header for retry and stale-lock proof.
   post_lock_cleanup_check=
-  if [ "$FORCE" != "--force" ] && [ "$KIND" != scout ] && [ "$KIND" != secondmate ]; then
+  if [ "$FORCE" != "--force" ] && [ "$KIND" != scout ] && [ "$KIND" != secondmate ] && [ -z "$TENANT_RECORD" ]; then
     post_lock_cleanup_check=validate_worktree_teardown_safety
   fi
   if [ "$KIND" = scout ] || [ "$FORCE" = "--force" ]; then
