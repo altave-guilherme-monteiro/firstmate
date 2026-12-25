@@ -26,11 +26,11 @@ Gate value for `bin/fm-brief.sh --skill-gate`: `first=dataviz`.
 - Get the approval of the story from the titles only, then make the proofs.
 - Make three sample slides before the full deck.
 - Each title is a full sentence that gives the conclusion, and the titles alone tell the story.
+- A title does not say more than its proof. It says when a value is an estimate, a forecast or a calculated limit.
 - Each slide has one message and one proof.
 - Each number has a source, a period, and a sample. Give them in the notes of the slide or on one last slide. Your result alone is not sufficient.
 - Put no footnote and no source line at the bottom of a slide.
 - A limit, a condition or an unknown that can change the decision is on the slide that makes the claim.
-- A title does not say more than its proof. It says when a value is an estimate, a forecast or a calculated limit.
 - On a slide 1920 px wide, the smallest text is 28 px, and body text is 36 px or more.
 - A list has four items at most.
 - Text has sufficient contrast, and nothing overflows.

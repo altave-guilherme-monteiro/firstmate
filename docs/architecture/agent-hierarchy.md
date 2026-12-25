@@ -396,8 +396,9 @@ Each piece of work needs an item.
 A card in an external tracker is optional.
 A Scrum Master imports the cards that the user selects, and links each card to its item.
 The proof goes to the item, and also to the card when a card exists.
-The current rules and the start script still require a card or a written reason for company work.
-A later build task changes them.
+With `config/item-rule` in a home, each ship and scout start needs an item.
+Without the file, company work still needs a card or a written reason.
+[`item-rule.md`](item-rule.md) owns the rule and the time of the change.
 
 ## Placement - Planned
 
@@ -444,8 +445,9 @@ Some checks exist now.
 On the `hc` backend, it also refuses a start when the memory slice of the home is almost full.
 With `config/machine-guard`, it also refuses a start below the warning levels of the machine.
 [`../configuration.md`](../configuration.md) owns the format of both settings.
-The number of open lanes in `bin/fm-capacity.sh` is only a report, and it does not refuse a start.
-[`start-check.md`](start-check.md) owns the planned design of the check, and [`../decisions/0008-start-check.md`](../decisions/0008-start-check.md) owns its reasons.
+Without `admit-spawns` in `config/lane-capacity`, the number of open lanes in `bin/fm-capacity.sh` is only a report, and it does not refuse a start.
+With [`config/start-check`](../configuration.md#start-check-configstart-check), a start without the program of the runtime is also refused, and the task record holds the answers of the check.
+[`start-check.md`](start-check.md) owns the design of the check, also of the parts that do not exist now, and [`../decisions/0008-start-check.md`](../decisions/0008-start-check.md) owns its reasons.
 
 ### Memory fail-safes and early stops
 
@@ -579,6 +581,7 @@ The Orchestrator owns the KPIs and tells the user only what is not correct.
 
 The event record needs the tenant, item, type, effort, machine, account, token count, result, and lesson.
 [`event-record.md`](event-record.md) owns the design of these fields.
+`tests/fm-event-record-live-e2e.test.sh` proves them with one real Claude worker.
 Each day, the Orchestrator writes the values to one note in `kpi/`.
 [`uptime-signal.md`](uptime-signal.md) owns the design of the uptime signal and of this note.
 

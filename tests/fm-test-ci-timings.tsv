@@ -251,10 +251,12 @@ tests/fm-remote-job-orphan-reap.test.sh	2812
 tests/fm-remote-job-process-start.test.sh	3100
 tests/fm-remote-job.test.sh	133296
 tests/fm-remote-reply.test.sh	177674
-tests/fm-remote-secondmate-lifecycle-e2e.test.sh	959433
+tests/fm-remote-secondmate-control-e2e.test.sh	246000
 tests/fm-remote-secondmate-omp.test.sh	4097
 tests/fm-remote-secondmate-parent-binding.test.sh	83674
+tests/fm-remote-secondmate-provision-e2e.test.sh	352000
 tests/fm-remote-secondmate-relaunch.test.sh	783
+tests/fm-remote-secondmate-rex-e2e.test.sh	361433
 tests/fm-remote-secondmate-trace-context.test.sh	141287
 tests/fm-remote-transport-lanes.test.sh	72632
 tests/fm-retrospective.test.sh	4400
@@ -361,7 +363,8 @@ tests/fm-watch-meta-index.test.sh	2703
 tests/fm-watch-open-decisions.test.sh	14439
 tests/fm-watch-recovery-loop.test.sh	61266
 tests/fm-watch-triage-busy.test.sh	174410
-tests/fm-watch-triage-pause.test.sh	558400
+tests/fm-watch-triage-pause-recheck.test.sh	579000
+tests/fm-watch-triage-pause.test.sh	571000
 tests/fm-watch-triage-wedge-defer.test.sh	504484
 tests/fm-watch-triage.test.sh	633599
 tests/fm-watch-wedge-cap-live.test.sh	190

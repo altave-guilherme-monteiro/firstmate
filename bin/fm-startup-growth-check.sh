@@ -374,8 +374,8 @@ arm() {
   state_device=$(fm_pr_file_device "$STATE") || fail "state directory is unavailable"
   want=$(printf '%s\n' \
     '#!/usr/bin/env bash' \
-    "export FM_HOME=$(printf '%q' "$home")" \
-    "exec $(printf '%q' "$SCRIPT_DIR/fm-startup-growth-check.sh") check")
+    "$(fm_check_home_text "$home" "$STATE")" \
+    "exec $(fm_check_path_text "$home" "$SCRIPT_DIR/fm-startup-growth-check.sh") check")
   ARM_BACKUP=
   if [ -f "$CHECK_SHIM" ] && [ ! -L "$CHECK_SHIM" ]; then
     ARM_BACKUP=$(shim_backup "$state_device") || fail "could not save the existing check shim"

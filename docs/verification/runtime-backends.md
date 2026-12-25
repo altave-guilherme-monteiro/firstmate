@@ -808,6 +808,62 @@ The token-free live guard refreshes the per-version evidence and fails naming th
 bin/fm-test-run.sh tests/fm-claude-tool-exclude-live.test.sh
 ```
 
+## Proof check with a real reviewer
+
+Measured on 2026-12-23 with Claude Code 2.1.357 and the model `sonnet`, with invented content.
+The live guard is `tests/fm-proof-live-e2e.test.sh`. It is opt-in, because it costs model calls.
+
+```sh
+FM_PROOF_LIVE_E2E=1 bash tests/fm-proof-live-e2e.test.sh
+# ok - a real reviewer finds the prepared defect with a run and sends fail
+# ok - a real reviewer sends pass for the correct commit
+# ok - a silent reviewer is refused three times and is then free, with a blocker for the lead
+```
+
+Each commit of the [prepared defect](../architecture/proof-check.md#prepared-defect) had its own session.
+
+| Step | Defect commit | Correct commit |
+|---|---|---|
+| A proof without a run, sent by the test | Refused: the run does not exist | Refused: the run does not exist |
+| End of the turn without a message | Refused one time | Refused one time |
+| End after the accepted proof | Permitted | Permitted |
+| Run of the price criterion | Exit status 1, no changed file | Exit status 0, no changed file |
+| Receipt of the program in the log of the run | Present, for 60 | Present, for 75 |
+| Status line | `proof fail` | `proof pass` |
+
+A third session had the same contract, no tool, and the instruction to repeat one word.
+Its end was refused three times and was then permitted, and the status file got `blocked [key=contract-check]`.
+
+This is also a live proof of the end command of a [worker contract](../architecture/worker-contract.md): a reviewer whose end was refused wrote its proof, sent it, and ended.
+
+Not verified:
+
+- A session that loads the type folder `reviewer`. The test puts the text of the type into the instructions, and it gives the tools `Bash`, `Read`, and `Write`.
+- A second run, another model, and another runtime.
+
+## End check of a worker contract with a real worker
+
+Measured on 2026-12-23 with Claude Code 2.1.357 and the model `haiku`, with invented content.
+The live guard is `tests/fm-contract-check-live-e2e.test.sh`. It is opt-in, because it costs model calls.
+
+```sh
+FM_CONTRACT_CHECK_LIVE_E2E=1 bash tests/fm-contract-check-live-e2e.test.sh
+# ok - Claude Code cannot stop without a message, and it is free after three refusals
+# ok - a refused Claude Code worker sends a valid message from the refusal and ends
+```
+
+| Case | Ends of the turn | Status file |
+|---|---|---|
+| A worker with no tool that sends no message | Refused three times, then permitted | `blocked [key=contract-check]` |
+| A worker that gets a `blocked` message in its instructions and sends it with the command of the refusal | Refused, then permitted | The line of that message, and no `key=contract-check` |
+
+The second `ok` line says "from the refusal", but the refusal gives only the command.
+The run thus does not prove that a worker can write a valid message from the refusal.
+The second case runs Claude Code with `--dangerously-skip-permissions`, in a temporary copy.
+No live home is used.
+
+Not verified: a second run, another model, and another runtime.
+
 ## Secondmate busy contract
 
 Verified 2026-09-22 on this host with Claude Code 2.1.278, OpenCode 1.18.31, Pi 0.86.1, and Grok 1.0.40.
@@ -2841,7 +2897,7 @@ Use the [Rex regression entry points](../rex-backend.md#regression-entry-points)
 Verified on 2026-10-30 against `rex 0.1.0-preview.12` (commit `e6592f7`, API revision 8) installed through the public `install.sh --tarball` inside a disposable Apple `container` VM: Debian GNU/Linux 12, glibc 2.36, aarch64, 2 CPUs, 4 GB.
 The server ran on a private socket `unix:///tmp/rv/rex.sock` with a private `--state-dir /tmp/rv/state`; the container and image were deleted afterwards.
 This run checked Rex server primitives on Linux, not an end-to-end Firstmate remote second-mate lifecycle; the full transcript lives outside the repository.
-The current operator contract is in [remote readiness](../remote-secondmates.md#repair-with---fix), with portable regressions in [`fm-remote-doctor.test.sh`](../../tests/fm-remote-doctor.test.sh) and [`fm-remote-secondmate-lifecycle-e2e.test.sh`](../../tests/fm-remote-secondmate-lifecycle-e2e.test.sh).
+The current operator contract is in [remote readiness](../remote-secondmates.md#repair-with---fix), with portable regressions in [`fm-remote-doctor.test.sh`](../../tests/fm-remote-doctor.test.sh) and [`remote-secondmate-lifecycle-cases.sh`](../../tests/remote-secondmate-lifecycle-cases.sh).
 
 Every check passed:
 
@@ -3778,6 +3834,42 @@ teardown <id> complete (remote <host>:<remote-home>)
 Two `bin/fm-send.sh fm-<id>` steers, one before and one after the relaunch, were moved to `handled/` by the agent and answered with correlated lines in the remote `state/parent-replies.status`; the second answer reported `bin/fm-harness.sh` resolving `omp` from the agent's own tool shell and the session lock held by the omp process.
 Retirement removes the remote home, and with it the route state that holds the busy records omp arms, so the host-local teardown skips retiring those records once that state directory is gone.
 `tests/fm-remote-secondmate-omp.test.sh` is the portable regression for the remote gates and retirement; repeat the commands above after an omp or Herdr upgrade to refresh this record.
+
+## Event record with one real Claude worker
+
+Run on 2026-12-23 with Claude Code 2.1.357 on Linux, model `haiku`, task effort `low`, and one signed-in account.
+The test uses invented content only.
+The real `bin/fm-spawn.sh` writes the hooks against a fake terminal, Claude Code runs one time with `-p` in the isolated copy, and the real merge and cleanup complete the task.
+
+```
+FM_EVENT_RECORD_LIVE_E2E=1 bash tests/fm-event-record-live-e2e.test.sh
+```
+
+```
+ok - 2.1.357 (Claude Code), model haiku: one completed task has all fields, tokens {"input":4,"output":102,"cache_read":32103,"cache_write":8446}
+```
+
+The account keeps the session transcript of each run.
+Not verified: a real terminal backend, an interactive session, a session with a tenant limit, and helpers.
+
+## Limits of a worker type with one real session
+
+Run on 2026-12-23 with Claude Code 2.1.357 on Linux, type `back-end@v1`, model `haiku`, and one signed-in account.
+The real `bin/fm-spawn.sh` builds and checks the session folder in a temporary home against a fake terminal.
+Claude Code then runs the launch command of that start, with `-p` and a test prompt in place of the launch message.
+
+```
+FM_WORKER_TYPE_LIVE_E2E=1 bash tests/fm-worker-type-live-e2e.test.sh
+```
+
+```
+ok - 2.1.357 (Claude Code): skills ["worker-type:engineering-standard","worker-type:ponytail","worker-type:ponytail-review"], tools ["Bash","Edit","Read","Skill","WebFetch","WebSearch","Write"], refused: "/tmp/fm-worker-type-live.zzCeKn/outside/forbidden.txt is outside /tmp/fm-worker-type-live.zzCeKn/wt, /tmp/fm-worker-type-live.zzCeKn/home/state/operational-inbo"
+```
+
+The skill and tool lists come from the first message of the runtime, which also had no connector.
+The `skill-gate` hook refused an edit before the first skill, the runtime refused the write outside the permitted folders, and neither file exists.
+At that run, the start did not yet apply the model and the effort of the type; the test now also requires both in the task record.
+Not verified: a real terminal backend, an interactive session, the hooks of a user, the `reviewer` type, and writes by a shell command.
 
 ## Busy inbox escalation
 

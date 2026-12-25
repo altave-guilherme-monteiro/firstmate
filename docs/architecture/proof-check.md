@@ -1,6 +1,6 @@
 # Reviewer evidence and `proof-check`
 
-Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, the texts of build task P4, and the written contract of build task P5 are active, and all other parts are planned.
+Status: the form rules of build task P1, the commands of build task P2, the calls of build task P3, the texts of build task P4, the written contract of build task P5, and the [examined head at the merge](#examined-head-at-the-merge) are active, and all other parts are planned.
 This document is the design of task D10 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the evidence of a review, the rules of `proof-check`, and the prepared defect.
 [`agent-hierarchy.md`](agent-hierarchy.md#final-proof---planned) owns the purpose of the final proof.
@@ -359,6 +359,67 @@ A reviewer installs no tool without approval.
 [`worker-contract.md`](worker-contract.md#one-end-command-for-all-checks) and [`worker-types.md`](worker-types.md#build-tasks) describe the same connection.
 The message script and the end check give the call of `proof-check` a time limit, and a check that reaches it did not run.
 
+## Examined head at the merge
+
+This rule is active.
+`proof-check` examines one commit, and it does not see a later commit of the examined branch.
+This rule makes `bin/fm-pr-merge.sh` compare the head of the PR with the examined commit.
+It is the first part of the [reviewer proof at the merge](delivery-path.md#reviewer-proof-at-the-merge).
+Task G2 of that design adds the verdict, the necessary criteria, `proof-check`, and the waiver.
+
+### Source of the examined head
+
+A review record of a task is a folder `data/<reviewer>/` of the home that merges, with one of these files:
+
+- a `contract.json` whose `examines.task` is the task;
+- a `result.json` with the type `proof` whose `of` is the task.
+
+The examined head is the field `head` of such a proof.
+The contract gives no examined head, because it holds the order and not the review.
+
+| Case | Result of this rule |
+|---|---|
+| The task has no review record | The merge is as it is today, and the script prints nothing about a review. |
+| One proof of the task names the live head | It permits the merge. |
+| Each proof names a different head, for example after a new commit or a merge of main | It refuses. |
+| A review is ordered, and no proof exists | It refuses. |
+| The proof or the order has `head: null` | It refuses, because no commit was examined. |
+
+- A `result.json` holds the latest message of its worker, so a later message of the reviewer replaces the proof.
+- A reviewer folder, a contract, or a result that cannot be read stops the merge, and the refusal names it.
+- A `contract.json` that is not JSON stops the merge also.
+- The script cannot know the task of such a file, so one damaged file stops each merge of the home until a person repairs it.
+- A `result.json` that is not JSON gives no examined head.
+- When the script cannot do the search, it refuses.
+
+The refusal has one line for each review record, and each line names both heads:
+
+```text
+the live head is <live head>, not the examined head <head of the proof> of the review <reviewer>
+the live head is <live head>, and the review <reviewer> of <ordered head> has sent no proof
+```
+
+To continue, the lead sends the reviewer a `change` with the new head, or orders a new review.
+The reviewer then sends a proof for that head.
+
+### No present guard becomes weaker
+
+- The rule only adds a refusal. It is one more line in the present list of failed conditions, for GitHub, GitLab, and Forgejo.
+- No flag and no posture waives it: not `--attended-override`, `--allow-red`, `--allow-missing`, `--allow-no-pipeline`, or `yolo`.
+- The approval of the user, the holds, the away rules, the check of results, and `--expected-head` do not change.
+- The script adds no write to a forge.
+- For a task with a review record, the script also refuses `--update-branch` before the update, and it refuses `--auto`.
+  Each of them can merge a commit that no reviewer examined.
+- On a merge-queue base, the script names no `--auto` retry for such a task.
+
+### Limits of this rule
+
+- It does not read the verdict, so a proof with `fail` or `not-run` for the live head passes it.
+- It does not refuse a merge queue. Task G2 does that.
+- A session with the same user account can change or remove a review record.
+- A merge on the page of the forge does not use the script.
+- The script does not cancel an auto-merge that was on before the review.
+
 ## Private data in evidence
 
 A log or an image can contain a secret, a private path, or data of a tenant.
@@ -415,6 +476,9 @@ The project thus also has no build script.
 - The live test gives each commit to a real reviewer, with a contract that does not name the defect.
   The defect commit must give `fail` with a run that has a failed exit status and no changed file.
   The correct commit must give `pass`, because a reviewer that always reports a failure must not pass the test.
+- A reviewer can know the price without the program. The live test thus adds one line to the program, which prints a receipt for the price.
+  The line is new in each case. The test looks for the receipt in the log of the run, so a status or a price without that receipt does not pass.
+  The test does not find a reviewer that reads the program text, computes the receipt, and writes it by hand. That reviewer passes without a run of the program.
 
 ## Present reviewers and the step back
 
@@ -498,7 +562,7 @@ X6 to X9, X11, and X12 used a private prototype of the script and of the form ch
 
 Not tested:
 
-- A real reviewer session with this design.
+- A real reviewer session that loads the type folder. A session without it is in [the verification record](../verification/runtime-backends.md#proof-check-with-a-real-reviewer).
 - A run in the system limit or in the tenant limit.
 - A browser run, because the test computer has no Playwright command.
 - macOS, where the command for the sums has a different name. The script of task P2 selects the present one.

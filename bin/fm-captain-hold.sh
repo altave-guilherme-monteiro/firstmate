@@ -382,7 +382,19 @@ CAPTAIN_META_LOCK=
 CAPTAIN_META_LOCK_HELD=0
 CAPTAIN_CONTROL_LOCK=
 CAPTAIN_CONTROL_LOCK_HELD=0
+CAPTAIN_LIST_DIR=
+stop_lead_reads() {
+  local job
+  for job in $(jobs -p); do
+    kill -TERM -- "-$job" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+  rm -rf -- "$CAPTAIN_LIST_DIR" || true
+  CAPTAIN_LIST_DIR=
+}
+
 captain_hold_cleanup() {
+  [ -z "$CAPTAIN_LIST_DIR" ] || stop_lead_reads
   if [ "$CAPTAIN_META_LOCK_HELD" = 1 ]; then
     fm_lock_release "$CAPTAIN_META_LOCK" || true
     CAPTAIN_META_LOCK_HELD=0
@@ -1233,6 +1245,16 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
   printf '%s %s %s\n' "$id" "$how" "$origin_state"
 }
 
+origin_repository() {
+  local meta="$STATE/$1.meta" project
+  [ -n "$1" ] && [ -f "$meta" ] || return 0
+  [ "$(meta_value "$meta" kind)" != secondmate ] && [ -z "$(meta_value "$meta" home)" ] || return 0
+  project=$(meta_value "$meta" project)
+  project=${project%/}
+  [ ! -e "$project/.fm-secondmate-home" ] || return 0
+  printf '%s' "${project##*/}"
+}
+
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
@@ -1305,22 +1327,21 @@ command_hold() {
     [ -n "$title" ] || title=$spec_title
     [ -n "$title" ] || fail "--title is required to create task $id"
     validate_one_line title "$title"
-    if [ -z "$repo" ] && [ -n "$origin" ] && [ -f "$STATE/$origin.meta" ]; then
-      repo=$(meta_value "$STATE/$origin.meta" project)
-      repo=${repo%/}
-      repo=${repo##*/}
+    [ -n "$repo" ] || repo=$(origin_repository "$origin")
+    local repo_args=()
+    if [ -n "$repo" ]; then
+      validate_one_line repo "$repo"
+      repo_args=(--repo "$repo")
     fi
-    [ -n "$repo" ] || repo=firstmate
-    validate_one_line repo "$repo"
     [ -z "$origin" ] || body=$(printf 'Origin: %s' "$origin")
     # tasks-axi add never passes --due. Beads due.required would refuse this
     # create, and captain holds have no due semantics, so waive it for this
     # call only. --kind captain stays metadata; Beads native type is task.
     if [ -n "$body" ]; then
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" --body "$body" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} --body "$body" >/dev/null \
         || fail "could not create task $id"
     else
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} >/dev/null \
         || fail "could not create task $id"
     fi
   fi
@@ -2674,6 +2695,7 @@ HOLD_LIST_LIMIT=500
 DECISIONS_LIST_SCHEMA=fm-decisions.v2
 UNFILED_EXIT=3
 STALE_LEAD_LOG_SECONDS=21600
+LEAD_READS_AT_ONCE=4
 VETO_REASON_PREFIX='Vetoed by the user'
 ADOPT_NOTE_MAX=300
 
@@ -2887,6 +2909,7 @@ EOT
   for f in "$STATE"/*.status; do
     [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
+    ! unregistered_lead "$origin" "$DATA/secondmates.md" || continue
     while IFS=$'\t' read -r key verb note; do
       [ "$verb" = needs-decision ] && [ -n "$key" ] || continue
       list_has_line "$known" "$key" && continue
@@ -2906,9 +2929,50 @@ registered_lead_homes() {
   sed -n 's/^- \([A-Za-z0-9._-]*\) .*(home: \([^;)]*\);.*/\1\t\2/p' "$registry"
 }
 
+unregistered_lead() {  # <task-id> <registry>
+  [ -f "$2" ] && [ -r "$2" ] && [ "$(meta_value "$STATE/$1.meta" kind)" = secondmate ] \
+    && ! awk -v id="$1" '$1 == "-" && $2 == id { found = 1 } END { exit !found }' "$2"
+}
+
+read_lead_home() {  # <home> <output-file> [list-arg...]
+  local home=$1 out=$2
+  shift 2
+  [ -d "$home" ] || return 0
+  env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_HOME="$home" \
+    "$SCRIPT_DIR/fm-captain-hold.sh" list --json "$@" >"$out" 2>/dev/null || rm -f -- "$out"
+}
+
+read_lead_homes() {
+  local rows=$1 lead home index=0
+  shift
+  while IFS=$'\t' read -r lead home; do
+    [ -n "$lead" ] || continue
+    index=$((index + 1))
+    read_lead_home "$home" "$CAPTAIN_LIST_DIR/$index" "$@" </dev/null &
+    [ $((index % LEAD_READS_AT_ONCE)) -ne 0 ] || wait
+  done <<EOT
+$rows
+EOT
+  wait
+}
+
+read_lead_homes_until_a_stop() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  set -m
+  read_lead_homes "$@" </dev/null >/dev/null 2>&1 &
+  set +m
+  wait
+}
+
+complete_list_part() {  # <output-file>
+  jq -es 'length == 1 and (.[0] | has("items") and has("drift") and has("unread_homes"))' "$1" >/dev/null 2>&1
+}
+
 stale_lead_row() {
-  local lead=$1 items=$2 now=$3 log mtime
-  [ "$(printf '%s' "$items" | jq 'length')" -gt 0 ] || return 0
+  local lead=$1 now=$2 log mtime
+  [ "$(jq '.items | length')" -gt 0 ] || return 0
   log="$STATE/$lead.status"
   [ -f "$log" ] || return 0
   mtime=$(stat -c %Y "$log" 2>/dev/null || stat -f %m "$log" 2>/dev/null || echo "$now")
@@ -2930,7 +2994,7 @@ unreadable_home_part() {
 }
 
 command_list() {
-  local json=0 all=0 since='' now items drift homes parts part lead home now_epoch stale
+  local json=0 all=0 since='' now items drift homes parts part lead home now_epoch stale leads='' index=0
   local -a sub_since=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -2946,35 +3010,44 @@ command_list() {
   now=$(fm_hold_spec_now_iso)
   now_epoch=$(printf '"%s"' "$now" | jq 'fromdateiso8601')
   [ -z "$since" ] || sub_since=(--decided-since "$since")
+  if [ "$all" = 1 ]; then
+    CAPTAIN_LIST_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-captain-hold-list.XXXXXX") \
+      || fail "cannot stage the reads of the lead homes"
+    leads=$(registered_lead_homes)
+    read_lead_homes_until_a_stop "$leads" "${sub_since[@]+"${sub_since[@]}"}"
+  fi
   items=$(home_items_json "$now" "$since")
   drift=$(home_drift_rows "$items" "$now" | jq -sc '.')
-  parts=$(jq -nc --argjson items "$items" --argjson drift "$drift" '{items:$items, drift:$drift, unread_homes:[]}')
+  parts=$(printf '%s\n' "$items" "$drift" | jq -sc '{items:.[0], drift:.[1], unread_homes:[]}')
   if ! home_readable; then
-    parts=$(jq -nc --argjson acc "$parts" --argjson part "$(unreadable_home_part "$FM_HOME")" '
-      {items:$acc.items, drift:($acc.drift + $part.drift), unread_homes:$part.unread_homes}')
+    parts=$(printf '%s\n' "$parts" "$(unreadable_home_part "$FM_HOME")" | jq -sc '
+      . as [$acc, $part]
+      | {items:$acc.items, drift:($acc.drift + $part.drift), unread_homes:$part.unread_homes}')
   fi
   homes=$(jq -nc --arg home "$FM_HOME" '[{id:"main", home:$home}]')
   if [ "$all" = 1 ]; then
     while IFS=$'\t' read -r lead home; do
       [ -n "$lead" ] || continue
-      part=''
-      if [ -d "$home" ]; then
-        homes=$(jq -nc --argjson homes "$homes" --arg lead "$lead" --arg home "$home" '$homes + [{id:$lead, home:$home}]')
-        part=$(env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_HOME="$home" \
-          "$SCRIPT_DIR/fm-captain-hold.sh" list --json "${sub_since[@]+"${sub_since[@]}"}" 2>/dev/null) || part=''
+      index=$((index + 1))
+      [ ! -d "$home" ] || homes=$(printf '%s' "$homes" | jq -c --arg lead "$lead" --arg home "$home" '. + [{id:$lead, home:$home}]')
+      if complete_list_part "$CAPTAIN_LIST_DIR/$index"; then
+        part=$(cat "$CAPTAIN_LIST_DIR/$index")
+      else
+        part=$(unreadable_home_part "$home")
       fi
-      [ -n "$part" ] || part=$(unreadable_home_part "$home")
-      stale=$(stale_lead_row "$lead" "$(printf '%s' "$part" | jq -c '.items')" "$now_epoch")
-      parts=$(jq -nc --argjson acc "$parts" --argjson part "$part" --argjson stale "${stale:-null}" --arg lead "$lead" --arg home "$home" '
-        {items:($acc.items + $part.items),
-         drift:($acc.drift + $part.drift + (if $stale == null then [] else [$stale] end)),
-         unread_homes:($acc.unread_homes + [$part.unread_homes[] | {id:$lead, home:$home}])}')
+      stale=$(printf '%s' "$part" | stale_lead_row "$lead" "$now_epoch")
+      parts=$(printf '%s\n' "$parts" "$part" "${stale:-null}" | jq -sc --arg lead "$lead" --arg home "$home" '
+        . as [$acc, $part, $stale]
+        | {items:($acc.items + $part.items),
+           drift:($acc.drift + $part.drift + (if $stale == null then [] else [$stale] end)),
+           unread_homes:($acc.unread_homes + [$part.unread_homes[] | {id:$lead, home:$home}])}')
     done <<EOT
-$(registered_lead_homes)
+$leads
 EOT
   fi
-  jq -nc --arg schema "$DECISIONS_LIST_SCHEMA" --arg now "$now" --argjson homes "$homes" --argjson parts "$parts" '
-    {schema:$schema, generated_at:$now, homes:$homes, unread_homes:$parts.unread_homes, items:$parts.items, drift:$parts.drift}'
+  printf '%s\n' "$homes" "$parts" | jq -sc --arg schema "$DECISIONS_LIST_SCHEMA" --arg now "$now" '
+    . as [$homes, $parts]
+    | {schema:$schema, generated_at:$now, homes:$homes, unread_homes:$parts.unread_homes, items:$parts.items, drift:$parts.drift}'
 }
 
 command_due() {

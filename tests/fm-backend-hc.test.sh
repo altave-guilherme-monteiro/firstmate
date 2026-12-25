@@ -589,6 +589,7 @@ test_a_suspended_lead_is_reported_once_for_each_suspension() {
   assert_equals 1 "$(suspension_reports)" "one suspension gives one report"
   write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" 2.1.312 claude "$SHELL_PID"
   watch_tick
+  sleep 1.1
   write_terminal "$D" t2 live "fm-$id" "$(hometag_of)" bash bash "$SHELL_PID"
   watch_tick
   stop_terminal_shell
@@ -597,7 +598,7 @@ test_a_suspended_lead_is_reported_once_for_each_suspension() {
   pass "hc: a suspended lead is reported one time for each suspension and left alone"
 }
 
-start_terminal_shell() {  # <suspended-agent:0|1> -> sets SHELL_PID, JOB_PIDS, PTY_PID
+start_terminal_shell() {
   local standin tries=50
   standin=$(fm_agent_standin "$D/standin") || return 1
   mkdir -p "$D/bin"

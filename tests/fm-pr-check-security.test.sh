@@ -881,9 +881,6 @@ test_a_contract_needs_a_result_before_registration() {
   pass "fm-pr-check registers a PR of a task with a contract only with a valid result"
 }
 
-# A direct-PR worker pushes from its own copy: the forge still reports the
-# head pushed when the PR opened, but a later fix committed only in the copy
-# is the named head, so registration is refused.
 test_direct_pr_unpushed_commit_refuses_registration() {
   local dir pushed later
   dir=$(make_case direct-pr-unpushed)

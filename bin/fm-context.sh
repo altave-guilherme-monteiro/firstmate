@@ -11,6 +11,11 @@ CONFIG_FILE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/context-store"
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
+AGENT_NAME=${FM_TASK_INBOX:-main-home}
+AGENT_NAME=${AGENT_NAME##*/}
+AGENT_NAME=${AGENT_NAME%.inbox}
+export GIT_AUTHOR_NAME=$AGENT_NAME
+
 STATES='next|doing|waiting|proof|done|dropped'
 TOP_FOLDERS='work|personal|kpi'
 KEY_PATTERN="^($TOP_FOLDERS)(/[A-Za-z0-9_][A-Za-z0-9._-]*)+\$"
@@ -21,6 +26,8 @@ CLAIM_TENANTS='work|personal'
 CLAIM_KEY_PATTERN="^($CLAIM_TENANTS)/claims/"
 OLD_KEY_PATTERN="^($CLAIM_TENANTS)/(facts|decisions)/"
 SHORT_CLAIM_PATTERN="^($CLAIM_TENANTS)/[0-9a-f]{8}\$"
+NO_FOLDER_STATUS=3
+NO_STORE_STATUS=1
 
 usage() {
   cat <<'USAGE'
@@ -78,6 +85,12 @@ Usage:
       Print the current claims of all subjects with the most words of the
       question. The limit is 500 tokens without a value. replaced=yes also
       prints replaced claims and hidden unverified claims.
+  fm-context.sh search <work|personal> <text>
+      Print at most six keys of the folder of the tenant: the notes and current
+      claims with the most words of the text, then by key. A note counts the
+      words of four or more letters or digits, also inside a longer word, but
+      not in a line that get masks. A claim matches as in find, and only in the tenant of scope=. Exit 3 when
+      there is no store or no folder of the tenant.
   fm-context.sh brief <tenant>/<subject> [limit=<tokens>]
       Print one line for each current claim of the subject, the disputed
       claims first. The limit is 1500 tokens without a value, at one token for
@@ -98,6 +111,9 @@ Rules:
   list prints claims only of the tenant that the scope= line names.
   A write is refused while a file below claims/ of that tenant has a change
   without a commit. A write first repairs an earlier interrupted claim write.
+  The author name of each commit is the agent: the name of its FM_TASK_INBOX,
+  or main-home without one. get and brief add one line with the time, the agent
+  and the key to reads.log in the Git folder of the store.
 
 Claims (docs/architecture/knowledge-base.md owns the form and the level):
   A claim is in <tenant>/claims/<subject>/<id>.md. <tenant> is work or
@@ -118,9 +134,12 @@ Claims (docs/architecture/knowledge-base.md owns the form and the level):
 Config, private and local, in $FM_HOME/config/context-store (or below
 FM_CONFIG_OVERRIDE). Blank lines and "#" lines are ignored:
   path=<absolute path of the store repository>
+  path.work=<absolute path>      the store of one tenant; a command that names
+  path.personal=<absolute path>  that tenant uses it in place of path=
   scope=<work|personal|kpi>    necessary for set and each claim command
 
-Exit status: 0 success, 1 refusal or defects, 2 incorrect usage.
+Exit status: 0 success, 1 refusal or defects, 2 incorrect usage, 3 search has
+no store or no folder of the tenant.
 USAGE
 }
 
@@ -129,25 +148,36 @@ die() {
   exit 1
 }
 
+die_hidden() {
+  die "$2; the $1 is not shown"
+}
+
+no_store() {
+  printf 'fm-context: %s\n' "$*" >&2
+  exit "$NO_STORE_STATUS"
+}
+
 usage_error() {
   usage >&2
   exit 2
 }
 
 load_config() {
-  local line top
+  local tenant=${1:-} line top own=""
   STORE=""
   SCOPE=""
-  [ -f "$CONFIG_FILE" ] || die "no store is configured: $CONFIG_FILE does not exist"
+  [ -f "$CONFIG_FILE" ] || no_store "no store is configured: $CONFIG_FILE does not exist"
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       ''|'#'*) ;;
       path=*) STORE=${line#path=} ;;
+      path.work=*|path.personal=*) [ "${line%%=*}" != "path.$tenant" ] || own=${line#*=} ;;
       scope=*) SCOPE=${line#scope=} ;;
       *) die "unknown line in $CONFIG_FILE: $line" ;;
     esac
   done < "$CONFIG_FILE"
-  [ -n "$STORE" ] || die "no path= line in $CONFIG_FILE"
+  [ -z "$own" ] || STORE=$own
+  [ -n "$STORE" ] || no_store "no path= line in $CONFIG_FILE"
   case "$STORE" in /*) ;; *) die "the store path must be absolute: $STORE" ;; esac
   [ -d "$STORE" ] || die "the store path is not a directory: $STORE"
   STORE=$(cd "$STORE" && pwd -P) || die "cannot open the store"
@@ -163,7 +193,7 @@ refuse_links() {
   local rest=$1 walked=$STORE
   while [ -n "$rest" ]; do
     walked="$walked/${rest%%/*}"
-    [ ! -L "$walked" ] || die "symbolic link in the store path: ${walked#"$STORE/"}"
+    [ ! -L "$walked" ] || die_hidden key "symbolic link in the store path"
     case "$rest" in
       */*) rest=${rest#*/} ;;
       *) rest="" ;;
@@ -172,10 +202,10 @@ refuse_links() {
 }
 
 resolve_note() {
-  valid_key "$1" || die "invalid key: $1"
+  valid_key "$1" || die_hidden key "invalid key"
   refuse_links "$1.md"
   NOTE_FILE="$STORE/$1.md"
-  [ ! -e "$NOTE_FILE" ] || [ -f "$NOTE_FILE" ] || die "the key is not a note: $1"
+  [ ! -e "$NOTE_FILE" ] || [ -f "$NOTE_FILE" ] || die_hidden key "the key is not a note"
 }
 
 has_front_matter() {
@@ -191,17 +221,23 @@ claims() {
 
 require_claim_tenant() {
   [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || die "a claim needs scope=work or scope=personal in $CONFIG_FILE"
-  [ "$1" = "$SCOPE" ] || die "the tenant is outside the scope '$SCOPE' of this home: $1"
+  [ "$1" = "$SCOPE" ] || die_hidden tenant "the tenant is outside the scope '$SCOPE' of this home"
 }
 
 is_claim_reference() {
   [[ $1 =~ $CLAIM_KEY_PATTERN ]] || { [[ $1 =~ $SHORT_CLAIM_PATTERN ]] && [ ! -e "$STORE/$1.md" ]; }
 }
 
+record_read() {
+  local git_dir
+  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir) || return 0
+  { printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$AGENT_NAME" "$1" >> "$git_dir/reads.log"; } 2>/dev/null || return 0
+}
+
 cmd_get() {
   local key level="" found
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
-  load_config
+  load_config "${1%%/*}"
   key=$1
   if is_claim_reference "$key"; then
     require_claim_tenant "${key%%/*}"
@@ -213,7 +249,8 @@ cmd_get() {
   if [ ! -f "$NOTE_FILE" ] && [[ $key =~ $OLD_KEY_PATTERN ]] && [ "${key%%/*}" = "$SCOPE" ]; then
     claims moved "$STORE" "$key" || exit 1
   fi
-  [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
+  [ -f "$NOTE_FILE" ] || die_hidden key "no note for the key"
+  record_read "$key"
   local text show=(cat --)
   [[ ! $key =~ $OLD_KEY_PATTERN ]] || show=(claims mask)
   if [ "$#" -eq 1 ]; then
@@ -221,7 +258,7 @@ cmd_get() {
     "${show[@]}" "$NOTE_FILE"
     return
   fi
-  [[ $2 =~ $FIELD_PATTERN ]] || die "invalid field name: $2"
+  [[ $2 =~ $FIELD_PATTERN ]] || die_hidden "field name" "invalid field name"
   text=$("${show[@]}" "$NOTE_FILE") || exit 1
   awk -v name="$2" '
     NR == 1 { if ($0 != "---") exit; next }
@@ -234,13 +271,13 @@ cmd_get() {
       exit
     }
     END { exit !found }
-  ' <<<"$text" || die "no field '$2' in $key"
+  ' <<<"$text" || die_hidden "field name" "no field with this name in the note"
 }
 
 require_scope() {
   [[ $SCOPE =~ ^($TOP_FOLDERS)$ ]] \
     || die "a write needs scope=work, scope=personal or scope=kpi in $CONFIG_FILE"
-  [ "${1%%/*}" = "$SCOPE" ] || die "the key is outside the scope '$SCOPE' of this home: $1"
+  [ "${1%%/*}" = "$SCOPE" ] || die_hidden key "the key is outside the scope '$SCOPE' of this home"
 }
 
 require_valid_pairs() {
@@ -249,13 +286,13 @@ require_valid_pairs() {
     case "$pair" in
       *$'\n'*|*$'\r'*) die "each value must be a single line" ;;
       *=*) ;;
-      *) die "invalid field, expected <field>=<value>: $pair" ;;
+      *) die_hidden argument "invalid field, expected <field>=<value>" ;;
     esac
     name=${pair%%=*}
     value=${pair#*=}
-    [[ $name =~ $FIELD_PATTERN ]] || die "invalid field name: $name"
+    [[ $name =~ $FIELD_PATTERN ]] || die_hidden "field name" "invalid field name"
     case "$name" in
-      state) [[ $value =~ ^($STATES)$ ]] || die "state must be one of ${STATES//|/, }: '$value'" ;;
+      state) [[ $value =~ ^($STATES)$ ]] || die_hidden value "state must be one of ${STATES//|/, }" ;;
       source) source_value=$value ;;
     esac
   done
@@ -302,8 +339,8 @@ current_note() {
 }
 
 commit_note() {
-  git -C "$STORE" add -- "$1.md" \
-    && git -C "$STORE" commit -q --allow-empty -m "set $1" -- "$1.md"
+  git -C "$STORE" add -- "$1.md" >/dev/null 2>&1 \
+    && git -C "$STORE" commit -q --allow-empty -m "set $1" -- "$1.md" >/dev/null 2>&1
 }
 
 restore_note() {
@@ -312,7 +349,7 @@ restore_note() {
   else
     rm -f -- "$NOTE_FILE"
   fi
-  git -C "$STORE" reset -q -- "$1.md"
+  git -C "$STORE" reset -q -- "$1.md" >/dev/null 2>&1
 }
 
 release_write() {
@@ -323,13 +360,13 @@ release_write() {
 require_committed_claims() {
   local changed
   [[ $SCOPE =~ ^($CLAIM_TENANTS)$ ]] || return 0
-  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*') \
+  changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*' 2>/dev/null) \
     || die "cannot read the store repository"
-  [ -z "$changed" ] || die "a claim changed without this script; commit or revert it: $changed"
+  [ -z "$changed" ] || die "a claim changed without this script; commit or revert the change in $SCOPE/claims"
 }
 
 lock_store() {
-  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir) || die "cannot read the store repository"
+  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir 2>/dev/null) || die "cannot read the store repository"
   LOCK_DIR="$git_dir/fm-context.lock"
   PAIRS_FILE=""
   NEW_FILE=""
@@ -345,27 +382,27 @@ cmd_set() {
   [ "$#" -ge 1 ] || usage_error
   key=$1
   shift
-  load_config
+  load_config "${key%%/*}"
   resolve_note "$key"
   require_scope "$key"
-  [[ ! $key =~ $CLAIM_KEY_PATTERN ]] || die "set does not write below claims/; use add: $key"
-  [[ ! $key =~ $OLD_KEY_PATTERN ]] || die "set does not write facts/ or decisions/; use add: $key"
+  [[ ! $key =~ $CLAIM_KEY_PATTERN ]] || die_hidden key "set does not write below claims/; use add"
+  [[ ! $key =~ $OLD_KEY_PATTERN ]] || die_hidden key "set does not write facts/ or decisions/; use add"
   require_valid_pairs "$@"
   lock_store
 
   resolve_note "$key"
   [ ! -f "$NOTE_FILE" ] || has_front_matter "$NOTE_FILE" \
-    || die "no front matter in $key; correct the note first"
-  mkdir -p -- "${NOTE_FILE%/*}" || die "cannot create the folder of $key"
+    || die_hidden key "no front matter in the note; correct the note first"
+  mkdir -p -- "${NOTE_FILE%/*}" 2>/dev/null || die_hidden key "cannot create the folder of the note"
   PAIRS_FILE=$(mktemp "$git_dir/fm-context.XXXXXX") || die "cannot create a temporary file"
-  NEW_FILE=$(mktemp "$NOTE_FILE.tmp.XXXXXX") || die "cannot create a temporary file"
+  NEW_FILE=$(mktemp "$NOTE_FILE.tmp.XXXXXX" 2>/dev/null) || die "cannot create a temporary file"
   if [ -f "$NOTE_FILE" ]; then
     BACKUP_FILE=$(mktemp "$git_dir/fm-context.XXXXXX") || die "cannot create a temporary file"
-    cp -p -- "$NOTE_FILE" "$BACKUP_FILE" || die "cannot save the old note"
+    cp -p -- "$NOTE_FILE" "$BACKUP_FILE" 2>/dev/null || die "cannot save the old note"
   fi
   printf '%s\n' "$@" > "$PAIRS_FILE" || die "cannot write the note"
   current_note | merge_fields "$PAIRS_FILE" > "$NEW_FILE" || die "cannot write the note"
-  _fm_atomic_replace "$NEW_FILE" "$NOTE_FILE" || die "cannot write the note"
+  _fm_atomic_replace "$NEW_FILE" "$NOTE_FILE" 2>/dev/null || die "cannot write the note"
   if ! commit_note "$key"; then
     restore_note "$key"
     die "the commit failed; the store did not change"
@@ -378,7 +415,7 @@ cmd_add() {
   tenant=${1%%/*}
   subject=${1#*/}
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   lock_store
   claims add "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$subject" "$@"
@@ -389,7 +426,7 @@ cmd_change() {
   shift
   [ "$#" -ge 1 ] && [[ $1 == */* ]] || usage_error
   tenant=${1%%/*}
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   lock_store
   claims "$verb" "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
@@ -401,9 +438,10 @@ cmd_brief() {
   tenant=${1%%/*}
   subject=${1#*/}
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
-  claims brief "$STORE" "$tenant" "$subject" "$@"
+  claims brief "$STORE" "$tenant" "$subject" "$@" || return
+  record_read "$tenant/$subject"
 }
 
 cmd_find() {
@@ -411,9 +449,22 @@ cmd_find() {
   [ "$#" -ge 2 ] || usage_error
   tenant=$1
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   claims find "$STORE" "$tenant" "$@"
+}
+
+cmd_search() {
+  local tenant with_claims=no
+  [ "$#" -eq 2 ] || usage_error
+  tenant=$1
+  NO_STORE_STATUS=$NO_FOLDER_STATUS
+  load_config "$tenant"
+  [[ $tenant =~ ^($CLAIM_TENANTS)$ ]] || exit "$NO_FOLDER_STATUS"
+  refuse_links "$tenant"
+  [ -d "$STORE/$tenant" ] || exit "$NO_FOLDER_STATUS"
+  [ "$tenant" != "$SCOPE" ] || with_claims=yes
+  claims search "$STORE" "$tenant" "$with_claims" "$2"
 }
 
 cmd_import() {
@@ -421,7 +472,7 @@ cmd_import() {
   [ "$#" -ge 2 ] && [ "$#" -le 3 ] || usage_error
   tenant=$1
   shift
-  load_config
+  load_config "$tenant"
   require_claim_tenant "$tenant"
   lock_store
   claims import "$STORE" "$git_dir" "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$tenant" "$@"
@@ -430,13 +481,13 @@ cmd_import() {
 cmd_move() {
   local key git_dir
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
-  load_config
+  load_config "${1%%/*}"
   key=$1
-  [[ $key =~ $OLD_KEY_PATTERN ]] || die "move takes a note below facts/ or decisions/: $key"
+  [[ $key =~ $OLD_KEY_PATTERN ]] || die_hidden key "move takes a note below facts/ or decisions/"
   require_claim_tenant "${key%%/*}"
   [ "$#" -eq 1 ] || lock_store
   resolve_note "$key"
-  [ -f "$NOTE_FILE" ] || die "no note for the key: $key"
+  [ -f "$NOTE_FILE" ] || die_hidden key "no note for the key"
   if [ "$#" -eq 1 ]; then
     claims pieces "$STORE" "$key"
     return
@@ -446,7 +497,7 @@ cmd_move() {
 
 cmd_review() {
   [ "$#" -eq 1 ] || usage_error
-  load_config
+  load_config "$1"
   require_claim_tenant "$1"
   claims review "$STORE" "$1"
 }
@@ -455,9 +506,9 @@ cmd_list() {
   local folder
   [ "$#" -le 1 ] || usage_error
   folder=${1:-}
-  load_config
+  load_config "${folder%%/*}"
   if [ -n "$folder" ]; then
-    [[ $folder =~ $FOLDER_PATTERN ]] || die "invalid key: $folder"
+    [[ $folder =~ $FOLDER_PATTERN ]] || die_hidden key "invalid key"
     refuse_links "$folder"
     [ -d "$STORE/$folder" ] || return 0
   fi
@@ -534,8 +585,14 @@ cmd_check() {
 }
 
 case "${1:-}" in
+  move) claims clean "${@:3}" || exit 1 ;;
+  search) claims clean "${@:2:1}" || exit 1 ;;
+  get|set|add|confirm|contradict|replace|brief|find|review|import|list) claims clean "${@:2}" || exit 1 ;;
+esac
+
+case "${1:-}" in
   confirm|contradict|replace) cmd_change "$@" ;;
-  get|set|add|brief|find|review|import|move|list|check)
+  get|set|add|brief|find|search|review|import|move|list|check)
     verb=$1
     shift
     "cmd_$verb" "$@"

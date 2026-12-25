@@ -103,7 +103,8 @@ C3 and the personal test path do not wait for that consent.
 | D3 | Tracked | C1, only for K5 to K9 | Add the contract schema, the message script, and `contract-check`. [`worker-contract.md`](worker-contract.md) owns the design and the split. | A worker cannot stop without a valid message |
 | D4 | Tracked | D3 | Add type folders and a start that loads only the selected skills, tools, and hooks. [`worker-types.md`](worker-types.md) owns the design and the split. | A real session shows only the permitted skills and refuses a forbidden write |
 | D5 | Tracked | D4 | Add `skill-gate`, and use it for Ponytail and `product-design`. | A real session is refused before the skill opens and at the end without a review |
-| D7 | Tracked | D5 | Add `slide-check` and the images-only review, and give the presenter the gate value `first=dataviz`. [`slide-check.md`](slide-check.md) owns the design and the split, and [`0011`](../decisions/0011-slide-check.md) owns the reasons. | The check finds each defect in a prepared deck |
+| D6 | Private | D5 | Compare decks that are made with and without a private presentation skill. Closed on 2026-12-23: the skill is not installed. | The user selected the deck without the skill in two blind comparisons |
+| D7 | Tracked | D6 | Add `slide-check` and the images-only review. [`slide-check.md`](slide-check.md) owns the design and the split, and [`0011`](../decisions/0011-slide-check.md) owns the reasons. | The check finds each defect in a prepared deck |
 | D8 | Tracked | D1, D4 | Add the start check for tenant, login, tools, memory search, and capacity. [`start-check.md`](start-check.md) owns the design and the split, and [`0008`](../decisions/0008-start-check.md) owns the reasons. | One test for each refusal, and one permitted start |
 | D9 | Tracked | D8 | Start one worker on another machine, with the ordered list. | The same task runs on two machines, and the record gives the reason for each choice |
 | D10 | Tracked | D4 | Add the reviewer type and `proof-check`. [`proof-check.md`](proof-check.md) owns the design and the split. | A review without evidence is refused, and a prepared defect is found by a run |
@@ -119,7 +120,7 @@ These changes are not part of the PR that adds this plan.
 |---|---|---|---|---|
 | D14 | Tracked | D5, D10, D12 | Remove no-mistakes as the default delivery path from `AGENTS.md`, the scripts, and the brief additions. The new default is `direct-PR` with `commit-check`, a security scan, and reviewer proof. [`delivery-path.md`](delivery-path.md) owns the design and the split, and [`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns the reasons. | An unregistered project gets `direct-PR`, and existing runs are complete |
 | D15 | Private | D14 | Change the delivery setting of each registered project. | The registry has no project with the old path |
-| D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. | A start without an item is refused, and a start without a card is permitted |
+| D16 | Tracked | C6 | Replace "no card, no work" with "no item, no work" in `AGENTS.md` and `bin/fm-spawn.sh`. [`item-rule.md`](item-rule.md) owns the design and the split. | A start without an item is refused, and a start without a card is permitted |
 | D17 | Private | D16 | The user approves the related changes in the private user rules. | The private rules and the tracked rules agree |
 
 ## E. Quality review surface

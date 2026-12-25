@@ -188,6 +188,18 @@ test_failed_commit_leaves_the_store_unchanged() {
   pass "a write without a commit changes nothing"
 }
 
+test_records_the_agent_of_each_change_and_read() {
+  new_world agent
+  FM_TASK_INBOX=/any/state/sample-worker.inbox context set "$NOTE" source=test >/dev/null || fail "set must pass"
+  FM_TASK_INBOX=/any/state/sample-worker.inbox context get "$NOTE" >/dev/null || fail "get must pass"
+  env -u FM_TASK_INBOX FM_HOME="$HOME_DIR" bash "$CONTEXT" get "$NOTE" >/dev/null || fail "get without an agent must pass"
+  [ "$(git -C "$STORE" log -1 --format=%an)" = sample-worker ] || fail "the author must be the agent"
+  [ "$(cut -f 2,3 "$STORE/.git/reads.log")" = "sample-worker	$NOTE
+main-home	$NOTE" ] || fail "reads.log must name the agent and the key of each read"
+  [ -z "$(git -C "$STORE" status --porcelain)" ] || fail "a read must not change the store"
+  pass "each change and read has its agent"
+}
+
 test_list() {
   local out
   new_world listing
@@ -258,13 +270,132 @@ test_parallel_writes_lose_no_data() {
   pass "parallel writes lose no data"
 }
 
+new_note() {
+  context set "$1" source=seed "title=$2" >/dev/null || fail "seed $1"
+}
+
+test_search_gives_the_six_best_keys() {
+  local out again expected
+  new_world search
+  new_note work/items/alpha 'package schemas of the build'
+  new_note work/facts-note/lock-schemas 'nothing else'
+  new_note work/items/b 'the package'
+  new_note work/items/c 'the package'
+  new_note work/items/d 'the package'
+  new_note work/items/e 'the package'
+  new_note work/items/f 'the package'
+  new_note work/items/other 'the lock of a job'
+  out=$(context search work 'Pack the SCHEMAS of job build.') || fail "search failed"
+  expected=$'work/items/alpha\nwork/facts-note/lock-schemas\nwork/items/b\nwork/items/c\nwork/items/d\nwork/items/e'
+  [ "$out" = "$expected" ] || fail "search must order by word count, then by key: $out"
+  again=$(context search work 'Pack the SCHEMAS of job build.') || fail "second search failed"
+  [ "$out" = "$again" ] || fail "two runs must give the same keys: $again"
+  out=$(context search work 'absent words only') || fail "a search without a result must succeed"
+  [ -z "$out" ] || fail "no note has these words: $out"
+  pass "search gives the six best keys"
+}
+
+test_search_has_its_own_status_without_a_folder() {
+  local out rc name
+  new_world search-absent
+  mkdir -p "$STORE/kpi"
+  for name in personal kpi; do
+    out=$(context search "$name" packer 2>&1)
+    rc=$?
+    expect_code 3 "$rc" "search of $name"
+  done
+  mkdir -p "$STORE/work/items" "$STORE/personal"
+  new_note work/items/shared 'the packer'
+  ln -s ../work "$STORE/personal/items"
+  out=$(context search personal packer) || fail "search of a folder with a link failed"
+  [ -z "$out" ] || fail "a link to the other folder must give no key: $out"
+  pass "search has its own status without a folder of the tenant, and follows no link"
+}
+
+test_search_reads_the_store_of_the_tenant() {
+  local out rc work_store
+  new_world two-stores
+  work_store=$STORE
+  new_note work/items/w 'the packer'
+  STORE="$WORLD/personal-store"
+  git init -q -b main "$STORE"
+  git -C "$STORE" commit -q --allow-empty -m init
+  configure "path=$STORE" scope=personal
+  new_note personal/items/p 'the packer'
+  configure "path.work=$work_store" "path.personal=$STORE" scope=work
+  out=$(context search work packer) || fail "work search failed"
+  [ "$out" = work/items/w ] || fail "work search must read the work store: $out"
+  out=$(context search personal packer) || fail "personal search failed"
+  [ "$out" = personal/items/p ] || fail "personal search must read the personal store: $out"
+  context get personal/items/p title >/dev/null || fail "get must read the personal store"
+  configure "path.work=$work_store" scope=work
+  out=$(context search personal packer 2>&1)
+  rc=$?
+  expect_code 3 "$rc" "a tenant without a store line"
+  pass "each tenant has its own store line"
+}
+
+test_search_gives_claims_as_find_does() {
+  local out old new
+  new_world search-claims personal
+  context set personal/subjects/build-tools title='Build tools' source=user || fail "cannot make the subject"
+  old=$(context add personal/build-tools kind=fact claim='The demo packer uses version four.' how=told origin=user) \
+    || fail "cannot add the claim"
+  old=$(printf '%s\n' "$old" | grep -o 'personal/[0-9a-f]\{8\}' | head -n 1)
+  old="personal/claims/build-tools/${old##*/}"
+  out=$(context search personal packer) || fail "search failed"
+  [ "$out" = "$old" ] || fail "search must give the current claim: $out"
+  context replace "personal/${old##*/}" claim='The demo packer uses version five.' how=told origin=user >/dev/null \
+    || fail "cannot replace the claim"
+  out=$(context search personal packer) || fail "search after replace failed"
+  [ "$out" != "$old" ] || fail "search must leave out the replaced claim: $out"
+  new=$out
+  [ "${new%/*}" = personal/claims/build-tools ] || fail "search must give the successor: $new"
+  configure "path=$STORE" scope=work
+  out=$(context search personal packer) || fail "search of the other tenant failed"
+  [ -z "$out" ] || fail "a claim of a tenant outside scope= must give no key: $out"
+  pass "search gives current claims, and only of the tenant of scope="
+}
+
+test_search_without_a_store_file_has_its_own_status() {
+  local out rc
+  new_world search-unconfigured
+  rm "$HOME_DIR/config/context-store"
+  out=$(context search work packer 2>&1)
+  rc=$?
+  expect_code 3 "$rc" "search without a store file"
+  assert_contains "$out" "config/context-store" "the message names the file"
+  pass "search without a store file has its own status"
+}
+
+test_search_counts_no_word_of_a_hidden_line() {
+  local out value
+  new_world search-hidden
+  value=$(printf 'kq%05dzm77' "$RANDOM")
+  mkdir -p "$STORE/work/facts"
+  printf '%s\n' --- 'source: seed' --- 'the giraffe' "zebraword password: $value" > "$STORE/work/facts/old.md"
+  assert_contains "$(context get work/facts/old)" "possible secret" "get must mask the line"
+  out=$(context search work giraffe) || fail "search failed"
+  [ "$out" = work/facts/old ] || fail "a shown line must count: $out"
+  out=$(context search work zebraword) || fail "search failed"
+  [ -z "$out" ] || fail "a hidden line must count no word: $out"
+  pass "search counts no word of a line that get masks"
+}
+
 fm_test_run \
+  test_search_without_a_store_file_has_its_own_status \
+  test_search_counts_no_word_of_a_hidden_line \
+  test_search_gives_the_six_best_keys \
+  test_search_has_its_own_status_without_a_folder \
+  test_search_reads_the_store_of_the_tenant \
+  test_search_gives_claims_as_find_does \
   test_store_path_must_be_known \
   test_set_and_get \
   test_refuses_incorrect_state_and_missing_source \
   test_refuses_another_tenant \
   test_refuses_keys_that_leave_the_store \
   test_failed_commit_leaves_the_store_unchanged \
+  test_records_the_agent_of_each_change_and_read \
   test_list \
   test_check_reports_each_defect \
   test_parallel_writes_lose_no_data

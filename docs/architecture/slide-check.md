@@ -1,10 +1,10 @@
 # `slide-check` and the images-only review
 
-Status: proposed on 2026-12-23. Each part is planned, and nothing in this document is active.
+Status: proposed on 2026-12-23. The script and the instructions are built (S1, S2 and S3). S5 is planned.
 This document is the design of task D7 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 [`agent-hierarchy.md`](agent-hierarchy.md#presentations) owns the ten rules, and this design changes none of them.
 [`proof-check.md`](proof-check.md) owns the evidence and the message of a review.
-[`worker-types.md`](worker-types.md) owns the type folder and the refusal of a start.
+[`worker-types.md`](worker-types.md) owns the type folder.
 [`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons for the choices.
 
 ## Summary
@@ -13,6 +13,7 @@ This document is the design of task D7 in [`agent-hierarchy-build-plan.md`](agen
 - The lead runs it before each review. It is not a hook.
 - The reviewer is the present type `reviewer`, with the evidence rules of D10.
 - `skill-gate` refuses an edit of the deck before `dataviz` opens. No start is refused for a missing skill.
+- A deck does not pass without the slide check.
 
 ```mermaid
 flowchart TD
@@ -142,7 +143,7 @@ The first run found 16 of 18 and gave 2 false reports.
 The two missed ones were errors of the invented deck, and the two false ones were an error of the prototype.
 The decks and the prototype have the same author, so real decks can give more errors.
 
-The design differs from the prototype in these points, and **none of them is tested in a browser**:
+The script differs from the prototype in these points, and `tests/fm-slide-check.test.sh` has the cases for them:
 
 - The policy and the program come first. The prototype put them after `<head>`, so a script before `<head>` could write a false report.
 - The deck form refuses paths outside the folder, repeated animation without CSS, and embedded pages.
@@ -182,10 +183,10 @@ A lead can make images with a different program, and only its instructions forbi
 | During the work | Presenter | The three sample slides, then the full deck | The presenter corrects it. |
 | Before each review | Lead | The full deck at the delivered commit | The lead sends a `fix-list`, and no review starts. |
 
-Only the last run opens the way to the review.
+A deck does not pass without the slide check: only the last run opens the way to the review.
 A defect that the check finds is not one of the two returns.
 
-Planned call:
+Call:
 
 ```sh
 bin/fm-slide-check.sh <deck.html> [--images <new folder>]
@@ -282,7 +283,7 @@ bin/fm-proof.sh run bread-deck-review-1 images-1 -- sh -c 'cp "$0"/*.png "$FM_PR
 ```
 
 The result is the present message `proof`.
-A test with the scripts of [PR 54](https://github.com/guilherme-r-monteiro/firstmate/pull/54), which is not merged, gave these results:
+A test with the scripts of [PR 54](https://github.com/guilherme-r-monteiro/firstmate/pull/54) gave these results:
 
 - Accepted: a `fail` that names the run, a `pass` with both sets of images, and `not-run` without images.
 - Refused: the evidence "the images look good", a `pass` without a `sketch`, and a `sketch` equal to a slide.
@@ -304,27 +305,26 @@ After the verdict `pass`, the user still accepts the deck.
 
 | Need | Present mechanism | State |
 |---|---|---|
-| No edit of the deck before `dataviz` opens | `first=dataviz` in `bin/fm-skill-gate.sh` | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), not merged. Its form check accepts this value. |
+| No edit of the deck before `dataviz` opens | `first=dataviz` in `bin/fm-skill-gate.sh` | Built. The presenter has this value. |
+| A deck does not pass without the slide check | The lead runs `bin/fm-slide-check.sh` before each review | Built. The instructions of the lead name the run. No program refuses a review without it. |
 | A check at the end | None | Not necessary. The run of the lead replaces it. |
 
-In PR 36, the gate only reports a missing skill at the start.
-No start is refused for a missing skill, because no presentation skill is installed.
+The gate only reports a missing skill at the start, and no start is refused for it.
 The gate applies only to a Claude worker with a ship task.
 
 ## Build tasks
 
-All tasks are planned.
+S1, S2 and S3 are built. S5 is planned.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|
 | S1 | - | `bin/fm-slide-check.sh`, `bin/fm-slide-measure.js`, `tests/fm-slide-check.test.sh`, `tests/fixtures/slide-deck/`, `bin/fm-test-run.sh`, `docs/scripts.md` | Measure one deck and give the four statuses | The deck has the 18 defects, and three more: small HTML text in an SVG `foreignObject`, a box that is too small for a child with a large font, and small text from CSS `content`. All 21 are found, and the correct deck has no report. A deck with a script before `<head>` that replaces `btoa` still gives its defect. Without a browser, the status is 3. |
 | S2 | S1 | `bin/fm-slide-check.sh`, `tests/fm-slide-check.test.sh` | Add `--images` | A deck with a defect gives no image. The correct deck gives one image of 1920 x 1080 for each slide. A failed image gives status 3. |
-| S3 | S2, PR 36, PR 54 | `docs/fork/worker-types/presenter.md`, `docs/fork/charters/product-lead.md`, `docs/architecture/agent-hierarchy.md` | Tell the presenter the deck form and the gate value. Tell the lead about the check, the review, and the count. Remove `slide-check` from the hooks of the type. | A brief for a presenter with the gate value passes the check of `bin/fm-spawn.sh` |
-| S4 | S3, T7 | `docs/fork/worker-types/presenter/`, `docs/documentation-audiences.json`, `tests/fm-worker-type.test.sh` | Add the type folder of the presenter with `dataviz`, and with no `required: true` | `bin/fm-worker-type.sh text presenter` prints the type, and its test passes |
+| S3 | S2 | `docs/fork/worker-types/presenter.md`, `docs/fork/charters/product-lead.md`, `docs/architecture/agent-hierarchy.md` | Tell the presenter the deck form and the gate value. Tell the lead about the check, the review, and the count. Remove `slide-check` from the hooks of the type. | A brief for a presenter with the gate value passes the check of `bin/fm-spawn.sh` |
 | S5 | S3, P3 | `tests/fm-slide-review-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md` | Prove the review with a real reviewer | The images of a deck with one defect for each question give `fail` for each one, and the correct deck gives `pass` |
 
-- S1 and S2 do not wait for an open PR, but their main checks need a browser ([question 3](#open-questions)).
-- S1 gives the proof of D7.
+- The main checks of S1 and S2 need a browser ([question 3](#open-questions)).
+- The proof of D7 has two parts: the check finds each defect in a prepared deck (S1), and a deck does not pass without the slide check (S3).
 - Without a browser, a test reports a skip through the present `fm_live_gate`.
 
 ## Open questions
@@ -340,9 +340,8 @@ All tasks are planned.
 
 ## Not tested
 
-- Each [difference from the prototype](#comparison-of-the-ways-to-measure).
 - A real presenter or reviewer session.
-- A Chromium in Linux, and macOS.
+- A Chromium that is not Google Chrome, and macOS.
 - A real deck, a web font, and a chart from a library.
 - `outside` for a picture without text, because the check examines only text.
 

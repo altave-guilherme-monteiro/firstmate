@@ -1,6 +1,6 @@
 # Start check
 
-Status: proposed on 2026-12-23. Each part of the build is planned, and no script does it now.
+Status: proposed on 2026-12-23. The tasks S1 and S3 to S10 are built.
 This document is the design of task D8 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns what each of the five answers examines, the result without a value, the order, and the record of a start.
 [`agent-hierarchy.md`](agent-hierarchy.md#start-check) owns the five questions.
@@ -128,8 +128,10 @@ The present code also examines that each path exists, and that the host can make
 **Time:** after the arguments, before the project and before each measurement.
 
 One comparison is new.
-When the task has a contract with `item`, the first folder of `item` (`work` or `personal`) must be the tenant.
+When the task has an item, the first folder of the item (`work` or `personal`) must be the tenant.
+The item comes from `item=` of the start, or from the contract when the start has none ([`item-rule.md`](item-rule.md)).
 Without it, a lead can start a work item with the files of the personal tenant, and no present check sees it.
+The comparison needs `config/start-check` and `config/tenants`, and it needs no context store.
 
 | Refusal | Text | Next step of the lead |
 |---|---|---|
@@ -230,6 +232,10 @@ A login of `gh` in the key store of the system was not tested.
 
 One new command gives the results: `bin/fm-context.sh search <folder> <text>`.
 The folder is the tenant, and the text is `task.goal` of the contract.
+Without `config/tenants`, the start takes the first folder of the item, only when it is `work` or `personal`.
+Without a tenant and without an item, the answer of the start is `off`.
+With a tenant that is not `work` or `personal`, the answer is also `off`, and `why` names this.
+A search of the start that does not end in 10 seconds is `unknown`.
 
 1. Take each different word of the text with four or more letters or digits, in lower case.
    Each other character ends a word, also a letter outside `a-z`.
@@ -276,10 +282,17 @@ It cannot know these facts:
 
 ### Until the store exists
 
-The store is task B2, and the contract at the start is task K7. Neither one exists now.
+The store is task B2, and the contract at the start is task K7.
 Without `config/context-store`, or without a contract, the answer is `off`, and no search runs.
-A lead home that works for two tenants needs two stores, but the present file names one store.
-The [second open question](#open-questions) has the options.
+A lead home that works for two tenants needs two stores.
+The [second open question](#open-questions) is decided: `config/context-store` has one line for each tenant, `path.work=` and `path.personal=`.
+`path=` stays the store of each tenant that has no line of its own.
+A command that names a tenant uses the store of that tenant.
+
+`search` takes notes and current claims from the store of the tenant:
+
+- A claim matches as in `find`, so a replaced claim gives no key, and only a whole word counts.
+- A claim gives a key only for the tenant of the `scope=` line, because `get` and `list` show no claim of the other tenant.
 `search` ends with its own exit status when the store has no top folder of the tenant. The answer is then `off`.
 Zero results in a store that has the folder is the answer `yes`.
 
@@ -453,8 +466,10 @@ The start already has one function that runs at each exit. That function writes 
 
 - `answer` is one of the six names of the record. `exit` separates a refusal (1) from a delay (75).
 - `why` is the first line of the refusal, with 300 characters at most. It is necessary, because one gate has many reasons.
-  For the answer `login`, it is the fixed text `the named account is not signed in` or `the sign-in check did not answer`.
-  The refusal itself names the account folder, and that name can contain an email address.
+  For the answer `login`, it is the fixed text `the named account is not signed in` or `the sign-in check did not answer`, or `unknown`.
+  For the answer `tenant`, it is the fixed text `the tenant limit refused the start`.
+  For the answer `search`, it is the fixed text `the memory search has results without an answer`, because the refusal names notes.
+  A refusal of these two answers can name an account folder, and that name can contain an email address.
   Each other reason can contain a private path, as the status texts of the same private file can.
 - The event exists only with `config/start-check` and `config/fleet-ledger`. It then also counts the present refusals of the six answers.
 - A refusal outside the six answers has no event, for example a wrong delivery mode or an absent backlog item.
@@ -471,6 +486,8 @@ The machine gate can still write its measurement and start its process.
 D9 can run it on each machine of its list, and it needs no second set of rules.
 D9 must copy the brief to that machine first, because step 2 and step 8 read it.
 The result is not a reservation. The later start runs the checks again under the locks.
+The value of `start_check=` is the only line on standard output. Each other line goes to standard error.
+`--check` refuses `--relaunch`, `--secondmate`, and a home without `config/start-check`, because these run no check.
 
 ## Present starts and the step back
 
@@ -547,7 +564,7 @@ The step that turns the check on needs one home and one real start. It is a priv
 | # | Question | Options | Recommendation |
 |---|---|---|---|
 | 1 | Does `unknown` permit a start? | a. Permit it with a report. b. Refuse it. c. Let the home select it. | a. Most runtimes have no tested command, so b stops all their starts. c adds a setting before a home needs it. |
-| 2 | How does a lead home with two tenants name two stores? | a. One line for each tenant in `config/context-store`. b. One store path in each section of `config/tenants`. c. One lead home for each tenant. | a. The file already owns the store. b mixes the search with the limit. c doubles the number of leads. S6 needs this decision, because `load_config` refuses an unknown line now. |
+| 2 | How does a lead home with two tenants name two stores? | a. One line for each tenant in `config/context-store`. b. One store path in each section of `config/tenants`. c. One lead home for each tenant. | Decided: a. The file already owns the store. b mixes the search with the limit. c doubles the number of leads. |
 | 3 | Is D8 complete before the memory search is active? | a. D8 is complete after S5 and S8, and S7 follows K7. b. D8 waits for S7. | a. D9 needs the other answers, and K7 waits for C1. The plan row then names S7 as open. |
 | 4 | Is a section in `config/tenants` sufficient as the permission of a machine? | a. Yes. b. Add a line with the machine name to each section. | a. Each section has absolute paths that must exist, so a copied file normally fails. D9 can add b if one file goes to many machines. |
 

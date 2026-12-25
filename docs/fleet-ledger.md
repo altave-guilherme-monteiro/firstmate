@@ -20,7 +20,7 @@ Every record carries these members:
 | ------- | --------------------------------------------------------- |
 | `v`     | Record format version, currently `1`                      |
 | `ts`    | Unix time in seconds when the record was written          |
-| `event` | One of the six event names below                          |
+| `event` | One of the seven event names below                        |
 | `task`  | The firstmate task id the record is about                 |
 
 Readers must ignore members and events they do not recognize, so later versions can add them without breaking existing readers.
@@ -35,6 +35,17 @@ Readers must ignore members and events they do not recognize, so later versions 
 | `task.merged`      | `via` (`"pr"` or `"local"`), plus `pr` when `via` is `"pr"` | The task's PR merge is recorded, or its local-only branch landed. |
 | `task.finished`    | [the task summary](#taskfinished-members)      | A ship or scout task is cleaned up, immediately before `task.cleaned_up`. |
 | `task.cleaned_up`  | none                                           | The task's worker and local copy were removed. |
+| `task.start_refused` | `answer`, `exit`, `why`                      | The start check refuses or delays a start, so the task has no record. Written only while `config/start-check` also exists. |
+
+`task.start_refused` members: `answer` is `tenant`, `login`, `tools`, `search`, `memory`, or `place`, the name of the answer of the [start check](architecture/start-check.md#record-of-a-start); `exit` is `1` for a refusal and `75` for a delay; `why` is the first line of the refusal, with 300 characters at most.
+For the answer `tenant`, `why` is `the tenant limit refused the start`, because the refusal can name an account folder.
+For the answer `login`, the caller gives the name of the result of the sign-in check: `not-signed-in` or `no-answer`.
+`why` is then `the named account is not signed in` or `the sign-in check did not answer`, and `unknown` for any other value.
+The texts of the other four answers can contain a private path, as status texts can.
+A new attempt that is refused again writes a new event.
+`bin/fm-spawn.sh` writes the event for a fresh ship or scout start.
+The answer `login` has an event only when a sign-in check refuses, not for an incorrect account setting.
+A refusal of the `hermes` gateway check is a `login` event with `unknown`.
 
 `task.dispatched` members: `kind` is `ship`, `scout`, or `secondmate`; `project` is the project directory name, or `null` for a remote second mate; `harness` names the agent tool; `model` is the requested model, or `null` for the tool's default.
 
@@ -53,11 +64,11 @@ Every member is present, and `null` means that the value is not known.
 | --------- | ----- | ----------------- |
 | `type`    | The worker type, `<type>@v<number>`, from the task record or else the worker contract | No type was given |
 | `tenant`  | Letters, digits, and hyphens, from the task record or else the worker contract | No tenant was given |
-| `item`    | The work item of the worker contract, one line of 200 characters at most without an email address | The task has no item |
+| `item`    | The work item of the worker contract or else the task record, one line of 200 characters at most without an email address | The task has no item |
 | `effort`  | The effort of the last start | The tool used its own default |
 | `machine` | The host name up to the first dot | The host name has an incorrect form |
-| `account` | The [label](configuration.md#account-labels-configaccount-labels) of the account in the task record | The task has no pinned account, or the account has no single label |
-| `tokens`  | Always `null` in this version | - |
+| `account` | The [label](configuration.md#account-labels-configaccount-labels) of the account of the recorded [sessions](#sessions-and-tokens), or without a recorded session of the account in the task record | No single label for all of them, or no recorded session and no pinned account |
+| `tokens`  | `input`, `output`, `cache_read`, and `cache_write`, the sum of the totals of the recorded [sessions](#sessions-and-tokens) | The count is absent or not complete |
 | `result`  | `pass`, `fail`, or `not-run`, from the final message `data/<task>/result.json` | No correct final message exists |
 | `of`      | The examined task, when the final message is a proof | The task is not a review |
 | `lesson`  | `"none"`, or an object with `text` and `evidence` | The worker said nothing, or the lesson has an incorrect form |
@@ -71,6 +82,34 @@ The event then has `result` `not-run`, and it takes no other value from that mes
 Without a `task.dispatched` record, the message is used.
 A damaged source never stops the cleanup or `task.cleaned_up`.
 A cleanup that runs again can write the event again, and the first one after the task's last `task.dispatched` counts.
+
+### Sessions and tokens
+
+At each prompt and at the end of a session, the hooks of a Claude worker write the pair of process and session file to `state/<id>.sessions`, one pair on each line with a tab between them.
+The process is a checksum that contains the start time of the process, or `unknown`.
+This occurs only while the flag exists, a session file that does not exist at the end is not recorded, and the cleanup deletes the list.
+A session file is the file `<account folder>/projects/<folder>/<session>.jsonl` that Claude Code writes, and its account is the folder in front of `/projects/`.
+`ordinary` is the folder `~/.claude`.
+A worker with a [tenant limit](configuration.md#tenant-separation-configtenants) cannot write the list: the limit sends the pair to the script outside, which accepts only a path in the account folder of that worker.
+The list has a limit of 1000 lines and of 262144 bytes, and the limit adds no line to a list that is above it.
+Known fault: the home layout skill, `.agents/skills/operational-home-layout/SKILL.md`, does not list `state/<id>.sessions` yet.
+
+The count of a session is the last total that Claude Code wrote to its file, and a session that was not used after `/clear` counts as zero.
+`tokens` is `null` when one of these conditions is true:
+
+- The task has no `task.dispatched` record after its last `task.cleaned_up` record.
+- The runtime of that record, or of the task record, is not `claude`.
+- The list is absent or empty, or the sum of all totals is zero.
+- A session file is absent, and Claude Code deletes one after 30 days by default.
+- A session has no total, or it has an answer or a compaction after its last total.
+- A number of a total is below the sum of the answers of that session, with each answer counted one time.
+- The list has more than one process, or `unknown`, for one session file.
+- The list or a session file is not a regular file, or the reads reach their limit of 10 seconds.
+- A session file, or a folder in its path, is a link.
+- The list is above its limit.
+
+A session that ended and then continued with `--resume` thus has no count, also when its total is correct.
+[The design](architecture/event-record.md#tokens) owns the evidence for these rules and the errors that stay open.
 
 Example:
 

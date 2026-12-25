@@ -64,6 +64,7 @@ FM_SM_LIVE_LIB_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$FM_SM_LIVE_LIB_DIR/fm-remote-readiness-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$FM_SM_LIVE_LIB_DIR/fm-timeout-lib.sh"
+. "$FM_SM_LIVE_LIB_DIR/fm-secondmate-registry-lib.sh"
 
 # Per-task probe+kill+relaunch serialization. A busy lock means another
 # supervisor (the other sweep, or a racing tick) is mid-episode on this mate;
@@ -149,6 +150,9 @@ fm_secondmate_liveness_probe() {  # <meta> <id> <full|poll>
   [ -n "$window" ] || { FM_SM_LIVE_STATUS=silent; return 0; }
   harness=$(fm_meta_get "$meta" harness)
   remote_host=$(fm_meta_get "$meta" remote_host)
+  if [ -z "$remote_host" ] && FM_SM_LIVE_REASON=$(fm_secondmate_home_path_refusal "$STATE" "$id"); then
+    return 0
+  fi
   if [ -n "$remote_host" ]; then
     # A record written before rex existed carries no remote_backend; those
     # endpoints are herdr.
@@ -302,7 +306,7 @@ fm_secondmate_liveness_signal() {
   esac
 }
 
-fm_secondmate_liveness_suspension_due() {  # <id>
+fm_secondmate_liveness_suspension_due() {
   local marker="$STATE/.secondmate-suspended-$1"
   [ -n "$FM_SM_LIVE_SUSPENDED" ] || { rm -f "$marker"; return 1; }
   [ "$(cat "$marker" 2>/dev/null)" != "$FM_SM_LIVE_SUSPENDED" ]

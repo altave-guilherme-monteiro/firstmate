@@ -813,10 +813,13 @@ test_secondmate_teardown_requires_parent_binding() {
 # produced, never a hand-crafted marker.
 
 assert_local_secondmate_parent_record() {
-  local child=$1 parent=$2
+  local child=$1 parent=$2 recorded
   cmp -s "$child/.fm-secondmate-parent" <(
-    printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=%s\n' "$parent"
+    printf 'schema=fm-secondmate-parent.v1\nroute=local\nparent_home=../%s\n' "$(basename "$parent")"
   ) || fail "real secondmate seeding must write the exact durable local parent record"
+  recorded=$(sed -n 's/^parent_home=//p' "$child/.fm-secondmate-parent")
+  assert_equals "$parent" "$(cd -P -- "$child/$recorded" && pwd -P)" \
+    "the durable local parent record must lead from the lead home to the real parent home"
 }
 
 test_local_secondmate_seed_publishes_parent_before_identity() {

@@ -1001,6 +1001,41 @@ EOF
   pass "a lock refusal prints a loud read-only banner, skips every mutating step, and still completes the digest"
 }
 
+test_home_paths_are_corrected_only_with_the_lock() {
+  local rec root home fakebin holder_pid out old present
+  rec=$(new_world home-paths)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  old="${home%/*}/old-home"
+  present=$(cd "$home" && pwd -P)
+  mkdir -p "$home/data/worker"
+  printf 'read %s/AGENTS.md\n' "$old" >"$home/data/worker/brief.md"
+  printf '%s\n' "$old" >"$home/state/.home-path"
+
+  sleep 300 &
+  holder_pid=$!
+  printf '%s\n' "$holder_pid" >"$home/state/.lock"
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  kill "$holder_pid" 2>/dev/null || true
+  wait "$holder_pid" 2>/dev/null || true
+  assert_contains "$out" "READ-ONLY SESSION" "the session without the lock"
+  assert_grep "read $old/AGENTS.md" "$home/data/worker/brief.md" "a session without the lock changed a record"
+
+  rm -f "$home/state/.lock"
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$out" "READ-ONLY SESSION" "the session with the lock"
+  assert_contains "$out" "HOME PATHS" "the section of the corrected paths"
+  assert_grep "read $present/AGENTS.md" "$home/data/worker/brief.md" "the record keeps the old path"
+
+  rm -f "$home/state/.lock"
+  out=$(FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$out" "HOME PATHS" "a session without a changed path"
+  pass "session start corrects the paths of a moved home only with the lock"
+}
+
 test_lock_write_failure_read_only_path() {
   local rec root home fakebin out status
   rec=$(new_world lock-write-failure)
@@ -3332,6 +3367,7 @@ EOF
 test_pr_follow_guidance_is_opt_in
 test_context_digest_absent_empty_present
 test_lock_refusal_read_only_path
+test_home_paths_are_corrected_only_with_the_lock
 test_session_process_moves_into_the_permanent_slice
 test_lock_write_failure_read_only_path
 test_trace_context_effective_state_is_frozen_after_lock

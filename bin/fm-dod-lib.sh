@@ -348,7 +348,7 @@ After a stop, send a result. Give each criterion that is not complete the state 
 EOF
 }
 
-fm_brief_worker_role() {  # <state-dir> <task-id> <code-root>
+fm_brief_worker_role() {
   local state=$1 task_id=$2 root=$3
   cat <<'EOF'
 # Current worker role contract
@@ -402,6 +402,21 @@ fm_forge_valid_for_mode() {  # <forge> <mode> <caller>
     return 1
   fi
   return 0
+}
+
+fm_start_needs_valid() {
+  local caller=$1 name
+  shift
+  [ "$#" -gt 0 ] || {
+    echo "error: $caller: name at least one program" >&2
+    return 1
+  }
+  for name in "$@"; do
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]] || {
+      echo "error: $caller: '$name' is not a program name" >&2
+      return 1
+    }
+  done
 }
 
 # Closed-set gate for the PR-text posture, shared like fm_forge_valid_for_mode.
