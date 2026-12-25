@@ -83,6 +83,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction |
 | `fm-home-paths.sh`       | Correct the recorded paths of a home after it was copied or moved; session start runs it with the lock |
+| `fm-home-move.sh`        | Copy or move the Orchestrator home, its local leads, and the context store to another machine, with only one open copy |
 | `fm-home-seed.sh`        | Transactionally provision a local secondmate home and maintain `data/secondmates.md` |
 | `fm-remote-home-seed.sh` | Register and provision a whole secondmate home on an SSH-reachable host              |
 | `fm-remote-readiness-lib.sh` | Shared remote second-mate readiness gate: check and, when needed, repair then re-check through `fm-remote-doctor.sh` |
