@@ -46,8 +46,8 @@
 #   legacy "fm/<task-id>".
 #
 # Registered modes:
-#   no-mistakes            full pipeline -> PR -> configured merge authority (default)
-#   direct-PR              push + PR via gh-axi, no pipeline
+#   no-mistakes            full pipeline -> PR -> configured merge authority (an entry with no mode)
+#   direct-PR              push + PR via gh-axi, no pipeline (a project that is not registered)
 #   local-only             local branch, no remote/PR, guarded local merge
 #   no-mistakes-prod-only  a conditional policy, not a task mode: firstmate
 #                          classifies each task's surface at intake (the
@@ -105,7 +105,8 @@
 #
 # proof (orthogonal to yolo) = whether bin/fm-pr-merge.sh needs a reviewer proof
 #   for the exact head of a direct-PR task. `proof=required` is the one accepted
-#   value, and an entry without the token answers `none`. The token applies to
+#   value; an entry without the token answers `none`, and a project that is not
+#   registered answers `required`. The token applies to
 #   direct-PR and to the direct-PR leg of no-mistakes-prod-only, with no forge or
 #   with forge=forgejo. On another mode or forge, and with another value, it is
 #   REFUSED like a malformed pr token; --branch-prefix, --forge, and --pr do not
@@ -122,8 +123,10 @@
 # tell a conditional policy apart from a flat mode sees "no-mistakes-prod-only"
 # itself. Not combined with --branch-prefix, which has no conditional-policy leg.
 #
-# An unknown/missing project or unknown mode falls back to "no-mistakes off" (or
-# "fm/" under --branch-prefix) and warns to stderr, so a typo never silently
+# A project that is not registered, or an absent registry, answers "direct-PR off"
+# ("required" under --proof, "fm/" under --branch-prefix) and warns to stderr. A
+# registered project with no mode or an unknown mode stays "no-mistakes off", and
+# the unknown mode warns to stderr, so a typo never silently
 # drops the gate. Other annotation tokens are ignored with one stderr warning that
 # names the token, keyed ones included: a `<key>=<value>` token whose key is none
 # of `forge`, `branch`, `pr`, and `proof` does not change the answer, and in the
@@ -163,12 +166,12 @@ esac
 NAME=${1:?usage: fm-project-mode.sh [--raw|--branch-prefix|--forge|--pr|--proof] <project-name>}
 
 if [ ! -f "$REG" ]; then
-  echo "warn: no registry at $REG; defaulting $NAME to no-mistakes off" >&2
+  echo "warn: no registry at $REG; defaulting $NAME to direct-PR off with a reviewer proof" >&2
   if [ "$BRANCH_PREFIX_QUERY" -eq 1 ]; then
     echo "fm/"
   elif [ "$WANT_FORGE" -eq 1 ]; then echo none
   elif [ "$WANT_PR" -eq 1 ]; then echo auto
-  elif [ "$WANT_PROOF" -eq 1 ]; then echo none; else echo "no-mistakes off"; fi
+  elif [ "$WANT_PROOF" -eq 1 ]; then echo required; else echo "direct-PR off"; fi
   exit 0
 fi
 
@@ -239,12 +242,12 @@ parsed=$(awk -v n="$NAME" '
 ' "$REG")
 
 if [ -z "$parsed" ]; then
-  echo "warn: project \"$NAME\" not in registry; defaulting to no-mistakes off" >&2
+  echo "warn: project \"$NAME\" not in registry; defaulting to direct-PR off with a reviewer proof" >&2
   if [ "$BRANCH_PREFIX_QUERY" -eq 1 ]; then
     echo "fm/"
   elif [ "$WANT_FORGE" -eq 1 ]; then echo none
   elif [ "$WANT_PR" -eq 1 ]; then echo auto
-  elif [ "$WANT_PROOF" -eq 1 ]; then echo none; else echo "no-mistakes off"; fi
+  elif [ "$WANT_PROOF" -eq 1 ]; then echo required; else echo "direct-PR off"; fi
   exit 0
 fi
 

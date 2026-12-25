@@ -1,6 +1,6 @@
 # 0010 - Reviewer proof and `direct-PR` as the default delivery path
 
-Status: proposed on 2026-12-23. The build is planned.
+Status: accepted. The design gives the state of the build.
 [`../architecture/delivery-path.md`](../architecture/delivery-path.md) owns the design, the tests, and the open questions.
 This record owns only the reasons.
 

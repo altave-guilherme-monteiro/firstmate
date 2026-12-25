@@ -215,4 +215,13 @@ for row in "proved-typo prof=required" "extra later"; do
 done
 pass "fm-project-mode: an unknown token changes nothing and gives a warning"
 
+[ "$(run_mode missing-project)" = "direct-PR off" ] || fail "an unregistered project must default to direct-PR off: $(run_mode missing-project)"
+[ "$(run_proof missing-project)" = required ] || fail "an unregistered project must need a proof: $(run_proof missing-project)"
+[ "$(FM_DATA_OVERRIDE="$TMP_ROOT/no-such-dir" "$PROJECT_MODE" legacy 2>/dev/null)" = "direct-PR off" ] \
+  || fail "an absent registry must default to direct-PR off"
+[ "$(FM_DATA_OVERRIDE="$TMP_ROOT/no-such-dir" "$PROJECT_MODE" --proof legacy 2>/dev/null)" = required ] \
+  || fail "an absent registry must need a proof"
+[ "$(run_proof colon)" = none ] || fail "a registered project got the default of an unregistered one"
+pass "fm-project-mode: an unregistered project gets direct-PR off with a proof, and a registered one keeps its answer"
+
 echo "# fm-project-mode.test.sh: all assertions passed"

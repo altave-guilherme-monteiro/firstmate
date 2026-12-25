@@ -20,6 +20,8 @@ A direct-PR worker pushes that commit to its PR branch, and a local-only worker 
 A no-mistakes worker re-validates it with /no-mistakes so the pipeline stays the one publisher; it never pushes from its copy.
 In no-mistakes mode the earlier `done [at=<epoch>]: {summary}` is the pipeline handoff and is not gated.
 Tell the captain the PR's full `https://...` URL copied from the worker's ready line, the resolved checks-green crew-state line, or the task's `pr=` metadata, a concise outcome summary, and the no-mistakes risk level when applicable.
+For a `direct-PR` task whose project answers `required` to `bin/fm-project-mode.sh --proof <project>`, order a reviewer after the PR is registered, with the criteria `project-checks` and `security-scan` and the exact PR head in `examines`; when the PR has a new head, order that head again.
+Ask for the approval only after that proof passes, and pass the proved head to `bin/fm-pr-merge.sh` as `--expected-head`; `docs/architecture/delivery-path.md` owns the rule and the captain's waiver.
 A captain instruction to merge is explicit authority; `yolo` is the only standing routine merge authority.
 With `yolo` off, record that instruction before merging: hold the task for the captain, then answer it with `bin/fm-captain-hold.sh answer <task-id> --decision-file <path> --release`, because `bin/fm-pr-merge.sh` refuses a merge without that release.
 The decision file holds only the line `Merge <full PR URL>`, and only when the captain's instruction permits that PR; in a typed merge hold, ask only the merge question and make that line the label of the approving option.

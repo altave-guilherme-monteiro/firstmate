@@ -6588,7 +6588,23 @@ test_required_proof_on_gitlab_and_forgejo() {
   pass "fm-pr-merge applies the proof rule to GitLab and Forgejo"
 }
 
+test_unregistered_project_needs_a_proof_and_an_old_pipeline_record_does_not() {
+  local case_dir
+  case_dir=$(make_proof_case default-unregistered 'direct-PR')
+  rm "$case_dir/home/data/projects.md"
+  proof_refuses "$case_dir" default-unregistered 'the project requires a reviewer proof, and no proof of'
+  write_review "$case_dir" review-a 100
+  proof_merges "$case_dir" default-unregistered
+
+  case_dir=$(make_proof_case default-old-run 'direct-PR')
+  rm "$case_dir/home/data/projects.md"
+  sed -i.bak '/^mode=/d' "$case_dir/state/task-x1.meta"
+  proof_merges "$case_dir" default-old-run
+  pass "fm-pr-merge needs a proof for an unregistered direct-PR task, and an old record without a mode merges as before"
+}
+
 test_required_proof_of_the_live_head_merges
+test_unregistered_project_needs_a_proof_and_an_old_pipeline_record_does_not
 test_required_proof_refuses_each_invalid_review
 test_damaged_newer_result_stops_an_older_pass
 test_required_proof_keeps_the_other_conditions

@@ -3441,6 +3441,8 @@ The token is the thin registry form of no-mistakes' own keep-text option, [kunch
 
 ## Reviewer proof (data/projects.md proof= token)
 
+A project that is not registered, and each project of a home without a registry, resolves to `direct-PR` with yolo off and needs this proof.
+A registered entry with no mode, or with an unknown mode, stays `no-mistakes`.
 A project registered `[direct-PR proof=required]` merges a `direct-PR` task only with a reviewer proof for the exact head of its pull request.
 `proof=required` is the one accepted value: `bin/fm-project-mode.sh --proof <name>` reads it back, and its header owns the grammar and refusals.
 On `[no-mistakes-prod-only proof=required]` the token applies to the `direct-PR` tasks only.

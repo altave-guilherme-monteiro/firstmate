@@ -555,7 +555,7 @@ The lead reads the lines of the check before it accepts the proof.
 - The reviewer reads the code when the change affects access, secrets, or stored data.
 - The user approves each merge, unless a standing permission of the project says something different.
 
-[`delivery-path.md`](delivery-path.md) owns the planned default delivery path, the proof that a merge needs, and the security scan.
+[`delivery-path.md`](delivery-path.md) owns the default delivery path, the proof that a merge needs, and the security scan.
 [`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns its reasons.
 
 ## Observability and KPIs - Partial

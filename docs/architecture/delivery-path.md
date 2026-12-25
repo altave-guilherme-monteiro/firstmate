@@ -1,6 +1,9 @@
 # Default delivery path
 
-Status: proposed on 2026-12-23. Each part is planned, and no rule changes with this document.
+Status: accepted. The tasks G1 to G5 are built.
+Two parts are open: the proof of the scan command with Semgrep (task G3), and a merge of a real project (task G6).
+Until a reviewer computer has Semgrep, `security-scan` is `not-run`, so each PR of an unregistered project needs the waiver of the user.
+The tables of the present behavior and of the places show the state before the build.
 This document is the design of task D14 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the default delivery path, the reviewer-proof rule at the merge, and the selection of the security scan.
 [`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns the reasons.
@@ -21,11 +24,11 @@ It owns the default delivery path, the reviewer-proof rule at the merge, and the
 | Part | Source | State |
 |---|---|---|
 | `commit-check` | [PR 31](https://github.com/guilherme-r-monteiro/firstmate/pull/31), task D12 | On main |
-| `skill-gate` | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), task D5 | Not merged |
-| Recorded approval `Merge <full address>` | [PR 46](https://github.com/guilherme-r-monteiro/firstmate/pull/46) | Not merged. A small correction is in progress, so its head is not final. |
-| `bin/fm-proof.sh check` | [PR 54](https://github.com/guilherme-r-monteiro/firstmate/pull/54), task D10 P2 | Not merged |
-| Refusal of a bad proof at the send | Task D10 P3 | On a branch |
-| Reviewer text, and `examines` in the contract | Tasks D10 P4 and P5 | Planned |
+| `skill-gate` | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), task D5 | On main |
+| Recorded approval `Merge <full address>` | [PR 46](https://github.com/guilherme-r-monteiro/firstmate/pull/46) | On main |
+| `bin/fm-proof.sh check` | [PR 54](https://github.com/guilherme-r-monteiro/firstmate/pull/54), task D10 P2 | On main |
+| Refusal of a bad proof at the send | Task D10 P3 | On main |
+| Reviewer text, and `examines` in the contract | Tasks D10 P4 and P5 | On main |
 
 ## Present behavior
 
@@ -54,7 +57,7 @@ Thus each home gets the new code before its registry gets the token.
 |---|---|---|
 | `bin/fm-project-mode.sh` | Absent registry, and unregistered project | Change the answer to `direct-PR off`, and add the query `--proof` |
 | `bin/fm-pr-merge.sh` | After the live check of the head | Add the proof rule |
-| `AGENTS.md` | Sections 1 and 7 | Change six sentences, see [the proposal](#proposed-text-of-agentsmd) |
+| `AGENTS.md` | Sections 1 and 7 | Change six sentences, see [the text](#text-of-agentsmd) |
 | `.agents/skills/project-management/SKILL.md` | "Delivery posture", "Create a project" | Change the default of a new remote project from `no-mistakes-prod-only` to `direct-PR proof=required` |
 | `.agents/skills/ship-landing/SKILL.md` | The ready signal | Add the order of the review, and the approval after it |
 | `.agents/skills/firstmate-self-repo/SKILL.md` | "usually no-mistakes" | Remove these words |
@@ -215,6 +218,7 @@ The head is necessary: in a test, a waiver without it also merged a later commit
 It uses the present reader of PR 46, `fm-captain-hold.sh released <hold> --approves`, which compares the exact text. Thus no new reader is necessary.
 A search for one word is not sufficient: "Do not merge without reviewer proof" contains the same words.
 The waiver is not permitted in away mode. It does not waive a red check, and it does not replace the approval.
+It also does not waive the rule of the [examined head](proof-check.md#examined-head-at-the-merge): a review of a different head still stops the merge.
 
 ### Repository without CI
 
@@ -398,9 +402,9 @@ The lead of each home lists these tasks before the update, and merges them first
 
 No data must change for a return.
 
-## Proposed text of `AGENTS.md`
+## Text of `AGENTS.md`
 
-No task changes the file before the approval of this design. The numbers are bytes, with the line end.
+Task G5 made these changes. The numbers are bytes, with the line end.
 
 | Section | Now | Proposed | Now | Proposed |
 |---|---|---|---|---|
