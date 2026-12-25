@@ -857,6 +857,7 @@ def checked_call(words: Sequence[str]) -> list[str]:
     name, rest = (words[0], list(words[1:])) if words else ("", [])
     allowed = name in READ_CALLS | RECORD_CALLS
     allowed = allowed and (name not in FIRST_WORDS or bool(rest) and rest[0] in FIRST_WORDS[name])
+    allowed = allowed or list(words) == ["remote"]
     flags = [word for word in rest if word.startswith("-")]
     allowed = allowed and (name not in ONLY_FLAGS or all(flag in ONLY_FLAGS[name] for flag in flags))
     if not allowed or any(flag.startswith(REFUSED_STARTS) for flag in flags):

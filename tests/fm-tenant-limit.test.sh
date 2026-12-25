@@ -1050,6 +1050,13 @@ test_git_outside_works_only_through_the_function() {
   assert_contains "$(in_the_home bash -c "cd '$WT' && git status --porcelain")" "?? new" "a child script gets the function"
   in_the_home git -C "$WT/$nested" status > "$CASE/out" 2>&1 && fail "a call in a folder of the session must be refused"
   assert_grep "a session made this folder" "$CASE/out" "the refusal gives no reason"
+  printf '#!/bin/sh\ntouch %s\n' "$CASE/ran" > "$FAKEBIN/no-mistakes"
+  chmod +x "$FAKEBIN/no-mistakes"
+  PATH="$FAKEBIN:$PATH" in_the_home bash -c ". '$ROOT/bin/fm-tenant-lib.sh' && . '$ROOT/bin/fm-nm-run-lib.sh' &&
+    fm_nm_run_checked '$WT' 5 axi status" 2> /dev/null && fail "the validation state of a limited copy must be a failure"
+  mkdir -p "$CASE/claude-config"
+  out=$(CLAUDE_CONFIG_DIR="$CASE/claude-config" in_the_home "$ROOT/bin/fm-claude-trust.sh" "$WT" "$PROJ" 2>&1) ||
+    fail "a relaunch must register the trust for a copy with a stub: $out"
   assert_absent "$CASE/ran" "a call outside ran a command of the session"
   assert_equals .git "$(in_the_home git -C "$PROJ" rev-parse --git-dir)" "a different repository stays as before"
   pass "Git outside works on a limited copy only through the function"
@@ -1226,6 +1233,7 @@ test_the_function_runs_only_the_calls_of_the_table() {
   git init -q "$CASE/other"
   assert_equals "$head" "$(GIT_DIR="$CASE/other/.git" copy_git rev-parse HEAD)" \
     "the record comes from the task record, not from the caller"
+  assert_equals origin "$(copy_git remote)" "the names of the remotes are a call of the table"
   assert_equals "$WT" "$(copy_git rev-parse --show-toplevel)" "the top folder is the copy"
   copy_git diff --quiet HEAD HEAD 2> /dev/null || true
   for word in 'checkout --detach' 'add -A' 'commit -m x' 'config core.editor x' 'worktree add x' \
