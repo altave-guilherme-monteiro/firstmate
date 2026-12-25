@@ -107,9 +107,11 @@ def claude_problems:
       may("home.claude.permissions"; "deny"; list_of(one_line); "must be a list of texts, each one line, without control or direction characters"));
 
 def dropped_problems:
-  only("home.dropped"; ["hooks", "deny", "plugins"]),
-  (select(has("hooks")) | .hooks | event_problems("home.dropped.hooks"; null; null)),
-  may("home.dropped"; "deny"; list_of(one_line); "must be a list of texts, each one line, without control or direction characters"),
+  only("home.dropped"; ["hooks", "plugins", "preToolUse", "env"]),
+  may("home.dropped"; "env"; list_of(one_line); "must be a list of texts, each one line, without control or direction characters"),
+  (select(has("hooks")) | .hooks | event_problems("home.dropped.hooks"; null; null),
+    (objects | select(has("PreToolUse")) | "home.dropped.hooks.PreToolUse: name the hook in home.dropped.preToolUse")),
+  may("home.dropped"; "preToolUse"; list_of(one_line); "must be a list of texts, each one line, without control or direction characters"),
   may("home.dropped"; "plugins"; list_of(plugin_name); "must be a list of name@source");
 
 def kept_plugin_problems:
@@ -120,9 +122,13 @@ def kept_plugin_problems:
 def home_problems:
   if type != "object" then "home: must be an object"
   else
-    only("home"; ["schema", "skills", "rules", "claude", "dropped"]),
+    only("home"; ["schema", "skills", "rules", "claude", "dropped", "systemLimit"]),
     need("home"; "schema"; . == "fm-worker-home.v1"; "must be fm-worker-home.v1"),
-    may("home"; "skills", "claude", "dropped"; type == "object"; "must be an object"),
+    may("home"; "skills", "claude", "dropped", "systemLimit"; type == "object"; "must be an object"),
+    (.systemLimit | objects
+      | only("home.systemLimit"; ["write"]),
+        need("home.systemLimit"; "write"; list_of(absolute_path);
+          "must be a list of absolute paths, each one line, without control or direction characters")),
     (.skills | objects | to_entries[]
       | "home.skills.\(.key | shown)" as $at
       | if .key | skill_name | not then "\($at): is not a skill name"

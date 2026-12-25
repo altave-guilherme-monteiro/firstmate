@@ -938,6 +938,10 @@ if [ "$REMOTE" = 1 ]; then
   release_remote_locks
   exit "$rc"
 fi
+if HOME_PATH_REFUSAL=$(fm_secondmate_home_path_refusal "$STATE" "$ID"); then
+  echo "error: no work was given to secondmate $ID: $HOME_PATH_REFUSAL" >&2
+  exit 1
+fi
 ACTIVE_HANDOFF_LOCK="$STATE/.backlog-handoff-$ID.lock"
 fm_lock_acquire_wait "$ACTIVE_HANDOFF_LOCK"
 fm_lock_release "$ACTIVE_REGISTRY_LOCK"

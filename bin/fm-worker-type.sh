@@ -5,23 +5,43 @@
 #
 # Usage:
 #   fm-worker-type.sh build <type> <task-id> <copy> <start-hooks.json> [--relaunch]
+#   fm-worker-type.sh rules <type> <task-id> [--relaunch]
+#   fm-worker-type.sh check <type> <task-id> <copy> <runtime> [--relaunch]
+#   fm-worker-type.sh select <task-id> [<type>|none|""] [--relaunch]
 #   fm-worker-type.sh text <type>
 #
+# select prints <type>@v<number>, or nothing for a task without a type. The order
+# is the option, the type of data/<task-id>/contract.json, and the task record.
+# Only the contract type "worker@v1" and an absent contract type mean no type.
+# With config/worker-types.json, each other contract type needs a type folder,
+# and it refuses a different option. "none" removes the type and reports that in
+# the status file.
+#
+# check runs each refusal of build, or of rules for a runtime that is not Claude
+# Code, and also refuses a tenant and a 'Skill gate:' line. It changes nothing in
+# the state folder.
+#
+# rules prints the rules for a worker runtime that has no limits. It refuses what
+# build refuses about the home and the skills, and a type that must not write the
+# copy.
+#
 # build writes state/<task-id>.worker-type/ (plugin/, rules.md, settings.json,
-# skills.txt) and prints the start options for Claude Code, one on each line.
+# skills.txt, kept-hooks.json) and prints the start options for Claude Code, one
+# on each line. kept-hooks.json holds the hooks before a tool of the home, the
+# user, and the plugins. bin/fm-tenant-limit.py reads it.
 # <copy> is the Git copy of the worker. <start-hooks.json> is a {"hooks":{...}}
 # file with the hooks of the start script. --relaunch selects the last line of a
 # refusal for a task that exists. The account folder is CLAUDE_CONFIG_DIR, or
 # ~/.claude. A refusal ends with status 1 and keeps a present session folder.
-# It prints no complete hook entry and no complete deny rule. It prints only the
-# event, the matcher, the type, the header names, the scheme and host of an
-# address, and the first word of a command or of a rule.
+# It prints no complete hook entry, no permission rule, and no text of a hook
+# command. It prints only the event, the matcher, the type, the header names, the
+# scheme and host of an address, the name of a hook, and the key names of an env
+# block.
 # The only commands of the runtime are "claude -p /cost", which makes no model
 # call, and "claude plugin list --json".
 #
 # docs/architecture/worker-types.md owns the design. bin/fm-worker-type.jq owns
-# the form of type.json and of config/worker-types.json. skill-gate is not part
-# of this script.
+# the form of type.json and of config/worker-types.json.
 set -u
 set -o pipefail
 unset CDPATH
@@ -38,8 +58,8 @@ PLUGIN_NAME=worker-type
 MINIMUM_VERSION=2.1.314
 ANSWER_SECS=30
 RELAUNCH=0
+CHECKING=0
 SUMMARY_JQ='
-  def first_word: [splits("\\s+") | select(. != "")][0] // "" | sub("[=;&|<>][\\s\\S]*$"; "...");
   def address:
     (capture("^(?<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?<authority>[^/?#]*)(?<rest>[\\s\\S]*)$") // null) as $url
     | if $url == null then "..."
@@ -50,20 +70,47 @@ SUMMARY_JQ='
         else "\($url.scheme)://\($host)"
         end
       end;
-  def rule:
-    (capture("^(?<tool>[^(]*)\\((?<content>[\\s\\S]*)\\)$") // null) as $part
-    | if $part == null then first_word
-      else ($part.content | first_word) as $first
-      | "\($part.tool)(\($first)\(if $first == $part.content then "" else " ..." end))"
-      end;
+  def shell_word: "(?:\"[^\"`\\\\(]*\"|\u0027[^\u0027]*\u0027|[^\\s\"\u0027`\\\\;&|()<>=])+";
+  def base_name: gsub("[\"\u0027]"; "") | split("/") | last // "";
+  def script_stem: [capture("^(?<stem>[A-Za-z0-9][A-Za-z0-9_-]*)\\.(sh|bash|py|js|mjs|cjs|ts|rb|pl)$") | .stem][0];
+  def program_words:
+    if (.args | type) == "array" then {first: .command, second: (.args[0] // "" | tostring)}
+    else .command
+      | [capture("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_./:,@%+${}-]*\\s+)*(?<first>\(shell_word))(?:[ \\t]+(?<second>\(shell_word)))?(?=$|[\\s;&|<>])")][0]
+    end;
+  def file_name:
+    if (.command | type) != "string" then null
+    else program_words as $words
+      | if $words == null then null
+        else ($words.first | base_name) as $first
+        | if ($words.first | contains("="))
+            or ($first | IN("command", "cd", "test", "export", "set", "unset", "if", "for", "while", "until", "case",
+              "exec", "env", "eval", "source", "time", "nohup", "nice", "timeout", "sudo", "xargs", "true", "false",
+              "type", "which", "read", "trap"))
+          then null
+          elif $first | test("^(bash|sh|dash|zsh|ksh|python[0-9.]*|node|nodejs|ruby|perl|deno|bun)$")
+          then ($words.second // "" | base_name | script_stem) // $first
+          else ($first | script_stem) // ([$first | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))][0])
+          end
+        end
+    end;
+  def hook_name: if .type == "command" then file_name else null end;
   def summary:
     .hooks[0] as $hook
     | (if (.matcher | type) == "string" then {matcher} else {} end)
       + (if ($hook.type | type) == "string" then {type: $hook.type} else {} end)
       + (if ($hook.headers | type) == "object" then {headers: ($hook.headers | keys)} else {} end)
       + (if ($hook.url | type) == "string" then {url: ($hook.url | address)} else {} end)
-      + (if ($hook.command | type) == "string" then {command: ($hook.command | first_word)} else {} end)
+      + (($hook | file_name) as $name | if $name then {command: $name} else {} end)
     | tojson;
+  def single: . as $group | .hooks[] as $hook | $group | .hooks = [$hook];
+  def on_plugins($sources; $folders):
+    [$sources[] | .enabledPlugins // {} | to_entries[]] as $set
+    | [$set[] | select(.value != false) | .key]
+      + [$folders[] | .id as $id
+        | select([$set[] | select(.key == $id) | .value] | length == 0 or any(.[]; . != false))
+        | $id]
+    | unique;
 '
 
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
@@ -84,7 +131,7 @@ advice() {
   if [ "$RELAUNCH" = 1 ]; then
     printf '  To continue this task without a type: bin/fm-control.sh %s relaunch --worker-type none\n' "$ID"
   else
-    printf '  To continue this task without a type: start it without --worker-type\n'
+    printf '  To continue this task without a type: start it with --worker-type none\n'
   fi
 }
 
@@ -96,6 +143,14 @@ load_type() {
   TYPE_FILE="$TYPES/$TYPE/type.json"
   problems=$(jq -n --arg folder "$TYPE" --slurpfile type "$TYPE_FILE" -f "$SCRIPT_DIR/fm-worker-type.jq" 2>&1) \
     || fail "the type $TYPE is not valid:"$'\n'"$problems"
+  GATE=$(jq -r '
+    select(any(.hooks[]; . == "skill-gate"))
+    | .skills as $skills
+    | [("first", "ui", "end") as $open
+      | [$skills[] | select(.open == $open) | .name]
+      | select(length > 0)
+      | "\($open)=\(join(","))"]
+    | join(" ")' "$TYPE_FILE") || fail "cannot read the skills of $TYPE"
 }
 
 print_text() {
@@ -104,18 +159,17 @@ print_text() {
     {first: "open first", ui: "open before user interface work", end: "open last", any: "open when necessary"} as $when
     | .skills as $skills
     | "\n#### Model, effort, and skills\n\nModel and effort: \(.model), \(.effort).\n",
-      ($skills[] | "- `\(.name)` (\(if .from == "home" then "external" else "repository" end)): \($when[.open])."),
-      (select(any(.hooks[]; . == "skill-gate"))
-        | [("first", "ui", "end") as $open
-          | [$skills[] | select(.open == $open) | .name]
-          | select(length > 0)
-          | "\($open)=\(join(","))"]
-        | select(length > 0)
-        | "\nGate value for `bin/fm-brief.sh --skill-gate`: `\(join(" "))`.")' "$TYPE_FILE"
+      ($skills[] | "- `\(.name)` (\(if .from == "home" then "external" else "repository" end)): \($when[.open]).")' \
+    "$TYPE_FILE"
+  [ -z "$GATE" ] || printf '\nGate value for `bin/fm-brief.sh --skill-gate`: `%s`.\n' "$GATE"
 }
 
 source_settings() {
+  local folder
   if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    folder=$(dirname "$1")
+    while [ ! -e "$folder" ] && [ ! -L "$folder" ]; do folder=$(dirname "$folder"); done
+    [ -d "$folder" ] && [ -x "$folder" ] || fail "a source of the user is damaged or not readable: $1"
     echo '{}'
     return 0
   fi
@@ -124,8 +178,9 @@ source_settings() {
       | type == "object"
         and (.hooks // {} | type == "object"
           and all(.[]; type == "array" and all(.[]; .hooks | type == "array" and all(.[]; type == "object"))))
-        and (.permissions.deny // [] | type == "array" and all(.[]; type == "string"))
-        and (.enabledPlugins // {} | type == "object"))' "$1" > /dev/null 2>&1; then
+        and ([.permissions.deny // [], .permissions.ask // []] | all(.[]; type == "array" and all(.[]; type == "string")))
+        and (.enabledPlugins // {} | type == "object")
+        and (.env // {} | type == "object"))' "$1" > /dev/null 2>&1; then
     fail "a source of the user is damaged or not readable: $1"
   fi
   cat "$1"
@@ -163,15 +218,20 @@ plugin_list() {
 plugin_events() {
   local dir=$1 entry
   {
-    [ ! -f "$dir/hooks/hooks.json" ] || cat "$dir/hooks/hooks.json"
-    jq -c '.hooks? // empty | if type == "array" then .[] else . end' "$dir/.claude-plugin/plugin.json" \
+    if [ -e "$dir/hooks/hooks.json" ] || [ -L "$dir/hooks/hooks.json" ]; then
+      { [ -s "$dir/hooks/hooks.json" ] && cat "$dir/hooks/hooks.json"; } || exit 1
+    fi
+    [ ! -e "$dir/.claude-plugin/plugin.json" ] && [ ! -L "$dir/.claude-plugin/plugin.json" ] \
+      || jq -c '.hooks? // empty | if type == "array" then .[] else . end' "$dir/.claude-plugin/plugin.json" \
       | while IFS= read -r entry; do
         case $entry in
-          \"*) cat "$dir/$(printf '%s' "$entry" | jq -r .)" ;;
+          \"*) cat "$dir/$(printf '%s' "$entry" | jq -r .)" || exit 1 ;;
           *) printf '%s\n' "$entry" ;;
         esac
       done
-  } 2> /dev/null | jq -c 'if has("hooks") then .hooks else . end' 2> /dev/null
+  } 2> /dev/null | jq -c 'if has("hooks") then .hooks else . end
+    | if type == "object" and all(.[]; type == "array" and all(.[]; .hooks | type == "array" and all(.[]; type == "object")))
+      then . else error("not a list of hooks") end' 2> /dev/null
 }
 
 kept_hook_lines() {
@@ -179,35 +239,29 @@ kept_hook_lines() {
   dir=$(printf '%s' "$2" | jq -r --arg id "$name" 'first(.[] | select(.id == $id) | .installPath) // empty')
   [ -n "$dir" ] || return 0
   lines=$(plugin_events "$dir" | jq -r --arg name "$name" "$SUMMARY_JQ"'
-    to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
-    | "    To keep its hook, add it also in claude.pluginHooks[\($name | tojson)].\($event):  \($group | .hooks = [$hook] | summary)"' \
+    to_entries[] | select(.key != "PreToolUse") | .key as $event | .value[] as $group | $group.hooks[] as $hook
+    | "    To keep its hook, add it also in claude.pluginHooks[\($name | tojson)].\($event), with the complete entry of its hook file:  \($group | .hooks = [$hook] | summary)"' \
     2> /dev/null)
   [ -z "$lines" ] || printf '%s\n' "$lines"
 }
 
 compare_sources() {
-  local user local_settings folders missing count noun list name
-  user=$(source_settings "$ACCOUNT/settings.json") || exit 1
-  local_settings=$(source_settings "$MAIN/.claude/settings.local.json") || exit 1
-  folders=$(folder_plugins) || exit 1
+  local missing count noun list name
+  SOURCE_USER=$(source_settings "$ACCOUNT/settings.json") || exit 1
+  SOURCE_LOCAL=$(source_settings "$MAIN/.claude/settings.local.json") || exit 1
+  SOURCE_FOLDERS=$(folder_plugins) || exit 1
   missing=$(jq -cn --slurpfile home "$HOME_FILE" \
-    --slurpfile sources <(printf '%s\n' "$user" "$local_settings") \
-    --slurpfile folders <(printf '%s\n' "$folders") "$SUMMARY_JQ"'
+    --slurpfile sources <(printf '%s\n' "$SOURCE_USER" "$SOURCE_LOCAL") \
+    --slurpfile folders <(printf '%s\n' "$SOURCE_FOLDERS") "$SUMMARY_JQ"'
     def units:
-      (.hooks // {}) | to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
-      | {event: $event, unit: ($group | .hooks = [$hook])};
+      (.hooks // {}) | to_entries[] | select(.key != "PreToolUse") | .key as $event
+      | .value[] | single | {event: $event, unit: .};
     $home[0] as $home
-    | [$sources[] | .enabledPlugins // {} | to_entries[]] as $set
     | {
         hooks: ([$sources[] | units] - [$home.claude // {} | units] - [$home.dropped // {} | units]
           | unique | map({event, line: (.unit | summary)})),
-        deny: ([$sources[] | .permissions.deny // [] | .[]]
-          - ($home.claude.permissions.deny // []) - ($home.dropped.deny // []) | unique),
-        plugins: ([$set[] | select(.value != false) | .key]
-          + [$folders[] | .id as $id
-            | select([$set[] | select(.key == $id) | .value] | length == 0 or any(.[]; . != false))
-            | $id]
-          | unique - ($home.dropped.plugins // []))
+        plugins: (on_plugins($sources; $folders) - ($home.dropped.plugins // [])),
+        env: (([$sources[] | .env // {} | keys[]] | unique) - ($home.dropped.env // []))
       }' 2> /dev/null) || fail "cannot compare the sources of the user"
   count=$(printf '%s' "$missing" | jq '[.[] | length] | add')
   [ "$count" != 0 ] || return 0
@@ -215,12 +269,12 @@ compare_sources() {
   [ "$count" != 1 ] || noun=entry
   {
     printf 'error: config/worker-types.json has no decision for %s %s of the user settings\n' "$count" "$noun"
-    printf '%s' "$missing" | jq -r "$SUMMARY_JQ"'
+    printf '%s' "$missing" | jq -r '
       (.hooks[] | "  \(.event) hook  \(.line)\n    include in claude.hooks.\(.event), or drop in dropped.hooks.\(.event)"),
-      (.deny[] | "  deny rule  \(rule | tojson)\n    include in claude.permissions.deny, or drop in dropped.deny")'
+      (.env[] | "  env key \(tojson)\n    the session does not get it; accept that in dropped.env: \(tojson)")'
     list=''
     while IFS= read -r name; do
-      [ -n "$list" ] || list=$(printf '%s\n' "$(plugin_list || echo '[]')" "$folders" \
+      [ -n "$list" ] || list=$(printf '%s\n' "$(plugin_list || echo '[]')" "$SOURCE_FOLDERS" \
         | jq -cs '[.[] | if type == "array" then .[] else . end]')
       printf '  plugin %s\n    drop, in dropped.plugins:  "%s"\n' "$name" "$name"
       kept_hook_lines "$name" "$list"
@@ -235,36 +289,133 @@ refuse_hook() {
   {
     printf 'error: the hook %s of %s cannot run: %s\n' "$2" "$1" "$4"
     printf '  Change this entry of config/worker-types.json, in claude.pluginHooks["%s"].%s:\n    %s\n' "$1" "$2" "$3"
+    [ "$2" != PreToolUse ] \
+      || printf '  Or remove it in dropped.preToolUse: "%s:%s"\n' "$1" "${5/#-/PreToolUse[<group>][<hook>] of its hook file}"
     advice
   } >&2
   exit 1
 }
 
+user_guards() {
+  local on list id dir events lines='' guards foreign shared
+  USER_RULES=$(jq -n --slurpfile user <(printf '%s\n' "$SOURCE_USER") --slurpfile project <(printf '%s\n' "$SOURCE_LOCAL") \
+    --arg account "${ACCOUNT%/}" --arg copy "$COPY" '
+    def anchored($root):
+      sub("^(?<tool>Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep)\\(/(?!/)"; "\(.tool)(/\($root)/");
+    def rules($kind):
+      [($user[0].permissions[$kind] // [])[] | anchored($account)]
+        + [($project[0].permissions[$kind] // [])[] | anchored($copy)]
+      | unique;
+    {deny: rules("deny"), ask: rules("ask")}') || fail "cannot read the permission rules of the user"
+  on=$(jq -rn --slurpfile sources <(printf '%s\n' "$SOURCE_USER" "$SOURCE_LOCAL") \
+    --slurpfile folders <(printf '%s\n' "$SOURCE_FOLDERS") "$SUMMARY_JQ"'on_plugins($sources; $folders)[]') \
+    || fail "cannot compare the sources of the user"
+  PLUGINS='[]'
+  if [ -n "$on" ] || jq -e '(.claude.pluginHooks // {}) != {}' "$HOME_FILE" > /dev/null; then
+    list=$(plugin_list) || fail "the runtime did not answer to claude plugin list"
+    PLUGINS=$(printf '%s\n' "$list" "$SOURCE_FOLDERS" | jq -cs --arg on "$on" '($on | split("\n")) as $on
+      | .[0] + (.[1:] | map(select(.id | IN($on[])) | . + {enabled: true}))') || fail "cannot read the plugin list"
+  fi
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    dir=$(printf '%s' "$PLUGINS" \
+      | jq -r --arg id "$id" 'first(.[] | select(.id == $id and .enabled != false) | .installPath) // empty')
+    [ -n "$dir" ] && [ -d "$dir" ] || continue
+    if ! { [ -x "$dir" ] && { [ ! -d "$dir/hooks" ] || [ -x "$dir/hooks" ]; } && events=$(plugin_events "$dir"); }; then
+      fail "cannot read the hooks of the plugin $id"
+    fi
+    lines+=$(printf '%s' "$events" | jq -c --arg id "$id" '.PreToolUse // [] | .[] | {id: $id, unit: .}')$'\n'
+  done <<< "$on"
+  guards=$(printf '%s' "$lines" | jq -cs --slurpfile home "$HOME_FILE" \
+    --slurpfile sources <(printf '%s\n' "$SOURCE_USER" "$SOURCE_LOCAL") "$SUMMARY_JQ"'
+    def placed($id; $prefix):
+      to_entries[] | .key as $group_at | .value as $group | $group.hooks | to_entries[] | .value as $hook
+      | {id: $id, unit: ($group | .hooks = [$hook]), at: "\($prefix)PreToolUse[\($group_at)][\(.key)]"};
+    $home[0] as $home
+    | ($home.dropped.preToolUse // []) as $off
+    | ($home.claude.pluginHooks // {}) as $mine
+    | [($home.claude.hooks.PreToolUse // [])[] | single] as $named
+    | ([$sources[0].hooks.PreToolUse // [] | placed(null; "user:")]
+        + [$sources[1].hooks.PreToolUse // [] | placed(null; "local:")]
+        + [group_by(.id)[] | .[0].id as $id | [.[].unit] | placed($id; "")])
+    | group_by([.id, .unit])
+    | map((if .[0].id then "\(.[0].id):" else "" end) as $plugin
+        | map($plugin + .at) as $places
+        | (.[0].unit.hooks[0] | hook_name) as $file
+        | {id: .[0].id, unit: .[0].unit, name: (if $file then $plugin + $file else $places[0] end), places: $places}
+        | . + {selectors: ([.name] + .places | unique)})
+    | . as $all
+    | [$off[] as $selector | {selector: $selector, hits: [$all[] | select(.selectors | index([$selector]))]}] as $asked
+    | [$asked[] | .selector as $selector | .hits[]
+        | if .name == $selector then .name else "\($selector) (\(.name | split(":") | last))" end] as $removed
+    | map(select([.selectors[] | IN($off[])] | any | not)) as $kept
+    | {
+        shared: [$asked[] | select(.hits | length > 1)
+          | "  \(.selector | tojson) fits more than one hook: \([.hits[].places[0]] | sort | join(", "))"],
+        user: ([$kept[] | select(.id == null) | .unit] - $named),
+        plugins: (reduce ($kept[] | select(.id != null)) as $guard ($mine;
+          if [$guard.unit] - [($mine[$guard.id].PreToolUse // [])[] | single] == [] then .
+          else .[$guard.id].PreToolUse += [$guard.unit] end)),
+        foreign: ([$kept[] | select(.id != null)
+          | select(any(.unit | .. | strings;
+              test("CLAUDE_PLUGIN_(?!ROOT(?![A-Za-z0-9_]))|\\$\\{user_config\\.|/plugins/+cache(?![A-Za-z0-9_-])")))
+          | .name] | unique),
+        note: ([
+            (([$kept[].name] | unique) | select(. != []) | "runs these hooks of the user before a tool: \(join(", "))"),
+            (($removed | unique) | select(. != []) | "starts without these hooks of the user: \(join(", "))"),
+            ([$asked[] | select(.hits == []) | .selector] | select(. != [])
+              | "no hook of the user has these names of dropped.preToolUse: \(join(", "))")
+          ] | join("; "))
+      }') || fail "cannot read the hooks of the user"
+  shared=$(printf '%s' "$guards" | jq -r '.shared[]')
+  if [ -n "$shared" ]; then
+    {
+      printf 'error: a name in dropped.preToolUse must select one hook. Use the place of one hook instead:\n'
+      printf '%s\n' "$shared"
+      advice
+    } >&2
+    exit 1
+  fi
+  foreign=$(printf '%s' "$guards" | jq -r '.foreign | join(", ")')
+  if [ -n "$foreign" ]; then
+    {
+      printf 'error: these hooks of a plugin cannot run in a session, because they need a plugin variable: %s\n' "$foreign"
+      printf '  Remove them by name in dropped.preToolUse.\n'
+      advice
+    } >&2
+    exit 1
+  fi
+  GUARDS=$(printf '%s' "$guards" | jq -c .user)
+  PLUGIN_HOOKS=$(printf '%s' "$guards" | jq -c .plugins)
+  GUARD_NOTE=$(printf '%s' "$guards" | jq -r .note)
+}
+
 kept_hooks() {
-  local names list name entry dir version event unit file
+  local names name entry dir version event unit hook file
   KEPT='[]'
-  names=$(jq -r '.claude.pluginHooks // {} | keys[]' "$HOME_FILE")
+  names=$(printf '%s' "$PLUGIN_HOOKS" | jq -r 'keys[]')
   [ -n "$names" ] || return 0
-  list=$(plugin_list) || fail "the runtime did not answer to claude plugin list"
   while IFS= read -r name; do
-    entry=$(printf '%s' "$list" | jq -c --arg id "$name" 'first(.[] | select(.id == $id and .enabled == true)) // {}')
+    entry=$(printf '%s' "$PLUGINS" | jq -c --arg id "$name" 'first(.[] | select(.id == $id and .enabled == true)) // {}')
     dir=$(printf '%s' "$entry" | jq -r '.installPath // empty')
     version=$(printf '%s' "$entry" | jq -r '.version // "unknown"')
-    while IFS=$'\t' read -r event unit file; do
-      [ -n "$dir" ] && [ -d "$dir" ] || refuse_hook "$name" "$event" "$unit" "the plugin is absent or off"
+    while IFS=$'\t' read -r event unit hook file; do
+      [ -n "$dir" ] && [ -d "$dir" ] || refuse_hook "$name" "$event" "$unit" "the plugin is absent or off" "$hook"
       case $dir in
-        *[\"\'\$\`\\$'\n']*) refuse_hook "$name" "$event" "$unit" "a shell cannot use the plugin folder $(printf '%q' "$dir")" ;;
+        *[\"\'\$\`\\$'\n']*)
+          refuse_hook "$name" "$event" "$unit" "a shell cannot use the plugin folder $(printf '%q' "$dir")" "$hook"
+          ;;
       esac
       [ -z "$file" ] || [ -f "$dir/$file" ] \
-        || refuse_hook "$name" "$event" "$unit" "$file is absent in version $version"
-    done < <(jq -r --arg id "$name" "$SUMMARY_JQ"'
-      .claude.pluginHooks[$id] | to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
+        || refuse_hook "$name" "$event" "$unit" "$file is absent in version $version" "$hook"
+    done < <(printf '%s' "$PLUGIN_HOOKS" | jq -r --arg id "$name" "$SUMMARY_JQ"'
+      .[$id] | to_entries[] | .key as $event | .value[] as $group | $group.hooks[] as $hook
       | ($group | .hooks = [$hook] | summary) as $unit
       | [$hook | .. | strings | gsub("[\"\u0027]"; "")
           | scan("\\$\\{?CLAUDE_PLUGIN_ROOT\\}?/([^\\s;&|()<>$`*?]+)") | .[0]] as $files
       | ($files[], if $files == [] then "" else empty end)
-      | [$event, $unit, .] | join("\t")' "$HOME_FILE")
-    KEPT=$(jq -c --arg id "$name" --arg dir "$dir" --slurpfile kept <(printf '%s\n' "$KEPT") '
+      | [$event, $unit, ($hook | hook_name // "-"), .] | join("\t")')
+    KEPT=$(printf '%s' "$PLUGIN_HOOKS" | jq -c --arg id "$name" --arg dir "$dir" --slurpfile kept <(printf '%s\n' "$KEPT") '
       def rooted:
         walk(if type == "string"
           then gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\}|\\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])"; $dir)
@@ -274,7 +425,7 @@ kept_hooks() {
         elif has("args") then rooted | .args = ["CLAUDE_PLUGIN_ROOT=\($dir)", .command] + .args | .command = "env"
         else rooted | .command = "export CLAUDE_PLUGIN_ROOT=\($dir | @sh); \(.command)"
         end;
-      $kept[0] + [.claude.pluginHooks[$id] | map_values(map(.hooks |= map(runnable)))]' "$HOME_FILE") \
+      $kept[0] + [.[$id] | map_values(map(.hooks |= map(runnable)))]') \
       || fail "cannot read the hooks of $name"
   done <<< "$names"
 }
@@ -337,11 +488,21 @@ write_rules() {
     cat "$file" || return 1
   done < <(jq -r '.rules // [] | .[]' "$HOME_FILE")
   printf '\n### This session\n\n'
-  printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
-  printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
-  printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+  if [ "${1:-}" = session ]; then
+    printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
+    printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
+    printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+    [ -z "${LIMIT:-}" ] || printf -- '- A system limit is on, so a shell command cannot write outside these folders either. This session cannot renew its login, so it can stop with a login error, and a relaunch renews the login.\n'
+  else
+    printf -- '- This worker runtime has no limit of skills, tools, or writes for a type. Obey the rules as text.\n'
+  fi
   [ -z "$MISSING" ] \
     || printf -- '- These skills of the type are absent: %s. Work without them, and record each one in your result.\n' "$MISSING"
+  if [ -n "$GATE" ]; then
+    printf -- '- Open the `first` skills with the Skill tool before your first edit, the `ui` skills before you edit a user interface file, and the `end` skills after your last change: `%s`.\n' "$GATE"
+    [ "${1:-}" != session ] || printf -- '- A hook refuses the edit and the end until you do.\n'
+  fi
+  [ "${1:-}" = session ] || return 0
   printf -- '- The skills of this project are off. When a rule of the project needs one, read its file:\n'
   for skill in "$COPY"/.claude/skills/*/SKILL.md; do
     [ ! -f "$skill" ] || printf '  - %s: %s\n' "$(basename "$(dirname "$skill")")" "$skill"
@@ -353,6 +514,7 @@ write_settings() {
   [ ! -e "$CONFIG/keep-ai-trailers" ] || trailers=true
   SETTINGS=$(jq -n --slurpfile home "$HOME_FILE" --slurpfile start "$START_HOOKS" --slurpfile type "$TYPE_FILE" \
     --slurpfile kept <(printf '%s\n' "$KEPT") --argjson trailers "$trailers" --arg off "$OFF" \
+    --slurpfile guards <(printf '%s\n' "$GUARDS") --slurpfile rules <(printf '%s\n' "$USER_RULES") \
     --arg root "$CODE_ROOT" --arg state "$STATE" --arg task "$DATA/$ID" --arg id "$ID" --arg copy "$COPY" '
     def merged: reduce (.[] | to_entries[]) as $entry ({}; .[$entry.key] += $entry.value);
     def closed: "Edit(/\(.))";
@@ -364,17 +526,22 @@ write_settings() {
         disableBundledSkills: true,
         skillOverrides: ($off | split("\n") | map(select(. != "") | {key: ., value: "off"}) | from_entries),
         autoMemoryEnabled: false,
-        hooks: ([$start[0].hooks, ($home[0].claude.hooks // {})] + $kept[0] | merged),
-        permissions: {
+        hooks: ([$start[0].hooks, ($home[0].claude.hooks // {}),
+          (if $guards[0] == [] then {} else {PreToolUse: $guards[0]} end)] + $kept[0] | merged),
+        permissions: ((if $rules[0].ask == [] then {} else {ask: $rules[0].ask} end) + {
           blockWritesOutsideWorkingDirectories: true,
           additionalDirectories: ["\($state)/operational-inbox", "\($state)/\($id).inbox", $task, "\($root)/.agents/skills"],
           deny: ((["\($root)/.agents/skills/**", "\($state)/operational-inbox/**",
               "\($task)/brief.md", "\($task)/launch-brief.md", "\($task)/contract.json"]
             + (if any($type[0].limits.write[]; . == "copy") then [] else ["\($copy)/**"] end)
-            | map(closed)) + ($home[0].claude.permissions.deny // []))
-        }
+            | map(closed)) + ($home[0].claude.permissions.deny // [])
+            + ($rules[0].deny - ($home[0].claude.permissions.deny // [])))
+        })
       }') || fail "cannot build the session settings"
   printf '%s\n' "$SETTINGS" > "$NEW/settings.json" || fail "cannot write settings.json"
+  jq -n --slurpfile home "$HOME_FILE" --slurpfile guards <(printf '%s\n' "$GUARDS") --slurpfile kept <(printf '%s\n' "$KEPT") \
+    '{PreToolUse: [($home[0].claude.hooks // {}), {PreToolUse: $guards[0]}, $kept[0][] | .PreToolUse // [] | .[]]}' \
+    > "$NEW/kept-hooks.json" || fail "cannot write kept-hooks.json"
 }
 
 ask_runtime() {
@@ -419,11 +586,97 @@ report() {
     >> "$STATE/$ID.status" || fail "cannot write the status line"
 }
 
-build() {
-  local problems common skill excluded no_section='' rc path
+check_home() {
+  local problems
   [ -f "$HOME_FILE" ] || fail "config/worker-types.json is absent, so this home does not use worker types"
   problems=$(jq -n --slurpfile home "$HOME_FILE" -f "$SCRIPT_DIR/fm-worker-type.jq" 2>&1) \
     || fail "config/worker-types.json is not valid:"$'\n'"$problems"
+}
+
+rules() {
+  local text
+  check_home
+  jq -e 'any(.limits.write[]; . == "copy")' "$TYPE_FILE" > /dev/null \
+    || fail "the type $TYPE must not write the copy, and this worker runtime has no write limit"
+  NEW=$(mktemp -d) || fail "cannot make a temporary folder"
+  trap 'rm -rf "$NEW"' EXIT
+  mkdir -p "$NEW/plugin/skills" "$STATE" || fail "cannot make the task folders"
+  CODE_ROOT=$(cd "$FM_ROOT" && pwd -P) || exit 1
+  copy_skills
+  text=$(write_rules) || fail "cannot write the rules: a rule file is absent or not readable"
+  [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
+  [ -z "$GATE" ] || report "has no skill gate, because this worker runtime has no hooks"
+  printf '%s\n' "$text"
+}
+
+print_limit() {
+  [ -f "$HOME_FILE" ] || return 0
+  check_home
+  jq -e 'has("systemLimit")' "$HOME_FILE" > /dev/null || return 0
+  if jq -e 'any(.limits.write[]; . == "copy")' "$TYPE_FILE" > /dev/null; then
+    echo copy=write
+  else
+    echo copy=read
+  fi
+  jq -r '.systemLimit.write[] | "write=\(.)"' "$HOME_FILE"
+}
+
+report_lost() {
+  printf 'working [at=%s]: the task starts without its worker type %s, because %s\n' "$(date +%s)" "$1" "$2" \
+    >> "$STATE/$ID.status" || fail "cannot write the status line"
+}
+
+select_type() {
+  local option=$1 recorded contract='' wanted file="$DATA/$ID/contract.json"
+  recorded=$(sed -n 's/^worker_type=//p' "$STATE/$ID.meta" 2> /dev/null | tail -n 1)
+  recorded=${recorded%@*}
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    contract=$(jq -r '.type // "" | if . == "worker@v1" then "" else . end | sub("(?<=.)@[\\s\\S]*$"; "")' \
+      "$file" 2> /dev/null) || fail "cannot read the contract of this task: $file"
+  fi
+  if [ "$option" = none ]; then
+    [ -z "${contract:-$recorded}" ] || report_lost "${contract:-$recorded}" "of --worker-type none"
+    return 0
+  fi
+  if [ ! -f "$HOME_FILE" ]; then
+    [ -z "$option" ] || fail "config/worker-types.json is absent, so this home does not use worker types"
+    [ -z "$recorded" ] || report_lost "$recorded" "config/worker-types.json is absent"
+    return 0
+  fi
+  if [ -n "$contract" ]; then
+    [ -z "$option" ] || [ "$option" = "$contract" ] \
+      || fail "the contract of this task has the type $contract, so --worker-type $option is refused"
+    [ -n "$option" ] || [ -f "$TYPES/$contract/type.json" ] \
+      || fail "the contract of this task has the type $contract, which has no type folder"
+  fi
+  wanted=${option:-${contract:-$recorded}}
+  [ -n "$wanted" ] || return 0
+  load_type "$wanted"
+  printf '%s@v%s\n' "$TYPE" "$(jq -r .version "$TYPE_FILE")"
+}
+
+check_task() {
+  local copy=$1 harness=$2 work status
+  ! grep -q '^tenant=' "$STATE/$ID.meta" 2> /dev/null || fail "a worker type cannot be used with a tenant"
+  ! grep -q '^Skill gate:' "$DATA/$ID/brief.md" 2> /dev/null \
+    || fail "a brief of a task with a worker type must not have a 'Skill gate:' line"
+  work=$(mktemp -d) || fail "cannot make a temporary folder"
+  STATE=$work
+  CHECKING=1
+  START_HOOKS="$work/hooks.json"
+  printf '{"hooks":{"Stop":[]}}\n' > "$START_HOOKS" || fail "cannot write the hooks of the examination"
+  case $harness in
+    claude*) (build "$copy") > /dev/null ;;
+    *) (rules) > /dev/null ;;
+  esac
+  status=$?
+  rm -rf "$work"
+  return "$status"
+}
+
+build() {
+  local common skill excluded no_section='' rc path
+  check_home
   jq -es 'length == 1 and (.[0] | keys == ["hooks"] and (.hooks | type == "object" and length > 0))' \
     "$START_HOOKS" > /dev/null 2>&1 || fail "the hooks of the start script are not valid: $START_HOOKS"
   for path in "$FM_ROOT" "$STATE" "$DATA" "$1"; do
@@ -439,12 +692,17 @@ build() {
   STATE=$(cd "$STATE" && pwd -P) || exit 1
   DATA=$(cd "$DATA" && pwd -P) || exit 1
   CODE_ROOT=$(cd "$FM_ROOT" && pwd -P) || exit 1
-  for path in "$CODE_ROOT" "$STATE" "$DATA" "$COPY"; do
+  case $ACCOUNT in
+    /*) ;;
+    *) fail "the account folder must be an absolute path: $ACCOUNT" ;;
+  esac
+  for path in "$CODE_ROOT" "$STATE" "$DATA" "$COPY" "$ACCOUNT"; do
     case $path in
       *[\*\?\[\]\\$'\n']*) fail "a deny rule cannot name this path: $path" ;;
     esac
   done
   compare_sources
+  user_guards
   kept_hooks
   NEW="$STATE/$ID.worker-type.new"
   FINAL="$STATE/$ID.worker-type"
@@ -455,7 +713,8 @@ build() {
   jq -n --arg name "$PLUGIN_NAME" '{name: $name, version: "1.0.0"}' > "$NEW/plugin/.claude-plugin/plugin.json" \
     || fail "cannot write the plugin manifest"
   copy_skills
-  write_rules > "$NEW/rules.md" || fail "cannot write rules.md: a rule file is absent or not readable"
+  LIMIT=$(print_limit) || exit 1
+  write_rules session > "$NEW/rules.md" ||fail "cannot write rules.md: a rule file is absent or not readable"
   excluded=$(fm_exclude_tools_names "$CONFIG") || exit 1
   TOOLS=$(jq -r --arg excluded "$excluded" '.tools - ($excluded | split(",")) | join(",")' "$TYPE_FILE")
   OFF=''
@@ -480,10 +739,19 @@ build() {
     [ "$rc" != 2 ] || exit 1
     [ "$rc" != 1 ] || no_section=$(basename "$MAIN")
   fi
+  gate_state="$FINAL/gate"
+  [ -z "$LIMIT" ] || gate_state="/tmp/fm-$ID/skill-gate"
+  [ -z "$GATE" ] || "$SCRIPT_DIR/fm-skill-gate.sh" install "$NEW/settings.json" "$GATE" "$gate_state" "$COPY" \
+    "$STATE/$ID.status" "$FINAL/skills.txt" || fail "cannot add the skill gate"
   rm -rf "$FINAL" || fail "cannot remove the old session folder"
   mv "$NEW" "$FINAL" || fail "cannot replace the session folder"
   [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
   [ -z "$no_section" ] || report "has no commit check: config/commit-check has no section for $no_section"
+  [ -z "$LIMIT" ] || report "runs with the system limit: it cannot renew its login, so relaunch the task after a login error"
+  if [ -n "$GUARD_NOTE" ]; then
+    report "$GUARD_NOTE"
+    [ "$CHECKING" = 1 ] || printf 'note: type %s %s\n' "$TYPE" "$GUARD_NOTE" >&2
+  fi
   printf '%s\n' --setting-sources project "--tools=$TOOLS" --strict-mcp-config \
     --plugin-dir "$FINAL/plugin" --append-system-prompt-file "$FINAL/rules.md" --settings "$FINAL/settings.json"
 }
@@ -494,6 +762,11 @@ case "${1:-}" in
     load_type "$2"
     print_text
     ;;
+  limit)
+    [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --relaunch ]; } || usage
+    load_type "$2"
+    print_limit
+    ;;
   build)
     [ "$#" = 5 ] || { [ "$#" = 6 ] && [ "$6" = --relaunch ]; } || usage
     [ "$#" = 5 ] || RELAUNCH=1
@@ -502,6 +775,29 @@ case "${1:-}" in
     [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
     load_type "$2"
     build "$4"
+    ;;
+  rules)
+    [ "$#" = 3 ] || { [ "$#" = 4 ] && [ "$4" = --relaunch ]; } || usage
+    [ "$#" = 3 ] || RELAUNCH=1
+    ID=$3
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    load_type "$2"
+    rules
+    ;;
+  select)
+    [ "$#" -ge 2 ] && [ "$#" -le 4 ] || usage
+    ID=$2
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    [ "${4:-}" != --relaunch ] || RELAUNCH=1
+    select_type "${3:-}"
+    ;;
+  check)
+    [ "$#" = 5 ] || { [ "$#" = 6 ] && [ "$6" = --relaunch ]; } || usage
+    [ "$#" = 5 ] || RELAUNCH=1
+    ID=$3
+    [[ $ID =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail "not a task id: $ID"
+    load_type "$2"
+    check_task "$4" "$5"
     ;;
   *) usage ;;
 esac

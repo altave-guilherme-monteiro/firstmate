@@ -345,7 +345,7 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
 FAST_TIER_JOBS='scope test-coverage invariants tests-timing-aggregate full-suite'
-NORMAL_TIER_JOBS='lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial macos-stock-bash'
+NORMAL_TIER_JOBS='lint tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial tests-tenant-limit macos-stock-bash'
 HEAVY_TIER_JOBS='tests-herdr tests-hc'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
@@ -1012,7 +1012,7 @@ test_invariants_run_the_document_check() {
   pass "the invariants job runs the document check and follows its result"
 }
 
-SELECTING_JOBS='tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial tests-herdr tests-hc macos-stock-bash'
+SELECTING_JOBS='tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial tests-tenant-limit tests-herdr tests-hc macos-stock-bash'
 
 # Print, for each job that selects its own tests, each later step that does not
 # follow the selection: "<job>: <step>" when a step runs although nothing is
@@ -1078,6 +1078,29 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("steps").find { 
   pass "a lane whose selection fails is red and never skips its tests"
 }
 
+test_the_tenant_limit_job_fails_when_no_live_case_can_run() {
+  local tmp script out
+  tmp=$(fm_test_tmproot fm-ci-tenant-limit)
+  mkdir -p "$tmp/bin"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/bin/bwrap"
+  chmod +x "$tmp/bin/bwrap"
+  script=$(ruby -ryaml -rshellwords -e '
+steps = YAML.load_file(ARGV[0]).fetch("jobs").fetch("tests-tenant-limit").fetch("steps")
+step = steps.find { |s| s["id"] == "run-live-limit-cases" }
+env = step.fetch("env", {}).map { |k, v| "#{k}=#{v.to_s.shellescape}" }.join(" ")
+puts "#{env} bash -c #{step.fetch("run").shellescape}"
+' "$CI_WORKFLOW") || fail "could not read the live limit step"
+  if out=$(cd "$ROOT" && PATH="$tmp/bin:$PATH" bash -c "$script" 2>&1); then
+    fail "the job must fail when bwrap cannot start:"$'\n'"$out"
+  fi
+  assert_contains "$out" 'skip: live limit case' "the reason of the skip"
+  assert_not_contains "$out" $'\nok - ' "only the live cases belong to the job"
+  ruby -ryaml -e 'exit(Array(YAML.load_file(ARGV[0]).fetch("jobs").fetch("full-suite")["needs"]).include?("tests-tenant-limit"))' \
+    "$CI_WORKFLOW" || fail "the Full suite verdict must read the tenant limit job"
+  pass "the tenant limit job runs only the live cases, fails when they cannot run, and counts in the verdict"
+}
+
+test_the_tenant_limit_job_fails_when_no_live_case_can_run
 test_ci_matrices_match_executable_partitions
 test_ci_keeps_the_timecap_safeguards
 test_pr_pushes_supersede_within_one_pr

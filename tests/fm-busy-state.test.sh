@@ -56,6 +56,67 @@ test_apply_advances_seq_and_source() {
   pass "apply advances seq under the armed gen and attributes the writing source"
 }
 
+session_case() {
+  SESSION_HOME="$TMP_ROOT/sessions-$1"
+  mkdir -p "$SESSION_HOME/state" "$SESSION_HOME/config" "$SESSION_HOME/account/projects/-work"
+  : > "$SESSION_HOME/config/fleet-ledger"
+  ln -s "$(command -v bash)" "$SESSION_HOME/claude"
+  GEN=$("$EV" arm "$SESSION_HOME/state" t1) || fail "arm failed"
+  SESSION_FILE="$SESSION_HOME/account/projects/-work/one.jsonl"
+  : > "$SESSION_FILE"
+}
+
+session_hook() {
+  local path=$1 event=$2 source=${3:-claude-hook} gen=${4:-$GEN}
+  env -u FM_CONFIG_OVERRIDE FM_HOME="$SESSION_HOME" "$SESSION_HOME/claude" -c \
+    "printf '{\"transcript_path\":\"%s\"}' '$path' | '$EV' apply '$SESSION_HOME/state' t1 idle --gen '$gen' --source $source --event $event; code=\$?; exit \$code"
+}
+
+listed_sessions() {
+  cat "$SESSION_HOME/state/t1.sessions" 2>/dev/null || true
+}
+
+test_a_prompt_and_a_session_end_record_the_session() {
+  local first second
+  session_case record
+  session_hook "$SESSION_FILE" user-prompt-submit || fail "the prompt hook failed"
+  first=$(listed_sessions)
+  assert_equals "$SESSION_FILE" "${first#*$'\t'}" "the recorded path"
+  case "${first%%$'\t'*}" in ''|*[!0-9]*) fail "the process is not a checksum: $first" ;; esac
+  session_hook "$SESSION_FILE" session-end || fail "the end hook failed"
+  second=$(listed_sessions)
+  assert_equals 2 "$(printf '%s\n' "$second" | wc -l | tr -d ' ')" "a second process is a new pair"
+  assert_equals 2 "$(printf '%s\n' "$second" | cut -f1 | sort -u | wc -l | tr -d ' ')" "two processes"
+  env -u FM_CONFIG_OVERRIDE FM_HOME="$SESSION_HOME" "$SESSION_HOME/claude" -c \
+    "for n in 1 2; do printf '{\"transcript_path\":\"%s\"}' '$SESSION_FILE.two/projects/a/b.jsonl' | '$EV' apply '$SESSION_HOME/state' t1 busy --gen '$GEN' --source claude-hook --event user-prompt-submit; done; :"
+  assert_equals 3 "$(listed_sessions | wc -l | tr -d ' ')" "one pair is recorded one time"
+  pass "a prompt and a session end record the process and the path of the session"
+}
+
+test_no_session_is_recorded_without_cause() {
+  local path base
+  session_case refused
+  base="$SESSION_HOME/account"
+  session_hook "$SESSION_FILE" stop || fail "the stop hook failed"
+  session_hook "$SESSION_FILE" user-prompt-submit pi-ext || fail "another source failed"
+  session_hook "$SESSION_FILE" user-prompt-submit claude-hook gen-of-another-start 2>/dev/null && fail "a stale gen was applied"
+  for path in 'projects/a/b.jsonl' "$base/projects/b.jsonl" "$base/projects/a/b/c.jsonl" "$base/projects/a/b.txt" "$base/a/b.jsonl" ''; do
+    session_hook "$path" user-prompt-submit || fail "the hook failed for: $path"
+  done
+  session_hook "$base/projects/-work/never.jsonl" session-end || fail "the end hook failed"
+  printf 'not json' | env FM_HOME="$SESSION_HOME" "$EV" apply "$SESSION_HOME/state" t1 busy --gen "$GEN" \
+    --source claude-hook --event user-prompt-submit || fail "a damaged payload stopped the hook"
+  rm "$SESSION_HOME/config/fleet-ledger"
+  session_hook "$SESSION_FILE" user-prompt-submit || fail "the hook failed with the record off"
+  assert_equals '' "$(listed_sessions)" "no session is recorded"
+  : > "$SESSION_HOME/config/fleet-ledger"
+  : > "$SESSION_HOME/elsewhere"
+  ln -s "$SESSION_HOME/elsewhere" "$SESSION_HOME/state/t1.sessions"
+  session_hook "$SESSION_FILE" user-prompt-submit || fail "the hook failed for a linked list"
+  assert_equals '' "$(cat "$SESSION_HOME/elsewhere")" "a linked list is not written"
+  pass "no session is recorded for another event, an incorrect path, or with the record off"
+}
+
 test_apply_current_gen_reset() {
   local state out
   state=$(new_state_dir apply-current)
@@ -846,6 +907,8 @@ test_turn_ended_notification_is_generation_bound
 test_arm_seeds_busy_spawn
 test_apply_advances_seq_and_source
 test_apply_current_gen_reset
+test_a_prompt_and_a_session_end_record_the_session
+test_no_session_is_recorded_without_cause
 test_apply_if_seq_never_overwrites_a_newer_event
 test_apply_unarmed_refused
 test_retire_serializes_and_rejects_stale_gen

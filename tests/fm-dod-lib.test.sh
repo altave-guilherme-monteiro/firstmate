@@ -891,4 +891,23 @@ test_promotion_writes_the_next_contract_version() {
 }
 test_promotion_writes_the_next_contract_version
 
+test_promotion_follows_no_link_in_the_data_folder() {
+  local home id out name status
+  home="$TMP_ROOT/promote-link-home"
+  for name in .ship-instructions.md .brief.md.promote; do
+    id="promote-link-${name//[!a-z]/}"
+    mkdir -p "$home/state" "$home/data/$id"
+    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$home/state/$id.meta"
+    printf '# Task\n## Captain'"'"'s intent\nFix the hub bug.\n\n## Firstmate spec\nReproduce it first.\n' > "$home/data/$id/brief.md"
+    printf 'kept\n' > "$home/outside"
+    out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" bash -c 'ln -s "$1" "$2.$$"; shift 2; exec bash "$@"' _ \
+      "$home/outside" "$home/data/$id/$name" "$ROOT/bin/fm-promote.sh" "$id" --mode direct-PR --yolo off 2>&1)
+    status=$?
+    assert_equals kept "$(cat "$home/outside")" "the file behind the link $name"
+    [ "$status" -ne 0 ] || fail "promotion must refuse the link at $name: $out"
+  done
+  pass "promotion writes no file through a link in the data folder"
+}
+test_promotion_follows_no_link_in_the_data_folder
+
 echo "all fm-dod-lib tests passed"

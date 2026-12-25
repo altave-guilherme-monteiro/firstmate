@@ -68,6 +68,7 @@ graph TD
 - The **assistant lead** manages small personal projects, personal mail, calendar, TickTick tasks, and the commitments of the user.
   It reads Altave Outlook and Teams.
   It does not need a YouTrack issue for personal work.
+  In a home with `config/item-rule`, personal work needs an item of the context store.
 - The current leads are Client lead A, Client lead B, and the assistant.
 - The `ops` lead was retired on 2026-10-31. Its open backlog moved to the Orchestrator home, and its reports are in `data/ops-archive-2026-10-31/` of that home.
 
@@ -76,7 +77,7 @@ graph TD
 ```mermaid
 graph TD
   R[Request] --> I[Orchestrator intake]
-  I -->|company work without issue| X[Stop and ask the user]
+  I -->|company work without issue, or work without item| X[Stop and ask the user]
   I -->|routed| L[Lead of the programme]
   I -->|no programme| OW[Orchestrator dispatches]
   L --> LW[Lead dispatches]
@@ -85,6 +86,7 @@ graph TD
   W --> P[PR or report]
 ```
 
+- Company work needs an issue in a home without `config/item-rule`. With that file, all work needs an item, and an issue is optional. [`docs/architecture/item-rule.md`](../architecture/item-rule.md) owns this rule.
 - Only the Orchestrator does intake and routing.
 - A lead reports only to the Orchestrator. A lead does not send work to another lead.
 - Work that a lead finds outside its programme goes back to the Orchestrator as a new item.
@@ -147,6 +149,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Addition | Files |
 |---|---|
 | YouTrack issue gate on change spawns (`--issue`, `--no-issue`) | `bin/fm-spawn.sh` |
+| "No item, no work" for ship and scout starts and for promotions, opt-in with `config/item-rule` | `bin/fm-item-rule-lib.sh`, `bin/fm-spawn.sh`, `bin/fm-promote.sh`, `bin/fm-config-inherit-lib.sh`, `docs/architecture/item-rule.md` |
 | YouTrack board report at session start | `bin/fm-startup-network.sh`, `bin/fm-youtrack.sh` |
 | Evidence posted to the issue | `bin/fm-evidence.sh` |
 | Card template check before a new card (`card-shape`) | `bin/fm-card-shape.sh`, `bin/fm-youtrack.sh` |
@@ -168,6 +171,9 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | Signed steering records, opt-in with `config/steer-signing` | `bin/fm-task-inbox-lib.sh`, `bin/fm-verify-steer.sh`, `bin/fm-brief.sh`, `docs/configuration.md` |
 | `skill-gate` for Claude ship workers, opt-in with a `Skill gate:` task line | `bin/fm-skill-gate.sh`, `bin/fm-spawn.sh`, `bin/fm-brief.sh`, `docs/architecture/agent-hierarchy.md` |
 | `named-host`, opt-in with `limits.hosts` in the task contract | `bin/fm-named-host.sh`, `bin/fm-named-host.mjs`, `bin/fm-spawn.sh`, `bin/fm-contract.jq` |
+| Worker contract and `contract-check`, opt-in with `config/worker-contract` | `bin/fm-contract.jq`, `bin/fm-message.sh`, `bin/fm-contract-check.sh`, `bin/fm-worker-stop.sh`, `bin/fm-spawn.sh`, `bin/fm-brief.sh`, `docs/architecture/worker-contract.md` |
+| `proof-check`, for a reviewer contract with `examines` | `bin/fm-proof.sh`, `bin/fm-contract.jq`, `bin/fm-message.sh`, `bin/fm-contract-check.sh`, `docs/architecture/proof-check.md` |
+| Event record fields of a completed task, such as tenant, account, tokens, and lesson, opt-in with `config/fleet-ledger` | `bin/fm-fleet-ledger.sh`, `bin/fm-busy-event.sh`, `bin/fm-tenant-limit.py`, `bin/fm-message.sh`, `docs/fleet-ledger.md`, `docs/architecture/event-record.md` |
 
 ## Upstream rule - Active
 

@@ -438,6 +438,14 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/item-rule.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/architecture/home-paths.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/knowledge-base.md",
       "audience": "maintainer-architecture"
     },
@@ -459,6 +467,10 @@
     },
     {
       "path": "docs/architecture/tenant-separation.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/architecture/uptime-signal.md",
       "audience": "maintainer-architecture"
     },
     {

@@ -1,6 +1,6 @@
 # Event record of a finished task
 
-Status: proposed on 2026-12-23. The event `task.finished` of build task R1 and the lesson field of R2 are active, and all other parts are planned.
+Status: proposed on 2026-12-23. The build tasks R1 to R5 are built.
 This document is the design of task D11 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the form and the source of each new field, the lesson, the token count, and the link to each KPI.
 [`../fleet-ledger.md`](../fleet-ledger.md) owns the event record that exists now, and it gets the new event when the build is complete.
@@ -467,7 +467,7 @@ A lesson that must change a public rule is written again in the PR, without priv
 | A task without a contract, a type, or a tenant | The event has `null` for these fields. The start, the work, and the cleanup do not change. |
 | A worker without the new message form | A `result.json` in the form of the [shared rules](../fork/worker-types/shared.md) gives `result`. Without `lesson`, the field is `null`. |
 | A worker that already runs at the update | Its hook calls the script by its path, so its next prompt records the session. Its tokens can be `null`. |
-| A worker with a tenant limit | The limit gives no standard input to the script outside. `tokens` is `null` until R4, and the account comes from the task record. |
+| A worker with a tenant limit | The limit gives no standard input to the script outside. Thus the limit reads the path and the process, and it sends them with the event. Without a session, the account comes from the task record. |
 | A runtime that is not Claude | `tokens` is `null`. |
 
 **Step back for a home:** delete `config/fleet-ledger`. All events stop, as today.
@@ -476,7 +476,7 @@ A lesson that must change a public rule is written again in the PR, without priv
 
 ## Build tasks
 
-R1 and R2 are built, and all other tasks are planned.
+R1 to R5 are built.
 
 | Task | Needs | Files | Work | Main check |
 |---|---|---|---|---|

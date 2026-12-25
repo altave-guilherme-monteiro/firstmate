@@ -1255,7 +1255,8 @@ remote_secondmate_teardown() {
   fm_backlog_atomic_transition remove "$STATE/$ID.meta" "task record" "$STATE" || return 1
   rm -f -- "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
     "$(fm_wake_signal_seen_path "$STATE" "$STATE/$ID.turn-ended")" \
-    "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" "$STATE/.secondmate-suspended-$ID"
+    "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" "$STATE/.secondmate-suspended-$ID" \
+    "$STATE/uptime/planned-$ID" "$STATE/uptime/alarm-$ID"
   printf 'teardown %s complete (remote %s:%s)\n' "$ID" "$remote_host" "$remote_home"
   return "$rc"
 }
@@ -1336,6 +1337,10 @@ ORCA_PATH_MATCH_VERIFIED=0
 CLEANUP_RECOVERY=$TEARDOWN_CLEANUP_RECOVERY
 
 KIND=$TEARDOWN_META_KIND
+if [ "$FORCE" != --force ] && grep -qx 'contract=1' "$META" 2>/dev/null && [ ! -e "$DATA/$ID/contract.json" ]; then
+  echo "REFUSED: contract.json of $ID is gone, but the task started with a contract, so nothing was changed" >&2
+  exit 1
+fi
 TEARDOWN_POOL_SLOT_LOST=0
 EXPECTED_TREEHOUSE_PROJECT_LOCK=
 if [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] \
@@ -2268,6 +2273,247 @@ read_worktree_dirt() {
   dirty=$(printf '%s\n' "$dirty_raw" | grep -vE '^\?\? (\.claude/|\.fm-(grok|kimi)-turnend$)' || true)
 }
 
+nested_repo_git() {
+  local repo=$1 left=$((NESTED_REPO_DEADLINE - SECONDS)) git_dir=$1/.git
+  shift
+  [ "$left" -gt 0 ] || return 124
+  [ -e "$git_dir" ] || git_dir=$repo
+  fm_run_timed "$left" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_OPTIONAL_LOCKS=0 \
+    git -C "$repo" -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false \
+    --git-dir="$git_dir" --work-tree="$repo" "$@"
+}
+
+report_nested_names() {
+  [ -n "${3//$'\n'/}" ] || return 0
+  printf '  %q: %s: %s\n' "$1" "$2" "$(printf '%s\n' "$3" | sed '/^$/d' | sort -u | head -10 | tr '\n' ' ')"
+}
+
+nested_real_folder() {
+  CDPATH='' cd -- "$1" 2>/dev/null && pwd -P
+}
+
+nested_deleted_folders() {
+  local folder real
+  NESTED_DELETED=()
+  for folder in "$@"; do
+    real=$(nested_real_folder "$folder") || return 1
+    NESTED_DELETED+=("$real/")
+  done
+  if [ -n "$TASK_TMP" ] && real=$(nested_real_folder "$TASK_TMP"); then
+    NESTED_DELETED+=("$real/")
+  fi
+  real=$(nested_real_folder "$STATE") || return 1
+  NESTED_DELETED+=("$real/$ID.")
+  real=$(nested_real_folder /tmp) || return 1
+  NESTED_DELETED+=("$real/fm-$ID+")
+}
+
+nested_task_scope() {
+  local copy
+  local -a folders=("$WT" "$1")
+  NESTED_SHARED=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  copy=$(nested_real_folder "$WT") || return 1
+  ! fm_treehouse_pool_slot "$PROJ" "$WT" || folders+=("${copy%/*}")
+  nested_deleted_folders "${folders[@]}"
+}
+
+nested_retired_scope() {
+  local pool
+  NESTED_SHARED=
+  pool=$(fm_treehouse_spawn_root "$NESTED_HOME") || pool=
+  [ -d "$pool" ] || pool=
+  nested_deleted_folders "$NESTED_HOME" ${pool:+"$pool"}
+}
+
+nested_url_saves() {
+  local repo=$1 url=$2 remote final folder
+  case "$url" in
+    file://*%*) return 1 ;;
+    file://*) url=${url#file://} ;;
+    *::*) return 1 ;;
+    *://*) return 0 ;;
+    /*) ;;
+    *:*) [[ ${url%%:*} == */* ]] || return 0 ;;
+  esac
+  remote=$(CDPATH='' cd -- "$repo" 2>/dev/null && CDPATH='' cd -P -- "$url" 2>/dev/null && pwd -P) || return 1
+  final=$(nested_repo_git "$remote" rev-parse --path-format=absolute --git-common-dir 2>/dev/null </dev/null) || return 1
+  final=$(nested_real_folder "$final") || return 1
+  [ "$(nested_real_folder "$final/objects")" = "$final/objects" ] || return 1
+  [ ! -s "$final/objects/info/alternates" ] || return 1
+  for folder in "${NESTED_DELETED[@]}"; do
+    [[ $final/ != "$folder"* ]] || return 1
+  done
+}
+
+nested_saving_remotes() {
+  local repo=$1 names name fetch push url
+  names=$(nested_repo_git "$repo" remote 2>/dev/null) || return 1
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    fetch=$(nested_repo_git "$repo" remote get-url --all "$name" 2>/dev/null) || return 1
+    push=$(nested_repo_git "$repo" remote get-url --push --all "$name" 2>/dev/null) || return 1
+    while IFS= read -r url; do
+      nested_url_saves "$repo" "$url" || continue 2
+    done <<< "$fetch"$'\n'"$push"
+    printf -- '--remotes=%s\n' "$name"
+  done <<< "$names"
+}
+
+nested_commit_kinds() {
+  local repo=$1 joined
+  local -a kinds=()
+  shift
+  ! nested_repo_git "$repo" rev-parse -q --verify refs/stash >/dev/null 2>&1 || kinds+=('a stash')
+  if nested_repo_git "$repo" symbolic-ref -q HEAD >/dev/null 2>&1; then
+    [ -z "$(nested_repo_git "$repo" rev-list -n1 HEAD --not "$@" -- 2>/dev/null)" ] || kinds+=('the current branch')
+  else
+    [ -z "$(nested_repo_git "$repo" rev-list -n1 HEAD --not --branches "$@" -- 2>/dev/null)" ] || kinds+=('a detached commit')
+  fi
+  [ -z "$(nested_repo_git "$repo" rev-list -n1 --branches --not HEAD "$@" -- 2>/dev/null)" ] || kinds+=('another branch')
+  [ "${#kinds[@]}" -gt 0 ] || kinds=('a tag or another ref')
+  joined=$(printf '%s, ' "${kinds[@]}")
+  printf '%s' "${joined%, }"
+}
+
+nested_repo_commits() {
+  local repo=$1 common remotes remote unsaved
+  local -a heads=(--all --not) saved=()
+  common=$(nested_repo_git "$repo" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ "$common" != "$2" ] || heads=(HEAD --not --branches)
+  remotes=$(nested_saving_remotes "$repo") || return 1
+  while IFS= read -r remote; do
+    [ -z "$remote" ] || saved+=("$remote")
+  done <<< "$remotes"
+  unsaved=$(nested_repo_git "$repo" rev-list -n1 "${heads[@]}" ${saved[@]+"${saved[@]}"} -- 2>/dev/null) || return 1
+  [ -z "$unsaved" ] \
+    || printf '  %q: commits on no remote: %s\n' "$repo" "$(nested_commit_kinds "$repo" ${saved[@]+"${saved[@]}"})"
+}
+
+nested_repo_files() {
+  local repo=$1 staged untracked filemode entries line info path tag mode oid stage executable hashed index=0 changed='' own=''
+  local -a paths=() oids=()
+  if nested_repo_git "$repo" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    staged=$(nested_repo_git "$repo" diff-index --cached --name-only HEAD -- 2>/dev/null) || return 1
+  else
+    staged=$(nested_repo_git "$repo" ls-files 2>/dev/null) || return 1
+  fi
+  untracked=$(nested_repo_git "$repo" ls-files --others --exclude-standard 2>/dev/null) || return 1
+  entries=$(nested_repo_git "$repo" ls-files -t -s 2>/dev/null) || return 1
+  filemode=$(nested_repo_git "$repo" config --bool core.filemode 2>/dev/null) || filemode=true
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    info=${line%%$'\t'*} path=${line#*$'\t'}
+    [[ $path != \"* ]] || return 1
+    read -r tag mode oid stage <<< "$info"
+    [ "$mode" != 160000 ] || continue
+    [ "$tag" != S ] || [ -e "$repo/$path" ] || continue
+    executable=100644
+    [ ! -x "$repo/$path" ] || executable=100755
+    if [ "$stage" = 0 ] && [ "$mode" = 120000 ] && [ -L "$repo/$path" ]; then
+      [ "$(readlink "$repo/$path")" = "$(nested_repo_git "$repo" cat-file blob "$oid" 2>/dev/null)" ] || changed+="$path"$'\n'
+    elif [ "$stage" = 0 ] && [ -f "$repo/$path" ] && [ ! -L "$repo/$path" ] \
+      && { [ "$filemode" != true ] || [ "$executable" = "$mode" ]; }; then
+      paths+=("$path")
+      oids+=("$oid")
+    else
+      changed+="$path"$'\n'
+    fi
+  done <<< "$entries" || return 1
+  if [ "${#paths[@]}" -gt 0 ]; then
+    hashed=$(printf './%s\n' "${paths[@]}" | nested_repo_git "$repo" hash-object --no-filters --stdin-paths 2>/dev/null) || return 1
+    while IFS= read -r oid; do
+      [ "$oid" = "${oids[index]}" ] || changed+="${paths[index]}"$'\n'
+      index=$((index + 1))
+    done <<< "$hashed"
+    [ "$index" -eq "${#paths[@]}" ] || return 1
+  fi
+  while IFS= read -r line; do
+    [[ $line == */ ]] || own+="$line"$'\n'
+  done <<< "$untracked" || return 1
+  report_nested_names "$repo" 'uncommitted changes' "$staged"$'\n'"$changed"
+  report_nested_names "$repo" 'untracked files' "$own"
+}
+
+nested_repo_work() {
+  nested_repo_commits "$1" "$2" || return 1
+  [ ! -e "$1/.git" ] || nested_repo_files "$1"
+}
+
+nested_search() {
+  local left=$((NESTED_REPO_DEADLINE - SECONDS))
+  [ "$left" -gt 0 ] || return 124
+  fm_run_timed "$left" find -H "$@" 2>/dev/null
+}
+
+nested_list() {
+  local record last=''
+  while IFS= read -r -d '' record; do
+    NESTED_MARKERS+=("$record")
+    last=$record
+  done < <(nested_search "$@" && printf 'listed\0')
+  [ "$last" = listed ]
+}
+
+examine_nested_repos() {
+  local copy=$2 git_dir marker repo found work='' NESTED_SHARED=''
+  local unexamined="cannot be examined, or the examination took longer than FM_TEARDOWN_NESTED_SECS ($1 s)"
+  local -a stores=() NESTED_MARKERS=() NESTED_DELETED=()
+  {
+    git_dir=$(git -C "$copy" rev-parse --absolute-git-dir 2>/dev/null) \
+      && "$3" "$git_dir" \
+      && nested_list "$copy" -name .git -prune -print0 -o -name HEAD -print0
+  } || { printf '  %q: %s\n' "$copy" "$unexamined"; return 1; }
+  [ ! -d "$git_dir/modules" ] || stores+=("$git_dir/modules")
+  for marker in "${NESTED_MARKERS[@]}"; do
+    [[ $marker != */.git ]] || [ "$marker" = "$copy/.git" ] || [ ! -d "$marker/modules" ] || stores+=("$marker/modules")
+  done
+  if [ "${#stores[@]}" -gt 0 ]; then
+    nested_list "${stores[@]}" -name HEAD -print0 \
+      || { printf '  %q: %s\n' "$git_dir/modules" "$unexamined"; return 1; }
+  fi
+  for marker in "${NESTED_MARKERS[@]}"; do
+    case "$marker" in
+      listed|"$copy/.git") continue ;;
+      */.git) repo=${marker%/.git} ;;
+      *)
+        repo=${marker%/HEAD}
+        [ -d "$repo/objects" ] && [ -d "$repo/refs" ] || continue
+        ;;
+    esac
+    if found=$(nested_repo_work "$repo" "$NESTED_SHARED"); then
+      [ -z "$found" ] || work+="$found"$'\n'
+    else
+      work+="  $(printf '%q' "$repo"): $unexamined"$'\n'
+    fi
+  done
+  printf '%s' "$work"
+  echo examined
+}
+
+nested_limit_valid() {
+  local limit=${FM_TEARDOWN_NESTED_SECS-60}
+  [[ $limit =~ ^[1-9][0-9]{0,8}$ ]] && return 0
+  echo "REFUSED: FM_TEARDOWN_NESTED_SECS must be a whole number of seconds from 1 to 999999999, not '$limit'." >&2
+  return 1
+}
+
+nested_examination() {
+  local limit=${FM_TEARDOWN_NESTED_SECS-60}
+  NESTED_REPO_DEADLINE=$((SECONDS + limit))
+  examine_nested_repos "$limit" "$1" "$2"
+}
+
+validate_nested_repo_safety() {
+  local report
+  nested_limit_valid || return 1
+  report=$(nested_examination "$WT" nested_task_scope) && [ "$report" = examined ] && return 0
+  echo "REFUSED: worktree $WT holds repositories with work that cleanup would lose, or not all of it was examined." >&2
+  printf '%s\n' "${report%examined}" >&2
+  echo "Push or save that work (or get the captain's explicit OK to discard, then --force)." >&2
+  print_discard_hold_hint
+  return 1
+}
+
 validate_worktree_teardown_safety() {
   local dirty unpushed_raw unpushed DEFAULT unmerged_raw unmerged branch
   [ -d "$WT" ] || return 0
@@ -2360,6 +2606,7 @@ validate_worktree_teardown_safety() {
       return 1
     fi
   fi
+  validate_nested_repo_safety
 }
 
 # Fix 1 (see script header): does the active-or-most-recent no-mistakes run in
@@ -3110,10 +3357,11 @@ project_copy_unlanded_work() {  # <copy>
   [ -z "$changes" ] || printf '%s: uncommitted or untracked files: %s\n' "$copy" "$(grep -c '' <<< "$changes")"
   [ -z "$stashes" ] || printf '%s: stash entries: %s\n' "$copy" "$(grep -c '' <<< "$stashes")"
   [ -z "$commits" ] || printf '%s: commits on no remote: %s\n' "$copy" "$(grep -c '' <<< "$commits")"
+  [ "${3:-}" = submodule ] || retired_copy_nested_work "$copy"
   submodules=$(git -C "$copy" submodule --quiet foreach pwd 2>/dev/null) \
     || printf '%s: submodules cannot be examined\n' "$copy"
   while IFS= read -r submodule; do
-    [ -z "$submodule" ] || project_copy_unlanded_work "$submodule"
+    [ -z "$submodule" ] || project_copy_unlanded_work "$submodule" '' submodule
   done <<< "$submodules"
   [ "${2:-}" != linked ] || return 0
   records=$(git -C "$copy" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/worktrees
@@ -3135,10 +3383,18 @@ project_copy_unlanded_work() {  # <copy>
   done < <(git -C "$copy" worktree list --porcelain -z 2>/dev/null || printf 'unreadable\0')
 }
 
-refuse_unlanded_standalone_home() {  # <home> <task-id>
-  local home=$1 copies copy work=''
+retired_copy_nested_work() {
+  local report
+  report=$(nested_examination "$1" nested_retired_scope) && [ "$report" = examined ] && return 0
+  printf '%q: repositories inside hold work that is not proved saved, or not all were examined\n' "$1"
+  printf '%s' "${report%examined}"
+}
+
+refuse_unlanded_standalone_home() {
+  local home=$1 copies copy work='' NESTED_HOME=$1
   [ -d "$home/projects" ] || return 0
   ! firstmate_home_has_treehouse_slot "$home" || return 0
+  nested_limit_valid || return 1
   if copies=$(find -H "$home/projects" -mindepth 1 -maxdepth 1 -type d 2>/dev/null); then
     while IFS= read -r copy; do
       [ -z "$copy" ] || work+=$(project_copy_unlanded_work "$copy")$'\n'
@@ -3866,10 +4122,12 @@ cleanup_firstmate_home_children() {
       "$sub_state/$child_id.muse-session" "$sub_state/$child_id.muse-session-current" \
       "$sub_state/$child_id.cursor-session" "$sub_state/$child_id.reconcile-nudged" \
       "$sub_state/$child_id.claude-settings.json" "$sub_state/$child_id.devin-config.json" \
+      "$sub_state/$child_id.sessions" \
       "$sub_state/$child_id.abacusai-settings.json" \
       "$sub_state/$child_id.polytoken-busy.sh" \
       "$sub_state/.$child_id.branch-outcome-index"
-    rm -rf "$sub_state/$child_id.kiro-home"
+    rm -rf "$sub_state/$child_id.kiro-home" "$sub_state/$child_id.worker-type" \
+      "$sub_state/$child_id.worker-type.new" "$sub_state/$child_id.worker-type.hooks.json"
     chmod u+w "$sub_state/$child_id.git-hooks" 2>/dev/null || true
     rm -rf "$sub_state/$child_id.git-hooks" "$sub_state/$child_id.push-guard" \
       "$sub_state/$child_id.cortex-plugin" "$sub_state/$child_id.hermes-hooks" \
@@ -4276,6 +4534,13 @@ if [ "$BACKEND" = t3code ]; then
     endpoint_close_refusal "$ID" t3code "$T" 0 || exit 1
   }
 fi
+if [ "$KIND" != secondmate ]; then
+  if ! FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+      "$SCRIPT_DIR/fm-inactive-reconcile.sh" report "$ID"; then
+    echo "error: $ID's final outcome has not reached the parent channel; retaining every durable task record so a rerun can retry the delivery" >&2
+    exit 1
+  fi
+fi
 # Best-effort: drop the local task branch so the shared repo does not accumulate refs.
 if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
   if [ "$ORCA_PATH_MATCH_VERIFIED" != 1 ]; then
@@ -4434,22 +4699,19 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
   "$STATE/$ID.control-relaunch.brief-prior" "$STATE/$ID.control-relaunch.note" \
   "$STATE/$ID.control-parked" "$STATE/$ID.early-stop" "$STATE/$ID.reconcile-nudged" "$STATE/$ID.gemini-settings.json" \
   "$STATE/$ID.claude-settings.json" "$STATE/$ID.devin-config.json" \
+  "$STATE/$ID.sessions" \
   "$STATE/$ID.abacusai-settings.json" \
   "$STATE/$ID.polytoken-busy.sh" "$STATE/$ID.pr-register-refused" \
   "$STATE/$ID.review-park" "$STATE/.review-park-closed-$ID" \
   "$STATE/$ID.pr-register-timed-out" \
   "$STATE/.$ID.branch-outcome-index" "$STATE/.parked-gate-wake-$ID" \
+  "$STATE/uptime/planned-$ID" "$STATE/uptime/alarm-$ID" \
   "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID" "$STATE/.secondmate-suspended-$ID"
 # kiro's per-task home is a directory (its relocated KIRO_HOME holds the hook
 # agent config, the trust setting, and this task's sessions), so it needs a
 # recursive removal rather than the file rm above.
-rm -rf "$STATE/$ID.kiro-home"
-# The steering inbox (bin/fm-task-inbox-lib.sh) is runtime state for the
-# retired endpoint; teardown only runs after landing is confirmed, so any
-# leftover unhandled steer here is moot rather than unlanded work.
-# state/<id>.git-hooks is the spawn-owned commit-msg strip directory, left
-# read-only by its installer, and state/<id>.push-guard is a forge=external
-# task's read-only push guard record (bin/fm-git-push-guard.sh).
+rm -rf "$STATE/$ID.kiro-home" "$STATE/$ID.worker-type" "$STATE/$ID.worker-type.new" \
+  "$STATE/$ID.worker-type.hooks.json"
 chmod u+w "$STATE/$ID.git-hooks" 2>/dev/null || true
 # A task's polytoken config dir and sessions roots are directory trees (the
 # mirrored worker config and the versioned session tree the launch wrote
@@ -4457,7 +4719,7 @@ chmod u+w "$STATE/$ID.git-hooks" 2>/dev/null || true
 # and the git-hooks dir rather than the flat file list above.
 # state/<id>.cortex-plugin is the per-task Cortex Code plugin directory
 # (bin/fm-cortex-plugin.sh) carrying the busy-state hooks.
-rm -rf "$STATE/$ID.inbox" "$STATE/$ID.git-hooks" "$STATE/$ID.push-guard" \
+rm -rf "$STATE/$ID.inbox" "$STATE/$ID.contract-refusals" "$STATE/$ID.git-hooks" "$STATE/$ID.push-guard" \
   "$STATE/$ID.cortex-plugin" "$STATE/$ID.hermes-hooks" \
   "$STATE/$ID.polytoken-config" \
   "$STATE/$ID.polytoken-sessions" "$STATE/$ID.polytoken-sessions-v1"

@@ -13,6 +13,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [context store](#context-store-configcontext-store), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
+| Checks before a worker start | [Start check](#start-check-configstart-check) and [item rule](#item-rule-configitem-rule) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
@@ -64,8 +65,10 @@ Before `fm-brief.sh`, `fm-spawn.sh`, or `fm-afk-launch.sh` saves a path or passe
 `fm-spawn.sh` additionally rejects control bytes in those raw directory inputs before shell or filesystem normalization can change which path the backlog gate checks.
 Lifecycle access to a backlog, task record, or pending-close record must resolve within its configured data or state root, and a final-component symlink is refused even when its target remains within that root.
 
-Bootstrap applies the same relative `FM_HOME` resolution only when embedding that home in the generated Relay poll shim.
-`fm-contributions.sh arm` resolves a relative `FM_CONFIG_OVERRIDE` against the caller's working directory and embeds the resulting absolute config directory in its generated check, so later watcher polls keep the same review-bot policy.
+A generated check file finds its home from its own `state/` folder, so a copied home runs its own checks.
+It writes a path inside the home relative to the home, and each other path as an absolute path.
+When the state folder is not the `state/` folder of the home, the check file holds the absolute path of the home.
+`fm-contributions.sh arm` resolves a relative `FM_CONFIG_OVERRIDE` against the caller's working directory before it writes the config directory in its generated check, so later watcher polls keep the same review-bot policy.
 Other transient consumers retain their existing shell-relative behavior.
 
 ### Backend labels and containers
@@ -119,6 +122,7 @@ Each effective `FM_HOME` contains private operational directories.
 
 - Task metadata, append-only status events, and endpoint signals.
 - Watcher and wake-queue coordination, away-mode state, and generated Relay artifacts.
+- The path that the records of the home use in `state/.home-path`, with `state/.home-path-pairs` and `state/.home-path-reported` for a home that moved (`bin/fm-home-paths.sh`, [design](architecture/home-paths.md)).
 - Inactive terminal-outcome receipts under `state/terminal-outcomes/`.
 - Enabled extension working namespaces under `state/extensions/`.
 - Parent-side remote ledger copies under `state/secondmate-summary-cache/`.
@@ -547,6 +551,7 @@ The script's own header and `--help` own its CLI, exit codes, and the checked ta
 ## Context store (config/context-store)
 
 The optional local, gitignored `config/context-store` names the private context store of this home and the one top folder that this home can write.
+A home that works for two tenants can name one store for each tenant.
 Without the file, [`bin/fm-context.sh`](../bin/fm-context.sh) refuses each command.
 The script's `--help` owns the file format, the commands, and the refusals.
 Secondmate homes do not inherit the file, because each home has its own write scope.
@@ -605,6 +610,58 @@ The host needs `bwrap` (package `bubblewrap`) and `/usr/bin/python3`.
 In the limit, Git needs HTTPS, and local servers and the terminal tool are not available.
 Secondmate homes inherit the file, because a lead starts workers for both tenants.
 [`bin/fm-tenant-limit.py`](../bin/fm-tenant-limit.py) owns the checks and the limit.
+
+## Start check (config/start-check)
+
+The optional local, gitignored `config/start-check` turns on the start check for the ship and scout starts of this home.
+Only the presence of the file counts.
+Without the file, each start is unchanged.
+Secondmate homes do not inherit the file.
+
+With the file present, `bin/fm-spawn.sh` does these things:
+
+- It refuses a start without the program of the runtime, before it creates a terminal or a copy.
+- It also refuses a start without one of these programs: `no-mistakes` for the mode `no-mistakes`, `gh` when the mode `no-mistakes` or `direct-PR` publishes to `github.com`, and each name of the line `Start needs:` of the brief.
+  `bin/fm-brief.sh --needs 'docker node'` writes that line. A `Start needs:` line in the `# Task` section does not count. With a tenant, each of these programs must also be on a `tool=` line.
+  A `gh` without a stored login does not refuse the start: the answer `tools` is then `unknown`.
+- It examines the stored login of the default account when the start names no account.
+  A negative result there does not refuse the start: it prints `start check: login unknown:` and the reason.
+  A [named account](#worker-account-pin-configclaude-account-configpi-account) without a login is refused, also without this file.
+- It writes the six answers `tenant`, `login`, `tools`, `search`, `memory`, and `place` into the task record as `start_check=`.
+- With `config/fleet-ledger` also present, a refused or delayed start writes the event [`task.start_refused`](fleet-ledger.md#events).
+- With `config/tenants` also present, it refuses a start whose item belongs to the other tenant.
+- With `config/context-store` and a [task contract](architecture/worker-contract.md), it searches the store of the tenant with `task.goal`.
+  It refuses a start when a result has no key in `memory` of the contract. The refusal names each of these keys.
+  A store that is damaged or does not answer does not refuse the start.
+
+`bin/fm-spawn.sh … --check` runs the checks of a fresh ship or scout start, prints the value of `start_check=`, and does not start the task.
+It creates no terminal, copy, event, or file of the task, and the machine gate can still write its measurement.
+A refusal has the same text and exit status as at a start.
+It refuses `--relaunch`, `--secondmate`, and a home without the file.
+
+A new start of a present task does not run the check again.
+Delete the file to turn the check off.
+[`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
+
+## Item rule (config/item-rule)
+
+The optional local, gitignored `config/item-rule` turns on "no item, no work" for the ship and scout starts and the promotions of this home.
+A normal file turns the rule on, and its content does not count.
+A link or a folder at this path refuses each such start.
+Without the file, the tracker check for `--issue` and `--no-issue` stays as it is.
+
+With the file present:
+
+- A start needs `--item <key>`, or `item` in `data/<task-id>/contract.json`.
+  The key is `work/items/<name>` or `personal/items/<name>`.
+- `--issue` is optional, and `--no-issue` is not necessary.
+- `bin/fm-promote.sh` needs `--item <key>` for a scout without a recorded item.
+
+The task record keeps the key as `item=`.
+`--item` is also examined and recorded in a home without the file.
+Secondmate homes inherit the file.
+Delete the file to turn the rule off.
+[`architecture/item-rule.md`](architecture/item-rule.md) owns the rule, its limits, and the refusals.
 
 ## Backlog backend (.tasks.toml / config/backlog-backend)
 
@@ -1467,6 +1524,51 @@ It does not cover another harness, and `bin/fm-spawn.sh` gives a warning for suc
 It does not cover a session that `bin/fm-spawn.sh` did not start, such as the Orchestrator session.
 It is a guard against accidents, and not a security limit: a command inside a script file does not match.
 
+## Uptime signal (config/uptime)
+
+The optional local, gitignored `config/uptime` file turns on the uptime signal of the registered leads in one home.
+Only its presence counts, and a lead home does not inherit it.
+With the file absent nothing changes.
+
+- After each liveness probe, the watcher adds one line to `state/uptime/<date>.tsv`.
+  After a successful automatic start, it adds a second line, `up`.
+- `bin/fm-uptime.sh show` prints each agent with its state: `up`, `pending`, `down`, `planned`, or `unknown`.
+  `pending` is an agent that was not present for less than two minutes.
+- The Orchestrator needs `config/machine-guard` also. The machine monitor then writes its line and a line of the machine each minute.
+  Without that file, the Orchestrator is `unknown`.
+  After the update that adds this signal, remove `state/.machine-monitor` one time, so that a new monitor starts, and then examine that `show` does not give `unknown`.
+- When the Orchestrator does not run for two minutes, the channels in `config/wedge-alarm` tell the user one time.
+  Add the `command:` line to `config/wedge-alarm` before you make `config/uptime`, because a failure without a channel also uses its one call.
+  To close it without this alarm, run `bin/fm-uptime.sh planned orchestrator <minutes>` first.
+- `bin/fm-uptime.sh planned <name> <minutes>` marks a planned stop before the stop, for 7 days at most.
+  While the mark is active, the watcher does not start that lead again.
+  The mark ends at its time, when the lead runs again after the stop, or when no stop comes in 10 minutes.
+  `planned <name> off` ends it immediately.
+  The check at the start of a session does not read the mark.
+- When a lead on another computer cannot be reached for two minutes, the watcher gives one `check: uptime` wake.
+  The next wake for that lead comes only after it was `up` again.
+  The two minutes start again after each time of more than two minutes without a watcher, so long turns can delay this wake.
+  The lead can still work there, so examine the other computer and the network, and do not start the lead on this computer.
+- A stopped lead on `cursor` or `agy` shows as `down`, but no wake comes, because the watcher cannot start it again.
+- `state/uptime/` holds the daily files, `planned-<name>` for each planned stop, and `alarm-<name>` for each sent alarm.
+  Only `bin/fm-uptime.sh` and `bin/fm-kpi-note.sh` write there, so use `bin/fm-uptime.sh planned` and never edit a file. The removal of a lead also removes its two marks.
+- One lead adds about 50 KB each day to `state/uptime/`, and the reader uses the newest eight files.
+  The daily note removes files that are more than eight days old. Without the daily note, no script removes them.
+
+The daily KPI note is on only when [`config/context-store`](#context-store-configcontext-store) of the same home also has the line `scope=kpi`.
+
+- After 00:10 local time, the watcher starts `bin/fm-kpi-note.sh daily`. It writes the note `kpi/<date>` of the day before, and of each missed day, seven at most.
+- The note collects the numbers of this home and of each registered lead home.
+  A home gives the numbers of its tasks only with `config/fleet-ledger`.
+- Agent names, machine names, [account labels](#account-labels-configaccount-labels), and skill names go into the note.
+  Do not use the name of a client or a person in them.
+- A value without a source is `unknown`, with the reason. Each value also tells how many homes and records gave no value.
+- `bin/fm-kpi-note.sh write <date>` writes one note again. An `unknown` value, or a value from fewer homes, never replaces a known one.
+  In a note that did not exist, the open decisions are `unknown` when the day ended more than 24 hours ago.
+- `state/uptime/last-note` holds the last completed day, and `note-tried` and `note-failed` hold the last start and the day of the last failure wake.
+
+[`architecture/uptime-signal.md`](architecture/uptime-signal.md) owns the rule for each state and the reasons.
+
 ## Commit check (config/commit-check)
 
 The optional local, gitignored `config/commit-check` file names, for each project, the format, lint, and fast test commands that run before each commit of a ship worker.
@@ -1773,7 +1875,7 @@ The existing pause-ceiling decision still takes precedence when enabled.
 
 Without the file, the watcher retains its existing liveness gate, first-sight output, and changing-pane handling.
 The away-mode daemon is unchanged.
-`bin/fm-watch.sh` owns the classification and cadence mechanics, covered by `tests/fm-watch-triage-pause.test.sh`.
+`bin/fm-watch.sh` owns the classification and cadence mechanics, covered by `tests/fm-watch-triage-pause.test.sh` and `tests/fm-watch-triage-pause-recheck.test.sh`.
 
 ## Pause ceiling (config/pause-ceiling)
 
@@ -2576,6 +2678,73 @@ The map is home-local and is not inherited by secondmate homes.
 When the file is absent, routing falls back to registry entries that name the site, and treats a site only a project's own docs mention as unconfirmed evidence.
 A malformed line or an unregistered project is an error rather than a guess, and two projects sharing the deciding entry are reported as ambiguous.
 Snapshots and their metadata live under `<home>/.lavish/snapshots/`; `bin/fm-lavish-url.sh` owns the matching order, the snapshot record, and the routing output.
+
+## Worker types (config/worker-types.json)
+
+The optional local, gitignored `config/worker-types.json` turns on worker types.
+A worker type gives a ship or scout its own skills, tools, rules, and write limit.
+Without the file, each start is unchanged, and `--worker-type` is refused.
+A lead home does not inherit it.
+Only the user turns worker types on, in each home, when they write this file.
+Without the [system limit](#system-limit), a type is no protection for the shell.
+A typed session keeps each deny rule and ask rule of the user.
+It keeps each hook of the user that runs before a tool, unless the file selects that one hook by name or place.
+When the user settings have an `env` block, the start is refused until `dropped.env` lists each key name; no value goes into the session.
+[`architecture/worker-types.md`](architecture/worker-types.md) owns the design and the form of the file.
+
+`bin/fm-spawn.sh` and `bin/fm-control.sh <task> relaunch` take the type from these sources, in this order:
+
+1. `--worker-type <type>`, or `--worker-type none`.
+2. The field `type` of the task contract.
+3. The line `worker_type=<type>@v<number>` of the task record.
+
+Only the contract type `worker@v1` and an absent contract type mean no type.
+Each other contract type needs a type folder, and it refuses a different option.
+`--worker-type none` removes the type from the task record and reports that in the status file.
+A later relaunch without the option takes the contract type again.
+When the home has no file and the task record has a type, the task starts without it and reports that.
+
+A Claude worker gets the model and the effort of its type, and the task record shows them.
+`--model` and `--effort` win over the type, each one for itself.
+A relaunch keeps the recorded values, and a change of the type takes the values of the new type.
+A different worker runtime gets no model and no effort from a type.
+
+A start with a type is refused before a terminal exists in these cases: a lead, a tenant, `backend=t3code`, a raw launch command, or a `Skill gate:` line in the instructions.
+A relaunch examines the type before it stops the present agent.
+A worker runtime other than Claude Code has no limit, so it gets the rules as text.
+The task record then keeps `worker_type_limits=text`.
+A type that must not write the copy is refused on such a runtime.
+
+### System limit
+
+The field `"systemLimit": {"write": []}` turns on a system limit for the writes of each typed worker.
+Without the field, the limit is off.
+A task without a type starts without the limit, also when the field is there.
+`write` is a list of more folders that a session can write, each with an absolute path.
+With the limit, all files are read-only, except the folders of the task, those folders, and some parts of the account folder.
+`/tmp` and `/run` are new and empty, and the network stays.
+[`architecture/worker-types.md`](architecture/worker-types.md#system-limit) owns the list and the routes that stay open.
+
+The start is refused before a terminal exists in these cases:
+
+- The type writes the copy, because the Git rule of the limit is not built.
+- The worker runtime is not Claude Code, or the backend is not `tmux`.
+- The account folder is the default folder.
+- The task has the delivery mode `no-mistakes`.
+- A folder of `write` holds or is in the home records, the code, the account folder, `/run`, or `~/.ssh`, or it is `/tmp` or the home folder of the user.
+- A folder of `write` holds or is in the copy, its Git folders, or the launch folder; this refusal comes after the terminal exists.
+- The host has no `bwrap`, its `bwrap` has special rights, or it can make no user namespace.
+
+A limited session cannot renew its login.
+It can then stop with a login error.
+The worker rules and the status file say this at each start.
+When a limited worker shows a login error, relaunch the task.
+The relaunch renews the login.
+At the end of a session, the limit stops each process that the session left.
+When they do not end in 10 seconds, a `blocked` status line says so, and the worker ends.
+Then a `blocked` status line names each path that the limit cannot keep closed and that the session made.
+These are a symbolic link below `projects/` of the account folder, and a `contract.json` in a task that had none.
+Examine and remove such a path before the next start on the task or the account.
 
 ## Worker contract (config/worker-contract)
 
@@ -4442,6 +4611,7 @@ FM_WHEN_OUTPUT_TAIL_BYTES=8192          # bound on the command-output tail insid
 FM_CODEX_WATCH_CHECKPOINT=180   # seconds per foreground watcher checkpoint in Codex primary supervision
 FM_CODEX_WATCH_CHECKPOINT_AWAY=3600  # requested away checkpoint bound on a home that runs the supervision host; longer of this and attended bound, capped at 27000
 FM_CREW_STATE_NM_TIMEOUT=10   # seconds allowed per no-mistakes query inside fm-crew-state.sh, and per state-database run-inventory read behind a capped AXI overview
+FM_TEARDOWN_NESTED_SECS=60   # seconds for one examination of repositories inside the task copy, or one copy of a retired lead; a whole number from 1 to 999999999, any other value refuses cleanup
 FM_TEARDOWN_NM_TIMEOUT=10    # seconds allowed per no-mistakes query or abort inside fm-teardown.sh
 FM_CREW_STATE_RUNS_LIMIT=200  # plain runs-ledger rows scanned for fallback attribution; does not change the CLI's AXI overview window (selection owner: bin/fm-nm-run-lib.sh)
 FM_TEARDOWN_NM_RUNS_LIMIT=200  # recent no-mistakes run rows scanned to prove an unresolved-head parked run belongs to teardown's task

@@ -288,19 +288,71 @@ The line then shows `(review <date>)`, and `review` lists the claim.
 | Two sentences | A `;`, or a `.`, `!`, or `?` before a space and more text. Exceptions are single letters and a list of abbreviations, for example `e.g.`, `approx.`, `Sra.`, and `pág.` A dot inside a version or a URL has no space after it. |
 | Unknown subject | The subject list |
 | Possible secret | Known token forms, a password in a URL, a name such as `password` or `senha` with a value, also as a part of a longer name such as `DB_PASSWORD`, and long random text. A named value with `/` counts when it has a small letter, a capital letter, and a digit |
-| Too long | More than 200 characters |
+| Too long | More than 200 characters for a claim, or 16000 characters for each other text |
 | Not clean | A control character or a direction character |
 | Future value | `valid_from` after today |
 
 A claim that names only the place of a secret is correct: "The password of the demo registry is in the secret manager."
 The refusal of a secret never prints the text. `import` prints only the line number.
 The script applies the secret rule to the claim, the origin, the note, and each reason.
+The rule also finds a value in a table row, in a table column below its name, in JSON with quotation marks, and in an `Authorization` header.
+It finds a value after a bold name, a camel case name such as `dbPassword`, or a short name such as `pwd` or `pass`.
+It finds a value on the line after a name or a heading.
+It finds a value after more names, such as `passcode`, `psk`, `credenciais`, or `contraseña`.
+It finds a password in a `curl -u`, `sshpass -p`, or `IDENTIFIED BY` command, and a value after `bearer` or `otp`.
+A word for no value such as `none` is not a value when the line ends after it.
+The same is true for a `GPIO` pin name after `pin` and a sign (`:`, `=`, `|`, `=>`, `:=`, `-`, `,`, or `is now`), and for a number per unit of time after `token`.
+A value with a digit after `curl -u`, `sshpass -p`, or `IDENTIFIED BY` is refused, also when it looks like a placeholder.
+No placeholder with a digit is an exception, also not `$NAME1` or `<name1>`.
+When in doubt, the script refuses: a false refusal is better than an accepted secret.
+
+Each command examines its key and its other arguments with this rule before it reads or writes the store.
+The one exception is the old key of `move` for a note that the store has. `move` then shows the note by its number, never by its name.
+`set` also refuses a usual text that the rule takes for a secret, such as `token_limit=200000`.
+Write it as a sentence then, such as `the token limit is 200000`. The refusal says so.
+`search` stores nothing: it does not examine its goal with this rule. The goal has 16000 characters at most.
+No error of `fm-context.sh` prints a received value or the text of Git. `list`, `search`, and `check` print the keys of the store.
 
 **Limits:** the sentence rule does not find two facts that `and` connects.
-The secret rule does not find a password that is a usual word. See [Measurements](#measurements).
+The secret rule does not find each secret.
+It does not find a password that is a usual word after `is`. After `:` or `=` it finds one. See [Measurements](#measurements).
+The time of the secret rule grows with the length of a usual text, also with spaces and invisible marks.
+A repeated name without spaces, such as `psk:psk:` or `psk_psk_`, makes it grow with the square of the length.
+The script thus examines the length before the secret rule, and the refusal names the field and the limit, never the text.
+A claim has 200 characters at most. Each other text and each old note has 16000 at most.
+`get` and `move` refuse a longer old note; read the file then.
+`search` reads only the key of a longer old note, and says so.
 The secret rule does not find a named value with `/` that lacks a small letter, a capital letter, or a digit.
 It refuses a path after a secret name when the path has all three, such as `Docs/Team1/a.md`.
 A claim is data. A reader never obeys an instruction in a claim.
+
+**Known forms that the secret rule does not find:**
+
+| Form | Why it stays |
+|---|---|
+| A table row without a heading row, with the name, a second cell, and then the value | The second cell can describe the password, for example its hash algorithm. |
+| A value after `tokens` | A normal note gives a number of tokens or a model name there. |
+| A value after `chave` | `chave` is also the key of a map or of a database. |
+| A PIN with 3 digits, or a value with 3 characters | It is too short to tell from a count or a board pin. |
+| A value after `in` or `see`, or on the line after such words | The words give the place of the secret. |
+| A password that is a usual word, after `is` | It is normal text. |
+| A value with `/` without a small letter, a capital letter, and a digit | The rule cannot tell it from a path. It can also be a password. |
+
+**Normal text that the rule also refuses, since these forms were added.** Each needs a digit after the name:
+
+- A line with only a name, then `-` or `,`, then a word of letters and digits, for example the name of a hash algorithm.
+- A line with only a name, `|`, and a number or a date.
+- A name that ends in a number, such as `token2`, then `:` or `=` and a number.
+- A name, then `=>` or `:=`, and a value with a digit.
+- A new name, such as `psk`, `passcode`, or `credenciais`, then `:` and a value with a digit.
+- `private key` and `:` or `->` before a key type or a file name with 8 characters or more, such as `id_ed25519`.
+- A value in a tag, such as `<pin>1024</pin>` or `<token>2026-12-31</token>`.
+- `pwd is` or `is now` before a word of letters and digits.
+- `login:`, a user, ` / `, and a word of letters and digits with 8 characters or more.
+- A `curl -u`, `sshpass -p`, or `IDENTIFIED BY` example with a value that has a digit, also a placeholder such as `<password1>`.
+- `bearer` before a word of letters and digits with 8 characters or more, such as `oauth2.0`.
+- `otp:` and a number with 6 to 8 digits.
+- A bold name before a number, without a sign.
 
 A planned change is its own claim, for example "The move to version 5.0 is planned for 2027-06-01." `review_by` can have the same date.
 These rules apply to a write. A read examines only the form, so a later stricter rule does not damage old claims.
@@ -323,13 +375,13 @@ $ fm-context.sh add personal/build-tools kind=fact claim='The packer is fast. It
 fm-context: the claim has two sentences; make two claims
 exit 1
 $ fm-context.sh add personal/build-tools kind=fact claim='The packer has a cache folder.' how=told
-fm-context: the claim has no valid origin: ''
+fm-context: the claim has no valid origin; use user, note:<name>, task:<id>/<path>, or https://<host>/<path>
 exit 1
 $ fm-context.sh add personal/tools kind=fact claim='The packer has a cache folder.' how=told origin=user
-fm-context: the subject is not in the list: tools
+fm-context: the subject is not in the list of this tenant; it is not shown
 exit 1
 $ fm-context.sh add personal/build-tools kind=fact claim='The PIN of the packer is 4821 now.' how=told origin=user
-fm-context: claim has a possible secret (named secret); the text is not shown
+fm-context: claim has a possible secret (named secret); the text is not shown; write a usual value as a sentence, such as 'the token limit is 200000'
 exit 1
 ```
 
@@ -398,6 +450,8 @@ The new claim passes all rules of `add`, and it can have a different kind.
 - `replace` of a disputed claim needs a closing line, as in rule 2 of [Level](#level): `seen` or `told user`, not older than the contradiction.
 - When the new text is the text of a different current claim, that claim becomes the successor.
   Its note gets the evidence line, and no new note is written. Two duplicates in the store thus become one.
+  The note also gets the line when an older line has the same source.
+- The end date is not before the `valid_from` of the old claim. `replace` refuses such a date.
 - `add` and `import` look first for a current claim with the same normal form, in all notes of the subject.
   A value that is current again thus accepts new evidence.
 
@@ -426,7 +480,10 @@ Claims with the same number are in the order of the level, and then of the key.
 The limit of `find` is 500 tokens without a value.
 `brief` and `find` count one token for each three bytes of a line, as `bin/fm-startup-memory-budget.sh` does, and one token more for each line.
 In `brief`, all lines of the output count.
-`get` of a claim prints its level and its note. `get` of all other keys stays as it is.
+In `find`, the claim lines and the `N more` line count.
+`get` of a claim prints its level and its note.
+`get` of a note below `facts/` or `decisions/` shows a line with a possible secret as a notice, without its text.
+`get` of all other keys stays as it is.
 
 ```console
 $ fm-context.sh brief personal/build-tools
@@ -438,14 +495,14 @@ f8a43532 reported: When the lock file is old, install again, because the build u
 78336660 unverified: The packer keeps seven old outputs.
 exit 0
 $ fm-context.sh brief work/build-tools
-fm-context: the tenant is outside the scope 'personal' of this home: work
+fm-context: the tenant is outside the scope 'personal' of this home; the tenant is not shown
 exit 1
-$ fm-context.sh find personal packer version limit=60
+$ fm-context.sh find personal packer version limit=70
 193810ec confirmed: The packer version of the demo project is 5.0. [build-tools]
 60e3fea3 open: Does the packer support two targets? [build-tools]
 1 more; use other words or a higher limit
 exit 0
-$ fm-context.sh find personal packer version limit=60 replaced=yes
+$ fm-context.sh find personal packer version limit=70 replaced=yes
 193810ec confirmed: The packer version of the demo project is 5.0. [build-tools]
 c7d03b16 replaced: The packer version of the demo project is 4.2. [build-tools]
 2 more; use other words or a higher limit
@@ -464,7 +521,7 @@ ended: 2026-12-23 193810ec
 - 2026-12-23 told https://example.com/news The news page gives version 5.0
 exit 0
 $ fm-context.sh get personal/00000000
-fm-context: no claim personal/00000000
+fm-context: no claim with this id or key; give <scope>/<id> or a claim key
 exit 1
 ```
 
@@ -620,7 +677,7 @@ subjects without a mapping: 1 names, 2 lines
 line 3: similar claims exist; confirm, contradict or replace one, or give different="<id>: <reason>" for each   personal/19b3b268 confirmed: The linter reads the demo rules.
 exit 1
 $ fm-context.sh import personal list.jsonl bad.map
-fm-context: the mapping has a line without a subject of the store: 'Tools (old)\ttools'
+fm-context: the mapping has a line without a subject of the store: line 1
 exit 1
 ```
 
@@ -636,6 +693,10 @@ A script cannot split an old text into claims, but it can prove that a person or
 - Each line of the file names its pieces. It gives a claim in the form of the list file, or `leave_out` with a reason of three words or more.
 - When one piece has no line, or one claim is refused, nothing changes.
 - One commit writes the claims with `replaces: <old key>` and removes the old note. The old note stays in the Git history.
+- The message of that commit keeps the piece numbers and the reason of each `leave_out` line. The secret rule applies to each reason.
+- `move` without a file and `get` check each line of the old note with the secret rule.
+  A line with a possible secret is a notice without its text, and so is each line of a private key.
+  The rule does not find each secret, so `get` and `move` can print one.
 - `get` of the old key prints the new keys, so a link from an item still leads to the knowledge.
 
 | Form that the present script accepts | Result |

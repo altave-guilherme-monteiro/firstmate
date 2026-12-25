@@ -1,6 +1,6 @@
 # Worker types
 
-Status: proposed on 2026-12-23. The form check in `bin/fm-worker-type.jq` is active, and all other parts are planned.
+Status: proposed on 2026-12-23. The parts of the tasks T1 to T4 are active, and the other parts are planned.
 This document is the design of task D4 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the form of a type folder, the start of a worker with a type, and the refusal of a write.
 [`agent-hierarchy.md`](agent-hierarchy.md#worker-types---partial) owns the list of the types.
@@ -203,7 +203,11 @@ A lead home does not inherit it.
 |---|---|
 | The name of an external skill, and when it must open | The folder of that skill |
 | The global rules of the fork | The additional rules of the user |
-| The names of the hooks | The hooks and the deny rules of the user, and the list of those that a worker does not need |
+| The names of the hooks | The additional hooks and deny rules of a typed worker, and the list of the hooks of the user that a worker does not need |
+
+Only the user turns this design on, in each home.
+The user does this when they write `config/worker-types.json`.
+No start, worker, or update writes this file.
 
 Valid `config/worker-types.json`:
 
@@ -237,7 +241,7 @@ Valid `config/worker-types.json`:
         { "matcher": "*", "hooks": [{ "type": "http", "url": "http://localhost:9000/sound" }] }
       ]
     },
-    "deny": ["Bash(rm *)"],
+    "preToolUse": ["sound-notice"],
     "plugins": ["guard@example-plugins", "notes@example-plugins", "status@skills-dir"]
   }
 }
@@ -254,14 +258,17 @@ Invalid `config/worker-types.json`: a path is relative, and `claude` contains a 
 ```
 
 - `claude` permits only `hooks`, `pluginHooks`, and `permissions.deny`. These can add a refusal, and they cannot remove one.
-- `dropped` contains each hook, deny rule, or plugin of the user that a worker does not get.
-  A dropped hook has its event and its complete content, so a reader of the file sees what is dropped.
+- `dropped` contains each hook or plugin of the user that a worker does not get.
+  `dropped.preToolUse` selects each hook of the user that runs before a tool and that a worker does not get.
+  A different dropped hook has its event and its complete content, so a reader of the file sees what is dropped.
+  `dropped.env` lists by name each key of an `env` block that the home accepts as absent.
+  No entry drops a deny rule.
 - The file contains no secret. The login stays in the account folder, and the present account settings select it.
 - A user with a login in the user settings, for example in `apiKeyHelper` or `env`, cannot use a type at first. See [Limits of this design](#limits-of-this-design).
 
 ### Hooks and deny rules of the user
 
-A safety hook must not disappear without a report.
+A typed session loses no deny rule and no ask rule of the user, and no hook of the user that runs before a tool without a decision.
 Before the terminal exists, the start reads each source that a worker loads today and that a session with a type does not load:
 
 | Source | What the start reads |
@@ -271,23 +278,63 @@ Before the terminal exists, the start reads each source that a worker loads toda
 | Each folder with `.claude-plugin/plugin.json` below `skills/` of the account folder (X27) | The plugin, as `<name>@skills-dir` |
 | Each plugin folder below `plugins/synced/` of the account folder | The plugin, as `<name>@synced` |
 
-The start then compares each entry with the home file:
+Two entries go into the session without a decision of the home:
+
+| Entry | What the session gets |
+|---|---|
+| Each deny rule of the user settings and of the local settings | The rule, also when the home file does not name it |
+| Each ask rule of these two files | The rule, as an ask rule |
+| Each `PreToolUse` hook of these two files, and of each plugin that is on | The hook, unless `dropped.preToolUse` selects it |
+
+A rule of the user settings such as `Read(/x)` names a path below the account folder.
+A rule of the local settings such as `Read(/x)` names a path below the copy.
+The session settings are in a different folder, so the start writes each such rule with its absolute path, `Read(//<folder>/x)`.
+This applies to the tools `Read`, `Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Glob`, and `Grep`.
+Each other rule keeps its text.
+
+An ask rule holds also when the worker runs without permission prompts.
+Claude Code 2.1.357 did not run a matched command with `--dangerously-skip-permissions` and with `--permission-mode auto`.
+A worker in a terminal waits at the prompt until a person answers it.
+
+A hook gets its name from the program of its command, never from an argument, a quoted value, or an assignment:
+
+| Hook | Name |
+|---|---|
+| A command whose program is a script file | The file name without folder and extension: `secret-scan` for `/home/me/hooks/secret-scan.sh` |
+| A shell or interpreter before a script file | The file name of the script: `secret-scan` for `bash /home/me/hooks/secret-scan.sh` |
+| A different program | The program name: `guard` for `guard --mode bash` |
+| A command without a clear program, and each hook that is not a command | Its place: the source, the event, and the two positions, for example `user:PreToolUse[0][0]` |
+| A hook of a plugin | The plugin and the name above: `guard@example-plugins:scan` |
+
+A program is not clear when the command starts with a shell word such as `cd` or `command`, or with an assignment that has a quote or a substitution.
+The sources are `user`, `local`, and the name of a plugin.
+
+Each entry of `dropped.preToolUse` must select exactly one hook.
+An entry is a name or a place, and each hook has a place.
+When a name fits two hooks, the start and the relaunch are refused, and the error gives the place of each one.
+The start prints the names of the hooks that run and of the hooks that it removes, and writes them to the status file.
+It also prints each entry that fits no hook.
+No output and no status line has the text of a hook command.
+
+The start compares each other entry with the home file:
 
 | Entry | Unit of the comparison | The home file must contain |
 |---|---|---|
-| A hook of each type, also without a command | Event, matcher, and the complete entry of one hook, with sorted keys | The same unit in `claude.hooks` or in `dropped.hooks` |
-| A deny rule | The complete text | The same text in `claude.permissions.deny` or in `dropped.deny` |
+| A hook of a different event, also without a command | Event, matcher, and the complete entry of one hook, with sorted keys | The same unit in `claude.hooks` or in `dropped.hooks` |
 | A plugin that a settings file does not turn off | Its name with its source | The name in `dropped.plugins`, because a plugin can contain a hook |
+| Each key of an `env` block of these two settings files | The name of the key | The name in `dropped.env`, which accepts that the session does not get the key |
 
-The start is **refused** for each other entry.
+The session gets no value of an `env` block, and the start prints no value.
+
+The start is **refused** for each entry without a decision.
 A refusal never prints a secret of the user. It therefore prints no complete entry:
 
 | Entry | What the error prints |
 |---|---|
 | A hook | The event, the matcher, the type, and the names of the header fields without values |
 | The address of an HTTP hook | The scheme and the host, without the user, the path, and the query |
-| The command of a command hook | Only the first word, without the arguments |
-| A deny rule | The tool and the first word of its content |
+| The command of a command hook | Only the name of the hook, when it has one |
+| A key of an `env` block | The name, without the value |
 
 The home copies a complete entry from its source file:
 
@@ -301,22 +348,25 @@ error: config/worker-types.json has no decision for 1 entry of the user settings
 ```
 
 - For a first start, the last line says to start without `--worker-type`.
-- A new hook of the user refuses the next start until the home decides. A plugin update alone does not, because the name has no version.
-- An included hook runs for each project of the home, also when it comes from the local settings of one project.
-- A source that is damaged or not readable also refuses the start. An absent source has no entries.
+- A new hook of the user for a different event refuses the next start until the home decides. A plugin update alone does not, because the name has no version.
+- A hook in `claude.hooks` runs for each project of the home. A hook from the local settings runs for its project only.
+- A source that is damaged or not readable also refuses the start and the relaunch, before a terminal exists.
+  This includes a file without read rights, a folder without search rights, and a damaged hook file of a plugin that is on.
+- An absent settings file has no entries: the user has no rule and no hook there, so the start continues.
 - The start reads only these entries. It never writes one of these sources.
 
 #### Hooks of a plugin
 
 A session with a type loads no plugin of the user, so each plugin needs its name in `dropped.plugins`.
-The home keeps one of its hooks with an entry in `claude.pluginHooks`, below the name of the plugin with its source.
+Its `PreToolUse` hooks stay in the session, unless `dropped.preToolUse` selects them.
+The home keeps a hook of a different event with an entry in `claude.pluginHooks`, below the name of the plugin with its source.
 The error prints both lines:
 
 ```text
 error: config/worker-types.json has no decision for 1 entry of the user settings
   plugin guard@example-plugins
     drop, in dropped.plugins:  "guard@example-plugins"
-    To keep its hook, add it also in claude.pluginHooks["guard@example-plugins"].PreToolUse:  {"matcher":"Write","type":"command","command":"${CLAUDE_PLUGIN_ROOT}/hooks/scan.sh"}
+    To keep its hook, add it also in claude.pluginHooks["guard@example-plugins"].PostToolUse, with the complete entry of its hook file:  {"matcher":"Write","type":"command","command":"log"}
 ```
 
 - The start reads the hooks from `hooks/hooks.json` and from `plugin.json`, where they are inline or in a named file.
@@ -344,6 +394,7 @@ error: the hook PreToolUse of guard@example-plugins cannot run: hooks/scan.sh is
 `bin/fm-spawn.sh --worker-type <type>` selects the type.
 The task record keeps `worker_type=<type>@v<number>`, and a new start of the task uses it.
 When the task has a contract, the type comes from its field `type`, and a different option is refused.
+Only the value `worker@v1` and an absent field give no type, and each other value needs a type folder.
 
 The start refuses `--worker-type` in these cases, because the limits would not reach the session:
 
@@ -360,6 +411,7 @@ These two facts come from the code of `bin/fm-spawn.sh` and were not run.
 | `rules.md` | `shared.md`, `instructions.md`, the rules of the home, the missing skills, and the project skills that are off | `--append-system-prompt-file` |
 | `settings.json` | Session keys, hooks, and limits | `--settings` |
 | `skills.txt` | The skills that the runtime reported | Read by `skill-gate` |
+| `kept-hooks.json` | The `PreToolUse` hooks of the user, the home, and the plugins, without the hooks of the start script | Read by the tenant limit |
 
 The start adds three options: `--setting-sources project`, `--tools=<list>`, and `--strict-mcp-config`, which loads no connector.
 
@@ -415,7 +467,7 @@ This is necessary because an incorrect key name gives correct lists and no warni
 | No answer in 30 seconds | Refuse, and say that the runtime did not answer |
 
 - For a new start of a task, the build and the check are complete before the old agent stops. After a refusal, the old agent continues.
-  This is a new step in `bin/fm-control.sh`, because the old agent stops today before `bin/fm-spawn.sh` runs. T4 adds it.
+  `bin/fm-control.sh` does this step, because the old agent stops before `bin/fm-spawn.sh` runs.
 - This check is necessary. Claude Code ignored a damaged settings file and an absent plugin folder without an error.
 - The list does not contain a skill with `user-invocable: false`.
   The start thus reads that key from the selected skills, and it does not expect them in the list.
@@ -464,7 +516,7 @@ Two layers refuse a write.
 | Layer | What it refuses | Mechanism | State |
 |---|---|---|---|
 | Tool limit | A write of a file tool outside the permitted folders | Settings of Claude Code | Always on with a type |
-| System limit | A write of each process outside the permitted folders | The program of the tenant limit, with `bwrap` | Later, and only on a host with `bwrap` |
+| System limit | A direct write of each process outside the permitted folders | The program of the tenant limit, with `bwrap` | Later, and only on a host with `bwrap` |
 
 ### Tool limit
 
@@ -498,7 +550,7 @@ A deny rule then closes a part of them:
 
 | Route | Tool limit | System limit |
 |---|---|---|
-| A shell command writes outside the working folders | **Open** | Closed |
+| A shell command writes outside the working folders | **Open** | Closed for a direct write |
 | A program or a script writes to a path with a deny rule | **Open**. Only simple commands, such as `>`, `tee`, `cp`, and `mv`, are refused there. | Closed for `.agents/skills`, the launch messages, the instructions, and the contract |
 | A file tool or a shell command changes a message in the steering inbox of the task | **Open** | **Open**, because the worker must confirm its messages |
 | A file tool changes a launch message of a different task | Closed | Closed |
@@ -511,27 +563,180 @@ A deny rule then closes a part of them:
 | The worker changes a script that a hook runs | **Open** | Closed |
 | The worker adds a skill to the project or to the session folder | **Open**. An interactive session loads it immediately. | Closed for the session folder, open for the project |
 | The worker starts a second `claude` process | **Open**. That process has its own options. | Closed for writes, open for skills |
-| Git data of the repository, which all copies share | **Open** | **Open**, because a commit needs it |
+| Git data of the repository, which all copies share | **Open** | **Open** for the objects, the refs, and the logs, because a commit needs them. Closed for the settings and the hooks. |
+| A shell command changes a part of the account folder that is not in the writable list | **Open** | Closed |
+| A process asks a local service or a socket to write for it | **Open** | **Open**. See [Open routes of the system limit](#open-routes-of-the-system-limit). |
 | A write to a service in the network | **Open** | **Open** |
 
 The tool limit thus stops an error, and not a worker that wants to go around it.
+The system limit stops a direct write, and a worker can still go around it through a service.
 The proof of D4 uses the tool limit.
 
 ### System limit
 
 The tenant limit already makes all files invisible or read-only, except a list.
 A session with a tenant thus has this layer, after the list also obeys `limits.write`.
-For a session without a tenant, the same program gets a mode that changes only the writes:
+For a session without a tenant, the same program gets a mode that changes only the writes.
+
+The limit stops a direct write of a process of the session.
+It does not stop a write that a different process does for the worker.
+This section comes from reading, and the mode with `bwrap` is **not tested**.
+
+#### File view
 
 - The complete file system is visible and read-only.
-- The permitted folders, the Git data of the copy, the status file, and the steering inbox of the task stay writable.
-- The temporary folder of the task and the account folder also stay writable.
-- The launch messages of the home are read-only.
-- The network, the environment, and the process list stay as they are.
+- `/tmp` and `/run` are new and empty, so the sockets there are not visible.
+  The target of `/etc/resolv.conf` is visible again, read-only, so that name resolution continues.
+- The network and the process list stay as they are.
+- The session gets a user namespace of its own.
+- The environment stays, with two changes: the terminal variables are removed, and the cache variables are set.
+- The start reads the path of the terminal socket from the terminal variables, and it mounts over that socket.
+  It refuses the mode when it cannot find the socket.
+- The terminal relay of the tenant limit stays, so the session cannot push input into the terminal.
+- The process list stays, so the launcher takes over each process that loses its parent, and it stops all of them when the session ends.
 
-The mode is on when `config/worker-types.json` later gets a field for it. The build task owns that field.
-A host without `bwrap` then refuses the start, as the tenant limit does.
+| Path | Rule in the mode |
+|---|---|
+| The copy | Writable only when `limits.write` has `copy` |
+| The Git data | Read-only, except the parts of [Git data](#git-data) |
+| The steering inbox of the task | Writable |
+| The data folder of the task | Writable. `brief.md`, `launch-brief.md`, and `contract.json` are read-only. |
+| The temporary folder of the task | Writable. It also holds the [state of the skill gate](#state-of-the-skill-gate). |
+| The account folder | Read-only, except the parts of [Account folder](#account-folder) |
+| Each folder of the field of the home | Writable |
+| The status file, the busy record, the `turn-ended` mark, and the list of sessions | Written in the private state folder. The relay copies them to the home. |
+| The task record, the session folder, the Git hooks of the task, and the launch messages | Visible and read-only |
+| Each other path | Read-only |
+
+#### Git data
+
+The mode uses the same Git rule as the tenant limit.
+The common Git folder is read-only, and only the parts that a commit needs are writable.
+
+| Part | Rule |
+|---|---|
+| `objects/`, `refs/`, and `logs/` | Writable |
+| `packed-refs` | Writable only if a test shows that a commit needs it |
+| The worktree record of the copy | Writable. `config.worktree`, `commondir`, and `gitdir` in it are read-only. |
+| `modules/`, in the common folder and in the worktree record | Read-only, with the hooks and the settings of each submodule |
+| Each other part, for example `config` and `hooks/` | Read-only |
+
+- An absent part cannot be made. An absent `modules/` in the worktree record gets an empty read-only place.
+- The mode needs a linked copy, which has its own worktree record. The start refuses a different copy.
+- Without `copy` in `limits.write`, each Git folder is read-only.
+- A commit in a submodule fails.
+- `git push -u` and a new branch from a remote branch print "could not write config file".
+  The exit is 0, but the branch has no upstream setting.
+
+#### State folder
+
+The mode uses the private state folder and the relay of the tenant limit.
+A writable `state/` folder of the home would let a worker change the records of each task.
+A writable status file is not sufficient, because the busy record and its lock need writes in their folder.
+The records of the other tasks are not visible.
+The task record is mounted read-only into the private state folder.
+The start can replace that record during a session, and the mounted copy then stays old.
+This is permitted, because a worker reads only fields that do not change.
+The list of sessions needs its relay of the [event record](event-record.md) on the base of the build.
+
+#### Account folder
+
+The mode needs a separate account folder.
+The default account writes `~/.claude.json` with a rename in the home folder of the user, which is read-only.
+The start refuses the default account, as the tenant limit does.
+
+The account folder is read-only, and only the parts of this list are writable.
+This rule is necessary and not optional.
+Without it, a worker changes the settings, hooks, skills, and rules of each later session.
+A list of writable parts keeps each new part of Claude Code closed.
+
+| Writable part | Why | Form |
+|---|---|---|
+| `projects/` | The saved conversation and the project memory | The folder of the account |
+| `shell-snapshots/` | Each shell command first runs its snapshot | A private empty folder of the session |
+| `session-env/` | A shell command reads its environment from it | A private empty folder of the session |
+| `.claude.json` | Claude Code writes it | The file of the account |
+| `.credentials.json` | Claude Code renews the login | The file of the account |
+
+- Without a private folder, a worker puts a command into the snapshot of a different session, which runs outside the limit.
+- Thus `settings.json`, `settings.local.json`, `CLAUDE.md`, `skills/`, `plugins/`, `agents/`, `commands/`, `hooks/`, `rules/`, and `output-styles/` are read-only.
+- An absent part that is not in the list cannot be made, because the folder is read-only.
+- An absent writable part gets an empty place before the mount. A folder is empty, and a JSON file has the content `{}`.
+  The start makes the place, and it stays in the account folder.
+  A test does a second start with the same account folder, and that start must pass.
+- A part that is a link refuses the mode, as in the tenant limit.
+- The build task first proves with the real program how it writes the two files.
+  A file that it replaces with a rename cannot be a single writable part, and the design then needs a change.
+  A renewal of the login that is not saved can end the login for each session of the account.
+- A test with the real program proves that a session works and saves its conversation with this list.
+
+#### State of the skill gate
+
+Today the gate keeps its state in the session folder, which is read-only in the mode.
+A gate that cannot write its state then permits each edit, and no status line says it.
+
+- In the mode, the state of the gate is in the temporary folder of the task.
+- A gate that cannot write or read its state refuses, and it never permits.
+- A live case proves that, with the mode on, an edit before the skill is refused.
+
+#### Caches and delivery
+
+- The home folder of the user is read-only, so a build or a test cannot write its usual cache there.
+  The mode sets `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, and `UV_CACHE_DIR` to folders in the temporary folder of the task.
+- `GOCACHE` does not hold the downloaded Go modules, and the mode sets no folder for Cargo.
+- A build that needs a different folder gets it from the field of the home.
+- The empty `/run` and `/tmp` hide the agents for SSH and for signatures, and the key store of the desktop.
+  A commit with a signature, a push with an SSH agent, or a `gh` login in the key store then fails.
+  The start examines these three, and it refuses the mode when the task needs one of them.
+- A `no-mistakes` push writes to a local repository outside the list.
+  The first version refuses the mode for a `no-mistakes` task.
+
+#### Field of the home and runtimes
+
+`config/worker-types.json` turns the mode on with `"systemLimit": {"write": []}`.
+`write` is a list of more writable folders, each with an absolute path.
+An absent key turns the mode off.
+The start refuses a relative path, an unknown key, and a value that is not a list.
+
+The first version of the mode works only with Claude Code, because the account folder and the hooks depend on the runtime.
+A host without `bwrap` refuses the start, as the tenant limit does.
+The first version permits only the `tmux` backend.
+A `bwrap` with special rights (setuid) can make no user namespace, and `/proc/<pid>/root` of an outside process can then be open.
+The start refuses such a `bwrap`, and it refuses the mode when the session gets no user namespace of its own.
+These checks run before a terminal exists, and before `bin/fm-control.sh` stops the old agent for a relaunch.
 For a reviewer, the copy is read-only, so a build runs in a second copy in the temporary folder of the task.
+
+#### Open routes of the system limit
+
+The system limit does **not** stop these routes.
+A review test proved the connection to a socket on a read-only mount and the signal to an outside process.
+Each other row comes from reading.
+
+| Route | What a worker can still do through it |
+|---|---|
+| A service on this computer that listens on TCP, for example a database, a development server, or a container service | Send each request that the service permits. A container service or a remote shell service can start a process outside the limit, which writes each file of the user. |
+| A login service on this computer, for example SSH, with a key that the worker can read | Open a shell outside the limit |
+| A Unix socket outside `/tmp` and `/run`, for example below the home folder of the user. A read-only mount does not refuse a connection. | Ask that service to act outside the limit |
+| An abstract Unix socket, because the network stays | The same |
+| A terminal server that the terminal variables do not name, or that listens on TCP | Open a shell outside the limit |
+| A process of the same user, because the process list stays | Send a signal to it, for example to stop the monitor, a different worker, or the launcher, so that the processes of the session continue |
+| A service in the network, with a login that the worker can read | Push, publish, or change a remote record with the rights of the user |
+| A message in the steering inbox of the task | Change or add a message in its own inbox |
+| The account file `.claude.json`, which is writable | Add a connector or a trust entry that a later session without a type loads |
+| The login file `.credentials.json`, which is writable | Damage or remove the login of the account |
+| The project memory and the saved conversations below `projects/` of the account folder | Put text there that a later session loads |
+| The refs and the logs that all copies share | Move or delete the branch of a different copy |
+| Files of the copy that a different process runs later outside the limit: build files, project settings with a hook, shell and editor files, and ignored files that stay when the copy is used again | Put a command there |
+| The state of the skill gate, which the session writes | Change it, so that the gate permits an edit |
+| A new link below `projects/` of the account folder, and a new `contract.json` in a task that had none | A later session writes through the link, or a relaunch takes its type from the file. The end of the session names each one in a `blocked` line, and only a person removes it. |
+
+#### What the tests cannot cover
+
+| Point | Reason | Decision |
+|---|---|---|
+| A Windows program cannot start, because `/run` is empty | The CI has no WSL | Not tested. Examine it one time by hand before a home turns the mode on. |
+| The `hc` backend and its terminal socket | The CI has no `hc` | The first version permits only `tmux` |
+| A `bwrap` with special rights | It depends on the host | The start refuses it |
 
 ## Other worker runtimes
 
@@ -558,8 +763,8 @@ What happens for each runtime that is not Claude Code:
 - The start puts `rules.md` at the end of the launch instructions, so the worker gets the rules of its type.
 - The start applies no skill list, no tool list, and no tool limit.
 - The start gives a warning, writes `worker_type_limits=text` to the task record, and names the runtime in a status line.
-- A type without `copy` in `limits.write` is refused there, until the system limit is on. A reviewer that can edit gives no independent proof.
-- The system limit does not depend on the runtime, so it is the first protection for all of them.
+- A type without `copy` in `limits.write` is refused there. A reviewer that can edit gives no independent proof.
+- The first version of the system limit does not cover these runtimes, because the account folder and the hooks depend on the runtime.
 - A runtime gets its own limits in its own later task, with a live test.
 
 ## Session without the settings of the user
@@ -589,7 +794,20 @@ Together, the session would thus have each tool of both lists, and the type coul
 - The session folder must be visible in the limit, and read-only.
 - The skills are copies and not links, because the target of a link is not visible in the limit.
 - A link in a skill folder whose target is outside that folder refuses the start, and the refusal names the link.
-- Until this work is complete, the start refuses a type together with a tenant.
+- The session folder holds copies, so the limit also refuses a skill folder or a rule file of the home that is in a private path of a different tenant.
+- A hook before a tool that cannot run in the limit would be a guard that is off without a message. The limit therefore accepts only a closed form of the hooks in `kept-hooks.json`, and refuses the start for each other form.
+- The accepted form is one absolute program path with plain arguments: letters, digits, and `_ . , : @ % + = / -`, with spaces between the words.
+  The program and each absolute path in an argument must exist in the limit.
+- For a shell, an interpreter, or a wrapper, such as `bash`, `python3`, `node`, `env`, `timeout`, and `nice`, the first argument must be the absolute path of a file. The same rule applies again when that file is also such a program.
+- An argument that is the relative path of a file in the copy also refuses the start.
+- Each other form refuses the start: a quote, a pipe, a redirect, a variable, a substitution, `-c`, a program without an absolute path, and a hook that is not a command.
+  A hook of a plugin has such a form, because the start gives it the plugin folder with `export` or `env`.
+- The refusal names the event and the position of the hook, and never its text. It is at the start of the session in its terminal, not before the terminal exists.
+- The home removes such a hook with `dropped.preToolUse`, or puts the folder of the path on a `tool=` line.
+- The limit does not examine a relative path of a file that is not in the copy, a relative path that joins an option (`-fname`), a path inside a script, or the interpreter in the first line of a script.
+  It knows the shells, interpreters, and wrappers by their names only.
+- The limit does these four things. Until the start script also permits the pair and a review passes, the start refuses a type together with a tenant.
+- T8 does not permit the pair. It only makes the mounts of the tenant limit obey `limits.write`.
 
 ## Present tasks and the step back
 
@@ -604,10 +822,11 @@ Together, the session would thus have each tool of both lists, and the type coul
 | A lead or the Orchestrator | No change. A type is only for a worker. |
 
 **Step back for one task:** `bin/fm-control.sh <task> relaunch --worker-type none`. The record loses the type.
-This option does not exist now, and T4 adds it.
+The option is also permitted when the contract has a type, and the status file reports it.
 **Step back for a home:** delete `config/worker-types.json`.
 Each later start is as it was before, and a task with a recorded type starts without it and reports that.
 A running session keeps its limits until its next start.
+**Step back for the system limit:** delete the `systemLimit` key. The next start has no system limit.
 **Full return:** revert the PR of the start script. Before T7, the old files are still there. The type folders stay readable as normal text.
 
 ## Build tasks
@@ -621,7 +840,7 @@ A running session keeps its limits until its next start.
 | T5 | T4, PR 36 | **`bin/fm-spawn.sh`**, `bin/fm-brief.sh`, `bin/fm-skill-gate.sh`, `bin/fm-worker-type.sh`, `tests/fm-skill-gate.test.sh` | Take over `skill-gate` | A worker with a type is refused before the skill opens, without a line in the brief |
 | T6 | T4 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-lib.sh`, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh` | Use only the tools that are in both lists, and show the session folder | A type with an additional tool does not open that tool in the limit |
 | T7 | T5 | `tests/fm-worker-type-live-e2e.test.sh`, `bin/fm-test-run.sh`, `docs/verification/runtime-backends.md`, `docs/fork/charters/`, `docs/fork/worker-types/`, `docs/documentation-audiences.json`, `docs/fork/README.md` | Prove D4 with a real worker, turn on the first home, and remove the two old files | A real session shows only the permitted skills and refuses a forbidden write |
-| T8 | T6 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-limit.py`, `tests/fm-tenant-limit.test.sh`, `docs/configuration.md` | Add the system limit for writes | A shell command cannot write outside the list, and the worker can commit and report |
+| T8 | T6 | **`bin/fm-spawn.sh`**, `bin/fm-tenant-limit.py`, `bin/fm-worker-type.jq`, `bin/fm-worker-type.sh`, `bin/fm-control.sh`, `bin/fm-skill-gate.sh`, `tests/fm-tenant-limit.test.sh`, `tests/fm-worker-type.test.sh`, `tests/fm-control-relaunch.test.sh`, `tests/fm-skill-gate.test.sh`, `docs/configuration.md` | Add the system limit for writes | A shell command cannot write directly outside the list, the worker can commit and report, and an edit before the skill is refused |
 
 ```mermaid
 flowchart LR
@@ -726,7 +945,7 @@ They are decisions of the Orchestrator, and not the word of the user.
 | # | Question | Options | Decision of the Orchestrator |
 |---|---|---|---|
 | 1 | Does D4 wait for the start of the contract (K7)? K5 to K9 wait for C1. | a) No. Use `--worker-type` now, and let the contract supply the type later. b) Yes. | a. D4 does not wait for K7. The option is one line in the record, and K7 then only compares it. |
-| 2 | Does a missing external skill refuse the start? | a) Only with `required: true`. b) Always. c) Never. | a. All present types start with `false`, because a home without the skill must still work. D7 needs `true` for `presentation`. |
+| 2 | Does a missing external skill refuse the start? | a) Only with `required: true`. b) Always. c) Never. | a. All present types start with `false`, because a home without the skill must still work. |
 | 3 | Can a type start on a runtime that has no limits? | a) Yes, with a warning and a record, but not a type that cannot write the copy. b) No. | a. The choice of runtimes stays, and the lead sees which limits are absent. |
 | 4 | Is D4 complete with the tool limit, or only with the system limit? | a) With the tool limit, and T8 comes later. b) Only with both. | a. The system limit needs a package on each host. The tool limit stops the usual error now. |
 | 5 | Which home turns it on first? | a) One lead home for one week, then the others. b) All homes together. | a. It is the lead home of the agentic workflow build, as for the contract. It turns it on only after the Orchestrator gives the word. |
@@ -734,10 +953,16 @@ They are decisions of the Orchestrator, and not the word of the user.
 ## Limits of this design
 
 - The proof of a skill list is from the start of the session. A later change by the worker is possible (X13).
-- A private rule file or skill that the home does not name is absent without a report, when no type names it. A hook, a deny rule, or a plugin gives a refusal.
-- An update can change or add a hook of a plugin in `dropped.plugins`, and no report says so.
+- A type is no protection for the shell before task T8. A shell command can write outside the folders and use the network.
+- With T8, the limit stops only a direct write. [Open routes of the system limit](#open-routes-of-the-system-limit) names each route that stays open.
+- A private rule file or skill that the home does not name is absent without a report, when no type names it.
+- An update can change or add a hook of a plugin, and only the names at the start show it. A hook of a different event than `PreToolUse` is not reported.
+- A hook of the user that needs a value of the `env` block does not get it. The home accepts this for each key in `dropped.env`.
+- A place changes when the order of the hooks changes. The start prints the name of the hook that it finds at a place.
+- A hook name comes from the first program. A second command in the same hook has no name of its own.
+- The session settings file has the commands of the kept hooks. Only the user of this computer can read it.
 - Managed settings are not in the comparison, because Claude Code loads them in each session.
-- The comparison does not include the sandbox settings and the `ask` rules of the user. They do not reach the session, and no report says so.
+- The comparison does not include the sandbox settings of the user. They do not reach the session, and no report says so.
 - A skill that uses files outside its own folder does not work, because the start copies only that folder.
 - A login or an approval rule that exists only in the user settings does not reach the session, for example `apiKeyHelper`, `env`, and `autoMode`.
 - `limits.forbidden` is text for the worker. No machine enforces it.

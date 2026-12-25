@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # fm-fleet-ledger.sh - append records to the opt-in fleet activity ledger.
 #
+# For the tokens and the account of task.finished, cleaned_up also reads
+# state/<id>.sessions and the session files that it lists, inside the same
+# READ_SECONDS limit (docs/fleet-ledger.md "Sessions and tokens").
+#
 # docs/fleet-ledger.md owns the public record contract (file, events, fields,
 # limits). This header owns only the writer mechanics.
 #
@@ -11,7 +15,9 @@
 # Producers:
 #   bin/fm-brief.sh              appended (in every worker's status command,
 #                                right after its unchanged plain append)
-#   bin/fm-spawn.sh              dispatched (fresh spawns only, never relaunch)
+#   bin/fm-spawn.sh              dispatched (fresh spawns only, never relaunch),
+#                                start_refused (a fresh ship or scout that the
+#                                start check refuses or delays)
 #   bin/fm-watch.sh              capture, once per poll cycle
 #   bin/fm-pr-check.sh           pr_ready (a PR registered for review, not the
 #                                merge-time re-record from bin/fm-pr-merge.sh)
@@ -27,6 +33,7 @@
 #   fm-fleet-ledger.sh cleaned_up <task>
 #   fm-fleet-ledger.sh capture
 #   fm-fleet-ledger.sh appended <config> <state>/<task>.status
+#   fm-fleet-ledger.sh start_refused <task> <answer> <exit> <why>
 #
 # capture appends one task.status record for every complete (newline-ended)
 # line added to a state/<task>.status log since that task's byte offset in
@@ -45,6 +52,13 @@
 # retires that status log right after. dispatched deletes any leftover offset
 # so a reused task id starts at byte 0 of its fresh log.
 # Every write holds state/.fleet-ledger.lock.
+#
+# start_refused appends one task.start_refused record, only while
+# config/start-check also exists. <answer> is one of the six answers of the start
+# check, and <exit> is 1 or 75. For the answer tenant, the record holds a fixed
+# text in place of <why>, because <why> can hold a private path. For the answer
+# login, <why> is the name of the result, not-signed-in or no-answer; the record
+# holds the fixed text of that name, and unknown for any other value.
 #
 # cleaned_up also appends one task.finished record before task.cleaned_up,
 # except for a secondmate. It reads the task record, data/<task>/contract.json,
@@ -73,9 +87,11 @@ LOCK="$STATE/.fleet-ledger.lock"
 TEXT_MAX_CHARS=2000
 READ_SECONDS=10
 SOURCE_MAX_BYTES=1048576
+LIST_MAX_BYTES=262144
+LIST_MAX_LINES=1000
 
 usage() {
-  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status" >&2
+  echo "usage: fm-fleet-ledger.sh dispatched <task> <kind> <project> <harness> <model> | pr_ready <task> <url> | merged <task> pr <url> | merged <task> local | cleaned_up <task> | capture | appended <config> <state>/<task>.status | start_refused <task> <answer> <exit> <why>" >&2
   exit 2
 }
 
@@ -93,6 +109,11 @@ case "$cmd" in
     ;;
   cleaned_up) { [ "$#" -eq 2 ] && task_ok "$2"; } || usage ;;
   capture) [ "$#" -eq 1 ] || usage ;;
+  start_refused)
+    { [ "$#" -eq 5 ] && task_ok "$2" && [ -n "$5" ]; } || usage
+    case "$3" in tenant|login|tools|search|memory|place) ;; *) usage ;; esac
+    case "$4" in 1|75) ;; *) usage ;; esac
+    ;;
   appended)
     [ "$#" -eq 3 ] && [ -n "$2" ] || usage
     case "$3" in /*/*.status) ;; *) usage ;; esac
@@ -108,6 +129,7 @@ case "$cmd" in
 esac
 
 [ -e "$CONFIG/fleet-ledger" ] || exit 0
+[ "$cmd" != start_refused ] || [ -e "$CONFIG/start-check" ] || exit 0
 [ -d "$STATE" ] && [ ! -L "$STATE" ] || exit 1
 
 offset_path() { printf '%s/.%s.fleet-ledger-offset' "$STATE" "$1"; }
@@ -232,7 +254,7 @@ account_label() {
       echo "fm-fleet-ledger: config/account-labels line $number is not '<label> <account>'; it gives no label" >&2
       continue
     fi
-    [ "$LABEL_ACCOUNT" = "$wanted" ] || continue
+    case "$LABEL_ACCOUNT" in "$wanted"|"${3:-$wanted}") ;; *) continue ;; esac
     case "$found" in ''|"$LABEL") found=$LABEL ;; *) return 0 ;; esac
   done <<< "$2"
   printf '%s' "$found"
@@ -260,16 +282,108 @@ def outcome:
 | {
     type: ($worker_type | if . == "" then $terms.type else . end | valid(type_name)),
     tenant: ($tenant | if . == "" then ($terms | try .record.tenant catch null) else . end | valid(tenant_name)),
-    item: ($terms.item | valid(item_line)),
+    item: (($terms.item | valid(item_line)) // ($item | valid(item_line))),
     effort: ($effort | valid(word)),
     machine: ($machine | valid(word)),
     account: ($account | valid(tenant_name)),
-    tokens: null,
+    tokens: $tokens,
     result: (if $stale == "" then $final | outcome else "not-run" end),
     of: (if $final.type == "proof" then $final.of | valid(task_name) else null end),
     lesson: ($final.lesson | if [lesson_problems("lesson")] == [] then . else null end)
   }
 JQ
+
+SESSION_PATH='^/.*/projects/[^/]+/[^/]+[.]jsonl$'
+
+read -r -d '' SESSION_PROGRAM <<'JQ' || :
+def four: [.input_tokens, .output_tokens, .cache_read_input_tokens, .cache_creation_input_tokens];
+def sums: if . == [] then [0, 0, 0, 0] else transpose | map(add) end;
+def whole: type == "number" and . >= 0 and . == floor;
+reduce inputs as $line ({answers: {}, compacted: false, total: null, late: false};
+  if $line.type == "assistant" and ($line.message.usage | type) == "object"
+  then .answers[$line.message.id // "none"] = ($line.message.usage | four | map(. // 0)) | .late = true
+  elif $line.type == "system" and $line.subtype == "compact_boundary"
+  then .compacted = true | .late = true
+  elif $line.type == "cost-state"
+  then .total = ($line.modelUsage | if type == "object"
+      then [.[] | [.inputTokens, .outputTokens, .cacheReadInputTokens, .cacheCreationInputTokens]]
+      else null end)
+    | .late = false
+  else . end)
+| ([.answers[]] | sums) as $seen
+| select(.total != null and (.late | not))
+| select(.total != [] or (.answers == {} and (.compacted | not)))
+| select(all(.total[][]; whole))
+| (.total | sums) as $total
+| select(all(range(4); $total[.] >= $seen[.]))
+| $total | @tsv
+JQ
+
+started_as_claude() {
+  local line
+  [ -f "$LEDGER" ] || return 1
+  line=$(grep -aF -e "\"event\":\"task.dispatched\",\"task\":\"$1\"," \
+    -e "\"event\":\"task.cleaned_up\",\"task\":\"$1\"}" "$LEDGER" | tail -n 1)
+  case "$line" in *'"event":"task.dispatched"'*'"harness":"claude"'*) return 0 ;; esac
+  return 1
+}
+
+listed_paths() {
+  printf '%s' "$1" | awk -F '\t' -v path="$SESSION_PATH" 'NF == 2 && $2 ~ path && !seen[$2]++ { print $2 }'
+}
+
+one_process_for_each_session() {
+  printf '%s' "$1" | awk -F '\t' -v path="$SESSION_PATH" '
+    !NF { next }
+    NF != 2 || $1 == "unknown" || $2 !~ path { exit 1 }
+    ($2 in process) && process[$2] != $1 { exit 1 }
+    { process[$2] = $1 }'
+}
+
+no_link_in_path() {
+  local part=$1
+  while [ -n "$part" ]; do
+    [ ! -L "$part" ] || return 1
+    part=${part%/*}
+  done
+}
+
+list_above_limit() {
+  [ "${#1}" -ge "$LIST_MAX_BYTES" ] || [ "$(printf '%s\n' "$1" | wc -l)" -gt "$LIST_MAX_LINES" ]
+}
+
+session_total() {
+  local left=$((READ_DEADLINE - SECONDS))
+  [ -f "$1" ] && no_link_in_path "$1" && [ "$left" -gt 0 ] || return 1
+  fm_run_timed "$left" jq -n -r "$SESSION_PROGRAM" "$1" 2>/dev/null
+}
+
+session_tokens() {
+  local path counts input=0 output=0 cache_read=0 cache_write=0 one two three four
+  [ -n "$1" ] || return 1
+  while IFS= read -r path; do
+    counts=$(session_total "$path") && [ -n "$counts" ] || return 1
+    read -r one two three four <<< "$counts"
+    input=$((input + one))
+    output=$((output + two))
+    cache_read=$((cache_read + three))
+    cache_write=$((cache_write + four))
+  done <<< "$1"
+  [ "$((input + output + cache_read + cache_write))" -gt 0 ] || return 1
+  printf '{"input":%s,"output":%s,"cache_read":%s,"cache_write":%s}' "$input" "$output" "$cache_read" "$cache_write"
+}
+
+session_account() {
+  local folder alias label found=''
+  while IFS= read -r folder; do
+    alias=$folder
+    [ "$folder" != "${HOME:-}/.claude" ] || alias=ordinary
+    label=$(account_label "$folder" "$2" "$alias")
+    [ -n "$label" ] || return 0
+    case "$found" in ''|"$label") found=$label ;; *) return 0 ;; esac
+  done <<< "$(printf '%s\n' "$1" | sed 's|/projects/[^/]*/[^/]*$||' | sort -u)"
+  printf '%s' "$found"
+}
 
 from_an_earlier_start() {
   local line written
@@ -283,13 +397,22 @@ from_an_earlier_start() {
 }
 
 finished_record() {
-  local task=$1 account='' labels='' contract message machine stale=''
+  local task=$1 account='' labels='' contract message machine stale='' list sessions paths tokens=''
   [ "$(meta_value "$task" kind)" != secondmate ] || return 0
   READ_DEADLINE=$((SECONDS + READ_SECONDS))
   read_source "$CONFIG/account-labels"
   labels=$SOURCE_TEXT
-  account=$(meta_value "$task" account)
-  [ -z "$account" ] || account=$(account_label "$account" "$labels")
+  list="$STATE/$task.sessions"
+  read_source "$list"
+  sessions=$SOURCE_TEXT
+  ! list_above_limit "$sessions" || sessions=''
+  paths=$(listed_paths "$sessions")
+  if [ -n "$paths" ]; then
+    account=$(session_account "$paths" "$labels")
+  else
+    account=$(meta_value "$task" account)
+    [ -z "$account" ] || account=$(account_label "$account" "$labels")
+  fi
   read_source "$DATA/$task/contract.json"
   contract=$SOURCE_TEXT
   read_source "$DATA/$task/result.json"
@@ -299,11 +422,16 @@ finished_record() {
     stale=yes
   fi
   machine=$(hostname 2>/dev/null) || machine=''
-  jq -cn -L "$SCRIPT_DIR" --arg task "$task" --rawfile contract <(printf '%s' "$contract") \
+  if [ "$(meta_value "$task" harness)" = claude ] && started_as_claude "$task" &&
+    one_process_for_each_session "$sessions"; then
+    tokens=$(session_tokens "$paths") || tokens=''
+  fi
+  jq -cn -L "$SCRIPT_DIR" --arg task "$task" --argjson tokens "${tokens:-null}" \
+    --rawfile contract <(printf '%s' "$contract") \
     --rawfile message <(printf '%s' "$message") \
     --arg worker_type "$(meta_value "$task" worker_type)" --arg tenant "$(meta_value "$task" tenant)" \
     --arg effort "$(meta_value "$task" effort)" --arg machine "${machine%%.*}" --arg account "$account" \
-    --arg stale "$stale" \
+    --arg stale "$stale" --arg item "$(meta_value "$task" item)" \
     "$FINISHED_PROGRAM"
 }
 
@@ -348,6 +476,17 @@ case "$cmd" in
   pr_ready)
     capture_task "$2" || rc=1
     append task.pr_ready "$2" '{pr: $pr}' --arg pr "$3" || rc=1
+    ;;
+  start_refused)
+    case "$3:$5" in
+      tenant:*) why='the tenant limit refused the start' ;;
+      login:not-signed-in) why='the named account is not signed in' ;;
+      login:no-answer) why='the sign-in check did not answer' ;;
+      login:*) why=unknown ;;
+      *) why=$5 ;;
+    esac
+    append task.start_refused "$2" '{answer: $answer, exit: ($exit | tonumber), why: ($why | split("\n")[0][0:300])}' \
+      --arg answer "$3" --arg exit "$4" --arg why "$why" || rc=1
     ;;
   merged)
     capture_task "$2" || rc=1

@@ -851,8 +851,8 @@ test_bootstrap_activates_on_env_token() {
   pass "bootstrap activates X mode from an .env token, idempotently"
 }
 
-test_bootstrap_relative_home_writes_absolute_poll_shim() {
-  local root home out quoted_home
+test_bootstrap_relative_home_writes_a_valid_poll_shim() {
+  local root home out
   root="$TMP_ROOT/boot-relative-home"
   mkdir -p "$root/home" "$root/cdpath/home"
   home=$(cd "$root/home" && pwd -P)
@@ -862,10 +862,12 @@ test_bootstrap_relative_home_writes_absolute_poll_shim() {
     CDPATH="$root/cdpath" FM_HOME=home "$ROOT/bin/fm-bootstrap.sh" 2>/dev/null
   )
   assert_contains "$out" "FMX: X mode on" "relative-home bootstrap must announce X mode"
-  quoted_home=$(printf '%q' "$home")
-  assert_grep "export FM_HOME=$quoted_home" "$home/state/x-watch.check.sh" \
+  assert_absent "$root/cdpath/home/state/x-watch.check.sh" "bootstrap followed CDPATH"
+  bash -c '. "$1/bin/fm-x-lib.sh"; fmx_poll_shim_valid "$2/state/x-watch.check.sh" "$2" "$1"' _ "$ROOT" "$home" \
+    || fail "the X-mode poll shim is not valid for the resolved home: $(cat "$home/state/x-watch.check.sh")"
+  assert_no_grep 'FM_HOME=home' "$home/state/x-watch.check.sh" \
     "relative FM_HOME leaked into the durable X-mode poll shim"
-  pass "bootstrap ignores CDPATH when writing absolute FM_HOME into the durable X-mode poll shim"
+  pass "bootstrap ignores CDPATH when it writes the durable X-mode poll shim of a relative home"
 }
 
 test_bootstrap_reports_missing_x_dependency() {
@@ -3314,7 +3316,7 @@ test_followup_post_dry_run_final_clears_link
 test_followup_usage_errors
 test_followup_rejects_flag_like_arguments
 test_bootstrap_activates_on_env_token
-test_bootstrap_relative_home_writes_absolute_poll_shim
+test_bootstrap_relative_home_writes_a_valid_poll_shim
 test_bootstrap_reports_missing_x_dependency
 test_bootstrap_does_not_announce_when_arm_fails
 test_bootstrap_does_not_follow_x_artifact_symlinks

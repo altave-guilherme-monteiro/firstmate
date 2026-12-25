@@ -408,6 +408,9 @@ fm_worker_account_check() {
   esac
   verdict=$(fm_worker_account_login "$harness" "$root" "$executable" "$provider") || status=$?
   [ "$status" -ne 0 ] || return 0
+  if [ -n "${FM_WORKER_ACCOUNT_RESULT_FILE:-}" ]; then
+    case "$status" in 2) echo no-answer ;; *) echo not-signed-in ;; esac >"$FM_WORKER_ACCOUNT_RESULT_FILE"
+  fi
   if [ "$status" -eq 2 ]; then
     echo "error: $setting pins $(fm_worker_account_label "$harness") workers to ${root:-the ordinary account}, and the sign-in check ($command) gave no answer within $FM_WORKER_ACCOUNT_CHECK_SECONDS s, so the sign-in is not known; run that check for this account, or change $setting" >&2
     return 1

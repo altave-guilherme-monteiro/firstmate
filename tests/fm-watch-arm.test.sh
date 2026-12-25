@@ -1640,8 +1640,6 @@ SH
   wait_for_exit "$!" 200
 }
 
-# The directory can also go away after a poll's own teardown check. A DEBUG trap
-# removes it immediately before one named step, so these cases need no timing.
 test_a_state_directory_removed_during_a_poll_is_reported_as_gone() {
   local step dir out status index=0
   for step in "*\"\$WATCHER_PID\" ]" secondmate_liveness_tick resurface_after_downtime; do

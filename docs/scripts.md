@@ -38,6 +38,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-context.sh`          | Read, write, list, and check the context store; its `--help` owns the note format and the refusals |
 | `fm-context-claims.py`   | Hold the form, the refusals, and the level of a claim for `fm-context.sh`, its only caller |
 | `fm-tenant-lib.sh`       | Select the tenant of a spawn and put the tenant limit in front of its launch command |
+| `fm-item-rule-lib.sh`    | Check the item of a start or a promotion against `config/item-rule` ([contract](architecture/item-rule.md)) |
 | `fm-tenant-limit.py`     | Check `config/tenants` and run one command with only the files, tools, and network of its tenant |
 | `fm-brief.sh`            | Scaffold ship (explicit `--mode`, plus the project's registered `--forge` and `--pr`), scout, secondmate-charter, and Herdr-lab briefs, with Captain's intent and Firstmate spec subsections on ship/scout |
 | [`fm-dod-lib.sh`](../bin/fm-dod-lib.sh) | Own ship/scout worker role scope, ship definitions of done, the named-head reachability gate on ship `done:` acceptance, and the no-mistakes `--intent` contract |
@@ -63,6 +64,8 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-early-stop.sh`       | Memory early stop of one machine with an `early-stop` line in `config/machine-guard`: stops heavy tests, then the newest worker, and moves aside the git locks of a stopped worker before its relaunch |
 | `fm-named-host.sh`       | `named-host` hook: a Claude worker reaches only the hosts of `limits.hosts` in its task contract; `fm-named-host.mjs` reads the command |
 | `fm-resource-guard.sh`   | `resource-guard` hook: refuses the configured heavy commands on a protected machine |
+| `fm-kpi-note.sh`         | Opt-in daily KPI note: counts the numbers of each home and writes `kpi/<date>` to the context store; `fm-kpi-note.jq` holds the calculations ([contract](architecture/uptime-signal.md#the-daily-note)) |
+| `fm-uptime.sh`           | Opt-in uptime signal of the registered leads: prints the state of each one, marks a planned stop, and writes the lines and the alarm for the watcher ([contract](architecture/uptime-signal.md)) |
 | `fm-skill-gate.sh`       | `skill-gate` hook: a Claude ship worker opens the required skills before it edits and before it ends |
 | `fm-lane-vitals-lib.sh`  | Read-only host vitals and per-lane process attribution behind `fm-capacity.sh`'s auto budget (Linux, macOS, the Windows host from WSL2, and native Windows under Git Bash/MSYS) |
 | `fm-lead-residue-lib.sh` | Name what a retired lead's home leaves in a pool slot, remove it only when nothing there can hold work, and save a lead's `data/` before a delete |
@@ -79,6 +82,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction |
+| `fm-home-paths.sh`       | Correct the recorded paths of a home after it was copied or moved; session start runs it with the lock |
 | `fm-home-seed.sh`        | Transactionally provision a local secondmate home and maintain `data/secondmates.md` |
 | `fm-remote-home-seed.sh` | Register and provision a whole secondmate home on an SSH-reachable host              |
 | `fm-remote-readiness-lib.sh` | Shared remote second-mate readiness gate: check and, when needed, repair then re-check through `fm-remote-doctor.sh` |
@@ -162,6 +166,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-message.sh`          | Send one message of a task contract, from a worker to the lead or from the lead to a worker; its header owns the call form and the result lines |
 | `fm-card-shape.sh`       | Refuse a new tracker card that lacks the mandatory template; `fm-youtrack.sh` calls it |
 | `fm-contract-check.sh`   | Decide if a valid message covers the end of a worker turn, and count the refusals; its header owns the call form and the result lines |
+| `fm-worker-stop.sh`      | The one end command of a worker with a contract: run the contract check and the skill gate, then record busy or idle; its header owns the call form |
 | `fm-proof.sh`            | Record the runs of a review, and check the proof that names them ([architecture/proof-check.md](architecture/proof-check.md)); its header owns the call form and the exit statuses |
 | `fm-slide-check.sh`      | Measure one HTML deck in a browser and make the slide images ([architecture/slide-check.md](architecture/slide-check.md)); its `--help` owns the call form and the exit statuses |
 | `fm-classify-lib.sh`     | Shared wake classification, durable keyed-decision folds and scans, unread status selection, home-owned status-append ranges, and bounded latest-event snapshots |

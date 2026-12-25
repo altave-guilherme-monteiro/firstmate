@@ -31,6 +31,7 @@ set -u
 . "$ROOT/bin/fm-tasks-axi-lib.sh"
 # shellcheck source=tests/rex-fake-fixture.sh
 . "$(dirname "${BASH_SOURCE[0]}")/rex-fake-fixture.sh"
+. "$ROOT/tests/fixtures/fm-fake-claude-lists.sh"
 
 CONTROL="$ROOT/bin/fm-control.sh"
 SPAWN="$ROOT/bin/fm-spawn.sh"
@@ -500,6 +501,47 @@ test_relaunch_refuses_before_exit_when_the_composer_holds_pending_text() {
 # composer, and every lifecycle path refused on it. --discard-composer is the
 # explicit way past that refusal: it names the text, clears it with the
 # adapter's verified key, and only then types the exit command.
+test_a_wrong_contract_refuses_relaunch_before_the_worker_stops() {
+  local dir out rc fault file
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  for fault in text delivery worker; do
+    dir=$(new_case "contract-$fault" rl1c)
+    add_ship_task "$dir" rl1c claude
+    fm_test_contract "$dir/home" rl1c pr
+    file="$dir/home/data/rl1c/contract.json"
+    case "$fault" in
+      text) printf 'not a contract\n' > "$file" ;;
+      delivery) jq '.delivery = "branch"' "$file" > "$file.new" && mv "$file.new" "$file" ;;
+      worker) jq '.worker = "other"' "$file" > "$file.new" && mv "$file.new" "$file" ;;
+    esac
+    out=$(run_control "$dir" rl1c relaunch --note "again"); rc=$?
+    expect_code 1 "$rc" "$fault: a wrong contract must refuse the relaunch"$'\n'"$out"
+    assert_no_grep "/exit" "$dir/fake/literal" "$fault: the running agent was stopped"
+    assert_contains "$out" 'contract' "$fault: the refusal does not name the contract"
+  done
+  dir=$(new_case contract-valid rl1c)
+  add_ship_task "$dir" rl1c claude
+  fm_test_contract "$dir/home" rl1c pr
+  out=$(run_control "$dir" rl1c relaunch --note "again"); rc=$?
+  expect_code 0 "$rc" "a valid contract must not stop a relaunch"$'\n'"$out"
+  pass "fm-control relaunch: a wrong contract refuses before the worker is stopped"
+}
+
+test_a_devops_contract_without_hosts_refuses_relaunch_before_the_worker_stops() {
+  local dir out rc file
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  dir=$(new_case contract-hosts rl1h)
+  add_ship_task "$dir" rl1h claude
+  fm_test_contract "$dir/home" rl1h pr
+  file="$dir/home/data/rl1h/contract.json"
+  jq '.type = "devops@v1"' "$file" > "$file.new" && mv "$file.new" "$file"
+  out=$(run_control "$dir" rl1h relaunch --note "again"); rc=$?
+  expect_code 1 "$rc" "a devops contract without hosts must refuse the relaunch"$'\n'"$out"
+  assert_no_grep "/exit" "$dir/fake/literal" "the running agent was stopped"
+  assert_contains "$out" 'limits.hosts' "the refusal does not name the field"
+  pass "fm-control relaunch: a contract without the hosts of its type refuses before the worker is stopped"
+}
+
 test_discard_composer_clears_pending_text_before_exit() {
   local dir out rc
   dir=$(new_case discard-exit rl53)
@@ -1605,6 +1647,45 @@ test_turnend_auth_paths_are_owned_by_the_control_adapter() {
   grok_path=$(GROK_HOME="$dir/gh" fm_control_harness_turnend_auth_path grok 'not a token/../..')
   [ -z "$grok_path" ] || fail "a malformed token must resolve to no path, got '$grok_path'"
   pass "fm-control-lib: one owner resolves each harness's turn-end registry entry, and refuses a malformed token"
+}
+
+add_lead_after_a_refused_path_step() {
+  local dir=$1 id=$2
+  fm_git_worktree "$dir/proj" "$dir/smhome" "$id-branch"
+  mkdir -p "$dir/smhome/state" "$dir/smhome/data" "$dir/smhome/bin"
+  printf '# agents\n' > "$dir/smhome/AGENTS.md"
+  printf '%s\n' "$id" > "$dir/smhome/.fm-secondmate-home"
+  printf '# charter\n' > "$dir/smhome/data/charter.md"
+  printf '%s\n' "window=fmses:fm-$id" "endpoint_task_id=$id" "worktree=$dir/smhome" "project=$dir/smhome" \
+    harness=claude kind=secondmate mode=secondmate yolo=off model=default effort=default "home=$dir/smhome" \
+    > "$dir/home/state/$id.meta"
+  printf '%s' "$dir/smhome" > "$dir/fake/cwd"
+  printf '%s\n' "$dir/old-home" > "$dir/home/state/.home-path"
+}
+
+test_a_lead_relaunch_is_refused_after_a_refused_path_step() {
+  local dir out rc before
+  dir=$(new_case smpath sm8)
+  add_lead_after_a_refused_path_step "$dir" sm8
+  before=$(cksum < "$dir/home/state/sm8.meta")
+  out=$(run_control "$dir" sm8 relaunch); rc=$?
+  expect_code 1 "$rc" "the relaunch of the lead was not refused"$'\n'"$out"
+  assert_contains "$out" "the home path changed" "the refusal has no clear text"
+  assert_equals claude "$(cat "$dir/fake/command")" "the old agent does not run now"
+  assert_no_grep "/exit" "$dir/fake/literal" "the old agent was stopped"
+  assert_equals "$before" "$(cksum < "$dir/home/state/sm8.meta")" "the record of the lead changed"
+
+  printf 'zsh' > "$dir/fake/command"
+  out=$(run_spawn "$dir" sm8 --relaunch); rc=$?
+  expect_code 1 "$rc" "the direct relaunch of the lead was not refused"$'\n'"$out"
+  assert_contains "$out" "error: secondmate sm8 is not started: the home path changed" "the direct refusal has no clear text"
+  assert_equals zsh "$(cat "$dir/fake/command")" "the direct relaunch started an agent"
+
+  printf 'claude' > "$dir/fake/command"
+  (cd "$dir/home" && pwd -P) > "$dir/home/state/.home-path"
+  out=$(run_control "$dir" sm8 relaunch); rc=$?
+  expect_code 0 "$rc" "a relaunch with a correct path was refused"$'\n'"$out"
+  pass "a lead relaunch is refused after a refused path step, before the old agent stops"
 }
 
 test_secondmate_relaunch_picks_up_the_configured_harness_pin() {
@@ -3603,6 +3684,183 @@ test_away_branch_relaunch_accepts_existing_dispatchable_items() {
   pass "away supervision relaunches existing In-flight and queued items under the saturated fresh-spawn spend cap"
 }
 
+add_typed_ship_task() {
+  local dir=$1 id=$2 name
+  add_ship_task "$dir" "$id" claude
+  echo 'worker_type=back-end@v1' >> "$dir/home/state/$id.meta"
+  mkdir -p "$dir/home/config" "$dir/work" "$dir/asked" "$dir/skills"
+  : > "$dir/work/.credentials.json"
+  printf '%s\n' "$dir/work" > "$dir/home/config/claude-account"
+  for name in ponytail ponytail-review; do
+    mkdir -p "$dir/skills/$name"
+    printf -- '---\nname: %s\n---\ntext\n' "$name" > "$dir/skills/$name/SKILL.md"
+  done
+  jq -n --arg skills "$dir/skills" '{schema: "fm-worker-home.v1",
+    skills: (["ponytail", "ponytail-review"] | map({key: ., value: "\($skills)/\(.)"}) | from_entries)}' \
+    > "$dir/home/config/worker-types.json"
+  printf '[]\n' > "$dir/asked/plugins.json"
+  fm_test_fake_claude_lists "$dir/asked/claude-lists"
+  cat > "$dir/fakebin/claude" <<SH
+if [ "\${1:-}" = auth ]; then [ -f "\${CLAUDE_CONFIG_DIR:-\$HOME/.claude}/.credentials.json" ]; exit; fi
+export FAKE='$dir/asked'
+. '$dir/asked/claude-lists'
+SH
+  chmod +x "$dir/fakebin/claude"
+}
+
+assert_type_refusal_keeps_the_agent() {
+  local dir=$1 id=$2 needle=$3 out rc
+  shift 3
+  cp "$dir/home/state/$id.meta" "$dir/meta-before"
+  out=$(run_control "$dir" "$id" relaunch --note "typed" "$@"); rc=$?
+  expect_code 1 "$rc" "$id: the relaunch must be refused: $out"
+  assert_contains "$out" "$needle" "$id: the refusal gives no reason"
+  [ "$(cat "$dir/fake/command")" = claude ] || fail "$id: the refusal came after the old agent stopped"
+  [ ! -s "$dir/fake/literal" ] || fail "$id: the refusal came after lifecycle input"
+  cmp -s "$dir/meta-before" "$dir/home/state/$id.meta" || fail "$id: a refused relaunch changed the task record"
+}
+
+test_relaunch_refuses_a_type_before_the_old_agent_stops() {
+  local dir id=rl-type-refused
+  dir=$(new_case type-refused "$id")
+  add_typed_ship_task "$dir" "$id"
+  printf '%s\n' '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"only-in-this-account"}]}]}}' \
+    > "$dir/work/settings.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has no decision for 1 entry"
+  printf '{' > "$dir/work/settings.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "a source of the user is damaged or not readable"
+  rm "$dir/work/settings.json"
+  jq -n --arg worker "$id" '{schema: "fm-contract.v1", version: 1, worker: $worker, type: "back-end@v1",
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"}' \
+    > "$dir/home/data/$id/contract.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "the contract of this task has the type back-end" \
+    --worker-type reviewer
+  rm "$dir/home/data/$id/contract.json"
+  cp "$dir/home/config/worker-types.json" "$dir/unlimited.json"
+  jq '.systemLimit = {write: []}' "$dir/unlimited.json" > "$dir/home/config/worker-types.json"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "system limit: a no-mistakes task writes to a local repository"
+  cp "$dir/unlimited.json" "$dir/home/config/worker-types.json"
+  echo 'tenant=personal' >> "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "cannot be used with a tenant"
+  pass "fm-control relaunch: a type that cannot start refuses before the old agent stops"
+}
+
+test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops() {
+  local dir id=rl-limit-local
+  dir=$(new_case limit-local "$id")
+  add_ship_task "$dir" "$id" claude
+  mkdir -p "$dir/home/config" "$dir/personal"
+  printf '[personal]\nwrite=%s\n' "$dir/personal" > "$dir/home/config/tenants"
+  printf 'tenant=personal\nmode=local-only\n' >> "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "cannot end in the tenant limit"
+  git init -q "$dir/own"
+  printf '%s' "$dir/own" > "$dir/fake/cwd"
+  grep -v '^worktree=\|^mode=' "$dir/home/state/$id.meta" > "$dir/meta-own"
+  printf 'mode=no-mistakes\nworktree=%s\n' "$dir/own" >> "$dir/meta-own"
+  cp "$dir/meta-own" "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
+  printf '%s\n' "$id" > "$dir/own/.fm-secondmate-home"
+  mkdir -p "$dir/own/state"
+  grep -v '^kind=\|^mode=' "$dir/meta-own" > "$dir/home/state/$id.meta"
+  printf 'kind=secondmate\nmode=secondmate\nhome=%s\n' "$dir/own" >> "$dir/home/state/$id.meta"
+  printf 'scrum_master=%s\n' "$id" >> "$dir/home/config/tenants"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
+  grep -v '^tenant=' "$dir/home/state/$id.meta" > "$dir/meta-unrecorded"
+  cp "$dir/meta-unrecorded" "$dir/home/state/$id.meta"
+  assert_type_refusal_keeps_the_agent "$dir" "$id" "has its own .git folder"
+  pass "fm-control relaunch: a task that cannot end in the limit refuses before the old agent stops"
+}
+
+test_relaunch_of_a_limited_worker_starts_it_in_the_limit() {
+  local dir out rc id=rl-type-limited
+  dir=$(new_case type-limited "$id")
+  add_typed_ship_task "$dir" "$id"
+  cp "$dir/home/config/worker-types.json" "$dir/unlimited.json"
+  jq '.systemLimit = {write: []}' "$dir/unlimited.json" > "$dir/home/config/worker-types.json"
+  ln -s "$(type -P true)" "$dir/fakebin/bwrap"
+  sed -i.bak 's/^mode=no-mistakes$/mode=direct-PR/' "$dir/home/state/$id.meta"
+  out=$(run_control "$dir" "$id" relaunch --note "limited" --worker-type reviewer); rc=$?
+  expect_code 0 "$rc" "a relaunch in the system limit must succeed"$'\n'"$out"
+  assert_contains "$(cat "$dir/fake/literal")" "fm-tenant-limit.py' run-writes" "the replacement is not in the limit"
+  pass "fm-control relaunch: a limited worker starts again in the system limit"
+}
+
+test_relaunch_without_the_home_file_gets_no_write_limit() {
+  local dir out rc id=rl-type-unconfigured
+  dir=$(new_case type-unconfigured "$id")
+  add_typed_ship_task "$dir" "$id"
+  rm "$dir/home/config/worker-types.json"
+  ln -s "$(type -P true)" "$dir/fakebin/bwrap"
+  out=$(run_control "$dir" "$id" relaunch --note "no home file"); rc=$?
+  expect_code 0 "$rc" "a relaunch without config/worker-types.json must succeed"$'\n'"$out"
+  assert_not_contains "$(cat "$dir/fake/literal")" "fm-tenant-limit" "the replacement got the write limit"
+  pass "fm-control relaunch: without config/worker-types.json there is no write limit"
+}
+
+test_relaunch_keeps_and_removes_the_type() {
+  local dir out rc id=rl-type-kept
+  dir=$(new_case type-kept "$id")
+  add_typed_ship_task "$dir" "$id"
+  out=$(run_control "$dir" "$id" relaunch --note "keep the type"); rc=$?
+  expect_code 0 "$rc" "a relaunch of a typed task must succeed"$'\n'"$out"
+  [ "$(meta_field "$dir" "$id" worker_type)" = back-end@v1 ] || fail "the relaunch lost the type"
+  assert_contains "$(cat "$dir/fake/literal")" "--setting-sources" "the replacement has no options of the type"
+  out=$(run_control "$dir" "$id" relaunch --note "remove the type" --worker-type none); rc=$?
+  expect_code 0 "$rc" "a relaunch that removes the type must succeed"$'\n'"$out"
+  [ -z "$(meta_field "$dir" "$id" worker_type)" ] || fail "none did not remove the type"
+  assert_absent "$dir/home/state/$id.worker-type" "none left the session folder"
+  [ "$(grep -c 'because of --worker-type none' "$dir/home/state/$id.status")" = 1 ] \
+    || fail "the step back is not reported one time"
+  pass "fm-control relaunch: the recorded type stays, and none removes it"
+}
+
+assert_relaunch_profile() {
+  local dir=$1 id=$2 model=$3 effort=$4 out rc
+  shift 4
+  out=$(run_control "$dir" "$id" relaunch --note "profile" "$@"); rc=$?
+  expect_code 0 "$rc" "$id: the relaunch must succeed"$'\n'"$out"
+  [ "$(meta_field "$dir" "$id" model)" = "$model" ] \
+    || fail "$id: the task record has model $(meta_field "$dir" "$id" model), not $model"
+  [ "$(meta_field "$dir" "$id" effort)" = "$effort" ] \
+    || fail "$id: the task record has effort $(meta_field "$dir" "$id" effort), not $effort"
+}
+
+test_relaunch_applies_the_model_and_the_effort_of_the_type() {
+  local dir id=rl-type-profile back_model back_effort reviewer_model reviewer_effort
+  read -r back_model back_effort < <(jq -r '"\(.model) \(.effort)"' "$ROOT/docs/fork/worker-types/back-end/type.json")
+  read -r reviewer_model reviewer_effort < <(jq -r '"\(.model) \(.effort)"' "$ROOT/docs/fork/worker-types/reviewer/type.json")
+  dir=$(new_case type-profile "$id")
+  add_typed_ship_task "$dir" "$id"
+  assert_relaunch_profile "$dir" "$id" "$back_model" "$back_effort"
+  assert_contains "$(cat "$dir/fake/literal")" "--model '$back_model'" "the replacement has no model of the type"
+  assert_relaunch_profile "$dir" "$id" haiku high --model haiku --effort high
+  assert_relaunch_profile "$dir" "$id" haiku high
+  assert_relaunch_profile "$dir" "$id" "$reviewer_model" "$reviewer_effort" --worker-type reviewer
+  pass "fm-control relaunch: the type gives the model and the effort, and an option wins"
+}
+
+test_relaunch_of_a_different_runtime_keeps_its_model_when_the_type_changes() {
+  local dir id=rl-type-other
+  dir=$(new_case type-other "$id")
+  add_typed_ship_task "$dir" "$id"
+  awk '!/^worker_type=/ { sub(/^harness=claude$/, "harness=codex"); print }
+    END { print "model=probe-model"; print "effort=high" }' "$dir/home/state/$id.meta" > "$dir/codex-meta"
+  mv "$dir/codex-meta" "$dir/home/state/$id.meta"
+  assert_relaunch_profile "$dir" "$id" probe-model high --worker-type back-end
+  [ "$(meta_field "$dir" "$id" worker_type)" = back-end@v1 ] || fail "$id: the relaunch gave no type"
+  pass "fm-control relaunch: a different runtime keeps its model when the type changes"
+}
+
+test_worker_type_applies_to_relaunch_only() {
+  local dir out rc id=rl-type-verb
+  dir=$(new_case type-verb "$id")
+  add_ship_task "$dir" "$id" claude
+  out=$(run_control "$dir" "$id" interrupt --worker-type back-end); rc=$?
+  expect_code 1 "$rc" "--worker-type with interrupt must be refused: $out"
+  assert_contains "$out" "--worker-type applies to 'relaunch' only" "the refusal of --worker-type gives no reason"
+  pass "fm-control: --worker-type applies to relaunch only"
+}
+
 test_exit_and_relaunch_remove_the_dialog_file() {
   local dir out rc
   dir=$(new_case dialog-file-exit rl70)
@@ -3659,6 +3917,8 @@ test_same_harness_relaunch_keeps_identity_and_reuses_the_endpoint
 test_relaunch_keeps_a_recorded_pr_valid_for_the_merge_poll
 test_relaunch_drops_the_park_record
 test_direct_spawn_relaunch_drops_the_park_record
+test_a_wrong_contract_refuses_relaunch_before_the_worker_stops
+test_a_devops_contract_without_hosts_refuses_relaunch_before_the_worker_stops
 test_relaunch_refuses_before_exit_when_the_composer_holds_pending_text
 test_discard_composer_clears_pending_text_before_exit
 test_discard_composer_refuses_what_it_cannot_clear
@@ -3765,3 +4025,12 @@ test_herdr_rebind_failure_from_a_plain_shell_names_the_real_cause
 test_relaunch_reverifies_an_already_in_flight_item_instead_of_rewriting_it
 test_relaunch_moves_a_drifted_item_back_in_flight
 test_away_branch_relaunch_accepts_existing_dispatchable_items
+test_a_lead_relaunch_is_refused_after_a_refused_path_step
+test_worker_type_applies_to_relaunch_only
+test_relaunch_refuses_a_type_before_the_old_agent_stops
+test_relaunch_refuses_a_local_only_task_in_the_limit_before_the_old_agent_stops
+test_relaunch_of_a_limited_worker_starts_it_in_the_limit
+test_relaunch_without_the_home_file_gets_no_write_limit
+test_relaunch_keeps_and_removes_the_type
+test_relaunch_applies_the_model_and_the_effort_of_the_type
+test_relaunch_of_a_different_runtime_keeps_its_model_when_the_type_changes
