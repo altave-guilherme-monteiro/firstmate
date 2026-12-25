@@ -292,7 +292,7 @@ flowchart TD
 [`slide-check.md`](slide-check.md) owns the planned measures, the order of the images-only review, and the entry of the skill.
 [`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons.
 
-### Quality of skills, hooks, and rules - Planned
+### Quality of skills, hooks, and rules - Partial
 
 A list of skills does not prove their use.
 Each result records the skills that the worker opened.
@@ -300,6 +300,8 @@ A skill leaves a type when no task opens it in ten tasks of that type.
 The Orchestrator has one review surface that shows each skill, hook, and rule.
 The surface shows the owner, the types that use it, the last use, the number of uses, the last quality review, and the open problems.
 The user reviews this surface with the Orchestrator.
+`bin/fm-inventory.sh` prints this surface as text, without the open problems, and its `--help` owns the limits of the counts.
+No single rule has a record of its use, so a rule file is the unit of the count and of the review.
 
 ## Communication contract - Partial
 

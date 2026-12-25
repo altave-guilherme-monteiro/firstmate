@@ -5,6 +5,7 @@ export LC_ALL=C
 usage() {
   cat <<'TEXT'
 Usage: fm-inventory.sh [--root <repo>] [--settings <file>]...
+         [--sessions <file or folder>]... [--home <home>]... [--reviews <file>]
 
 Prints the skills, hooks, and rules of the tracked files of a repository and of
 its worker types, their duplicates, and the skills that no type, charter, or
@@ -18,6 +19,26 @@ It writes no file. It reads a settings file outside the repository only when
 --settings gives its path, and of each path there it prints only the last part.
 Of a hook command it prints the script names, or else the last part of the first
 word, up to "=".
+
+--sessions reads session files of Claude Code (*.jsonl) and adds the recorded use
+to each line: the number, the sessions, the worker types, and the last day (UTC).
+From a session it prints only the names of skills and hooks, and numbers.
+  - A skill counts each time that it opens. A name loses its plugin part.
+  - A hook counts each start that the session records. Claude Code records no
+    start for many hooks that print nothing, so the number can be too low, and
+    "no record of use" does not prove that a hook is unused. A hook with a
+    status message is recorded with that message, and thus has no record here.
+    Two entries with the same event and the same scripts show the same number.
+  - A rule has no record of its use. AGENTS.md counts each time that a session
+    loads a text with the same first line. The other rule files have no record.
+  - Other runtimes have no record.
+--home gives a home whose records name the worker type of its tasks. A session
+without a known task, or whose task has no type, has "no type".
+
+--reviews reads the quality reviews, one on each line, with tabs between:
+  skill|hook|rule  <name>  <YYYY-MM-DD>  keep|improve|force|remove
+The name is the skill, the hook as this list prints it (its scripts, its name in
+a type, or the file name of a plugin), or the path of the rule file. The newest review of each entry is added to its line.
 TEXT
 }
 
@@ -28,34 +49,62 @@ refuse() {
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SETTINGS=()
+SESSIONS=()
+HOMES=()
+REVIEWS=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --root) [ "$#" -ge 2 ] || refuse "--root needs a folder"; ROOT=$2; shift 2 ;;
     --settings) { [ "$#" -ge 2 ] && [ -f "$2" ]; } || refuse "--settings needs a file: ${2:-}"; SETTINGS+=("$2"); shift 2 ;;
+    --sessions) { [ "$#" -ge 2 ] && [ -r "$2" ]; } || refuse "--sessions needs a file or a folder: ${2:-}"; SESSIONS+=("$2"); shift 2 ;;
+    --home) { [ "$#" -ge 2 ] && [ -d "$2/state" ]; } || refuse "--home needs a home: ${2:-}"; HOMES+=("$(cd "$2" && pwd)"); shift 2 ;;
+    --reviews) { [ "$#" -ge 2 ] && [ -f "$2" ]; } || refuse "--reviews needs a file: ${2:-}"; REVIEWS=$2; shift 2 ;;
     *) usage >&2; refuse "unknown argument: $1" ;;
   esac
 done
+[ "${#HOMES[@]}" -eq 0 ] || [ "${#SESSIONS[@]}" -gt 0 ] || refuse "--home needs --sessions"
 
 TYPES=docs/fork/worker-types
 CHARTERS=docs/fork/charters
 AUDIENCES=docs/documentation-audiences.json
 INDEX=.agents/skills/agent-skill-trigger-index
-IFS= read -r -d '' HOOK_JQ <<'JQ' || true
+IFS= read -r -d '' HOOK_NAMES_JQ <<'JQ' || true
 def leaf: [splits("[/\\\\]")] | map(select(. != "")) | last // "?";
 def program:
   (match("^\\s*((?:\"[^\"]*\"|'[^']*'|\\\\.|[^\\s\"'\\\\])+)").captures[0].string // "?")
   | split("=")[0] | gsub("[\"']"; "") | leaf;
 def scripts: [scan("[A-Za-z0-9._-]+\\.(?:sh|mjs|py|js|ts)(?![A-Za-z0-9])")] | unique | join("+");
-(.hooks // .firstmate // {} | to_entries[] | .key as $event | .value[] | (.matcher // "*") as $matcher | (.hooks // [.])[]
+def shown: scripts as $names | if $names == "" then program else $names end;
+JQ
+IFS= read -r -d '' HOOK_JQ <<'JQ' || true
+(.hooks // .firstmate // {} | to_entries[] | .key as $event | .value[] | (.matcher // "" | if . == "" then "*" else . end) as $matcher | (.hooks // [.])[]
   | (.command // .type // "?") as $command
   | ($command | scripts) as $names
   | [$event, $matcher,
-      (if $names == "" then $command | program else $names end),
+      ($command | shown),
       $source,
       (if $names == "" then $command else $names end)]),
 (.modules // [] | .[] | ["module", "*", leaf, $source, .])
 | @tsv
+JQ
+IFS= read -r -d '' USE_JQ <<'JQ' || true
+def row($number; $key): ["use", "\(.uuid) \($number)", .sessionId, (.timestamp // "")[0:10], $key] | map(gsub("[\t\n]"; " ")) | @tsv;
+fromjson? // "damaged"
+| if . == "damaged" then .
+  elif type != "object" or (.uuid | type) != "string" or (.sessionId | type) != "string" then empty
+  elif (.toolUseResult | type) == "object" and .toolUseResult.success == true and (.toolUseResult.commandName | type) == "string" then
+    row(0; "skill " + (.toolUseResult.commandName | sub("^.*:"; "")))
+  elif .attachment.type? == "hook_success" and (.attachment.command | type) == "string" then
+    row(0; "hook \(.attachment.hookEvent) \(.attachment.command | shown)")
+  elif .attachment.type? == "instructions" then
+    [.attachment.files[]? | select(.type == "Project" and (.path | endswith("/AGENTS.md")) and (.content | split("\n")[0]) == $title)] as $files
+    | if $files == [] then empty else row(0; "rule AGENTS.md") end
+  elif .subtype? == "stop_hook_summary" then
+    . as $record | [.hookInfos[]?.command | strings] | to_entries[] | . as $hook
+    | ($record | row($hook.key; "hook Stop \($hook.value | shown)")),
+      ($hook.value | capture("(?<task>/[^'\"]*/state/[A-Za-z0-9._-]+)\\.turn-ended") | ["task", $record.sessionId, .task] | @tsv)
+  else empty end
 JQ
 
 tracked() {
@@ -119,6 +168,95 @@ documents_that_name() {
     awk -v own="$own_folder/" 'index($0, own) != 1'
 }
 
+session_files() {
+  find -L "${SESSIONS[@]}" -type f -name '*.jsonl' -print0
+}
+
+session_records() {
+  local title
+  title=$(head -n 1 "$ROOT/AGENTS.md" 2>/dev/null || true)
+  session_files |
+    { xargs -0 grep -hE '"commandName":|"type":"(hook_success|instructions)"|"subtype":"stop_hook_summary"' || true; } |
+    jq -rR --arg title "$title" "$HOOK_NAMES_JQ$USE_JQ"
+}
+
+home_types() {
+  local home file
+  for home in ${HOMES[@]+"${HOMES[@]}"}; do
+    for file in "$home"/state/*.meta; do
+      [ -f "$file" ] || continue
+      sed -n "s|^worker_type=|${file%.meta}	|p" "$file"
+    done
+    [ ! -f "$home/state/fleet-ledger.jsonl" ] || jq -nrR --arg state "$home/state/" '
+      reduce (inputs | fromjson? | objects | select(.event == "task.finished" and (.type | type) == "string")) as $event ({};
+        .[$event.task] = $event.type) | to_entries[] | "\($state)\(.key)\t\(.value)"' "$home/state/fleet-ledger.jsonl"
+    for file in "$home"/data/*/contract.json; do
+      [ -f "$file" ] || continue
+      file=${file%/contract.json}
+      jq -r --arg task "$home/state/${file##*/}" '.type | strings | $task + "\t" + .' "$file/contract.json" 2>/dev/null || true
+    done
+  done | awk -F '\t' '!($1 in seen) { seen[$1] = 1; sub(/@v[0-9]+$/, "", $2); if ($2 ~ /^[a-z-]+$/ && $2 != "worker") print "type\t" $1 "\t" $2 }'
+}
+
+session_ids() {
+  session_files | tr '\0' '\n' | awk '{ sub(/\/subagents\/.*$/, ""); sub(/^.*\//, ""); sub(/\.jsonl$/, ""); print "session\t" $0 }' | sort -u
+}
+
+recorded_use() {
+  { home_types; session_ids; session_records; } | awk -F '\t' '
+    function listed(typed, key,   i, text) {
+      text = ""
+      for (i = 1; i <= types; i++) if ((key, name[i]) in typed) text = text ", " name[i] " " typed[key, name[i]]
+      return substr(text ((key, "") in typed ? ", no type " typed[key, ""] : ""), 3)
+    }
+    $1 == "damaged" { damaged++ }
+    $1 == "type" { type[$2] = $3; if (!($3 in known)) { known[$3] = 1; name[++types] = $3 } }
+    $1 == "session" { session[$2] = 1; sessions++ }
+    $1 == "task" && ($3 in type) { of[$2] = type[$3] }
+    $1 == "use" && !($2 in seen) { seen[$2] = 1; rows[++count] = $3 FS $4 FS $5 }
+    END {
+      for (id in session) by["all", of[id]]++
+      for (r = 1; r <= count; r++) {
+        split(rows[r], part, FS); key = part[3]
+        if (!(key in uses)) order[++keys] = key
+        uses[key]++; by[key, of[part[1]]]++
+        if (!((key, part[1]) in opened)) { opened[key, part[1]] = 1; in_sessions[key]++ }
+        if (part[2] > last[key]) last[key] = part[2]
+        if (part[2] != "" && (first == "" || part[2] < first)) first = part[2]
+        if (part[2] > newest) newest = part[2]
+      }
+      printf "all\t%d (%s), records from %s to %s, damaged lines %d\n", sessions, listed(by, "all"), first, newest, damaged
+      for (k = 1; k <= keys; k++) {
+        key = order[k]
+        printf "%s\tuses %d in %d sessions (%s), last %s\n", key, uses[key], in_sessions[key], listed(by, key), last[key]
+      }
+    }'
+}
+
+newest_reviews() {
+  awk -F '\t' '
+    /^(#|$)/ { next }
+    NF != 4 || $1 !~ /^(skill|hook|rule)$/ || $2 == "" || $3 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ || $4 !~ /^(keep|improve|force|remove)$/ { bad = NR; exit }
+    { key = $1 " " $2; if ($3 >= date[key]) { date[key] = $3; decision[key] = $4 } }
+    END { if (bad) { print bad; exit 1 } for (key in date) print key "\t" date[key] " " decision[key] }' "$REVIEWS"
+}
+
+value_of() {
+  printf '%s\n' "$2" | awk -F '\t' -v key="$1" '$1 == key { print $2 }'
+}
+
+use_and_review() {
+  local use_key=$1 review_key=$2 absent=$3 value
+  if [ "${#SESSIONS[@]}" -gt 0 ]; then
+    value=$(value_of "$use_key" "$USE")
+    printf '; %s' "${value:-$absent}"
+  fi
+  if [ -n "$REVIEWS" ]; then
+    value=$(value_of "$review_key" "$NEWEST_REVIEWS")
+    printf '; review %s' "${value:-never}"
+  fi
+}
+
 skill_line() {
   local file=$1 name found types charters others doc
   name=$(skill_name "$file")
@@ -137,38 +275,58 @@ skill_line() {
     NF && (index($0, charters) != 1 || $0 == charters "README.md") &&
       (index($0, types) != 1 || $0 == types "shared.md") { count++ }
     END { print count + 0 }')
-  printf '%s (%s): types %s; charters %s; documents %s\n' "$name" "$file" "${types:--}" "${charters:--}" "$others"
+  printf '%s (%s): types %s; charters %s; documents %s%s\n' "$name" "$file" "${types:--}" "${charters:--}" "$others" \
+    "$(use_and_review "skill $name" "skill $name" 'uses 0')"
 }
 
 external_skills() {
-  local own
+  local own name types
   own=$(for file in $SKILL_FILES; do skill_name "$file"; done | tr '\n' ' ')
   printf '%s\n' "$TYPE_SKILLS" | sort -u | awk -F '\t' -v own="$own" '
     BEGIN { split(own, names, " "); for (i in names) repository[names[i]] = 1 }
     $1 == "" || ($1 in repository) { next }
     !($1 in types) { order[++count] = $1; types[$1] = $2; next }
     { types[$1] = types[$1] ", " $2 }
-    END { for (i = 1; i <= count; i++) print order[i] ": " types[order[i]] }'
+    END { for (i = 1; i <= count; i++) print order[i] "\t" types[order[i]] }' |
+    while IFS=$'\t' read -r name types; do
+      printf '%s: %s%s\n' "$name" "$types" "$(use_and_review "skill $name" "skill $name" 'uses 0')"
+    done
+}
+
+other_opened_skills() {
+  {
+    for file in $SKILL_FILES; do skill_name "$file"; done
+    printf '%s\n' "$TYPE_SKILLS" | cut -f 1
+    printf '\n%s\n' "$USE" | sed -n "s/^skill /	/p"
+  } | awk -F '\t' 'NF < 2 { listed[$1] = 1; next } !($2 in listed) { print $2 ": " $3 }'
 }
 
 settings_hooks() {
   local file
   for file in $(tracked .claude/settings.json .agents/hooks.json .codex/hooks.json .cursor/hooks.json \
     ':(glob).grok/hooks/*.json' ':(glob).claude/mods/*/hooks/hooks.json'); do
-    jq -r --arg source "$file" "$HOOK_JQ" "$ROOT/$file" || refuse "not a valid settings file: $file" 1
+    jq -r --arg source "$file" "$HOOK_NAMES_JQ$HOOK_JQ" "$ROOT/$file" || refuse "not a valid settings file: $file" 1
   done
   for file in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
-    jq -r --arg source "${file##*/}" "$HOOK_JQ" 2>/dev/null < "$file" || refuse "not a valid settings file: ${file##*/}" 1
+    jq -r --arg source "${file##*/}" "$HOOK_NAMES_JQ$HOOK_JQ" 2>/dev/null < "$file" || refuse "not a valid settings file: ${file##*/}" 1
   done
 }
 
 hook_lines() {
-  local file
-  printf '%s\n' "$HOOKS" | awk -F '\t' 'NF { print $4 ": " $1 " " $2 " " $3 }'
-  for file in $TYPE_FOLDERS; do
-    jq -r --arg type "$(type_name "$file")" '.hooks[]? | "type \($type): \(.)"' "$ROOT/$file"
+  local file event matcher names source command use_key
+  printf '%s\n' "$HOOKS" | awk NF | while IFS=$'\t' read -r event matcher names source command; do
+    use_key="hook $event $names"
+    case "$source" in .agents/*|.codex/*|.cursor/*|.grok/*) use_key='' ;; esac
+    printf '%s: %s %s %s%s\n' "$source" "$event" "$matcher" "$names" "$(use_and_review "$use_key" "hook $names" 'no record of use')"
   done
-  tracked ':(glob).opencode/plugins/*.js' ':(glob).pi/extensions/*.ts' ':(glob).omp/extensions/*.ts' | sed 's/^/plugin: /'
+  for file in $TYPE_FOLDERS; do
+    jq -r '.hooks[]?' "$ROOT/$file" | while IFS= read -r names; do
+      printf 'type %s: %s%s\n' "$(type_name "$file")" "$names" "$(use_and_review "hook Stop fm-$names.sh" "hook $names" 'no record of use')"
+    done
+  done
+  tracked ':(glob).opencode/plugins/*.js' ':(glob).pi/extensions/*.ts' ':(glob).omp/extensions/*.ts' | while IFS= read -r file; do
+    printf 'plugin: %s%s\n' "$file" "$(use_and_review '' "hook ${file##*/}" 'no record of use')"
+  done
 }
 
 rule_files() {
@@ -186,7 +344,8 @@ rules() {
 rule_counts() {
   local file
   for file in $(rule_files); do
-    printf '%s: %s\n' "$file" "$(printf '%s\n' "$RULES" | awk -F '\t' -v file="$file" '$2 == file { count++ } END { print count + 0 }')"
+    printf '%s: %s%s\n' "$file" "$(printf '%s\n' "$RULES" | awk -F '\t' -v file="$file" '$2 == file { count++ } END { print count + 0 }')" \
+      "$(use_and_review "rule $file" "rule $file" 'no record of use')"
   done
 }
 
@@ -219,14 +378,23 @@ duplicate_hooks() {
     END { for (i = 1; i <= count; i++) if (order[i] in repeated) print "hook " label[order[i]] ": " sources[order[i]] }'
 }
 
+USE=''
+if [ "${#SESSIONS[@]}" -gt 0 ]; then
+  [ -n "$(session_ids)" ] || refuse "no session file (*.jsonl) in --sessions" 1
+  USE=$(recorded_use)
+fi
+NEWEST_REVIEWS=''
+[ -z "$REVIEWS" ] || NEWEST_REVIEWS=$(newest_reviews) || refuse "line $NEWEST_REVIEWS of the reviews has an incorrect form" 1
 TYPE_SKILLS=$(type_skills)
 HOOKS=$(settings_hooks)
 RULES=$(rules)
 SKILLS=$(for file in $SKILL_FILES; do skill_line "$file"; done)
 UNUSED=$(printf '%s\n' "$SKILLS" | awk '/: types -; charters -; documents 0$/ { print $1 }' | sort -u)
 
+[ -z "$USE" ] || printf 'Sessions: %s\n\n' "$(value_of all "$USE")"
 counted 'Skills of this repository' "$SKILLS"
 counted 'Other skills that types name' "$(external_skills)"
+[ -z "$USE" ] || counted 'Other skills that sessions opened' "$(other_opened_skills)"
 counted 'Hooks' "$(hook_lines)"
 counted 'Rule files' "$(rule_counts)"
 counted 'Duplicates' "$(duplicate_skills; duplicate_rules; duplicate_hooks)"

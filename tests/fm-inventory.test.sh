@@ -203,7 +203,104 @@ test_every_tracked_hook_file_is_in_the_list() {
   pass "every tracked hook file is in the list"
 }
 
+session_line() {
+  jq -cn --arg uuid "$1" --arg session "$2" --arg day "$3" --argjson record "$4" \
+    '{uuid: $uuid, sessionId: $session, timestamp: "\($day)T10:00:00.000Z"} + $record'
+}
+
+opened_skill() {
+  jq -cn --arg name "$1" --argjson success "${2:-true}" '{type: "user", toolUseResult: {success: $success, commandName: $name}}'
+}
+
+stop_of_task() {
+  jq -cn --arg task "$1" '{type: "system", subtype: "stop_hook_summary", hookInfos: [
+    {command: "touch \u0027\($task).turn-ended\u0027; true"}, {command: "exec \"$CLAUDE_PROJECT_DIR\"/bin/fm-stop.sh --claude"}]}'
+}
+
+make_sessions() {
+  FOLDER="$TMP_ROOT/$1-sessions"
+  FM_FIXTURE_HOME="$TMP_ROOT/$1-home"
+  mkdir -p "$FOLDER/project/one/subagents" "$FM_FIXTURE_HOME/state" "$FM_FIXTURE_HOME/data/task-one" "$FM_FIXTURE_HOME/data/task-two"
+  printf 'worker_type=writer@v3\n' > "$FM_FIXTURE_HOME/state/task-one.meta"
+  printf '{"type": "worker@v1"}\n' > "$FM_FIXTURE_HOME/data/task-two/contract.json"
+  printf '%s\n' '{"event":"task.finished","task":"task-three","type":"reviewer@v4"}' '{"event":"task.finished","task":"task-three","type":null}' \
+    > "$FM_FIXTURE_HOME/state/fleet-ledger.jsonl"
+  {
+    session_line u1 one 2026-12-01 "$(opened_skill plugin-name:alpha)"
+    session_line u2 one 2026-12-02 "$(opened_skill alpha)"
+    session_line u3 one 2026-12-02 "$(opened_skill alpha false)"
+    session_line u4 one 2026-12-02 "$(stop_of_task "$FM_FIXTURE_HOME/state/task-one")"
+    jq -cn '{type: "api-request-blob", sessionId: "one", message: {toolUseResult: {success: true, commandName: "alpha"}}}'
+    printf '{"commandName": "cut'
+  } > "$FOLDER/project/one.jsonl"
+  session_line u5 one 2026-12-03 "$(opened_skill alpha)" > "$FOLDER/project/one/subagents/agent-a.jsonl"
+  {
+    session_line u2 one 2026-12-02 "$(opened_skill alpha)"
+    session_line u6 two 2026-12-05 "$(opened_skill unlisted-skill)"
+    session_line u7 two 2026-12-05 "$(opened_skill alpha)"
+    session_line u8 two 2026-12-04 "$(stop_of_task "$FM_FIXTURE_HOME/state/task-two")"
+    session_line u9 two 2026-12-04 '{"attachment": {"type": "hook_success", "hookEvent": "PreToolUse", "command": "bash bin/fm-guard.sh hidden-value", "stdout": "private-output"}}'
+    session_line u10 two 2026-12-04 '{"attachment": {"type": "instructions", "files": [{"type": "Project", "path": "/x/AGENTS.md", "content": "Load `alpha` at start. `agent-skill-trigger-index` lists the skills.\nold text"}]}}'
+    session_line u11 two 2026-12-04 '{"attachment": {"type": "instructions", "files": [{"type": "Project", "path": "/y/AGENTS.md", "content": "# A different project"}]}}'
+  } > "$FOLDER/project/two.jsonl"
+  session_line u12 three 2026-12-06 "$(stop_of_task "$FM_FIXTURE_HOME/state/task-three")" > "$FOLDER/project/three.jsonl"
+}
+
+test_the_use_of_each_entry_comes_from_the_sessions() {
+  local out
+  make_fixture use
+  make_sessions use
+  put .codex/hooks.json "$(hook_settings 'bash bin/fm-guard.sh')"
+  put .claude/settings.json "$(jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [{command: "exec bin/fm-guard.sh"}]}],
+    Stop: [{matcher: "", hooks: [{command: "exec bin/fm-stop.sh"}]}], PostToolUse: [{hooks: [{command: "bin/fm-silent.sh"}]}]}}')"
+  git -C "$REPO" add -A
+  out=$(inventory --sessions "$FOLDER" --home "$FM_FIXTURE_HOME") || fail "the inventory failed: $out"
+  assert_contains "$out" 'Sessions: 3 (writer 1, reviewer 1, no type 1), records from 2026-12-01 to 2026-12-06, damaged lines 1' "the sessions and their types"
+  assert_line "$out" 'alpha (.agents/skills/alpha/SKILL.md): types writer; charters -; documents 1; uses 4 in 2 sessions (writer 3, no type 1), last 2026-12-05' "the use of a skill"
+  assert_line "$out" 'charter-skill (.agents/skills/charter-skill/SKILL.md): types -; charters lead; documents 1; uses 0' "a skill that no session opened"
+  assert_line "$out" 'product-design: writer; uses 0' "an external skill that no session opened"
+  assert_contains "$out" 'Other skills that sessions opened: 1'$'\n''  unlisted-skill: uses 1 in 1 sessions (no type 1), last 2026-12-05' "an opened skill outside the inventory"
+  assert_line "$out" '.claude/settings.json: PreToolUse Bash fm-guard.sh; uses 1 in 1 sessions (no type 1), last 2026-12-04' "the use of a hook"
+  assert_line "$out" '.claude/settings.json: Stop * fm-stop.sh; uses 3 in 3 sessions (writer 1, reviewer 1, no type 1), last 2026-12-06' "a hook at the end of a turn"
+  assert_line "$out" '.claude/settings.json: PostToolUse * fm-silent.sh; no record of use' "a hook without a record"
+  assert_line "$out" '.codex/hooks.json: PreToolUse Bash fm-guard.sh; no record of use' "a hook of a different runtime"
+  assert_line "$out" 'AGENTS.md: 2; uses 1 in 1 sessions (no type 1), last 2026-12-04' "a loaded rule file"
+  assert_line "$out" 'docs/fork/charters/lead.md: 1; no record of use' "a rule file without a record"
+  assert_not_contains "$out" 'hidden-value' "an argument of a hook is shown"
+  assert_not_contains "$out" 'private-output' "the output of a hook is shown"
+  out=$(inventory --sessions "$FOLDER/project/two.jsonl") || fail "the inventory failed: $out"
+  assert_contains "$out" 'Sessions: 1 (no type 1)' "one session file"
+  mkdir -p "$FOLDER/empty"
+  out=$(inventory --sessions "$FOLDER/empty") && fail "a folder without a session is accepted: $out"
+  assert_contains "$out" 'no session file' "a folder without a session"
+  pass "the use of each entry comes from the sessions"
+}
+
+test_each_entry_shows_its_newest_review() {
+  local out rc line reviews="$TMP_ROOT/reviews.tsv"
+  make_fixture reviews
+  printf '%s\t%s\t%s\t%s\n' skill alpha 2026-11-02 keep skill alpha 2026-11-01 remove hook fm-guard.sh 2026-11-03 improve \
+    hook skill-gate 2026-11-04 force hook fm-watch.ts 2026-11-06 keep rule AGENTS.md 2026-11-05 keep > "$reviews"
+  out=$(inventory --reviews "$reviews") || fail "the inventory failed: $out"
+  assert_line "$out" 'alpha (.agents/skills/alpha/SKILL.md): types writer; charters -; documents 1; review 2026-11-02 keep' "the newest review of a skill"
+  assert_line "$out" 'charter-skill (.agents/skills/charter-skill/SKILL.md): types -; charters lead; documents 1; review never' "a skill without a review"
+  assert_line "$out" '.claude/settings.json: PreToolUse Bash fm-guard.sh; review 2026-11-03 improve' "the review of a hook"
+  assert_line "$out" 'type writer: skill-gate; review 2026-11-04 force' "the review of a hook of a type"
+  assert_line "$out" 'plugin: .pi/extensions/fm-watch.ts; review 2026-11-06 keep' "the review of a plugin"
+  assert_line "$out" 'AGENTS.md: 2; review 2026-11-05 keep' "the review of a rule file"
+  for line in 'skill\talpha\t2026-11-02' 'skill\talpha\tyesterday\tkeep' 'skill\talpha\t2026-11-02\tgood' 'tool\talpha\t2026-11-02\tkeep'; do
+    printf '# reviews\n%b\n' "$line" > "$reviews"
+    rc=0
+    out=$(inventory --reviews "$reviews") || rc=$?
+    expect_code 1 "$rc" "$line"
+    assert_contains "$out" 'line 2 of the reviews has an incorrect form' "$line"
+  done
+  pass "each entry shows its newest review"
+}
+
 test_skills_hooks_and_rules_agree_with_the_files
+test_the_use_of_each_entry_comes_from_the_sessions
+test_each_entry_shows_its_newest_review
 test_duplicates_are_found
 test_settings_outside_the_repository_need_a_path
 test_a_given_file_shows_only_the_last_part_of_each_path
