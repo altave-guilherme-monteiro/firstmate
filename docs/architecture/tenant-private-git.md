@@ -151,8 +151,8 @@ It takes the shared record from the task record, never from the copy, and it ref
 
 | Kind | Commands | Where |
 | --- | --- | --- |
-| Record only | `rev-parse`, `symbolic-ref`, `show-ref`, `for-each-ref`, `log`, `rev-list`, `merge-base`, `merge-tree`, `ls-tree`, `cat-file`, `diff` of two commits, `read-tree` without `-u`, `update-ref`, `ls-files`, `config --get`, `remote get-url`, `worktree list`, `branch`, `stash list`, `fetch`, `push`, `ls-remote` | Outside, from an empty folder that no session writes, without `--work-tree`, with `--no-textconv --no-ext-diff` and `--no-recurse-submodules` where they apply |
-| Reads the files | `status`, `diff` against the files | In the limit, all read-only, with `--ignore-submodules=dirty` |
+| Record only | `rev-parse`, `symbolic-ref`, `show-ref`, `for-each-ref`, `log`, `rev-list`, `merge-base`, `merge-tree`, `ls-tree`, `cat-file`, `read-tree` without `-u`, `update-ref`, `ls-files`, `config --get`, `remote get-url`, `worktree list`, `branch`, `stash list`, `fetch`, `push`, `ls-remote` | Outside, from an empty folder that no session writes, without `--work-tree`, with `--no-textconv --no-ext-diff` and `--no-recurse-submodules` where they apply |
+| Reads the files | `status`, `diff` | In the limit, all read-only, with `--ignore-submodules=dirty` |
 
 No call outside writes a file of the copy.
 The function clears each `GIT_*` variable, sets `GIT_TERMINAL_PROMPT=0`, checks the stub, and limits the time and the output of each call.
@@ -204,6 +204,7 @@ A start that stops after it took a slot keeps a stubbed slot, with a message.
 The launcher command `release` then takes the lock and runs steps 4 and 5.
 It has no task record and collects no branch.
 Its collect is complete only when the session left no commit and no changed file, and otherwise it stops.
+The person who ran `release` then returns the slot with `treehouse return --force`.
 
 ## Each Git call of the supervisor
 
@@ -225,6 +226,7 @@ A call that runs in the session of the worker needs no change.
 The refusal of each start stays until step 7.
 The guard and the audit that are built now stay until the end of step 5.
 Changes of `bin/fm-spawn.sh` merge one at a time.
+`bin/fm-lead-residue-lib.sh` is not in step 2: it reads only a lead home and its project clones, never a copy of a limited task, so its calls belong to step 6.
 
 | Step | Content | Files in `bin/` |
 | --- | --- | --- |

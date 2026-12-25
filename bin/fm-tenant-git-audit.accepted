@@ -198,6 +198,10 @@ fm-tenant-lib.sh|export "GIT_CONFIG_KEY_$count=$1" "GIT_CONFIG_VALUE_$count=$2" 
 fm-tenant-lib.sh|command git ${options[@]+"${options[@]}"} rev-parse --absolute-git-dir 2>/dev/null
 fm-tenant-lib.sh|command git "$@"
 fm-tenant-limit.py|return ["git", *options, "--git-dir", str(git_dir), *arguments]
+fm-tenant-limit.py|"status": ("--ignore-submodules=dirty",),
+fm-tenant-limit.py|"diff": ("--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv"),
+fm-tenant-limit.py|*("git", "-c", "core.fsmonitor=false", "-c", f"core.excludesFile={excludes or os.devnull}"),
+fm-tenant-limit.py|git_parser = commands.add_parser("git", help="Run one Git call on the copy of a limited task.")
 fm-test-linux.sh|git -C "$root" diff --name-only --diff-filter=ACMR "$merge_base" --
 fm-test-linux.sh|git -C "$root" ls-files --others --exclude-standard
 fm-test-linux.sh|git clone -q --local --no-hardlinks "$root" "$scratch" || die "could not clone $root into the scratch directory"

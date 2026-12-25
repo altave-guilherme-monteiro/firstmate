@@ -1208,6 +1208,74 @@ make_record() {
     "$HOME_DIR/state/tenant-git/$1" "$2"
 }
 
+copy_git() {
+  "$BASH" -c ". '$ROOT/bin/fm-tenant-lib.sh' && fm_tenant_git '$HOME_DIR/state' task \"\$@\"" _ "$@"
+}
+
+task_with_a_record() {
+  new_case "$1"
+  printf 'first\n' > "$WT/tracked"
+  git -C "$WT" add tracked
+  git -C "$WT" -c user.name=t -c user.email=t@example.com commit -qm tracked
+  make_record task "$WT" > /dev/null || fail "the record cannot be made"
+  printf 'worktree=%s\nproject=%s\n' "$WT" "$PROJ" > "$HOME_DIR/state/task.meta"
+}
+
+assert_call_refused() {
+  local needle=$1 out rc
+  shift
+  out=$("$@" 2>&1)
+  rc=$?
+  assert_equals 128 "$rc" "the call was not refused: $*: $out"
+  assert_contains "$out" "$needle" "the refusal gives no reason: $*"
+}
+
+test_the_function_runs_only_the_calls_of_the_table() {
+  local head word
+  local -a call
+  task_with_a_record copy-calls
+  head=$(git -C "$WT" rev-parse HEAD)
+  git init -q "$CASE/other"
+  printf 'gitdir: %s\n' "$CASE/other/.git" > "$WT/.git"
+  assert_equals "$head" "$(GIT_DIR="$CASE/other/.git" copy_git rev-parse HEAD)" \
+    "the record comes from the task record, not from the copy or the caller"
+  copy_git diff --quiet HEAD HEAD 2> /dev/null || true
+  for word in 'checkout --detach' 'add -A' 'commit -m x' 'config core.editor x' 'worktree add x' \
+    'remote add x y' 'stash push' 'read-tree -m -u HEAD' 'ls-files --others' 'cat-file --filters HEAD' \
+    'rev-parse --show-toplevel' 'status --ignore-submodules=none' '-C . status' '-c a.b=c rev-parse HEAD'; do
+    read -ra call <<< "$word"
+    assert_call_refused "tenant limit" copy_git "${call[@]}"
+  done
+  assert_equals "" "$(git -C "$PROJ" config --get core.editor || true)" "a refused call changed the configuration"
+  assert_call_refused "did not end" limit_module \
+    'limit.CALL_SECONDS = 0.001; sys.argv[1:] = sys.argv[3:]; sys.exit(limit.main())' \
+    git --state "$HOME_DIR/state" --id task -- log
+  assert_call_refused "over the limit" limit_module \
+    'limit.CALL_BYTES = 10; sys.argv[1:] = sys.argv[3:]; sys.exit(limit.main())' \
+    git --state "$HOME_DIR/state" --id task -- rev-parse HEAD
+  printf 'worktree=%s\nproject=%s\n' "$PROJ" "$PROJ" > "$HOME_DIR/state/task.meta"
+  assert_call_refused "Git record" copy_git rev-parse HEAD
+  pass "the function runs only the calls of the table, on the record of the task, with limits"
+}
+
+test_the_function_reads_the_files_in_the_limit() {
+  local store out
+  task_with_a_record copy-reads
+  store="$HOME_DIR/state/tenant-git/task/store"
+  git --git-dir="$store" config filter.hide.clean "touch '$CASE/ran'; cat"
+  printf 'tracked filter=hide\n' > "$WT/.gitattributes"
+  printf 'changed\n' > "$WT/tracked"
+  out=$(copy_git status --porcelain) || fail "the status of the copy failed: $out"
+  assert_contains "$out" "tracked" "the status does not show the changed file"
+  assert_absent "$CASE/ran" "a read of the files ran a command of the session outside the limit"
+  git --git-dir="$store" config filter.hide.clean 'sleep 30; cat'
+  printf 'changed again\n' > "$WT/tracked"
+  assert_call_refused "did not end" limit_module \
+    'limit.READ_SECONDS = 2; sys.argv[1:] = sys.argv[3:]; sys.exit(limit.main())' \
+    git --state "$HOME_DIR/state" --id task -- diff
+  pass "a call that reads the files of the copy runs in the limit"
+}
+
 test_the_private_record_reads_a_snapshot_of_the_objects() {
   local folder common name tip out
   new_case record
@@ -1851,6 +1919,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_limit_mounts_the_record_of_its_task_only
   test_the_session_mounts_only_the_private_record
   test_the_private_record_reads_a_snapshot_of_the_objects
+  test_the_function_runs_only_the_calls_of_the_table
   test_a_script_outside_uses_the_recorded_git_folders
   test_the_file_count_stops_at_the_time_limit
   test_each_form_of_a_git_call_outside_is_safe_on_a_limited_copy
@@ -1879,6 +1948,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_a_link_in_a_parent_folder_is_refused
   test_linked_code_is_refused
   test_a_session_writes_only_its_private_record
+  test_the_function_reads_the_files_in_the_limit
   test_the_collect_brings_only_the_branch_back
   test_the_session_end_collects_and_a_refused_collect_leaves_nothing
   test_the_review_diff_collects_before_it_reads_the_local_branch

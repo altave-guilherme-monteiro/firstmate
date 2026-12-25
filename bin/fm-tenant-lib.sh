@@ -164,6 +164,12 @@ fm_tenant_git_dir() {
 }
 
 fm_tenant_git() {
+  local state=$1 id=$2
+  shift 2
+  "$FM_TENANT_LIMIT" git --state "$state" --id "$id" -- "$@"
+}
+
+fm_tenant_wrapped_git() {
   local copies folder copy record gitdir
   copies=$(fm_tenant_copies)
   fm_tenant_scope_copies "$copies"
@@ -199,9 +205,9 @@ fm_tenant_guard_home() {
     *) FM_TENANT_STATE=$1${FM_TENANT_STATE:+$'\n'$FM_TENANT_STATE} ;;
   esac
   FM_TENANT_SAFE_CONFIG="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/fm-tenant-safe.gitconfig"
-  git() { fm_tenant_git "$@"; }
+  git() { fm_tenant_wrapped_git "$@"; }
   export FM_TENANT_STATE FM_TENANT_SAFE_CONFIG
-  export -f git fm_tenant_git fm_tenant_states fm_tenant_copies fm_tenant_add_setting fm_tenant_scope_settings \
+  export -f git fm_tenant_wrapped_git fm_tenant_states fm_tenant_copies fm_tenant_add_setting fm_tenant_scope_settings \
     fm_tenant_scope_copies fm_tenant_reads_names_only fm_tenant_work_folder fm_tenant_git_dir
   fm_tenant_add_setting core.fsmonitor false
   fm_tenant_scope_copies "$(fm_tenant_copies)"

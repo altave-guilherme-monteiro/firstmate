@@ -41,6 +41,36 @@ COLLECT_BYTES = 1 << 30
 COLLECT_MEMORY = 1 << 30
 COLLECT_SECONDS = 600
 COLLECT_FILES = 200_000
+CALL_SECONDS = 600.0
+READ_SECONDS = 120.0
+CALL_BYTES = 64 << 20
+CALL_REFUSED = 128
+READ_CALLS = frozenset({"status", "diff"})
+RECORD_CALLS = frozenset(
+    "rev-parse symbolic-ref show-ref for-each-ref log rev-list merge-base merge-tree ls-tree cat-file "
+    "read-tree update-ref config remote worktree branch stash fetch push ls-remote ls-files".split()
+)
+FIRST_WORDS = {
+    "config": frozenset({"--get", "--get-all", "--get-regexp"}),
+    "remote": frozenset({"get-url"}),
+    "worktree": frozenset({"list"}),
+    "stash": frozenset({"list"}),
+}
+ONLY_FLAGS = {
+    "read-tree": frozenset({"-m", "--empty", "--"}),
+    "ls-files": frozenset({"--error-unmatch", "--stage", "--cached", "-s", "-c", "-z", "--"}),
+}
+REFUSED_STARTS = (
+    "--ignore-submodules", "--ext-diff", "--textconv", "--filters", "--recurse-submodules",
+    "--show-toplevel", "--show-prefix", "--show-cdup", "--is-inside-work-tree",
+)
+ADDED_WORDS = {
+    "status": ("--ignore-submodules=dirty",),
+    "diff": ("--ignore-submodules=dirty", "--no-ext-diff", "--no-textconv"),
+    "log": ("--no-ext-diff", "--no-textconv"),
+    "fetch": ("--no-recurse-submodules",),
+    "push": ("--no-recurse-submodules",),
+}
 EXPORT_SCRIPT = """
 set -eu
 record=$1 copy=$2 branch=$3
@@ -705,6 +735,91 @@ def collect_at_end(folder: Path, task: Task) -> None:
         collect(folder, task.worktree, task.identifier, names[-1])
     except (TenantError, OSError, subprocess.SubprocessError) as error:
         report(f"the branch {names[-1]} did not come back: {error}")
+
+
+def checked_call(words: Sequence[str]) -> list[str]:
+    name, rest = (words[0], list(words[1:])) if words else ("", [])
+    allowed = name in READ_CALLS | RECORD_CALLS
+    allowed = allowed and (name not in FIRST_WORDS or bool(rest) and rest[0] in FIRST_WORDS[name])
+    flags = [word for word in rest if word.startswith("-")]
+    allowed = allowed and (name not in ONLY_FLAGS or all(flag in ONLY_FLAGS[name] for flag in flags))
+    if not allowed or any(flag.startswith(REFUSED_STARTS) for flag in flags):
+        raise TenantError(f"Git on a copy of a limited task does not run: {' '.join(words)}")
+    return [name, *ADDED_WORDS.get(name, ()), *rest]
+
+
+def task_record(state: Path, identifier: str) -> tuple[Path, Path, Path]:
+    lines = (state / f"{identifier}.meta").read_text(encoding="utf-8").splitlines()
+    fields = dict(line.split("=", 1) for line in lines if "=" in line)
+    copy, project = Path(fields.get("worktree", "")), Path(fields.get("project", ""))
+    if not copy.is_absolute() or not project.is_absolute():
+        raise TenantError(f"the task record of {identifier} does not name a copy and a project")
+    common = git_path(project, "--git-common-dir")
+    for pointer in common.glob("worktrees/*/gitdir"):
+        if Path(pointer.read_text(encoding="utf-8").strip()) == copy / ".git":
+            return copy, pointer.parent, common
+    raise TenantError(f"the Git record of {copy} cannot be found in {common}")
+
+
+def excludes_file() -> Path | None:
+    command = ["git", "config", "--global", "--type=path", "--get", "core.excludesFile"]
+    named = subprocess.run(command, capture_output=True, text=True, check=False, env=guarded_environment({}))
+    config = os.environ.get("XDG_CONFIG_HOME") or f"{os.environ.get('HOME', '/')}/.config"
+    path = Path(named.stdout.strip() or f"{config}/git/ignore")
+    return path if path.is_file() else None
+
+
+def read_call_arguments(folder: Path, copy: Path, common: Path, words: Sequence[str]) -> list[str]:
+    snapshot, excludes = folder / "objects", excludes_file()
+    return [
+        find_bwrap(),
+        *("--unshare-all", "--die-with-parent", "--new-session", "--clearenv"),
+        *("--setenv", "PATH", "/usr/bin:/bin", "--setenv", "GIT_OPTIONAL_LOCKS", "0"),
+        *system_arguments(),
+        *("--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"),
+        *("--ro-bind", str(folder / "store"), str(common)),
+        *("--ro-bind", str(snapshot), str(snapshot)),
+        *("--ro-bind", str(copy), str(copy)),
+        *(("--ro-bind", str(excludes), str(excludes)) if excludes else ()),
+        *("git", "-c", "core.fsmonitor=false", "-c", f"core.excludesFile={excludes or os.devnull}"),
+        *("-C", str(copy), *words),
+    ]
+
+
+def run_bounded(command: Sequence[str], folder: Path, seconds: float, source: int | None) -> int:
+    bounded = ["timeout", "--signal=KILL", str(seconds), *command]
+    environment = guarded_environment({"GIT_TERMINAL_PROMPT": "0"})
+    with subprocess.Popen(bounded, cwd=folder, env=environment, stdin=source, stdout=subprocess.PIPE) as process:
+        output = process.stdout.read(CALL_BYTES + 1) if process.stdout else b""
+    if len(output) > CALL_BYTES:
+        raise TenantError("the output of the Git call is over the limit")
+    if process.returncode in {-signal.SIGKILL, 128 + signal.SIGKILL}:
+        raise TenantError(f"the Git call did not end in {seconds} seconds")
+    sys.stdout.buffer.write(output)
+    return process.returncode
+
+
+def run_copy_git(state: Path, identifier: str, words: Sequence[str]) -> int:
+    call = checked_call(words)
+    copy, record, common = task_record(state, identifier)
+    folder = state / "tenant-git" / identifier
+    if not (folder / "store").is_dir():
+        raise TenantError(f"task {identifier} has no private record in {folder}")
+    empty = folder / "empty"
+    empty.mkdir(exist_ok=True)
+    if call[0] in READ_CALLS:
+        arguments = read_call_arguments(folder, copy, common, call)
+        return run_bounded(arguments, empty, READ_SECONDS, subprocess.DEVNULL)
+    return run_bounded(guarded_command(record, *call), empty, CALL_SECONDS, None)
+
+
+def command_git(options: argparse.Namespace) -> int:
+    words = options.words[1:] if options.words[:1] == ["--"] else options.words
+    try:
+        return run_copy_git(absolute(options.state), options.id, words)
+    except (TenantError, OSError, subprocess.SubprocessError) as error:
+        report(str(error))
+        return CALL_REFUSED
 
 
 def command_collect(options: argparse.Namespace) -> int:
@@ -1690,6 +1805,11 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--account", default="", help="The account folder of this worker.")
     run_parser.add_argument("command")
     run_parser.set_defaults(run=command_run)
+    git_parser = commands.add_parser("git", help="Run one Git call on the copy of a limited task.")
+    git_parser.add_argument("--state", required=True)
+    git_parser.add_argument("--id", required=True)
+    git_parser.add_argument("words", nargs=argparse.REMAINDER)
+    git_parser.set_defaults(run=command_git)
     collect_parser = commands.add_parser("collect", help="Bring the branch of a task back from its private record.")
     for name in ("state", "id", "worktree", "branch"):
         collect_parser.add_argument(f"--{name}", required=True)
