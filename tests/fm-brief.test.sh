@@ -1473,6 +1473,25 @@ test_worker_role_scope() {
   pass "fm-brief: scaffolds leave the worker role scope to the launch boundary and keep the secondmate contract"
 }
 
+# The rebase gate belongs to the pipeline, so only a no-mistakes brief explains
+# it, one time, also in a home that links the brief additions of the fork.
+test_rebase_gate_text_is_only_in_a_no_mistakes_brief() {
+  local home mode count
+  home="$TMP_ROOT/rebase-gate-home"
+  mkdir -p "$home/config"
+  ln -s "$ROOT/docs/fork/brief-include.md" "$home/config/brief-include.md"
+  for mode in no-mistakes direct-PR local-only; do
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "gate-$mode" some-proj --mode "$mode" >/dev/null \
+      || fail "$mode: the scaffold failed with the brief additions of the fork"
+    count=$(grep -c 'The rebase gate can report' "$home/data/gate-$mode/brief.md" || true)
+    case "$mode/$count" in
+      no-mistakes/1|direct-PR/0|local-only/0) ;;
+      *) fail "$mode: the brief has the rebase gate text $count times" ;;
+    esac
+  done
+  pass "fm-brief: only a no-mistakes brief has the rebase gate text, one time"
+}
+
 # A home can carry standing worker instructions in its gitignored
 # config/brief-include.md. The include must land last on ship and scout
 # scaffolds, stay out of charters, change nothing when absent or blank, and stop
@@ -1975,6 +1994,7 @@ test_inbox_listing_command_is_safe_on_empty_inbox
 test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
+test_rebase_gate_text_is_only_in_a_no_mistakes_brief
 test_home_brief_include_is_appended_last
 test_base_branch_is_rendered_and_bounded
 test_closes_is_rendered_only_when_set

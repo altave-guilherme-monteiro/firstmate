@@ -140,7 +140,7 @@ done
 
 ## Brief additions - Active
 
-`docs/fork/brief-include.md` contains the standing worker instructions of the fork: the code graph, the security scan, the library documentation, the no-mistakes rebase gate check, the rule that workers do not run services on this machine, and the PR review loop.
+`docs/fork/brief-include.md` contains the standing worker instructions of the fork: the code graph, the security scan, the library documentation, the rule that workers do not run services on this machine, and the PR review loop.
 Each home links `config/brief-include.md` to that file.
 Upstream `bin/fm-brief.sh` appends the file to each change and investigation brief.
 

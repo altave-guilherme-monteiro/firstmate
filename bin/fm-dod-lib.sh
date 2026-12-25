@@ -709,6 +709,16 @@ $drive_block
 A killed or timed-out call is never evidence the daemon died: the daemon accepts your response immediately and runs the round in the background, so the call was only ever waiting for a read while the run kept working.
 Reattach and keep going rather than reporting the pipeline blocked; rule 7 owns the checks that decide when a pipeline block is real.
 
+The rebase gate can report unpushed main commits that are already on \`origin/main\`.
+Before you respond to that gate, do these steps:
+1. Run \`git fetch origin\`.
+2. Compare \`git rev-parse origin/main\` with \`git ls-remote no-mistakes main\`.
+3. A difference means that the gate compares an old internal mirror, not your copy, so the report is false.
+4. If \`git rev-list --count origin/main..HEAD\` shows only your commits, respond with \`no-mistakes axi respond --action skip\`.
+Do not respond with \`--action approve\` in this condition, because that action adds commits that are already merged to your PR.
+Do not restart the shared no-mistakes daemon, because a restart stops the runs of other workers.
+If the comparison does not give a clear result, escalate.
+
 Two firstmate-specific rules layer on top of that guidance:
 - ask-user findings are never yours to answer: escalate to firstmate using rule 6's ask-user format and stop.
   Firstmate applies \`ask-user-authority\` and obtains any required captain decision.
@@ -1069,7 +1079,7 @@ fm_dod_accept_external_review_done() {  # <worktree> <project> <line> <meta>
 
 # 0 when this ship done: is one the named-head gate must accept or refuse.
 # no-mistakes pre-validation done: is the pipeline handoff and is not gated.
-# Empty mode is treated as no-mistakes, the unregistered-project default.
+# Empty mode is treated as no-mistakes, because an old task record can have no mode.
 fm_dod_should_gate_ship_done() {  # <kind> <mode> <line>
   local note
   [ "$1" = ship ] || return 1
