@@ -11,6 +11,11 @@ CONFIG_FILE="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/context-store"
 
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
+AGENT_NAME=${FM_TASK_INBOX:-main-home}
+AGENT_NAME=${AGENT_NAME##*/}
+AGENT_NAME=${AGENT_NAME%.inbox}
+export GIT_AUTHOR_NAME=$AGENT_NAME
+
 STATES='next|doing|waiting|proof|done|dropped'
 TOP_FOLDERS='work|personal|kpi'
 KEY_PATTERN="^($TOP_FOLDERS)(/[A-Za-z0-9_][A-Za-z0-9._-]*)+\$"
@@ -106,6 +111,9 @@ Rules:
   list prints claims only of the tenant that the scope= line names.
   A write is refused while a file below claims/ of that tenant has a change
   without a commit. A write first repairs an earlier interrupted claim write.
+  The author name of each commit is the agent: the name of its FM_TASK_INBOX,
+  or main-home without one. get and brief add one line with the time, the agent
+  and the key to reads.log in the Git folder of the store.
 
 Claims (docs/architecture/knowledge-base.md owns the form and the level):
   A claim is in <tenant>/claims/<subject>/<id>.md. <tenant> is work or
@@ -220,6 +228,12 @@ is_claim_reference() {
   [[ $1 =~ $CLAIM_KEY_PATTERN ]] || { [[ $1 =~ $SHORT_CLAIM_PATTERN ]] && [ ! -e "$STORE/$1.md" ]; }
 }
 
+record_read() {
+  local git_dir
+  git_dir=$(git -C "$STORE" rev-parse --absolute-git-dir) || return 0
+  { printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$AGENT_NAME" "$1" >> "$git_dir/reads.log"; } 2>/dev/null || return 0
+}
+
 cmd_get() {
   local key level="" found
   [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage_error
@@ -236,6 +250,7 @@ cmd_get() {
     claims moved "$STORE" "$key" || exit 1
   fi
   [ -f "$NOTE_FILE" ] || die_hidden key "no note for the key"
+  record_read "$key"
   local text show=(cat --)
   [[ ! $key =~ $OLD_KEY_PATTERN ]] || show=(claims mask)
   if [ "$#" -eq 1 ]; then
@@ -425,7 +440,8 @@ cmd_brief() {
   shift
   load_config "$tenant"
   require_claim_tenant "$tenant"
-  claims brief "$STORE" "$tenant" "$subject" "$@"
+  claims brief "$STORE" "$tenant" "$subject" "$@" || return
+  record_read "$tenant/$subject"
 }
 
 cmd_find() {

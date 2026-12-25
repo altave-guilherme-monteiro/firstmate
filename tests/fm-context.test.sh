@@ -188,6 +188,18 @@ test_failed_commit_leaves_the_store_unchanged() {
   pass "a write without a commit changes nothing"
 }
 
+test_records_the_agent_of_each_change_and_read() {
+  new_world agent
+  FM_TASK_INBOX=/any/state/sample-worker.inbox context set "$NOTE" source=test >/dev/null || fail "set must pass"
+  FM_TASK_INBOX=/any/state/sample-worker.inbox context get "$NOTE" >/dev/null || fail "get must pass"
+  env -u FM_TASK_INBOX FM_HOME="$HOME_DIR" bash "$CONTEXT" get "$NOTE" >/dev/null || fail "get without an agent must pass"
+  [ "$(git -C "$STORE" log -1 --format=%an)" = sample-worker ] || fail "the author must be the agent"
+  [ "$(cut -f 2,3 "$STORE/.git/reads.log")" = "sample-worker	$NOTE
+main-home	$NOTE" ] || fail "reads.log must name the agent and the key of each read"
+  [ -z "$(git -C "$STORE" status --porcelain)" ] || fail "a read must not change the store"
+  pass "each change and read has its agent"
+}
+
 test_list() {
   local out
   new_world listing
@@ -383,6 +395,7 @@ fm_test_run \
   test_refuses_another_tenant \
   test_refuses_keys_that_leave_the_store \
   test_failed_commit_leaves_the_store_unchanged \
+  test_records_the_agent_of_each_change_and_read \
   test_list \
   test_check_reports_each_defect \
   test_parallel_writes_lose_no_data
