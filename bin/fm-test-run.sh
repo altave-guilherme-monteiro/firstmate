@@ -489,7 +489,7 @@ family_for_basename() {
       ;;
     fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
     fm-busy-state.test.sh|fm-capacity.test.sh|fm-capacity-auto.test.sh|fm-lane-vitals.test.sh|\
-    fm-machine-guard.test.sh|fm-skill-gate.test.sh|fm-early-stop.test.sh|fm-slide-check.test.sh|fm-home-paths.test.sh|\
+    fm-machine-guard.test.sh|fm-skill-gate.test.sh|fm-early-stop.test.sh|fm-slide-check.test.sh|fm-home-paths.test.sh|fm-home-copy.test.sh|\
     fm-uptime.test.sh|fm-kpi-note.test.sh|\
     fm-classify-corr-token.test.sh|\
     fm-claude-account-quota.test.sh|fm-codex-account-quota.test.sh|\
