@@ -13,7 +13,7 @@ Start with the directory layout, then use the setting reference for the behavior
 | Launching a primary session or using a built-in skill | [Requirements](#requirements) and [built-in skills](#built-in-skills) |
 | Backlog, preferences, and memory | [Backlog backend](#backlog-backend-taskstoml--configbacklog-backend), [context store](#context-store-configcontext-store), [captain preferences](#captain-preferences-datacaptainmd--datacaptain-sharedmd), [external memory tiers](#external-memory-tiers-memory-layering-section), [record export](#record-export-configrecord-export-root), [startup memory budget](#startup-memory-budget-configstartup-memory-budget), and [stow guard](#stow-guard-configstow-guard) |
 | Supervision and presentation | [Pi supervision branch](#pi-supervision-branch), [supervision host](#supervision-host-configsupervision-host), [Codex native Stop park](#codex-native-stop-park-configcodex-stop-park), [away standing-order dispatch](#away-standing-order-dispatch-configaway-standing-dispatch), [warm-cache compaction](#warm-cache-compaction-configwarm-compact), [freshness gate](#freshness-gate-configfm-ask-freshness), and [Calm preference](#calm-preference-configcalm) |
-| Checks before a worker start | [Start check](#start-check-configstart-check) and [item rule](#item-rule-configitem-rule) |
+| Checks before a worker start | [Start check](#start-check-configstart-check), [machines](#machines-configmachines), and [item rule](#item-rule-configitem-rule) |
 | Persistent secondmates | [Secondmate routes](#secondmate-routes-datasecondmatesmd) |
 | Review bots on owned GitHub pull requests | [Contribution review bots](#contribution-review-bots-configcontribution-review-bots) |
 | Replies on GitHub issues the home opened | Enable [`config/contribution-issue-replies`](#issue-replies-configcontribution-issue-replies) only if you accept the prompt injection risk of letting anyone, including untrusted non-maintainers, wake the agent with a reply. |
@@ -123,6 +123,7 @@ Each effective `FM_HOME` contains private operational directories.
 - Task metadata, append-only status events, and endpoint signals.
 - Watcher and wake-queue coordination, away-mode state, and generated Relay artifacts.
 - The path that the records of the home use in `state/.home-path`, with `state/.home-path-pairs` and `state/.home-path-reported` for a home that moved (`bin/fm-home-paths.sh`, [design](architecture/home-paths.md)).
+- The lock of a home that another copy replaces in `state/.home-locked`, and the name that all copies share in `state/.home-id` (`bin/fm-home-move.sh`, [design](architecture/home-move.md)).
 - Inactive terminal-outcome receipts under `state/terminal-outcomes/`.
 - Enabled extension working namespaces under `state/extensions/`.
 - Parent-side remote ledger copies under `state/secondmate-summary-cache/`.
@@ -638,10 +639,39 @@ With the file present, `bin/fm-spawn.sh` does these things:
 It creates no terminal, copy, event, or file of the task, and the machine gate can still write its measurement.
 A refusal has the same text and exit status as at a start.
 It refuses `--relaunch`, `--secondmate`, and a home without the file.
+`--check=machine` is the same check for a task that is not in the backlog of this home yet, so it does not ask for the backlog item.
 
 A new start of a present task does not run the check again.
 Delete the file to turn the check off.
 [`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
+
+## Machines (config/machines)
+
+The optional local, gitignored `config/machines` lists the machines that can run a worker for this home, in the order of preference.
+Secondmate homes do not inherit the file.
+Only `bin/fm-place.sh` reads it, so a start without that script is unchanged.
+
+```
+in-use work-laptop
+machine home-desktop build-lead personal
+machine second-notebook notebook-lead personal,work
+machine work-laptop local personal,work last
+```
+
+| Line | Meaning |
+| --- | --- |
+| `in-use <name>` | The machine that the user uses now, or `none`. The user says it, and the Orchestrator writes it. |
+| `machine <name> <route> <tenants>` | `route` is `local`, or the id of a [remote secondmate](#secondmate-routes-datasecondmatesmd). `tenants` is the list of tenants that the machine is permitted to work for, with commas. |
+| `last` at the end | This machine is always the last choice. Only one machine can have it. |
+
+The order is the order of the file, then the machine in use, then the machine with `last`.
+`bin/fm-place.sh <task-id> -- projects/<name> <arguments of fm-spawn.sh>` asks each machine in this order and selects the first one that accepts the task.
+Each home that it asks needs `config/start-check` and a version of the code with `bin/fm-place.sh`.
+The brief of a task goes only to a machine that the file permits for the tenant of the task.
+The script writes the choice and the reason for each machine to `data/<task-id>/place.json`.
+It starts nothing.
+Start a task for the local machine with the same arguments, and give a task for a different machine to the lead of that machine.
+The header of [`bin/fm-place.sh`](../bin/fm-place.sh) owns the answers, the record, and the exit status.
 
 ## Item rule (config/item-rule)
 
@@ -3438,6 +3468,18 @@ It applies to a `no-mistakes` ship on a project with no `forge=` binding only, s
 Firstmate passes it to `bin/fm-brief.sh --pr manual` at intake the same way it passes `--forge`, `bin/fm-spawn.sh` refuses a brief whose `pr=` disagrees with the registry, and `bin/fm-promote.sh` reads it from the registry.
 The generated brief then has the worker pass `--skip pr,ci` on every `no-mistakes axi run`, write the PR title and body itself, open or update the PR with `gh-axi`, and wait for the PR's checks; `bin/fm-dod-lib.sh` owns that text.
 The token is the thin registry form of no-mistakes' own keep-text option, [kunchenguid/no-mistakes#1648](https://github.com/kunchenguid/no-mistakes/issues/1648), and is meant to map onto it once that exists.
+
+## Reviewer proof (data/projects.md proof= token)
+
+A project that is not registered, and each project of a home without a registry, resolves to `direct-PR` with yolo off and needs this proof.
+A registered entry with no mode, or with an unknown mode, stays `no-mistakes`.
+A `direct-PR` task merges only with a reviewer proof for the exact head of its pull request, unless the entry of its project records `proof=none`.
+An entry without the token thus needs the proof, and `proof=required` records the same rule.
+Only the user decides `proof=none`.
+`bin/fm-project-mode.sh --proof <name>` reads the setting back, and its header owns the grammar and refusals.
+On `no-mistakes-prod-only` the token applies to the `direct-PR` tasks only.
+A home with older code ignores the token without a warning and enforces nothing.
+[`docs/architecture/delivery-path.md`](architecture/delivery-path.md) owns the merge rule and the waiver.
 
 ## GitHub Enterprise hosts (config/github-hosts)
 

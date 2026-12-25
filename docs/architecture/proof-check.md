@@ -365,7 +365,7 @@ This rule is active.
 `proof-check` examines one commit, and it does not see a later commit of the examined branch.
 This rule makes `bin/fm-pr-merge.sh` compare the head of the PR with the examined commit.
 It is the first part of the [reviewer proof at the merge](delivery-path.md#reviewer-proof-at-the-merge).
-Task G2 of that design adds the verdict, the necessary criteria, `proof-check`, and the waiver.
+For a project that needs a proof, the other parts of that design add the verdict, the necessary criteria, `proof-check`, and the waiver.
 
 ### Source of the examined head
 
@@ -415,7 +415,8 @@ The reviewer then sends a proof for that head.
 ### Limits of this rule
 
 - It does not read the verdict, so a proof with `fail` or `not-run` for the live head passes it.
-- It does not refuse a merge queue. Task G2 does that.
+- It does not refuse a merge queue.
+- The [reviewer proof at the merge](delivery-path.md#reviewer-proof-at-the-merge) does both, for a project that needs a proof.
 - A session with the same user account can change or remove a review record.
 - A merge on the page of the forge does not use the script.
 - The script does not cancel an auto-merge that was on before the review.

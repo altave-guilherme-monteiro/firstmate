@@ -404,6 +404,9 @@ This section records the mechanism that implements it.
 - A question is `open`, `applied` (an automatic decision with a veto time), or `answered`.
   `decide --auto` and `decide --option` change one question and rewrite the spec line.
   When no question stays open, the task closes through the ordinary `answer` path, with `--release` when the row is work rather than a captain row.
+  The record has the id and the words of each selected option, for example `q1: a - First way (user)`.
+  `released --contains` does not search these words, because an option such as `Do not waive Lint` must not waive that check.
+  `released --approves` also accepts a record of an older version, which has only the id.
 - `veto` reopens an applied question as quadrant 2 while the task is open.
   After the task closed, it holds a new task named `<task>-veto-<question>`, because a closed task can not reopen.
   It steers the origin worker through `bin/fm-send.sh` when that worker has a local record.
@@ -422,7 +425,9 @@ This section records the mechanism that implements it.
 ### Fleet snapshot buckets
 
 `bin/fm-fleet-snapshot.sh` parses canonical tasks-axi `(hold: ...)`, `(hold-kind: ...)`, and `(hold-until: ...)` metadata alongside existing backlog fields.
-It resolves every repeated `blocked-by:` edge against structured Done records and keeps missing blockers unresolved.
+It resolves every repeated `blocked-by:` edge against structured Done records and against the closed rows of `done-archive.md` beside the backlog, and keeps missing blockers unresolved.
+A row that is still in the backlog wins over an archived row with the same id.
+The snapshot does not read an archive that the `archive` key of `.tasks.toml` puts in a different place.
 It then assigns every captain hold exactly one `hold_bucket`.
 The bucket is decided only from structured fields: `hold_kind`, `state`, `hold_until`, `unresolved_blocker_ids`, and the machine-written hold-set timestamp.
 Hold reason and body prose are never matched, so no wording can hide, reveal, or reclassify a decision.

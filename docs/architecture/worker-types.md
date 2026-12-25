@@ -37,7 +37,7 @@ flowchart LR
 | Session settings in the `--settings` option | `bin/fm-spawn.sh` | Join | The option takes one value. A worker with a type gets one settings file, as a lead has today. |
 | Hooks in `.claude/settings.local.json` of the copy | `bin/fm-spawn.sh` | Replace, only for a task with a type | The worker can change that file, and a change is active immediately. |
 | `activity` and `resource-guard` hooks | `bin/fm-spawn.sh` | Join | The same entries go into the settings file. |
-| `skill-gate` (D5) | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), not merged | Join | The type supplies the value of the gate. See [Hooks](#hooks). |
+| `skill-gate` (D5) | [PR 36](https://github.com/guilherme-r-monteiro/firstmate/pull/36), merged | Join | The type supplies the value of the gate. See [Hooks](#hooks). |
 | `commit-check` (D12) | [PR 31](https://github.com/guilherme-r-monteiro/firstmate/pull/31), not merged | Keep | It is a Git hook and not a session hook, and it is already outside the copy. |
 | Excluded tools | `config/crew-exclude-tools` | Keep | It removes a tool from each worker of a home. A type gives the list of permitted tools, and the exclusion wins. |
 | Brief additions of a home | `config/brief-include.md` | Keep | They are standing instructions for each task. They are not the rules of one type. |
@@ -131,6 +131,9 @@ Work: services and contracts.
 - Keep the layer boundaries of the project.
 - A contract change needs its document in the same PR.
 - Run the format, lint, and fast test commands of the project before each commit.
+- After three failed fixes of one fault, stop and report `blocked` with the evidence.
+- Check each review finding against the code before you fix it. Report a wrong finding, with the reason.
+- Do not weaken, skip, or delete a test or a check to make a change pass. Ask first.
 
 #### Limits
 
@@ -860,7 +863,7 @@ flowchart LR
 - PR 31 is not necessary for a task. Only the report about its missing section needs it.
 - T7 puts its test copy outside the temporary folder of Claude Code, because no `CLAUDE.md` loads there.
 - When K5 merges, its end command replaces the end entry in the settings file. When K7 merges, it supplies the type.
-- D7 uses `required: true`, and D8 uses the check before the terminal.
+- D8 uses the check before the terminal.
 - D10 adds no hook name, because [`proof-check`](proof-check.md#connection-with-the-other-mechanisms) is a part of `contract-check`.
 - D11 reads `worker_type=` from the record.
 
