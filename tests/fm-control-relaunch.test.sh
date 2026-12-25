@@ -527,6 +527,21 @@ test_a_wrong_contract_refuses_relaunch_before_the_worker_stops() {
   pass "fm-control relaunch: a wrong contract refuses before the worker is stopped"
 }
 
+test_a_devops_contract_without_hosts_refuses_relaunch_before_the_worker_stops() {
+  local dir out rc file
+  . "$ROOT/tests/fixtures/fm-contract-tools.sh"
+  dir=$(new_case contract-hosts rl1h)
+  add_ship_task "$dir" rl1h claude
+  fm_test_contract "$dir/home" rl1h pr
+  file="$dir/home/data/rl1h/contract.json"
+  jq '.type = "devops@v1"' "$file" > "$file.new" && mv "$file.new" "$file"
+  out=$(run_control "$dir" rl1h relaunch --note "again"); rc=$?
+  expect_code 1 "$rc" "a devops contract without hosts must refuse the relaunch"$'\n'"$out"
+  assert_no_grep "/exit" "$dir/fake/literal" "the running agent was stopped"
+  assert_contains "$out" 'limits.hosts' "the refusal does not name the field"
+  pass "fm-control relaunch: a contract without the hosts of its type refuses before the worker is stopped"
+}
+
 test_discard_composer_clears_pending_text_before_exit() {
   local dir out rc
   dir=$(new_case discard-exit rl53)
@@ -3903,6 +3918,7 @@ test_relaunch_keeps_a_recorded_pr_valid_for_the_merge_poll
 test_relaunch_drops_the_park_record
 test_direct_spawn_relaunch_drops_the_park_record
 test_a_wrong_contract_refuses_relaunch_before_the_worker_stops
+test_a_devops_contract_without_hosts_refuses_relaunch_before_the_worker_stops
 test_relaunch_refuses_before_exit_when_the_composer_holds_pending_text
 test_discard_composer_clears_pending_text_before_exit
 test_discard_composer_refuses_what_it_cannot_clear

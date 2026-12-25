@@ -382,7 +382,19 @@ CAPTAIN_META_LOCK=
 CAPTAIN_META_LOCK_HELD=0
 CAPTAIN_CONTROL_LOCK=
 CAPTAIN_CONTROL_LOCK_HELD=0
+CAPTAIN_LIST_DIR=
+stop_lead_reads() {
+  local job
+  for job in $(jobs -p); do
+    kill -TERM -- "-$job" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+  rm -rf -- "$CAPTAIN_LIST_DIR" || true
+  CAPTAIN_LIST_DIR=
+}
+
 captain_hold_cleanup() {
+  [ -z "$CAPTAIN_LIST_DIR" ] || stop_lead_reads
   if [ "$CAPTAIN_META_LOCK_HELD" = 1 ]; then
     fm_lock_release "$CAPTAIN_META_LOCK" || true
     CAPTAIN_META_LOCK_HELD=0
@@ -2683,6 +2695,7 @@ HOLD_LIST_LIMIT=500
 DECISIONS_LIST_SCHEMA=fm-decisions.v2
 UNFILED_EXIT=3
 STALE_LEAD_LOG_SECONDS=21600
+LEAD_READS_AT_ONCE=4
 VETO_REASON_PREFIX='Vetoed by the user'
 ADOPT_NOTE_MAX=300
 
@@ -2896,6 +2909,7 @@ EOT
   for f in "$STATE"/*.status; do
     [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
+    ! unregistered_lead "$origin" "$DATA/secondmates.md" || continue
     while IFS=$'\t' read -r key verb note; do
       [ "$verb" = needs-decision ] && [ -n "$key" ] || continue
       list_has_line "$known" "$key" && continue
@@ -2913,6 +2927,47 @@ registered_lead_homes() {
   local registry="$DATA/secondmates.md"
   [ -f "$registry" ] || return 0
   sed -n 's/^- \([A-Za-z0-9._-]*\) .*(home: \([^;)]*\);.*/\1\t\2/p' "$registry"
+}
+
+unregistered_lead() {  # <task-id> <registry>
+  [ -f "$2" ] && [ -r "$2" ] && [ "$(meta_value "$STATE/$1.meta" kind)" = secondmate ] \
+    && ! awk -v id="$1" '$1 == "-" && $2 == id { found = 1 } END { exit !found }' "$2"
+}
+
+read_lead_home() {  # <home> <output-file> [list-arg...]
+  local home=$1 out=$2
+  shift 2
+  [ -d "$home" ] || return 0
+  env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_HOME="$home" \
+    "$SCRIPT_DIR/fm-captain-hold.sh" list --json "$@" >"$out" 2>/dev/null || rm -f -- "$out"
+}
+
+read_lead_homes() {
+  local rows=$1 lead home index=0
+  shift
+  while IFS=$'\t' read -r lead home; do
+    [ -n "$lead" ] || continue
+    index=$((index + 1))
+    read_lead_home "$home" "$CAPTAIN_LIST_DIR/$index" "$@" </dev/null &
+    [ $((index % LEAD_READS_AT_ONCE)) -ne 0 ] || wait
+  done <<EOT
+$rows
+EOT
+  wait
+}
+
+read_lead_homes_until_a_stop() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  set -m
+  read_lead_homes "$@" </dev/null >/dev/null 2>&1 &
+  set +m
+  wait
+}
+
+complete_list_part() {  # <output-file>
+  jq -es 'length == 1 and (.[0] | has("items") and has("drift") and has("unread_homes"))' "$1" >/dev/null 2>&1
 }
 
 stale_lead_row() {
@@ -2939,7 +2994,7 @@ unreadable_home_part() {
 }
 
 command_list() {
-  local json=0 all=0 since='' now items drift homes parts part lead home now_epoch stale
+  local json=0 all=0 since='' now items drift homes parts part lead home now_epoch stale leads='' index=0
   local -a sub_since=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -2955,6 +3010,12 @@ command_list() {
   now=$(fm_hold_spec_now_iso)
   now_epoch=$(printf '"%s"' "$now" | jq 'fromdateiso8601')
   [ -z "$since" ] || sub_since=(--decided-since "$since")
+  if [ "$all" = 1 ]; then
+    CAPTAIN_LIST_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-captain-hold-list.XXXXXX") \
+      || fail "cannot stage the reads of the lead homes"
+    leads=$(registered_lead_homes)
+    read_lead_homes_until_a_stop "$leads" "${sub_since[@]+"${sub_since[@]}"}"
+  fi
   items=$(home_items_json "$now" "$since")
   drift=$(home_drift_rows "$items" "$now" | jq -sc '.')
   parts=$(printf '%s\n' "$items" "$drift" | jq -sc '{items:.[0], drift:.[1], unread_homes:[]}')
@@ -2967,13 +3028,13 @@ command_list() {
   if [ "$all" = 1 ]; then
     while IFS=$'\t' read -r lead home; do
       [ -n "$lead" ] || continue
-      part=''
-      if [ -d "$home" ]; then
-        homes=$(printf '%s' "$homes" | jq -c --arg lead "$lead" --arg home "$home" '. + [{id:$lead, home:$home}]')
-        part=$(env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_HOME="$home" \
-          "$SCRIPT_DIR/fm-captain-hold.sh" list --json "${sub_since[@]+"${sub_since[@]}"}" 2>/dev/null) || part=''
+      index=$((index + 1))
+      [ ! -d "$home" ] || homes=$(printf '%s' "$homes" | jq -c --arg lead "$lead" --arg home "$home" '. + [{id:$lead, home:$home}]')
+      if complete_list_part "$CAPTAIN_LIST_DIR/$index"; then
+        part=$(cat "$CAPTAIN_LIST_DIR/$index")
+      else
+        part=$(unreadable_home_part "$home")
       fi
-      [ -n "$part" ] || part=$(unreadable_home_part "$home")
       stale=$(printf '%s' "$part" | stale_lead_row "$lead" "$now_epoch")
       parts=$(printf '%s\n' "$parts" "$part" "${stale:-null}" | jq -sc --arg lead "$lead" --arg home "$home" '
         . as [$acc, $part, $stale]
@@ -2981,7 +3042,7 @@ command_list() {
            drift:($acc.drift + $part.drift + (if $stale == null then [] else [$stale] end)),
            unread_homes:($acc.unread_homes + [$part.unread_homes[] | {id:$lead, home:$home}])}')
     done <<EOT
-$(registered_lead_homes)
+$leads
 EOT
   fi
   printf '%s\n' "$homes" "$parts" | jq -sc --arg schema "$DECISIONS_LIST_SCHEMA" --arg now "$now" '

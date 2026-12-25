@@ -513,7 +513,148 @@ test_a_hold_takes_no_repository_from_the_record_of_a_home() {
   pass "a hold takes a repository only from a record of a project"
 }
 
+add_lead() {
+  printf -- '- %s - charter (home: %s; scope: x; projects: ; added 2026-10-31)\n' "$2" "$3" >> "$1/data/secondmates.md"
+}
+
+meet_stub() {
+  cp "$ROOT/tests/fixtures/hold-list/meet-tasks-axi.sh" "$1"
+  chmod +x "$1"
+}
+
+test_list_reads_the_lead_homes_at_the_same_time() {
+  local main one two out
+  main=$(make_home meet-main)
+  one=$(make_home meet-one)
+  two=$(make_home meet-two)
+  add_lead "$main" one "$one"
+  add_lead "$main" two "$two"
+  captain "$one" "$T0" hold one-call --title "One" --reason "r" --repo sample >/dev/null
+  captain "$two" "$T0" hold two-call --title "Two" --reason "r" --repo sample >/dev/null
+  meet_stub "$main/fakebin/tasks-axi"
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  [ ! -e "$TMP_ROOT/meet.missed" ] || fail "the reads of the lead homes did not overlap"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" "one-call,two-call" "items in registry order"
+  pass "list --all-homes reads the lead homes at the same time"
+}
+
+test_list_keeps_the_order_around_a_failed_home() {
+  local main first broken last out
+  main=$(make_home order-main)
+  first=$(make_home order-first)
+  broken=$(make_home order-broken)
+  last=$(make_home order-last)
+  add_lead "$main" first "$first"
+  add_lead "$main" broken "$broken"
+  add_lead "$main" last "$last"
+  captain "$main" "$T0" hold main-call --title "Main" --reason "r" --repo sample >/dev/null
+  captain "$first" "$T0" hold first-call --title "First" --reason "r" --repo sample >/dev/null
+  captain "$last" "$T0" hold last-call --title "Last" --reason "r" --repo sample >/dev/null
+  rm "$broken/data/backlog.md"
+  mkdir "$broken/data/backlog.md"
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  assert_eq "$(printf '%s' "$out" | jq -r '[.homes[].id] | join(",")')" "main,first,broken,last" "homes"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" "main-call,first-call,last-call" "items"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.drift[] | "\(.type)=\(.home)"] | join(",")')" "unreadable_home=$broken" "drift"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.unread_homes[].id] | join(",")')" "broken" "unread homes"
+  pass "list --all-homes keeps the order around a failed home"
+}
+
+test_list_gives_no_row_for_an_unregistered_lead() {
+  local main lead out
+  main=$(make_home stopped-main)
+  lead=$(make_home stopped-lead)
+  : > "$main/data/secondmates.md"
+  fm_write_meta "$main/state/stopped.meta" "kind=secondmate" "home=$lead"
+  printf 'needs-decision [at=1] [key=old-choice]: which plan\n' > "$main/state/stopped.status"
+  touch -d '2026-11-01 00:00:00' "$main/state/stopped.status"
+  out=$(captain "$main" "$T0" list --json --all-homes)
+  assert_eq "$(printf '%s' "$out" | jq -c '[.drift, .unread_homes, [.homes[].id]]')" '[[],[],["main"]]' "rows of a stopped lead"
+  pass "list gives no row for a lead that is not in the registry"
+}
+
+unfiled_of_a_silent_lead() {
+  local main=$1
+  fm_write_meta "$main/state/away.meta" "kind=secondmate" "home=/remote/away"
+  printf 'needs-decision [at=1] [key=away-choice]: which plan\n' > "$main/state/away.status"
+  captain "$main" "$T0" list --json --all-homes | jq -r '[.drift[] | "\(.type)=\(.task)"] | join(",")'
+}
+
+test_list_keeps_the_row_of_a_remote_lead() {
+  local main
+  main=$(make_home remote-main)
+  printf -- '- away - charter (host: example-host; scope: x; projects: ; added 2026-10-31)\n' > "$main/data/secondmates.md"
+  assert_eq "$(unfiled_of_a_silent_lead "$main")" "unfiled=away" "drift rows of a remote lead"
+  pass "list keeps the unfiled row of a lead on another computer"
+}
+
+test_list_keeps_the_row_of_a_lead_without_a_registry() {
+  local main
+  main=$(make_home no-registry-main)
+  assert_eq "$(unfiled_of_a_silent_lead "$main")" "unfiled=away" "drift rows without a registry"
+  pass "list drops no row when the registry is absent"
+}
+
+fleet_with_a_meeting_point() {
+  local prefix=$1 main lead home
+  shift
+  main=$(make_home "$prefix-main")
+  mkdir -p "$main/meet" "$main/tmp"
+  captain "$main" "$T0" hold main-call --title "Main call" --reason "r" --repo sample >/dev/null || return 1
+  for lead in "$@"; do
+    home=$(make_home "$prefix-$lead")
+    sed "s/main-call/$lead-call/g" "$main/data/backlog.md" > "$home/data/backlog.md"
+    add_lead "$main" "$lead" "$home"
+  done
+  cp "$ROOT/tests/fixtures/hold-list/tasks-axi.sh" "$main/fakebin/tasks-axi"
+  chmod +x "$main/fakebin/tasks-axi"
+  printf '%s\n' "$main"
+}
+
+test_list_reads_at_most_four_homes_at_the_same_time() {
+  local main out
+  main=$(fleet_with_a_meeting_point together lead-1 lead-2 lead-3 lead-4 lead-5 lead-6) || fail "the fleet was not made"
+  out=$(HOLD_LIST_MEET="$main/meet" TMPDIR="$main/tmp" captain "$main" "$T0" list --json --all-homes) || fail "the list failed"
+  [ ! -e "$main/meet/alone" ] || fail "fewer than four homes were read at the same time"
+  assert_eq "$(cat "$main/meet"/together-* | tr -d ' ' | sort -u)" "4" "homes that were read at the same time"
+  assert_eq "$(printf '%s' "$out" | jq -r '[.items[].task] | join(",")')" \
+    "main-call,lead-1-call,lead-2-call,lead-3-call,lead-4-call,lead-5-call,lead-6-call" "order of the items"
+  assert_eq "$(ls -A "$main/tmp")" "" "temporary files after the list"
+  pass "list reads at most four homes at the same time"
+}
+
+test_a_stopped_list_leaves_no_child_and_no_temporary_file() {
+  local main script pid status=0 turn=0
+  main=$(fleet_with_a_meeting_point stopped lead-1 lead-2) || fail "the fleet was not made"
+  : > "$main/meet/hold"
+  env HOLD_LIST_MEET="$main/meet" REAL_TASKS_AXI="$TASKS_AXI_BIN" TMPDIR="$main/tmp" \
+    PATH="$main/fakebin:$PATH" FM_CAPTAIN_HOLD_NOW="$T0" FM_HOME="$main" FM_STATE_OVERRIDE="$main/state" \
+    FM_DATA_OVERRIDE="$main/data" FM_CONFIG_OVERRIDE="$main/config" \
+    "$ROOT/bin/fm-captain-hold.sh" list --json --all-homes >/dev/null 2>&1 &
+  script=$!
+  while [ ! -e "$main/meet/started-stopped-lead-1" ] || [ ! -e "$main/meet/started-stopped-lead-2" ]; do
+    turn=$((turn + 1))
+    [ "$turn" -lt 100 ] || break
+    sleep 0.1
+  done
+  kill -TERM "$script"
+  wait "$script" || status=$?
+  while IFS= read -r pid; do
+    ! kill "$pid" 2>/dev/null || fail "a child process stayed after the stop"
+  done < <(cat "$main/meet"/pid-*)
+  assert_eq "$status" "143" "exit code of a stopped list"
+  assert_eq "$(ls -A "$main/tmp")" "" "temporary files after a stop"
+  pass "a stopped list leaves no child and no temporary file"
+}
+
 fm_test_run \
+  test_list_reads_at_most_four_homes_at_the_same_time \
+  test_a_stopped_list_leaves_no_child_and_no_temporary_file \
+  test_list_reads_the_lead_homes_at_the_same_time \
+  test_list_keeps_the_order_around_a_failed_home \
+  test_list_gives_no_row_for_an_unregistered_lead \
+  test_list_keeps_the_row_of_a_remote_lead \
+  test_list_keeps_the_row_of_a_lead_without_a_registry \
   test_list_of_many_homes_with_long_questions_is_complete \
   test_list_of_one_home_above_the_argument_limit_is_complete \
   test_a_hold_takes_no_repository_from_the_record_of_a_home \
