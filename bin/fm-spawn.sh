@@ -1140,6 +1140,7 @@ WORKER_TYPE_SET=0
 LIMIT_RECORD=
 RELAUNCH=0
 CHECK_ONLY=0
+CHECK_ITEM=1
 # Absent/unset keeps upstream refuse-on-contention. See header.
 HERDR_RESUME_LOCK_WAIT=0
 POS=()
@@ -1242,6 +1243,10 @@ for a in "$@"; do
     ;;
   --relaunch) RELAUNCH=1 ;;
   --check) CHECK_ONLY=1 ;;
+  --check=machine)
+    CHECK_ONLY=1
+    CHECK_ITEM=0
+    ;;
   --herdr-resume-lock-wait) HERDR_RESUME_LOCK_WAIT=1 ;;
   --harness) want_value=harness ;;
   --harness=*)
@@ -2458,6 +2463,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$TENANT_ARG" ] || shared_args+=(--tenant "$TENANT_ARG")
   [ "$WORKER_TYPE_SET" -eq 0 ] || shared_args+=(--worker-type "$WORKER_TYPE_ARG")
   [ "$CHECK_ONLY" -eq 0 ] || shared_args+=(--check)
+  [ "$CHECK_ITEM" -eq 1 ] || shared_args+=(--check=machine)
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -5636,7 +5642,9 @@ herdr_projection_existing_meta_allows_flat() { # <meta>
 # a live pane. The authoritative mutation still runs under the meta lock below.
 BACKLOG_TRANSITION=0
 BACKLOG_ROW_STATE=
-if fm_backlog_transition_applies "$CONFIG" "$DATA" "$KIND"; then
+if [ "$CHECK_ITEM" -eq 0 ]; then
+  :
+elif fm_backlog_transition_applies "$CONFIG" "$DATA" "$KIND"; then
   BACKLOG_TRANSITION=1
   if fm_backlog_row_probe "$DATA" "$ID"; then
     BACKLOG_ROW_STATE=$FM_BACKLOG_ROW_STATE
