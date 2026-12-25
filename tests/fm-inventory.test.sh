@@ -217,6 +217,17 @@ stop_of_task() {
     {command: "touch \u0027\($task).turn-ended\u0027; true"}, {command: "exec \"$CLAUDE_PROJECT_DIR\"/bin/fm-stop.sh --claude"}]}'
 }
 
+typed_command() {
+  jq -cn --arg name "$1" '{type: "user", message: {role: "user", content: "<command-message>\($name)</command-message>\n<command-name>/\($name)</command-name>"}}'
+}
+
+stop_of_contract_task() {
+  local settings="$TMP_ROOT/contract-settings.json"
+  printf '{"hooks": {}}\n' > "$settings"
+  FM_HOME="$1" bash "$ROOT/bin/fm-worker-stop.sh" install "$settings" "$2" gen-1 || fail "the end command of a contract is not installed"
+  jq -c '{type: "system", subtype: "stop_hook_summary", hookInfos: [{command: .hooks.Stop[0].hooks[0].command}]}' "$settings"
+}
+
 make_sessions() {
   FOLDER="$TMP_ROOT/$1-sessions"
   FM_FIXTURE_HOME="$TMP_ROOT/$1-home"
@@ -243,7 +254,15 @@ make_sessions() {
     session_line u10 two 2026-12-04 '{"attachment": {"type": "instructions", "files": [{"type": "Project", "path": "/x/AGENTS.md", "content": "Load `alpha` at start. `agent-skill-trigger-index` lists the skills.\nold text"}]}}'
     session_line u11 two 2026-12-04 '{"attachment": {"type": "instructions", "files": [{"type": "Project", "path": "/y/AGENTS.md", "content": "# A different project"}]}}'
   } > "$FOLDER/project/two.jsonl"
-  session_line u12 three 2026-12-06 "$(stop_of_task "$FM_FIXTURE_HOME/state/task-three")" > "$FOLDER/project/three.jsonl"
+  {
+    session_line u12 three 2026-12-06 "$(stop_of_task "$FM_FIXTURE_HOME/state/task-three")"
+    session_line u13 three 2026-12-06 "$(typed_command charter-skill)"
+    session_line u14 three 2026-12-06 "$(typed_command clear)"
+    session_line u15 three 2026-12-06 '{"type": "user", "message": {"content": "The text <command-name>/named-only-by-itself</command-name> is a quote."}}'
+  } > "$FOLDER/project/three.jsonl"
+  mkdir -p "$FM_FIXTURE_HOME/data/task-four"
+  printf '{"type": "reviewer@v4"}\n' > "$FM_FIXTURE_HOME/data/task-four/contract.json"
+  session_line u16 four 2026-12-06 "$(stop_of_contract_task "$FM_FIXTURE_HOME" task-four)" > "$FOLDER/project/four.jsonl"
 }
 
 test_the_use_of_each_entry_comes_from_the_sessions() {
@@ -255,10 +274,13 @@ test_the_use_of_each_entry_comes_from_the_sessions() {
     Stop: [{matcher: "", hooks: [{command: "exec bin/fm-stop.sh"}]}], PostToolUse: [{hooks: [{command: "bin/fm-silent.sh"}]}]}}')"
   git -C "$REPO" add -A
   out=$(inventory --sessions "$FOLDER" --home "$FM_FIXTURE_HOME") || fail "the inventory failed: $out"
-  assert_contains "$out" 'Sessions: 3 (writer 1, reviewer 1, no type 1), records from 2026-12-01 to 2026-12-06, damaged lines 1' "the sessions and their types"
+  assert_contains "$out" 'Sessions: 4 (writer 1, reviewer 2, no type 1), records from 2026-12-01 to 2026-12-06, damaged lines 1' "the sessions and their types"
   assert_line "$out" 'alpha (.agents/skills/alpha/SKILL.md): types writer; charters -; documents 1; uses 4 in 2 sessions (writer 3, no type 1), last 2026-12-05' "the use of a skill"
-  assert_line "$out" 'charter-skill (.agents/skills/charter-skill/SKILL.md): types -; charters lead; documents 1; uses 0' "a skill that no session opened"
-  assert_line "$out" 'product-design: writer; uses 0' "an external skill that no session opened"
+  assert_line "$out" 'charter-skill (.agents/skills/charter-skill/SKILL.md): types -; charters lead; documents 1; uses 1 in 1 sessions (reviewer 1), last 2026-12-06' "a skill that a person typed"
+  assert_line "$out" 'named-only-by-itself (.agents/skills/named-only-by-itself/SKILL.md): types -; charters -; documents 0; not counted' "a skill without a record, also when a text names its command"
+  assert_line "$out" 'product-design: writer; not counted' "an external skill without a record"
+  assert_line "$out" 'type writer: skill-gate; not measurable' "a hook of a type"
+  assert_not_contains "$out" 'uses 0' "an absent record is shown as a count"
   assert_contains "$out" 'Other skills that sessions opened: 1'$'\n''  unlisted-skill: uses 1 in 1 sessions (no type 1), last 2026-12-05' "an opened skill outside the inventory"
   assert_line "$out" '.claude/settings.json: PreToolUse Bash fm-guard.sh; uses 1 in 1 sessions (no type 1), last 2026-12-04' "the use of a hook"
   assert_line "$out" '.claude/settings.json: Stop * fm-stop.sh; uses 3 in 3 sessions (writer 1, reviewer 1, no type 1), last 2026-12-06' "a hook at the end of a turn"
@@ -279,16 +301,30 @@ test_the_use_of_each_entry_comes_from_the_sessions() {
 test_each_entry_shows_its_newest_review() {
   local out rc line reviews="$TMP_ROOT/reviews.tsv"
   make_fixture reviews
+  put bin/fm-guard.sh 'exit 0'
+  git -C "$REPO" add -A
+  GIT_COMMITTER_DATE='2026-11-03T12:00:00Z' git -C "$REPO" -c user.name=test -c user.email=test@example.invalid commit -qm fixture \
+    || fail "the fixture has no commit"
   printf '%s\t%s\t%s\t%s\n' skill alpha 2026-11-02 keep skill alpha 2026-11-01 remove hook fm-guard.sh 2026-11-03 improve \
     hook skill-gate 2026-11-04 force hook fm-watch.ts 2026-11-06 keep rule AGENTS.md 2026-11-05 keep > "$reviews"
   out=$(inventory --reviews "$reviews") || fail "the inventory failed: $out"
-  assert_line "$out" 'alpha (.agents/skills/alpha/SKILL.md): types writer; charters -; documents 1; review 2026-11-02 keep' "the newest review of a skill"
+  assert_line "$out" 'alpha (.agents/skills/alpha/SKILL.md): types writer; charters -; documents 1; review 2026-11-02 keep, file changed later on 2026-11-03' "the newest review of a skill that changed after it"
   assert_line "$out" 'charter-skill (.agents/skills/charter-skill/SKILL.md): types -; charters lead; documents 1; review never' "a skill without a review"
   assert_line "$out" '.claude/settings.json: PreToolUse Bash fm-guard.sh; review 2026-11-03 improve' "the review of a hook"
   assert_line "$out" 'type writer: skill-gate; review 2026-11-04 force' "the review of a hook of a type"
   assert_line "$out" 'plugin: .pi/extensions/fm-watch.ts; review 2026-11-06 keep' "the review of a plugin"
   assert_line "$out" 'AGENTS.md: 2; review 2026-11-05 keep' "the review of a rule file"
-  for line in 'skill\talpha\t2026-11-02' 'skill\talpha\tyesterday\tkeep' 'skill\talpha\t2026-11-02\tgood' 'tool\talpha\t2026-11-02\tkeep'; do
+  printf 'hook\tfm-guard.sh\t2026-11-01\tkeep\n' > "$reviews"
+  out=$(inventory --reviews "$reviews") || fail "the inventory failed: $out"
+  assert_line "$out" '.claude/settings.json: PreToolUse Bash fm-guard.sh; review 2026-11-01 keep, file changed later on 2026-11-03' "a hook script that changed after its review"
+  printf 'skill\talhpa\t2026-11-02\tkeep\n' > "$reviews"
+  rc=0
+  out=$(inventory --reviews "$reviews") || rc=$?
+  expect_code 1 "$rc" "a review of an unknown name"
+  assert_contains "$out" 'no entry has the name of this review: skill alhpa' "a review of an unknown name"
+  printf 'skill\told-skill\t2026-11-02\tremove\n' > "$reviews"
+  inventory --reviews "$reviews" > /dev/null || fail "the review that removed an entry is refused"
+  for line in 'skill\talpha\t2026-99-99\tkeep' 'skill\talpha\t2026-02-29\tkeep' 'skill\talpha\t2026-11-02' 'skill\talpha\tyesterday\tkeep''skill\talpha\t2026-11-02\tgood' 'tool\talpha\t2026-11-02\tkeep'; do
     printf '# reviews\n%b\n' "$line" > "$reviews"
     rc=0
     out=$(inventory --reviews "$reviews") || rc=$?
