@@ -2447,7 +2447,7 @@ test_forced_secondmate_dirty_child_return_warns_and_completes() {
   pass "a forced secondmate teardown warns about a dirty child return and still completes"
 }
 
-test_lead_cleanup_removes_nested_git_folders_only_with_a_private_record() {
+test_lead_cleanup_keeps_the_copy_of_a_child_with_an_unreadable_private_record() {
   local case_dir home child_wt record folder rc
   for record in yes no; do
     case_dir=$(make_case "lead-nested-git-$record")
@@ -2471,7 +2471,7 @@ test_lead_cleanup_removes_nested_git_folders_only_with_a_private_record() {
       "project=$case_dir/project" \
       "kind=scout" \
       "mode=local-only"
-    [ "$record" = no ] || mkdir -p "$case_dir/state/tenant-git/task-x1" "$home/state/tenant-git/child-scout"
+    [ "$record" = no ] || mkdir -p "$home/state/tenant-git/child-scout"
     for folder in "$home" "$child_wt"; do
       git init -q "$folder/vendor/tool"
       printf 'kept\n' > "$folder/vendor/tool/file"
@@ -2484,18 +2484,20 @@ test_lead_cleanup_removes_nested_git_folders_only_with_a_private_record() {
       FM_DATA_OVERRIDE="$case_dir/data" FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" \
       "$TEARDOWN" task-x1 --force > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
 
-    expect_code 0 "$rc" "lead-nested-git-$record: forced lead cleanup should succeed: $(cat "$case_dir/stderr")"
+    if [ "$record" = no ]; then
+      expect_code 0 "$rc" "lead-nested-git-no: forced lead cleanup should succeed: $(cat "$case_dir/stderr")"
+    else
+      [ "$rc" -ne 0 ] || fail "lead-nested-git-yes: cleanup must stop when it cannot read the private record"
+      assert_grep "tenant limit" "$case_dir/stderr" "lead-nested-git-yes: the refusal does not name the limit"
+      assert_present "$home/state/child-scout.meta" "lead-nested-git-yes: cleanup removed the record of the child"
+      assert_present "$case_dir/state/task-x1.meta" "lead-nested-git-yes: cleanup removed the record of the lead"
+    fi
     for folder in "$home" "$child_wt"; do
       assert_present "$folder/vendor/tool/file" "lead-nested-git-$record: cleanup removed a file in $folder"
-      if [ "$record" = yes ]; then
-        assert_absent "$folder/vendor/tool/.git" "lead-nested-git: a nested Git folder stayed in $folder"
-        assert_present "$folder/.git" "lead-nested-git: cleanup removed the Git file of $folder"
-      else
-        assert_present "$folder/vendor/tool/.git" "lead-nested-git: without a record, $folder must keep its nested Git folder"
-      fi
+      assert_present "$folder/vendor/tool/.git" "lead-nested-git-$record: cleanup removed the nested Git folder of $folder"
     done
   done
-  pass "lead cleanup removes each nested Git folder of the home and its workers, only with a private record"
+  pass "a forced lead cleanup keeps the copy of a child when its private record cannot be read"
 }
 
 test_secondmate_teardown_removes_its_pool_root_and_leaves_a_sibling() {
@@ -7425,7 +7427,7 @@ test_returned_pool_slot_is_destroyed_when_opted_in
 test_unmerged_pool_slot_is_kept_after_destroy_skip
 test_pool_slot_is_kept_by_default_without_opt_in
 test_forced_secondmate_dirty_child_return_warns_and_completes
-test_lead_cleanup_removes_nested_git_folders_only_with_a_private_record
+test_lead_cleanup_keeps_the_copy_of_a_child_with_an_unreadable_private_record
 test_secondmate_teardown_removes_its_pool_root_and_leaves_a_sibling
 test_return_that_removes_copy_warns_cannot_verify
 test_scout_ignored_files_survive_scratch_clean
