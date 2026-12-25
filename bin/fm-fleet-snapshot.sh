@@ -40,7 +40,8 @@
 #     unresolved_blocker_ids, captain_actionable, hold_set, hold_age_days,
 #     and hold_bucket fields.
 #     Repeated blocker tokens remain ordered; a blocker resolves only when its
-#     structured record is Done, and missing ids stay open.
+#     structured record is Done, or when it has no record and done-archive.md
+#     beside the backlog has it as a closed row. Missing ids stay open.
 #     There is no separate decision type: any captain-held task is the same
 #     primitive, whatever kind its row carries.
 #     hold_bucket is the single classification for every captain hold, decided
@@ -417,6 +418,10 @@ first_pr_url_in_file() {  # <file>
   grep -Eo 'https?://[^[:space:])"]+/pull/[0-9]+' "$1" 2>/dev/null | head -1
 }
 
+archived_done_ids() {
+  [ ! -f "$1" ] || sed -n 's/^[-*][[:space:]]\{1,\}\[[xX]\][[:space:]]\{1,\}\([^[:space:]]\{1,\}\)[[:space:]].*$/\1/p' "$1"
+}
+
 # Isolate this read-only projection from the fleet collector's shell state.
 backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
   local backlog=${1:-$BACKLOG}
@@ -428,6 +433,7 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
   set -o pipefail
   # shellcheck disable=SC2094
   jq -Rn --arg path "$backlog" --arg today "$SNAPSHOT_TODAY" --arg now "$SNAPSHOT_NOW" \
+    --rawfile archived_ids <(archived_done_ids "${backlog%/*}/done-archive.md") \
     --argjson age_days "$FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS" '
     def trim: gsub("^[[:space:]]+|[[:space:]]+$"; "");
     def timestamp_epoch($d):
@@ -581,7 +587,8 @@ backlog_json() (  # [<backlog-path>] - defaults to this home's $BACKLOG
         else . end)
     | .records as $records
     | (reduce ($records[] | select(.structured)) as $record ({};
-         .[$record.id] = ((.[$record.id] // true) and ($record.state == "done")))) as $resolved_ids
+         .[$record.id] = ((if has($record.id) then .[$record.id] else true end) and ($record.state == "done")))) as $live_ids
+    | ((reduce ($archived_ids | split("\n")[] | select(. != "")) as $id ({}; .[$id] = true)) + $live_ids) as $resolved_ids
     | .records |= map(
         if .structured then
           . as $record

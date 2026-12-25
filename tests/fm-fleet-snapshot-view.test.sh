@@ -470,6 +470,28 @@ EOF
   pass "backlog normalization preserves strict roles and resolves every blocker compatibly"
 }
 
+test_a_closed_blocker_in_the_archive_is_resolved() {
+  local home fakebin out
+  home=$(make_home archived-blockers)
+  printf '%s\n' '## Queued' \
+    '- [ ] reopened - Security review (repo: alpha) (kind: ship)' \
+    '- [ ] next - Next step blocked-by: worker blocked-by: reopened blocked-by: open-row blocked-by: worke (repo: alpha) (kind: ship)' \
+    > "$home/data/backlog.md"
+  printf '%s\n' '## Archived 2026-09-01' \
+    '- [x] worker - Real worker (repo: alpha) (kind: ship) (done 2026-07-22)' \
+    '  - [x] worke - a line of the body' \
+    '- [x] reopened - Security review (repo: alpha) (kind: ship) (done 2026-07-22)' \
+    '- [ ] open-row - A row that is not closed (repo: alpha) (kind: ship)' \
+    > "$home/data/done-archive.md"
+  fakebin=$(make_fakebin "$home")
+  out=$(PATH="$fakebin:$PATH" FM_HOME="$home" "$SNAPSHOT" --json)
+  printf '%s' "$out" | jq -e '
+    (.backlog.records[] | select(.id == "next") | .unresolved_blocker_ids) == ["reopened", "open-row", "worke"]
+      and ([.backlog.records[].id] == ["reopened", "next"])
+  ' >/dev/null || fail "the archive did not resolve exactly the closed blocker: $out"
+  pass "a closed blocker in the archive is resolved, and a live row of the same task wins"
+}
+
 test_event_hints_follow_reconciled_current_state() {
   local home fakebin out hint_gen
   home=$(make_home event-hints)
@@ -1273,6 +1295,7 @@ fm_test_run \
   test_hold_buckets_are_total_and_text_blind \
   test_main_inventory_orphan_and_unstructured_disclosure \
   test_normalized_roles_and_plural_blocker_readiness \
+  test_a_closed_blocker_in_the_archive_is_resolved \
   test_event_hints_follow_reconciled_current_state \
   test_open_decision_survives_later_unrelated_event \
   test_secondmate_open_decision_survives_live_endpoint \

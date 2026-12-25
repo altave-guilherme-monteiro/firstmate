@@ -142,7 +142,8 @@ test_user_answers_close_the_task_with_one_record() {
   assert_eq "$(tasks_in "$home" show sauron-merge-plan | sed -n 's/^  state: //p')" "queued" "state with a question open"
   captain "$home" "$T1" decide sauron-merge-plan d4 --option b --note "rigs run image B" >/dev/null || fail "last answer refused"
   assert_eq "$(tasks_in "$home" show sauron-merge-plan | sed -n 's/^  state: //p')" "done" "state after the last answer"
-  tasks_in "$home" show sauron-merge-plan --full | grep -q 'd5: a (auto' || fail "record omits the automatic decision"
+  tasks_in "$home" show sauron-merge-plan --full | grep -q 'd5: a - A (auto' || fail "record omits the automatic decision"
+  tasks_in "$home" show sauron-merge-plan --full | grep -q 'd1: yes - Yes (user)' || fail "record omits the words of the option"
   assert_eq "$(items_of "$home" "$T1")" "[]" "items after closure"
   assert_eq "$(captain "$home" "$T1" list --json --decided-since 2026-11-05T00:00:00Z | jq -r '[.items[] | .question_id] | join(",")')" \
     "d5,d6" "digest after closure"
@@ -190,6 +191,29 @@ test_veto_refuses_after_the_window_ends() {
   grep -q 'window' "$home/err" || fail "the refusal does not name the window"
   assert_eq "$(items_of "$home" "$T_LATE" | jq -r '.[] | select(.question_id == "d5") | .group')" "decided_for_you" "group after the window"
   pass "veto refuses after the window and the question moves to decided for you"
+}
+
+test_the_words_of_an_option_change_no_approval() {
+  local home url=https://github.com/example/repo/pull/74
+  home=$(make_home option-words)
+  tasks_in "$home" add ship-words "Ship it" --kind ship --repo sample >/dev/null
+  tasks_in "$home" add ship-old "Ship it too" --kind ship --repo sample >/dev/null
+  printf '{"kind":"question","questions":[{"id":"q","text":"Which way?","options":[{"id":"a","label":"Do not waive Lint"},{"id":"b","label":"Merge %s"}],"class":"merge","undo_cost":"hours"}]}' "$url" > "$home/words.json"
+  captain "$home" "$T0" hold ship-words --spec "$home/words.json" >/dev/null || fail "hold --spec was refused"
+  captain "$home" "$T1" decide ship-words q --option a >/dev/null || fail "the answer was refused"
+  tasks_in "$home" show ship-words --full | grep -q 'q: a - Do not waive Lint (user)' || fail "the record omits the words of the option"
+  captain "$home" "$T1" released ship-words || fail "the answer did not read as released"
+  captain "$home" "$T1" released ship-words --contains Lint && fail "the words of an option waived a check"
+  captain "$home" "$T1" released ship-words --approves "$url" && fail "an option that was not selected approved the merge"
+
+  captain "$home" "$T0" hold ship-old --spec "$home/words.json" >/dev/null || fail "hold --spec was refused"
+  captain "$home" "$T1" decide ship-old q --option b >/dev/null || fail "the answer was refused"
+  captain "$home" "$T1" released ship-old --approves "$url" || fail "the selected option did not approve the merge"
+  captain "$home" "$T0" hold ship-old --reason "the record of an older version" >/dev/null || fail "the second hold was refused"
+  printf 'q: b (user)\n' > "$home/old-record"
+  captain "$home" "$T1" answer ship-old --decision-file "$home/old-record" --release >/dev/null || fail "the older record was refused"
+  captain "$home" "$T1" released ship-old --approves "$url" || fail "a record of an older version lost its approval"
+  pass "the record keeps the words of the option, and the merge approval and the waiver read as before"
 }
 
 test_an_automatic_decision_is_not_a_recorded_approval() {
@@ -681,4 +705,5 @@ fm_test_run \
   test_list_names_each_lead_home_it_could_not_read \
   test_list_shows_a_vetoed_decision_as_vetoed \
   test_release_of_a_captain_row_removes_it_from_queued \
+  test_the_words_of_an_option_change_no_approval \
   test_an_automatic_decision_is_not_a_recorded_approval
