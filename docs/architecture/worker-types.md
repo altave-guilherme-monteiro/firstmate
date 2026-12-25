@@ -860,7 +860,7 @@ flowchart LR
 - PR 31 is not necessary for a task. Only the report about its missing section needs it.
 - T7 puts its test copy outside the temporary folder of Claude Code, because no `CLAUDE.md` loads there.
 - When K5 merges, its end command replaces the end entry in the settings file. When K7 merges, it supplies the type.
-- D7 uses `required: true`, and D8 uses the check before the terminal.
+- D8 uses the check before the terminal.
 - D10 adds no hook name, because [`proof-check`](proof-check.md#connection-with-the-other-mechanisms) is a part of `contract-check`.
 - D11 reads `worker_type=` from the record.
 
