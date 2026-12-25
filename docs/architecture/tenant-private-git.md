@@ -1,8 +1,8 @@
 # A private Git record for a session in the tenant limit
 
 Item: `fm-tenant-smallest-set`.
-Status: the private record is built.
-[The smallest set](#the-smallest-set) is a design, and the code refuses each start in the limit until the set is built and has passed its review.
+Status: the private record and steps 1 to 6 of [the smallest set](#the-smallest-set) are built.
+The code refuses each start in the limit until the set has passed its review and the [conditions](#conditions-before-the-limit-opens) are met.
 [Tenant separation](tenant-separation.md) owns the tenant limit and its open routes.
 
 ## The two limits
@@ -99,8 +99,7 @@ The report comes from inside the limit, so a false report can lose only the work
 
 ## The smallest set
 
-This section is a design.
-It is not built.
+Steps 1 to 6 of the [build steps](#build-steps) are built, and step 7 is not.
 
 A session reads and changes its copy, builds, tests, commits, branches, rebases, uses the stash, runs `gc`, and pushes.
 
@@ -142,11 +141,16 @@ No script does this during a session.
 The launcher holds a lock in `state/tenant-git/<id>/` while the session runs.
 Each cleanup and each stopped start takes this lock, or it changes nothing.
 A closed terminal is not proof that the session ended.
-The marks "examined" and "removal started" are in the same folder.
+The first process in the limit keeps the empty lock file open, so the lock stays while a session process lives, also after a killed launcher.
+The mark "removal started" is in the same folder.
 
 ### One function
 
 `fm_tenant_git` is the only way to run Git on a copy of a limited task.
+A script that calls `fm_tenant_guard_home` gets a `git` function that finds the folder of each call.
+A call on a copy of a limited task goes to `fm_tenant_git`, and each other call does not change.
+The programs that the script starts with `bash` get the same function.
+A program that starts Git without a shell gets only the protection of the stub.
 It takes the shared record from the task record, never from the copy, and it refuses each call that is not in this table.
 
 | Kind | Commands | Where |
@@ -154,10 +158,12 @@ It takes the shared record from the task record, never from the copy, and it ref
 | Record only | `rev-parse`, `symbolic-ref`, `show-ref`, `for-each-ref`, `log`, `rev-list`, `merge-base`, `merge-tree`, `ls-tree`, `cat-file`, `read-tree` without `-u`, `update-ref`, `ls-files`, `config --get`, `remote get-url`, `worktree list`, `branch`, `stash list`, `fetch`, `push`, `ls-remote` | Outside, from an empty folder that no session writes, without `--work-tree`, with `--no-textconv --no-ext-diff` and `--no-recurse-submodules` where they apply |
 | Reads the files | `status`, `diff` | In the limit, all read-only, with `--ignore-submodules=dirty` |
 
+A `diff` between two commits reads no file of the copy, so it runs on the shared record.
 No call outside writes a file of the copy.
 The function clears each `GIT_*` variable, sets `GIT_TERMINAL_PROMPT=0`, checks the stub, and limits the time and the output of each call.
 A failed call means "cannot be examined", never "clean", "no run", or "passed".
-The validation state outside is "not available" for a tenant task, and `gh` gets the repository and starts outside the copy.
+The validation state outside is "not available" for a tenant task: the spend record gives this reason, and the progress marks show nothing.
+`gh` starts in the project clone, not in the copy.
 
 ### A call in a nested repository
 
@@ -181,8 +187,8 @@ Each tenant needs its own disk space.
 
 1. Stop the session and take the lock.
 2. Collect.
-3. Examine, and set "examined".
-4. Set "removal started". Remove all files of the copy except the stub.
+3. Examine.
+4. Collect again below the lock, and set "removal started". Remove all files of the copy except the stub.
 5. Put the real `.git` file back.
 6. Return the slot with `treehouse return --force`, and remove `state/tenant-git/<id>/`.
 
@@ -216,17 +222,21 @@ It includes the two `status` calls of cleanup.
 | --- | --- |
 | Copy of a limited task | The stub and the function |
 | Project clone, for a limited task | The session mounts no part of the shared Git folder; a test proves it |
-| Each other call with a config that a worker can write | `core.fsmonitor=false`, `core.hooksPath=/dev/null`, no external diff or textconv, `--ignore-submodules=dirty`, and an empty value for each filter of the repository config; or a test that proves the call harmless |
+| Context store of the tenant | In the limit, `.git` is a mount of its own, and its `config` and `hooks` are read-only; `bin/fm-context.sh` uses only this config and does not look into nested repositories; a test proves it |
 
-The last row is not proved.
+A start is refused when a `write=` folder is a repository without its own `.git` folder, `config` file, and `hooks` folder, or with a `commondir` file.
+A session changes no Git setting of its store.
+No script outside starts Git in the other folders that a session writes: the task folder, the scratch folder, the inbox, and the account folder.
+
+A person or an agent that runs Git directly in a context store does not have the protection of `bin/fm-context.sh`.
+A session can add a `commondir` file or a nested repository there, and such a call can then run its config.
 A call that runs in the session of the worker needs no change.
 
 ## Build steps
 
 The refusal of each start stays until step 7.
-The guard and the audit that are built now stay until the end of step 5.
 Changes of `bin/fm-spawn.sh` merge one at a time.
-`bin/fm-lead-residue-lib.sh` is not in step 2: it reads only a lead home and its project clones, never a copy of a limited task, so its calls belong to step 6.
+`bin/fm-lead-residue-lib.sh` does not change: it reads only a lead home and its project clones, and no limited session writes them.
 
 | Step | Content | Files in `bin/` |
 | --- | --- | --- |
@@ -234,8 +244,8 @@ Changes of `bin/fm-spawn.sh` merge one at a time.
 | 2 | Each reader uses it, with a test with a stubbed copy; `safe.bareRepository` | `fm-teardown.sh`, `fm-review-diff.sh`, `fm-review-check.sh`, `fm-control.sh`, `fm-crew-state.sh`, `fm-contract-check.sh`, `fm-park.sh`, `fm-promote.sh`, `fm-pr-check.sh`, `fm-pr-lib.sh`, `fm-pr-health.sh`, `fm-pipeline-spend.sh`, `fm-pipeline-trace.sh`, `fm-nm-run-lib.sh`, `fm-dod-lib.sh`, `fm-wake-lib.sh`, `fm-message.sh`, `fm-early-stop.sh`, `fm-bearings-snapshot.sh`, `fm-spawn.sh` |
 | 3 | One pool for each tenant, with its stub | `fm-wake-lib.sh`, `fm-tenant-limit.py`, `fm-spawn.sh` |
 | 4 | The refusals at the start | `fm-tenant-limit.py` |
-| 5 | In one change: stub, check, lock, cleanup, stopped starts. Then remove the guard and the audit | `fm-tenant-limit.py`, `fm-tenant-lib.sh`, `fm-teardown.sh`, `fm-spawn.sh`; removes `fm-tenant-safe.gitconfig`, `fm-tenant-git-audit.*` |
-| 6 | The other calls of the supervisor | Each other script with such a call |
+| 5 | In one change: stub, check, lock, cleanup, stopped starts. The guard and the audit are removed | `fm-tenant-limit.py`, `fm-tenant-lib.sh`, `fm-teardown.sh`, `fm-spawn.sh` |
+| 6 | The other calls of the supervisor | `fm-tenant-limit.py`, `fm-context.sh`, `fm-context-claims.py` |
 | 7 | Remove the refusal of each start | `fm-tenant-limit.py` |
 
 ## Conditions before the limit opens
