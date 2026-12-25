@@ -399,7 +399,7 @@ With `config/item-rule` in a home, each ship and scout start needs an item.
 Without the file, company work still needs a card or a written reason.
 [`item-rule.md`](item-rule.md) owns the rule and the time of the change.
 
-## Placement - Planned
+## Placement - Partial
 
 The Orchestrator, the Scrum Masters, the leads, and the context store stay together on one machine.
 Workers can run on each permitted machine.
@@ -414,8 +414,10 @@ flowchart TD
 
 The machine that the user uses now is always the last choice.
 The user tells the Orchestrator which machine that is.
-A private file gives the machines and the order for each place.
-This table is an example:
+A private file gives the machines, their tenants, and one order of preference.
+The machine in use moves to the end of this order, so each place gets its own order.
+[`../configuration.md`](../configuration.md#machines-configmachines) owns the file.
+With the preference home desktop, second notebook, and work laptop, the result is:
 
 | Machine in use | Order |
 |---|---|
@@ -425,7 +427,8 @@ This table is an example:
 | Phone only | Home desktop, second notebook, work laptop |
 
 A home can give one machine a fixed last place, for example to protect a work laptop.
-A lead can request one machine, with a reason in the contract.
+A lead can request one machine, with a reason in the record of the choice.
+`bin/fm-place.sh` makes the choice and writes the record, but it starts nothing.
 A permitted machine can have all tools that the work needs, and this includes containers.
 The limit on local work protects the machine in use, and it is not a limit on all machines.
 
@@ -496,7 +499,7 @@ Credentials do not move.
 The user logs in on each machine.
 Only one copy of the permanent agents can run at one time.
 [`../remote-secondmates.md`](../remote-secondmates.md) owns the current support for a full lead home on a remote machine.
-The current code cannot put one worker on another machine.
+The current code can choose another machine, but only the lead of that machine can start the worker there.
 
 The permanent agents can run on an always-on machine while the user talks to them from another machine.
 This is the second step, after one week of workers on that machine.
