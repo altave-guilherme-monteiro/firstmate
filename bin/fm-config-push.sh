@@ -180,6 +180,10 @@ while IFS='|' read -r id home _window meta; do
     fm_lock_release "$remote_lock" || true
     continue
   fi
+  if refusal=$(fm_secondmate_home_path_refusal "$STATE" "$id"); then
+    printf 'secondmate %s: skipped - %s\n' "$id" "$refusal"
+    continue
+  fi
   if ! validate_secondmate_home "$id" "$home"; then
     printf 'secondmate %s (%s): skipped - unsafe home: %s\n' "$id" "$home" "$VALIDATION_ERROR"
     continue

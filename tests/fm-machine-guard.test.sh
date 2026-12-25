@@ -195,6 +195,64 @@ test_the_monitor_repeats_the_measurement() {
   pass "the monitor writes memory, load, and disk with a time stamp at each interval"
 }
 
+has_uptime_lines() {
+  [ "$(cat "$1"/home/state/uptime/*.tsv 2>/dev/null | grep -c "$2")" -ge "$3" ]
+}
+
+test_the_monitor_writes_the_uptime_signal() {
+  local m pid
+  m=$(make_machine uptime)
+  configure "$m" '# defaults'
+  PATH="$m/fakebin:$PATH" FM_HOME="$m/home" FM_PROC_ROOT_OVERRIDE="$m/proc" \
+    FM_MACHINE_SAMPLE_INTERVAL=1 "$CAPACITY" --monitor >/dev/null 2>&1 &
+  pid=$!
+  wait_until sample_has_memory "$m" 16384 || fail "the monitor wrote no measurement"
+  sleep 1
+  assert_absent "$m/home/state/uptime" "the monitor wrote a signal without config/uptime"
+  : > "$m/home/config/uptime"
+  wait_until has_uptime_lines "$m" orchestrator 1 || fail "the monitor wrote no signal of the Orchestrator"
+  wait_until has_uptime_lines "$m" machine 1 || fail "the monitor wrote no machine line"
+  sleep 2
+  ! has_uptime_lines "$m" orchestrator 2 || fail "only each sixth measurement gives a line"
+  kill "$pid"
+  pass "the monitor writes the uptime signal at each sixth measurement"
+}
+
+monitor_continues_after() {
+  local ending=$1 m socket shell_pid monitor
+  m=$(make_machine "terminal-$ending")
+  configure "$m" '# defaults'
+  : > "$m/home/config/uptime"
+  socket="$m/tmux.sock"
+  PATH="$m/fakebin:$PATH" FM_HOME="$m/home" FM_PROC_ROOT_OVERRIDE="$m/proc" FM_MACHINE_SAMPLE_INTERVAL=1 \
+    tmux -S "$socket" -f /dev/null new-session -d -s lab "'$CAPACITY' --machine-gate; sleep 60" \
+    || fail "the laboratory terminal did not start"
+  shell_pid=$(tmux -S "$socket" list-panes -t lab -F '#{pane_pid}')
+  if ! wait_until has_uptime_lines "$m" orchestrator 1; then
+    tmux -S "$socket" kill-server
+    fail "the monitor wrote no signal"
+  fi
+  monitor=$(cat "$m/home/state/.machine-monitor")
+  if [ "$ending" = close ]; then tmux -S "$socket" kill-session -t lab; else kill -KILL "$shell_pid"; fi
+  wait_until process_gone "$shell_pid" || fail "the session process did not end"
+  tmux -S "$socket" kill-server 2>/dev/null || true
+  wait_until has_uptime_lines "$m" orchestrator 2 || fail "the monitor stopped with its terminal"
+  [ "$(cat "$m/home/state/.machine-monitor")" = "$monitor" ] || fail "a different monitor wrote the signal"
+  kill "$monitor"
+}
+
+test_the_monitor_continues_after_a_closed_terminal() {
+  command -v tmux >/dev/null 2>&1 || { pass "skip: no tmux for a real terminal"; return 0; }
+  monitor_continues_after close
+  pass "the monitor continues after its terminal closes"
+}
+
+test_the_monitor_continues_after_a_killed_session() {
+  command -v tmux >/dev/null 2>&1 || { pass "skip: no tmux for a real terminal"; return 0; }
+  monitor_continues_after kill
+  pass "the monitor continues after its session process is killed"
+}
+
 hook() {
   local dir=$1 command=$2
   jq -cn --arg c "$command" '{tool_name: "Bash", tool_input: {command: $c}}' | "$GUARD" "$dir/home/config" 2>&1
@@ -321,6 +379,9 @@ fm_test_run \
   test_settings_are_opt_in_and_validated \
   test_a_lead_home_reads_the_setting_of_its_machine \
   test_the_monitor_repeats_the_measurement \
+  test_the_monitor_writes_the_uptime_signal \
+  test_the_monitor_continues_after_a_closed_terminal \
+  test_the_monitor_continues_after_a_killed_session \
   test_resource_guard_refuses_heavy_work_on_the_protected_machine \
   test_spawn_refuses_at_the_warning_level_and_installs_the_hook \
   test_spawn_marks_the_agent_command_with_an_early_stop_line

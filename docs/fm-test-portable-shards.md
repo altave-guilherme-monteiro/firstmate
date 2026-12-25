@@ -98,7 +98,10 @@ Its `--list-files` interface exposes partition membership; `tests/fm-lint.test.s
 The workflow uploads each partition's quiet telemetry plus its per-root lifecycle sidecar to distinguish analysis cost, memory use, and host contention.
 
 The packing target is a complete green run under fifteen minutes including start delay.
-One indivisible serial suite (`tests/fm-remote-secondmate-lifecycle-e2e.test.sh`) currently measures above that target on its own; it occupies a singleton shard rather than raising the job timeout. It is one sequential fixture lifecycle, not independently invocable cases, so splitting it would re-run provision/seed/launch per file and change how the lifecycle is asserted.
+The pause rechecks run as two scripts over the case bodies in `tests/fm-watch-triage-pause.test.sh`: that script runs the first part, and `tests/fm-watch-triage-pause-recheck.test.sh` runs the second.
+Their hints are estimates from the case times of one green run, until a refresh measures them.
+The remote secondmate lifecycle runs as three scripts, `provision`, `control`, and `rex`, over one body in `tests/remote-secondmate-lifecycle-cases.sh`; each script seeds and launches its own remote route, so the cost of that setup repeats three times.
+The hints of those three scripts are estimates from the case times of one green run, until a refresh measures them.
 Job timeouts remain hang tripwires under the policy in [Timeouts](#timeouts) below; they are not the desired healthy duration.
 The layout uses nineteen serial jobs, two parallel jobs with `--jobs 2`, four lint partitions, Herdr, herdr-core, plus short checks and macOS.
 The workflow retains per-PR supersession and keeps only the newest of close main pushes' runs, without changing the compliance workflow's event semantics.

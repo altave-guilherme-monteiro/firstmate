@@ -3,7 +3,9 @@
 # Parse the durable parent binding written into a seeded secondmate home.
 #
 # The fm-secondmate-parent.v1 record contains exactly one schema and route.
-# A local route contains exactly one absolute parent_home and no parent_host.
+# A local route contains exactly one parent_home and no parent_host.
+# That parent_home is relative to the secondmate home, or absolute when the code
+# of that home reads only absolute paths; the parser always returns it absolute.
 # A remote route contains no parent_home; current provisioning includes its SSH
 # alias as diagnostic-only parent_host, while legacy-compatible manifests may
 # omit that field.
@@ -12,6 +14,21 @@
 # route or schema, a NUL-bearing record, and a symlinked record fail closed.
 # Writers publish this record before .fm-secondmate-home so that the identity
 # marker remains the seed-completion point.
+
+fm_secondmate_parent_absolute() {
+  CDPATH='' cd -P -- "$1/$2" 2>/dev/null && pwd -P || printf '%s/%s\n' "$1" "$2"
+}
+
+fm_secondmate_parent_relative() {
+  local from=$1 to=$2 up='' down
+  while [ "$to" != "$from" ] && [ "${to#"${from%/}/"}" = "$to" ]; do
+    from=${from%/*}
+    from=${from:-/}
+    up="$up../"
+  done
+  down=${to#"$from"}
+  printf '%s%s\n' "$up" "${down#/}"
+}
 
 fm_secondmate_parent_record_parse() {
   local file=$1 line schema='' route='' parent_home='' parent_host=''
@@ -56,7 +73,11 @@ fm_secondmate_parent_record_parse() {
     local)
       [ "$parent_home_count" -eq 1 ] || return 1
       [ "$parent_host_count" -eq 0 ] || return 1
-      case "$parent_home" in /*) ;; *) return 1 ;; esac
+      case "$parent_home" in
+        '') return 1 ;;
+        /*) ;;
+        *) parent_home=$(fm_secondmate_parent_absolute "${file%/*}" "$parent_home") ;;
+      esac
       FM_SECONDMATE_PARENT_HOME=$parent_home
       ;;
     remote)

@@ -32,7 +32,9 @@
 #                      with permanent_memory in the root home, the lock holder
 #                      moves into fm-permanent.slice before any other work, so
 #                      less of its memory stays counted in the old group.
-#                      bin/fm-resource-limits-lib.sh owns the move.
+#                      bin/fm-resource-limits-lib.sh owns the move. Then
+#                      bin/fm-home-paths.sh corrects the recorded paths of a
+#                      home that was copied or moved, before any step uses them.
 #   1b. home role    - the resolved firstmate-repository role line
 #                      (bin/fm-role.sh report), purely local, no network.
 #   2. bootstrap      - home-local stale Herdr projection cleanup runs only
@@ -140,8 +142,8 @@
 # and all of which are safe to compute without verified lock ownership.
 # It deliberately skips the network-only GitHub-auth probe because a read-only
 # session has no dispatch, spawn, steer, or merge action for that verdict to gate.
-# Only projection cleanup, the six bootstrap mutating sweeps, and wake-queue
-# presentation are skipped.
+# Only the correction of recorded paths, projection cleanup, the six bootstrap
+# mutating sweeps, and wake-queue presentation are skipped.
 # The context and fleet-state digests
 # below are always read-only, so they run unconditionally in both modes.
 #
@@ -215,7 +217,8 @@
 #
 #   --reemit  This process ALREADY took the helm at its own startup and has
 #             only lost its context (a /clear or a compaction). Skip the
-#             mutating sweeps that startup already reconciled - the stale Herdr
+#             mutating sweeps that startup already reconciled - the correction
+#             of recorded paths, the stale Herdr
 #             projection cleanup and bootstrap's six mutating sweeps (fleet
 #             sync, same-home backlog reconciliation, secondmate convergence and
 #             liveness, pending remote handoff retry, X-mode
@@ -753,6 +756,13 @@ if [ "$LOCK_RC" -ne 0 ]; then
   }
 fi
 [ "$READ_ONLY" -ne 0 ] || protect_session_process
+if [ "$READ_ONLY" -eq 0 ] && [ "$REEMIT" -eq 0 ]; then
+  HOME_PATHS_OUT=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-home-paths.sh" 2>&1) || true
+  if [ -n "$HOME_PATHS_OUT" ]; then
+    subsection "HOME PATHS"
+    printf '%s\n' "$HOME_PATHS_OUT"
+  fi
+fi
 REBUILDING_SESSION_PID=$(fm_harness_ancestry_pid 2>/dev/null || true)
 print_agents_refresh_if_required "$REBUILDING_SESSION_PID"
 

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+[ -z "${FM_FAKE_REMOTE_REPLY:-}" ] || printf '%s\n' "$FM_FAKE_REMOTE_REPLY"
+exit "${FM_FAKE_REMOTE_RC:-0}"

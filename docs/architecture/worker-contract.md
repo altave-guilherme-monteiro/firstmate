@@ -696,6 +696,9 @@ flowchart TD
 - An internal error of the check permits the end and opens the same blocker.
 - When the check cannot write the blocker line, a later end tries again.
 - When the contract is not readable, the message script accepts a `blocked` message, and it refuses each other type.
+- The start records `contract=1` in the task record.
+  When `contract.json` is then gone, the check refuses the end with the same count, and teardown refuses without `--force`.
+  In a lead home, teardown tells the parent of a `done` without a valid result, and it keeps the records until that line is written.
 - A hook that reaches its time limit gives [no decision](https://code.claude.com/docs/en/hooks#timeouts), so the end is permitted.
   The hook has a limit of 30 seconds, and the lead still sees the worker as stopped.
 
@@ -714,7 +717,9 @@ A task with a contract therefore has one end command, `bin/fm-worker-stop.sh`:
 flowchart TD
   H([Turn is complete]) --> C[contract-check gives<br/>the type of the stop]
   C -->|result| S[skill-gate examines<br/>the last review]
-  C -->|question, blocker, or wait| P
+  C -->|question, blocker, or wait| D{Is a done open?}
+  D -->|no| P
+  D -->|yes| S
   C -->|refused| R
   S -->|passes| P([Record idle, wake the lead, permit])
   S -->|refused| R([Record busy, one text, refuse])
@@ -722,7 +727,7 @@ flowchart TD
 
 | Check | When it runs | Rule with `contract-check` |
 |---|---|---|
-| `skill-gate` (D5) | Before the first edit, and at the end | Its end part runs only for a result. A worker with a question must not need a review first. |
+| `skill-gate` (D5) | Before the first edit, and at the end | Its end part runs for a result, and for each other end while a `done` line is open. A worker with a question and no open `done` must not need a review first. A `done` is open until the review passes, a `failed` line follows it, or the worker writes `working [key=done-withdrawn]: <why>`. |
 | `commit-check` (D12) | Before a commit | It does not run at the end. `head` and the clean copy prove that the last work is in a commit. |
 | `proof-check` (D10) | At the end of a reviewer | It is a part of `contract-check`, for a proof of a contract with `examines`. It is active. |
 

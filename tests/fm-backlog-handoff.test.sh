@@ -56,8 +56,27 @@ doorbell_count() { # <backend-log>
   grep -cF 'Firstmate instruction waiting:' "$1" 2>/dev/null || true
 }
 
-# A live local receiver gets the routed-work instruction through its durable
-# inbox record while the endpoint receives only the constant doorbell.
+test_handoff_is_refused_after_a_refused_path_step() {
+  local home="$TMP_ROOT/path-main" sub="$TMP_ROOT/path-sub" out rc=0 before
+  setup_homes "$home" "$sub"
+  mkdir -p "$sub/state" "$sub/data"
+  printf '## Queued\n- [ ] path-item - work for the lead (repo: alpha)\n\n## Done\n' > "$home/data/backlog.md"
+  printf '## Queued\n\n## Done\n' > "$sub/data/backlog.md"
+  printf '%s\n' "$TMP_ROOT/path-old" > "$home/state/.home-path"
+  before=$(cat "$home/data/backlog.md"; cd "$sub" && find . -type f -exec cksum {} + | sort)
+
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-backlog-handoff.sh" design path-item 2>&1) || rc=$?
+  assert_equals 1 "$rc" "the handoff was not refused: $out"
+  assert_contains "$out" "error: no work was given to secondmate design: the home path changed" "the refusal has no clear text"
+  assert_equals "$before" "$(cat "$home/data/backlog.md"; cd "$sub" && find . -type f -exec cksum {} + | sort)" "a backlog or the lead home changed"
+
+  (cd "$home" && pwd -P) > "$home/state/.home-path"
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$ROOT" "$ROOT/bin/fm-backlog-handoff.sh" design path-item 2>&1) ||
+    fail "a handoff with a correct path was refused: $out"
+  assert_grep path-item "$sub/data/backlog.md" "the lead did not get the item"
+  pass "a handoff is refused after a refused path step, and no backlog changes"
+}
+
 test_handoff_wakes_live_local_receiver() {
   local home="$TMP_ROOT/live-wake-main" sub="$TMP_ROOT/live-wake-sub" fakebin out wake_count
   setup_homes "$home" "$sub"
@@ -1391,6 +1410,7 @@ test_noncanonical_indented_continuations_refuse_without_changes
 test_indented_heading_is_not_section_boundary
 test_registry_home_with_pre_home_parentheses
 test_registry_home_missing_field_fails_cleanly
+test_handoff_is_refused_after_a_refused_path_step
 test_handoff_warns_when_a_moved_item_still_owes_a_public_reply
 test_handoff_is_silent_about_public_commitments_without_the_relay
 

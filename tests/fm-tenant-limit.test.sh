@@ -145,6 +145,25 @@ select_tenant() {
     --recorded "$4" --harness claude --backend "${5:-tmux}" --raw 0 --account "$CASE/personal/account" 2>&1
 }
 
+test_a_needed_program_outside_the_tool_lines_is_refused() {
+  local out rc id=tenant-needs ROOT=$ROOT
+  new_case needs
+  write_tenants
+  : > "$HOME_DIR/config/start-check"
+  mkdir -p "$CASE/outside"
+  cp "$ROOT/tests/fixtures/fm-start-check-program.sh" "$CASE/outside/fm-outside-tool"
+  chmod +x "$CASE/outside/fm-outside-tool"
+  ROOT=$(code_without_the_refusal)
+  fm_test_spawn_brief "$HOME_DIR" "$id"
+  printf '# Definition of done\nStart needs: fm-outside-tool\n' >> "$HOME_DIR/data/$id/brief.md"
+  out=$(PATH="$CASE/outside:$PATH" FM_FAKE_LAUNCH_LOG="$CASE/launch.log" FM_TEST_CLAUDE_CONFIG_DIR="$CASE/personal/account" \
+    fm_test_run_spawn "$HOME_DIR" "$WT" "$FAKEBIN" "$id" "$PROJ" --mode direct-PR --yolo off --tenant personal); rc=$?
+  expect_code 1 "$rc" "a needed program outside the limit must refuse the start: $out"
+  assert_contains "$out" "fm-outside-tool is on no tool= line" "the refusal names the program"
+  assert_absent "$HOME_DIR/state/$id.meta" "a refused start must not write a task record"
+  pass "a needed program that the tenant cannot run refuses the start"
+}
+
 check_task() {
   "$LIMIT" check --tenant personal --mode "$1" --copy "$2" 2>&1
 }
@@ -319,7 +338,7 @@ run_limited() {
   env -u TMUX FAKE_SECRET="$WORK_MARKER" SSH_AUTH_SOCK="$CASE/agent.sock" PATH="$FAKEBIN:$PATH" GIT_CONFIG_GLOBAL="$CASE/identity" \
     "$LIMIT" run --config "$HOME_DIR/config/tenants" --tenant personal --harness claude --kind ship --id limited \
     --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
-    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch-$LONG_NAME" --account "$CASE/personal/account" \
     "${@/#/--visible=}" -- "$command" < /dev/null 2>&1
 }
 
@@ -491,6 +510,103 @@ test_the_busy_event_goes_to_the_record() {
   pass "a busy event of the task gets to its record"
 }
 
+prepare_open_session() {
+  prepare_limited "$1"
+  cp "$ROOT/tests/fixtures/fm-open-bwrap.sh" "$FAKEBIN/bwrap"
+  chmod +x "$FAKEBIN/bwrap"
+  : > "$HOME_DIR/config/fleet-ledger"
+  ln -s "$(command -v bash)" "$CASE/claude"
+  ACCOUNT_DIR="$CASE/personal/account"
+  mkdir -p "$ACCOUNT_DIR/projects/-work"
+  : > "$ACCOUNT_DIR/projects/-work/one.jsonl"
+  GEN=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" limited) || fail "arm failed"
+}
+
+hook_call() {
+  printf "printf '{\"session_id\":\"s\",\\\\n \"transcript_path\":\"%%s\",\"prompt\":\"p\"}' '%s' | \"\$shim\" apply '%s' limited idle --gen '%s' --source claude-hook --event %s\n" \
+    "$2" "$HOME_DIR/state" "${3:-$GEN}" "$1"
+}
+
+run_open_session() {
+  {
+    printf "shim=\$(echo \"%s\"/tenant.*/busy-shim)\n" "$CASE/launch-$LONG_NAME"
+    cat
+    printf "mv \"%s/tenant-busy-events\" \"\${shim%%/*}/state/\"\n" "$HOME_DIR/state"
+  } > "$CASE/session.sh"
+  run_limited "'$CASE/claude' '$CASE/session.sh'"
+}
+
+listed_sessions() {
+  cat "$HOME_DIR/state/limited.sessions" 2>/dev/null || true
+}
+
+test_a_limited_session_gives_its_sessions() {
+  local out path list
+  prepare_open_session sessions
+  path="$ACCOUNT_DIR/projects/-work/one.jsonl"
+  out=$({ hook_call user-prompt-submit "$path"; hook_call session-end "$path"
+    hook_call session-end "$ACCOUNT_DIR/projects/-work/never.jsonl"; } | run_open_session) || fail "the session failed: $out"
+  list=$(listed_sessions)
+  assert_equals "$path" "${list#*$'\t'}" "one pair for one process: $out"
+  case "${list%%$'\t'*}" in ''|*[!0-9]*) fail "the process is not a checksum: $list" ;; esac
+  assert_contains "$(cat "$HOME_DIR"/state/limited.busy*)" session-end "the event should still get to the record"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the second session failed: $out"
+  assert_equals 2 "$(listed_sessions | cut -f1 | sort -u | wc -l | tr -d ' ')" "a second process is a new pair"
+  pass "a limited session gives the process and the path of its sessions"
+}
+
+test_a_session_path_outside_the_account_folder_is_refused() {
+  local out path outside
+  prepare_open_session refused-paths
+  path="$ACCOUNT_DIR/projects/-work/one.jsonl"
+  ln -s "$CASE/work/account" "$ACCOUNT_DIR/projects/-linked"
+  out=$({
+    for outside in "$CASE/work/account/projects/-w/a.jsonl" "$CASE/elsewhere/projects/-w/a.jsonl" \
+      "$ACCOUNT_DIR/projects/../a.jsonl" "$ACCOUNT_DIR/projects/-linked/a.jsonl" \
+      "$ACCOUNT_DIR/projects/-work/a.txt" "$ACCOUNT_DIR/a.jsonl" "projects/-w/a.jsonl"; do
+      hook_call user-prompt-submit "$outside"
+    done
+    hook_call user-prompt-submit "$ACCOUNT_DIR/projects/-work/stale.jsonl" gen-of-another-start
+    printf "printf 'apply %%s limited idle --gen %%s --source claude-hook --event user-prompt-submit\\\\tnot-a-process\\\\t%%s\\\\n' '%s' '%s' '%s' >> '%s'\n" \
+      "$HOME_DIR/state" "$GEN" "$path" "$HOME_DIR/state/tenant-busy-events"
+  } | run_open_session) || fail "the session failed: $out"
+  assert_equals '' "$(listed_sessions)" "no path outside the account folder is recorded: $out"
+  assert_contains "$out" "the session is not recorded" "the refusal should give its reason"
+  out=$(hook_call user-prompt-submit "$CASE/store-personal/projects/-w/a.jsonl" | run_open_session) || fail "the session failed: $out"
+  assert_equals '' "$(listed_sessions)" "another write= folder of the tenant is not the account folder: $out"
+  for _ in $(seq 1001); do printf '1\t%s\n' "$path"; done > "$HOME_DIR/state/limited.sessions"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_equals 1001 "$(wc -l < "$HOME_DIR/state/limited.sessions" | tr -d ' ')" "a list above the line limit does not grow: $out"
+  { printf '1%.0s' $(seq 262144); printf '\t%s\n' "$path"; } > "$HOME_DIR/state/limited.sessions"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_equals 1 "$(wc -l < "$HOME_DIR/state/limited.sessions" | tr -d ' ')" "a list above the byte limit does not grow: $out"
+  rm "$HOME_DIR/state/limited.sessions"
+  : > "$HOME_DIR/elsewhere"
+  ln -s "$HOME_DIR/elsewhere" "$HOME_DIR/state/limited.sessions"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_equals '' "$(cat "$HOME_DIR/elsewhere")" "a linked list is not written"
+  rm "$HOME_DIR/state/limited.sessions" "$HOME_DIR/config/fleet-ledger"
+  out=$(hook_call user-prompt-submit "$path" | run_open_session) || fail "the session failed: $out"
+  assert_absent "$HOME_DIR/state/limited.sessions" "no list while the record is off"
+  pass "a session path outside the account folder of the tenant is refused"
+}
+
+test_the_limit_gives_the_session_to_the_record() {
+  local out path list
+  prepare_limited live-session
+  : > "$HOME_DIR/config/fleet-ledger"
+  ln -s "$(command -v bash)" "$WT/claude"
+  path="$CASE/personal/account/projects/-work/one.jsonl"
+  GEN=$("$ROOT/bin/fm-busy-event.sh" arm "$HOME_DIR/state" limited) || fail "arm failed"
+  out=$(run_limited "$WT/claude -c 'mkdir -p ${path%/*} && : > $path
+    printf %s \"{\\\"transcript_path\\\":\\\"$path\\\"}\" |
+    $ROOT/bin/fm-busy-event.sh apply $HOME_DIR/state limited busy --gen $GEN --source claude-hook --event user-prompt-submit; :'")
+  list=$(listed_sessions)
+  assert_equals "$path" "${list#*$'\t'}" "the session in the limit should get to the record: $out"
+  case "${list%%$'\t'*}" in ''|*[!0-9]*) fail "the process is not a checksum: $list" ;; esac
+  pass "a session in the limit gives its process and path to the record"
+}
+
 test_the_limit_mounts_the_record_of_its_task_only() {
   local out arguments
   prepare_limited record
@@ -597,6 +713,14 @@ test_a_linked_guard_file_is_refused() {
   ln -s "$CASE/guard-target" "$HOME_DIR/config/machine-guard"
   assert_refused_in_session guard-file "$HOME_DIR/config/machine-guard"
   pass "a start with a linked machine-guard is refused"
+}
+
+test_the_start_gives_the_account_folder_to_the_limit() {
+  local wrapped
+  wrapped=$(CLAUDE_CONFIG_DIR=/personal/account bash -c 'shell_quote() { printf "%q" "$1"; }; . "$1/bin/fm-tenant-lib.sh"; shift; fm_tenant_wrap true "$@"' _ "$ROOT" \
+    config personal claude ship limited state data worktree code scratch launch)
+  assert_contains "$wrapped" "--account /personal/account -- " "the limit should know the account folder of the worker"
+  pass "a limited start gives the account folder of the worker to the limit"
 }
 
 test_a_dangling_start_link_is_refused() {
@@ -1460,6 +1584,243 @@ test_the_limit_shows_the_session_folder() {
   pass "the session folder is visible in the limit, and read-only"
 }
 
+prepare_writes() {
+  new_case "$1"
+  ACCOUNT_DIR="$CASE/account"
+  WRITE_DIR="$CASE/build"
+  mkdir -p "$ACCOUNT_DIR/skills" "$WRITE_DIR" "$CASE/scratch" "$CASE/launch" "$HOME_DIR/data/limited"
+  printf '{"kept":1}\n' > "$ACCOUNT_DIR/.claude.json"
+  printf 'brief\n' > "$HOME_DIR/data/limited/brief.md"
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$CASE/tmux.sock"
+}
+
+select_writes() {
+  PATH="$FAKEBIN:$PATH" "$LIMIT" select-writes --harness claude --backend tmux --raw 0 --mode direct-PR --copy read \
+    --account "$ACCOUNT_DIR" --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" \
+    --code "$ROOT" "$@" 2>&1
+}
+
+run_writes() {
+  local command=$1
+  shift
+  env TMUX="$CASE/tmux.sock,1,0" HC_SESSION=other SSH_AUTH_SOCK="$CASE/agent.sock" FM_BWRAP_ARGS="$CASE/bwrap.args" \
+    PATH="$FAKEBIN:$PATH" "$LIMIT" run-writes --harness claude --copy read --kind scout --id limited \
+    --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch" --account "$ACCOUNT_DIR" --write "$WRITE_DIR" "$@" \
+    -- "$command" < /dev/null 2>&1
+}
+
+assert_no_system_limit() {
+  local needle=$1 out
+  shift
+  out=$(select_writes "$@") && fail "the system limit must be refused: $needle"
+  assert_contains "$out" "system limit: " "the refusal should name the limit: $out"
+  assert_contains "$out" "$needle" "the refusal should give its reason"
+}
+
+test_the_system_limit_is_refused_where_it_cannot_work() {
+  local out
+  prepare_writes no-limit
+  out=$(select_writes --write "$WRITE_DIR") || fail "a start that can be limited was refused: $out"
+  assert_equals '' "$out" "a permitted start prints nothing"
+  assert_absent "$ACCOUNT_DIR/projects" "the check before the start changes nothing"
+  assert_no_system_limit "only with Claude Code" --harness codex
+  assert_no_system_limit "only with Claude Code" --raw 1
+  assert_no_system_limit "only with the tmux backend" --backend hc
+  assert_no_system_limit "no-mistakes" --mode no-mistakes
+  assert_no_system_limit "Git rule" --copy write
+  assert_no_system_limit "an account folder of its own" --account ''
+  assert_no_system_limit "an account folder of its own" --account "$HOME/.claude"
+  assert_no_system_limit "does not exist" --write "$CASE/absent"
+  assert_no_system_limit "overlaps" --write "$HOME_DIR"
+  assert_no_system_limit "overlaps" --write "$ACCOUNT_DIR/skills"
+  assert_no_system_limit "overlaps" --write "$ROOT/bin"
+  for opened in /run /tmp "$HOME" "$(dirname "$HOME")" /; do
+    assert_no_system_limit "systemLimit.write: " --write "$opened"
+  done
+  mkdir -p "$CASE/launch/inner"
+  for opened in "$WT" "$(git -C "$WT" rev-parse --path-format=absolute --git-dir)" "$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)" "$CASE/launch/inner"; do
+    out=$(run_writes true --write "$opened") && fail "a start with the writable folder $opened must be refused"
+    assert_contains "$out" "which the limit keeps closed" "the refusal of $opened should give its reason: $out"
+  done
+  assert_absent "$ACCOUNT_DIR/projects" "a refused start changes nothing"
+  ln -s "$CASE/build" "$ACCOUNT_DIR/session-env"
+  assert_no_system_limit "is a symbolic link"
+  rm "$ACCOUNT_DIR/session-env"
+  chmod u+s "$FAKEBIN/bwrap"
+  assert_no_system_limit "special rights"
+  chmod u-s "$FAKEBIN/bwrap"
+  ln -sf "$(type -P false)" "$FAKEBIN/bwrap"
+  assert_no_system_limit "cannot apply the limit"
+  pass "the system limit is refused before the start where it cannot work"
+}
+
+test_the_system_limit_gives_the_session_its_list() {
+  local out rc args
+  prepare_writes listed
+  cp "$ROOT/tests/fixtures/fm-open-bwrap.sh" "$FAKEBIN/bwrap"
+  printf 'working [at=1]: before\n' > "$HOME_DIR/state/limited.status"
+  out=$(run_writes "printf 'working [at=2]: inside\n' >> $HOME_DIR/state/limited.status
+    cat $HOME_DIR/state/limited.status
+    echo \"env=\${TMUX-none},\${HC_SESSION-none},\${SSH_AUTH_SOCK-none},\$XDG_CACHE_HOME,\$FM_TENANT_LIMITED\"
+    ln -s /etc/hostname $ACCOUNT_DIR/projects/escape
+    echo '{}' > $HOME_DIR/data/limited/contract.json
+    exit 7"); rc=$?
+  expect_code 7 "$rc" "the exit code should pass: $out"
+  assert_contains "$out" "working [at=1]: before" "the session reads its earlier status lines"
+  assert_contains "$out" "env=none,none,none,$CASE/scratch/cache/XDG_CACHE_HOME,system" "the environment of the session"
+  assert_equals 1 "$(grep -c 'at=1' "$HOME_DIR/state/limited.status")" "an earlier line is not copied twice"
+  assert_grep "working [at=2]: inside" "$HOME_DIR/state/limited.status" "the status line gets to the record"
+  assert_grep "blocked [key=system-limit]" "$HOME_DIR/state/limited.status" "a new link below projects/ is reported"
+  assert_grep "$ACCOUNT_DIR/projects/escape" "$HOME_DIR/state/limited.status" "the report names the link"
+  assert_grep "$HOME_DIR/data/limited/contract.json" "$HOME_DIR/state/limited.status" "a new contract file is reported"
+  args=$(tr '\n' ' ' < "$CASE/bwrap.args")
+  assert_contains "$args" "--unshare-user " "the session has its own user namespace"
+  assert_contains "$args" "--ro-bind / / " "all files are read-only"
+  assert_contains "$args" "--tmpfs /tmp --tmpfs /run " "the temporary folders are new"
+  assert_not_contains "$args" "--unshare-all" "the network stays"
+  assert_equals '{"kept":1}' "$(cat "$ACCOUNT_DIR/.claude.json")" "a present account file is not changed"
+  assert_equals '{}' "$(cat "$ACCOUNT_DIR/.credentials.json")" "an absent account file gets an empty place"
+  assert_present "$ACCOUNT_DIR/shell-snapshots" "an absent writable folder gets an empty place"
+  rm "$ACCOUNT_DIR/projects/escape"
+  : > "$HOME_DIR/state/limited.status"
+  out=$(run_writes true) || fail "a second start with the same account folder must pass: $out"
+  assert_no_grep "system-limit" "$HOME_DIR/state/limited.status" "no new link, so no report"
+  rm "$CASE/tmux.sock"
+  out=$(run_writes true) && fail "a start without the terminal socket must be refused"
+  assert_contains "$out" "terminal socket" "the refusal names the socket"
+  [ -z "$(find "$CASE/launch" -mindepth 1)" ] || fail "the private folder of a session stays"
+  pass "a limited session gets its list, and nothing else changes"
+}
+
+test_the_end_of_a_limited_session_ends_each_process() {
+  local out command started
+  prepare_writes ended
+  cp "$ROOT/tests/fixtures/fm-open-bwrap.sh" "$FAKEBIN/bwrap"
+  command="setsid sh -c 'sleep 4; ln -s /etc/hostname $ACCOUNT_DIR/projects/late' </dev/null >/dev/null 2>&1 &
+    setsid sleep 30 &
+    echo ended-first"
+  started=$SECONDS
+  out=$(run_writes "$command") || fail "the session should end normally: $out"
+  assert_contains "$out" ended-first "the session ran"
+  [ $((SECONDS - started)) -lt 15 ] || fail "a background process held the launcher for $((SECONDS - started)) seconds"
+  sleep 5
+  assert_absent "$ACCOUNT_DIR/projects/late" "a process of the session continued after its end"
+  started=$SECONDS
+  out=$(env TMUX="$CASE/tmux.sock,1,0" PATH="$FAKEBIN:$PATH" timeout 25 python3 -I -c \
+    'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))' \
+    "$LIMIT" run-writes --harness claude --copy read --kind scout --id limited \
+    --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch" --account "$ACCOUNT_DIR" \
+    -- "setsid sleep 30 & echo in-terminal" < /dev/null 2>&1) || fail "the session in a terminal should end: $out"
+  assert_contains "$out" in-terminal "the session in a terminal ran"
+  [ $((SECONDS - started)) -lt 15 ] || fail "a process that keeps the terminal held the launcher"
+  env TMUX="$CASE/tmux.sock,1,0" PATH="$FAKEBIN:$PATH" timeout 25 python3 -I -c 'import os, pty, sys
+child, master = pty.fork()
+if child == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+seen = b""
+while b"ready-to-close" not in seen:
+    seen += os.read(master, 4096)
+os.close(master)
+os.waitpid(child, 0)' \
+    "$LIMIT" run-writes --harness claude --copy read --kind scout --id limited \
+    --config "$HOME_DIR/config" --state "$HOME_DIR/state" --data "$HOME_DIR/data" --worktree "$WT" --code "$ROOT" \
+    --scratch "$CASE/scratch" --launch-dir "$CASE/launch" --account "$ACCOUNT_DIR" \
+    -- "ln -s /etc/hostname $ACCOUNT_DIR/projects/closed; echo ready-to-close; sleep 20" || fail "a closed terminal should end the session"
+  assert_grep "$ACCOUNT_DIR/projects/closed" "$HOME_DIR/state/limited.status" "a closed terminal keeps the report"
+  printf '%s\n' 'import os, sys, time' 'end = time.time() + 6' 'while time.time() < end:' '    if os.fork():' \
+    '        os._exit(0)' '    time.sleep(0.02)' 'open(sys.argv[1], "w").close()' > "$CASE/chain.py"
+  out=$(run_writes "setsid python3 $CASE/chain.py $CASE/chained </dev/null >/dev/null 2>&1 & sleep 1") \
+    || fail "a session with a chain of processes should end: $out"
+  sleep 8
+  assert_absent "$CASE/chained" "a chain of new processes continued after the end of the session"
+  pass "the end of a limited session ends each of its processes"
+}
+
+test_the_system_limit_holds_in_bwrap() {
+  local out script outside
+  prepare_writes bwrap-writes
+  rm "$FAKEBIN/bwrap" "$CASE/tmux.sock"
+  outside=$(mktemp -d "$HOME/fm-writes-test.XXXXXX")
+  FM_TEST_CLEANUP_DIRS+=("$outside")
+  python3 -c 'import socket, sys, time
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen()
+time.sleep(60)' "$outside/terminal.sock" &
+  local server=$!
+  while [ ! -S "$outside/terminal.sock" ]; do sleep 0.1; done
+  ln -s "$outside/terminal.sock" "$CASE/tmux.sock"
+  mkdir -p "$HOME_DIR/state/limited.git-hooks"
+  : > "$HOME_DIR/state/other.meta"
+  printf 'kept\n' > "$HOME_DIR/state/limited.meta"
+  printf 'kept\n' > "$HOME_DIR/state/limited.worker-type"
+  local common marker
+  common=$(git -C "$WT" rev-parse --path-format=absolute --git-common-dir)
+  marker=$(mktemp /tmp/fm-host-marker.XXXXXX)
+  FM_TEST_CLEANUP_DIRS+=("$marker")
+  [ -e /run/lock ] || fail "this host has no /run/lock, so the case cannot show that /run is new"
+  echo '{}' > "$CASE/settings.json"
+  "$ROOT/bin/fm-skill-gate.sh" install "$CASE/settings.json" 'first=ponytail' "$CASE/scratch/skill-gate" "$WT" \
+    "$HOME_DIR/state/limited.status" "$CASE/skills.txt" || fail "cannot install the gate"
+  printf 'ponytail\n' > "$CASE/skills.txt"
+  script="$CASE/scratch/session.sh"
+  cat > "$script" <<SESSION
+try() { if (: >> "\$2") 2>/dev/null; then echo "\$1=written"; else echo "\$1=refused"; fi; }
+try copy "$WT/new.py"
+try home "$outside/new"
+try brief "$HOME_DIR/data/limited/brief.md"
+try result "$HOME_DIR/data/limited/result.json"
+try settings "$ACCOUNT_DIR/settings.json"
+try skills "$ACCOUNT_DIR/skills/new"
+try projects "$ACCOUNT_DIR/projects/memory"
+try snapshots "$ACCOUNT_DIR/shell-snapshots/snapshot"
+try account-file "$ACCOUNT_DIR/.claude.json"
+try extra "$WRITE_DIR/object"
+try hooks "$HOME_DIR/state/limited.git-hooks/commit-msg"
+[ ! -e "$HOME_DIR/state/other.meta" ] && echo other=hidden
+try records "$HOME_DIR/state/other.meta"
+try object "$common/objects/new"
+try ref "$common/refs/heads/new"
+try git-config "$common/config"
+try task-record "$HOME_DIR/state/limited.meta"
+try type-record "$HOME_DIR/state/limited.worker-type"
+[ ! -e "$marker" ] && echo host-tmp=hidden
+[ ! -e /run/lock ] && echo host-run=hidden
+ls "/proc/$server/root/" >/dev/null 2>&1 && echo process-root=open || echo process-root=closed
+for folder in projects shell-snapshots; do
+  mv "$ACCOUNT_DIR/\$folder" "$ACCOUNT_DIR/\$folder.old" 2>/dev/null && echo "\$folder-rename=done" || echo "\$folder-rename=refused"
+done
+setsid sh -c 'sleep 3; echo late > "$WRITE_DIR/late"' </dev/null >/dev/null 2>&1 &
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$outside/terminal.sock" 2>/dev/null \
+  && echo terminal=open || echo terminal=closed
+printf '%s' '{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"$WT/a.py"}}' \
+  | "$ROOT/bin/fm-skill-gate.sh" hook "$CASE/scratch/skill-gate" "$WT" "$HOME_DIR/state/limited.status" 'first=ponytail' \
+  "$CASE/skills.txt"
+echo "gate=\$?"
+echo 'working [at=3]: from bwrap' >> "$HOME_DIR/state/limited.status"
+SESSION
+  out=$(run_writes "bash $script" --visible "$HOME_DIR/state/limited.git-hooks" \
+    --visible "$HOME_DIR/state/limited.meta" --visible "$HOME_DIR/state/limited.worker-type")
+  kill "$server"
+  for line in copy=refused home=refused brief=refused result=written settings=refused skills=refused projects=written \
+    snapshots=written account-file=written extra=written hooks=refused records=written other=hidden terminal=closed gate=2 \
+    object=refused ref=refused git-config=refused task-record=refused type-record=refused host-tmp=hidden host-run=hidden \
+    process-root=closed projects-rename=refused shell-snapshots-rename=refused; do
+    assert_contains "$out" "$line" "in the limit: $line"
+  done
+  assert_absent "$ACCOUNT_DIR/shell-snapshots/snapshot" "a snapshot of the session stays private"
+  assert_present "$ACCOUNT_DIR/projects/memory" "the project memory is the folder of the account"
+  [ ! -s "$HOME_DIR/state/other.meta" ] || fail "a record of a different task was changed"
+  assert_grep "working [at=3]: from bwrap" "$HOME_DIR/state/limited.status" "the status line gets to the record"
+  sleep 5
+  assert_absent "$WRITE_DIR/late" "a background process of the session must end with the session"
+  out=$(run_writes true --write "$WT") && fail "an entry of systemLimit.write that is the copy must be refused"
+  assert_contains "$out" "which the limit keeps closed" "the refusal of the copy: $out"
+  pass "the system limit permits the list, and refuses each other write"
+}
+
 if [ "$#" -gt 0 ]; then
   for selected in "$@"; do "$selected"; done
   exit 0
@@ -1470,6 +1831,7 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_starts_are_refused
   test_the_record_keeps_the_tenant
   test_a_limited_session_starts_no_worker
+  test_a_needed_program_outside_the_tool_lines_is_refused
   test_selection_uses_the_record_and_the_scrum_master
   test_no_session_starts_while_a_route_is_open
   test_a_local_only_task_is_refused_in_the_limit
@@ -1478,6 +1840,9 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_unsafe_configurations_are_refused
   test_a_linked_home_is_refused
   test_a_linked_credential_path_is_refused
+  test_a_limited_session_gives_its_sessions
+  test_a_session_path_outside_the_account_folder_is_refused
+  test_the_start_gives_the_account_folder_to_the_limit
   test_the_launcher_gives_one_tool_list
   test_the_session_folder_of_a_type_is_read_only
   test_the_sources_of_a_type_stay_outside_other_tenants
@@ -1491,8 +1856,12 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_each_form_of_a_git_call_outside_is_safe_on_a_limited_copy
   test_git_outside_reads_no_file_of_a_repository_that_the_session_made
   test_the_audit_refuses_each_form_of_an_unsafe_git_call
+  test_the_system_limit_is_refused_where_it_cannot_work
+  test_the_system_limit_gives_the_session_its_list
+test_the_end_of_a_limited_session_ends_each_process
 fi
 if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
+  test_the_system_limit_holds_in_bwrap
   test_the_limit_refuses_the_other_tenant
   test_the_limit_permits_its_own_tenant
   test_the_tool_policy_has_only_listed_servers
@@ -1501,6 +1870,7 @@ if bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
   test_the_network_refuses_local_services
   test_the_status_goes_to_the_record
   test_the_busy_event_goes_to_the_record
+  test_the_limit_gives_the_session_to_the_record
   test_a_limited_worker_sends_its_result
   test_the_terminal_is_separate
   test_the_guard_refuses_with_a_regular_file

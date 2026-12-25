@@ -382,7 +382,19 @@ CAPTAIN_META_LOCK=
 CAPTAIN_META_LOCK_HELD=0
 CAPTAIN_CONTROL_LOCK=
 CAPTAIN_CONTROL_LOCK_HELD=0
+CAPTAIN_LIST_DIR=
+stop_lead_reads() {
+  local job
+  for job in $(jobs -p); do
+    kill -TERM -- "-$job" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+  rm -rf -- "$CAPTAIN_LIST_DIR" || true
+  CAPTAIN_LIST_DIR=
+}
+
 captain_hold_cleanup() {
+  [ -z "$CAPTAIN_LIST_DIR" ] || stop_lead_reads
   if [ "$CAPTAIN_META_LOCK_HELD" = 1 ]; then
     fm_lock_release "$CAPTAIN_META_LOCK" || true
     CAPTAIN_META_LOCK_HELD=0
@@ -1233,6 +1245,16 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
   printf '%s %s %s\n' "$id" "$how" "$origin_state"
 }
 
+origin_repository() {
+  local meta="$STATE/$1.meta" project
+  [ -n "$1" ] && [ -f "$meta" ] || return 0
+  [ "$(meta_value "$meta" kind)" != secondmate ] && [ -z "$(meta_value "$meta" home)" ] || return 0
+  project=$(meta_value "$meta" project)
+  project=${project%/}
+  [ ! -e "$project/.fm-secondmate-home" ] || return 0
+  printf '%s' "${project##*/}"
+}
+
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
@@ -1305,22 +1327,21 @@ command_hold() {
     [ -n "$title" ] || title=$spec_title
     [ -n "$title" ] || fail "--title is required to create task $id"
     validate_one_line title "$title"
-    if [ -z "$repo" ] && [ -n "$origin" ] && [ -f "$STATE/$origin.meta" ]; then
-      repo=$(meta_value "$STATE/$origin.meta" project)
-      repo=${repo%/}
-      repo=${repo##*/}
+    [ -n "$repo" ] || repo=$(origin_repository "$origin")
+    local repo_args=()
+    if [ -n "$repo" ]; then
+      validate_one_line repo "$repo"
+      repo_args=(--repo "$repo")
     fi
-    [ -n "$repo" ] || repo=firstmate
-    validate_one_line repo "$repo"
     [ -z "$origin" ] || body=$(printf 'Origin: %s' "$origin")
     # tasks-axi add never passes --due. Beads due.required would refuse this
     # create, and captain holds have no due semantics, so waive it for this
     # call only. --kind captain stays metadata; Beads native type is task.
     if [ -n "$body" ]; then
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" --body "$body" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} --body "$body" >/dev/null \
         || fail "could not create task $id"
     else
-      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain --repo "$repo" >/dev/null \
+      BD_DUE_REQUIRED=false tasks_axi add "$id" "$title" --kind captain ${repo_args[@]+"${repo_args[@]}"} >/dev/null \
         || fail "could not create task $id"
     fi
   fi
@@ -2674,6 +2695,8 @@ HOLD_LIST_LIMIT=500
 DECISIONS_LIST_SCHEMA=fm-decisions.v2
 UNFILED_EXIT=3
 STALE_LEAD_LOG_SECONDS=21600
+LEAD_READS_AT_ONCE=4
+VETO_REASON_PREFIX='Vetoed by the user'
 ADOPT_NOTE_MAX=300
 
 prepare_hold_spec() {
@@ -2756,9 +2779,31 @@ shown_hold_reason() {
   decode_shown_value "$decoded"
 }
 
+expired_hold_ids() {
+  local data state
+  data=$(fm_backlog_data_absolute "$DATA") || return 0
+  for state in queued in_flight; do
+    fm_backlog_row_list "$data" --state "$state" --fields hold_kind,hold_until,held --limit "$HOLD_LIST_LIMIT" 2>/dev/null
+  done | sed -nE 's/^  ([A-Za-z0-9._-]+),.*,captain,"?[0-9]{4}-[0-9]{2}-[0-9]{2}"?,no$/\1/p'
+}
+
+reopened_veto_tasks() {
+  local id=$1 spec=$2 question
+  while IFS= read -r question; do
+    [ -n "$question" ] || continue
+    ! task_show "$id-veto-$question" || printf '%s\t%s\n' "$question" "$id-veto-$question"
+  done <<EOT
+$(printf '%s' "$spec" | jq -r '.questions[] | select(.status == "applied") | .id')
+EOT
+}
+
 task_items_json() {
-  local id=$1 show=$2 now=$3 held=$4 since=$5 spec title hold_set body reason
+  local id=$1 show=$2 now=$3 held=$4 since=$5 spec title hold_set body reason hold_until='' reopened=''
   title=$(show_field_value "$show" title)
+  if [ "$held" = yes ]; then
+    hold_until=$(show_field_value "$show" hold_until)
+    [ "$hold_until" != - ] || hold_until=''
+  fi
   body=$(decode_shown_value "$(show_field "$show" body)") || return 0
   hold_set=$(iso_or_date_to_iso "$(body_hold_set_timestamp "$body")")
   spec=$(fm_hold_spec_extract "$body")
@@ -2766,18 +2811,25 @@ task_items_json() {
     [ "$held" = yes ] || return 0
     reason=$(shown_hold_reason "$show")
     jq -nc --arg home "$FM_HOME" --arg task "$id" --arg title "$title" --arg hold_set "$hold_set" --arg now "$now" \
-      --arg body "$body" --arg reason "$reason" '
+      --arg body "$body" --arg reason "$reason" --arg hold_until "$hold_until" '
       [{home:$home, task:$task, title:$title, held:true, legacy:true, question_id:null, text:$title,
-        body:$body, reason:$reason,
+        body:$body, reason:$reason, vetoed:false, reopened_as:null,
+        hold_until:(if $hold_until == "" then null else $hold_until end),
         options:[], recommendation:null, quadrant:2, group:"this_week", status:"open",
         hold_set:(if $hold_set == "" then null else $hold_set end),
         age_seconds:(if $hold_set == "" then null else (($now | fromdateiso8601) - ($hold_set | fromdateiso8601)) end)}]'
     return 0
   fi
-  [ "$held" != yes ] || spec=$(fm_hold_spec_refresh "$spec" "$now")
+  if [ "$held" = yes ]; then
+    spec=$(fm_hold_spec_refresh "$spec" "$now")
+  else
+    reopened=$(reopened_veto_tasks "$id" "$spec")
+  fi
   printf '%s' "$spec" | jq -c --arg home "$FM_HOME" --arg task "$id" --arg title "$title" \
-    --arg hold_set "$hold_set" --arg now "$now" --arg held "$held" --arg since "$since" '
+    --arg hold_set "$hold_set" --arg now "$now" --arg held "$held" --arg since "$since" \
+    --arg hold_until "$hold_until" --arg reopened "$reopened" --arg veto_reason "$VETO_REASON_PREFIX" '
     ($now | fromdateiso8601) as $n
+    | ($reopened | split("\n") | map(split("\t") | {key:.[0], value:.[1]}) | from_entries) as $reopened_as
     | . as $spec
     | def group:
         if .status == "open" then (if .quadrant == 1 then "now" elif .quadrant == 2 then "this_week" else "orchestrator_pending" end)
@@ -2797,6 +2849,9 @@ task_items_json() {
           quadrant:.quadrant, override_reason:(if .quadrant_override then .reason else null end),
           status:.status, mode:(.mode // null), decision:(.decision // null), rule:(.rule // null),
           decided_at:(.decided_at // null), veto_until:(.veto_until // null), ttl_at:.ttl_at,
+          vetoed:($reopened_as[.id] != null or (.quadrant_override != null and ((.reason // "") | startswith($veto_reason)))),
+          reopened_as:($reopened_as[.id] // null),
+          hold_until:(if $hold_until == "" then null else $hold_until end),
           group:group, hold_set:(if $hold_set == "" then null else $hold_set end),
           age_seconds:(if $hold_set == "" then null else ($n - ($hold_set | fromdateiso8601)) end)}]'
 }
@@ -2812,6 +2867,7 @@ home_items_json() {
     arrays="$arrays$(task_items_json "$id" "$show" "$now" yes "$since")"$'\n'
   done <<EOT
 $(task_ids_in_state held)
+$(expired_hold_ids)
 EOT
   if [ -n "$since" ]; then
     while IFS= read -r id; do
@@ -2853,6 +2909,7 @@ EOT
   for f in "$STATE"/*.status; do
     [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
+    ! unregistered_lead "$origin" "$DATA/secondmates.md" || continue
     while IFS=$'\t' read -r key verb note; do
       [ "$verb" = needs-decision ] && [ -n "$key" ] || continue
       list_has_line "$known" "$key" && continue
@@ -2872,9 +2929,50 @@ registered_lead_homes() {
   sed -n 's/^- \([A-Za-z0-9._-]*\) .*(home: \([^;)]*\);.*/\1\t\2/p' "$registry"
 }
 
+unregistered_lead() {  # <task-id> <registry>
+  [ -f "$2" ] && [ -r "$2" ] && [ "$(meta_value "$STATE/$1.meta" kind)" = secondmate ] \
+    && ! awk -v id="$1" '$1 == "-" && $2 == id { found = 1 } END { exit !found }' "$2"
+}
+
+read_lead_home() {  # <home> <output-file> [list-arg...]
+  local home=$1 out=$2
+  shift 2
+  [ -d "$home" ] || return 0
+  env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_HOME="$home" \
+    "$SCRIPT_DIR/fm-captain-hold.sh" list --json "$@" >"$out" 2>/dev/null || rm -f -- "$out"
+}
+
+read_lead_homes() {
+  local rows=$1 lead home index=0
+  shift
+  while IFS=$'\t' read -r lead home; do
+    [ -n "$lead" ] || continue
+    index=$((index + 1))
+    read_lead_home "$home" "$CAPTAIN_LIST_DIR/$index" "$@" </dev/null &
+    [ $((index % LEAD_READS_AT_ONCE)) -ne 0 ] || wait
+  done <<EOT
+$rows
+EOT
+  wait
+}
+
+read_lead_homes_until_a_stop() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  set -m
+  read_lead_homes "$@" </dev/null >/dev/null 2>&1 &
+  set +m
+  wait
+}
+
+complete_list_part() {  # <output-file>
+  jq -es 'length == 1 and (.[0] | has("items") and has("drift") and has("unread_homes"))' "$1" >/dev/null 2>&1
+}
+
 stale_lead_row() {
-  local lead=$1 items=$2 now=$3 log mtime
-  [ "$(printf '%s' "$items" | jq 'length')" -gt 0 ] || return 0
+  local lead=$1 now=$2 log mtime
+  [ "$(jq '.items | length')" -gt 0 ] || return 0
   log="$STATE/$lead.status"
   [ -f "$log" ] || return 0
   mtime=$(stat -c %Y "$log" 2>/dev/null || stat -f %m "$log" 2>/dev/null || echo "$now")
@@ -2883,8 +2981,20 @@ stale_lead_row() {
     '{type:"stale_summary", home:$lead, task:null, key:null, detail:"the status log of lead \($lead) is \($age) seconds old; its summary can miss held decisions"}'
 }
 
+home_readable() {
+  local data
+  data=$(fm_backlog_data_absolute "$DATA") || return 1
+  fm_backlog_row_list "$data" --state held >/dev/null 2>&1
+}
+
+unreadable_home_part() {
+  jq -nc --arg home "$1" '
+    {items:[], drift:[{type:"unreadable_home", home:$home, task:null, key:null, detail:"the home could not be read"}],
+     unread_homes:[{id:"main", home:$home}]}'
+}
+
 command_list() {
-  local json=0 all=0 since='' now items drift homes parts part lead home now_epoch stale
+  local json=0 all=0 since='' now items drift homes parts part lead home now_epoch stale leads='' index=0
   local -a sub_since=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -2900,27 +3010,44 @@ command_list() {
   now=$(fm_hold_spec_now_iso)
   now_epoch=$(printf '"%s"' "$now" | jq 'fromdateiso8601')
   [ -z "$since" ] || sub_since=(--decided-since "$since")
+  if [ "$all" = 1 ]; then
+    CAPTAIN_LIST_DIR=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/fm-captain-hold-list.XXXXXX") \
+      || fail "cannot stage the reads of the lead homes"
+    leads=$(registered_lead_homes)
+    read_lead_homes_until_a_stop "$leads" "${sub_since[@]+"${sub_since[@]}"}"
+  fi
   items=$(home_items_json "$now" "$since")
   drift=$(home_drift_rows "$items" "$now" | jq -sc '.')
-  parts=$(jq -nc --argjson items "$items" --argjson drift "$drift" '{items:$items, drift:$drift}')
+  parts=$(printf '%s\n' "$items" "$drift" | jq -sc '{items:.[0], drift:.[1], unread_homes:[]}')
+  if ! home_readable; then
+    parts=$(printf '%s\n' "$parts" "$(unreadable_home_part "$FM_HOME")" | jq -sc '
+      . as [$acc, $part]
+      | {items:$acc.items, drift:($acc.drift + $part.drift), unread_homes:$part.unread_homes}')
+  fi
   homes=$(jq -nc --arg home "$FM_HOME" '[{id:"main", home:$home}]')
   if [ "$all" = 1 ]; then
     while IFS=$'\t' read -r lead home; do
-      [ -n "$lead" ] && [ -d "$home" ] || continue
-      part=$(env -u FM_STATE_OVERRIDE -u FM_DATA_OVERRIDE FM_HOME="$home" \
-        "$SCRIPT_DIR/fm-captain-hold.sh" list --json "${sub_since[@]+"${sub_since[@]}"}" 2>/dev/null) \
-        || part=$(jq -nc --arg home "$home" '{items:[], drift:[{type:"unreadable_home", home:$home, task:null, key:null, detail:"the home could not be read"}]}')
-      stale=$(stale_lead_row "$lead" "$(printf '%s' "$part" | jq -c '.items')" "$now_epoch")
-      parts=$(jq -nc --argjson acc "$parts" --argjson part "$part" --argjson stale "${stale:-null}" '
-        {items:($acc.items + $part.items),
-         drift:($acc.drift + $part.drift + (if $stale == null then [] else [$stale] end))}')
-      homes=$(jq -nc --argjson homes "$homes" --arg lead "$lead" --arg home "$home" '$homes + [{id:$lead, home:$home}]')
+      [ -n "$lead" ] || continue
+      index=$((index + 1))
+      [ ! -d "$home" ] || homes=$(printf '%s' "$homes" | jq -c --arg lead "$lead" --arg home "$home" '. + [{id:$lead, home:$home}]')
+      if complete_list_part "$CAPTAIN_LIST_DIR/$index"; then
+        part=$(cat "$CAPTAIN_LIST_DIR/$index")
+      else
+        part=$(unreadable_home_part "$home")
+      fi
+      stale=$(printf '%s' "$part" | stale_lead_row "$lead" "$now_epoch")
+      parts=$(printf '%s\n' "$parts" "$part" "${stale:-null}" | jq -sc --arg lead "$lead" --arg home "$home" '
+        . as [$acc, $part, $stale]
+        | {items:($acc.items + $part.items),
+           drift:($acc.drift + $part.drift + (if $stale == null then [] else [$stale] end)),
+           unread_homes:($acc.unread_homes + [$part.unread_homes[] | {id:$lead, home:$home}])}')
     done <<EOT
-$(registered_lead_homes)
+$leads
 EOT
   fi
-  jq -nc --arg schema "$DECISIONS_LIST_SCHEMA" --arg now "$now" --argjson homes "$homes" --argjson parts "$parts" '
-    {schema:$schema, generated_at:$now, homes:$homes, items:$parts.items, drift:$parts.drift}'
+  printf '%s\n' "$homes" "$parts" | jq -sc --arg schema "$DECISIONS_LIST_SCHEMA" --arg now "$now" '
+    . as [$homes, $parts]
+    | {schema:$schema, generated_at:$now, homes:$homes, unread_homes:$parts.unread_homes, items:$parts.items, drift:$parts.drift}'
 }
 
 command_due() {
@@ -3065,7 +3192,7 @@ relay_reversal() {
 }
 
 veto_reopen_spec() {
-  printf '%s' "$1" | jq -c --arg q "$2" --arg now "$3" '
+  printf '%s' "$1" | jq -c --arg q "$2" --arg now "$3" --arg veto_reason "$VETO_REASON_PREFIX" '
     .created = $now
     | .updated = $now
     | .questions |= map(
@@ -3074,7 +3201,7 @@ veto_reopen_spec() {
           | del(.mode, .decision, .rule, .decided_at, .veto_until, .note)
           | .status = "open"
           | .quadrant_override = 2
-          | .reason = "Vetoed by the user; the applied decision was \($applied.decision)."
+          | .reason = "\($veto_reason); the applied decision was \($applied.decision)."
         else . end)'
 }
 

@@ -837,8 +837,8 @@ fm_test_run \
   test_a_data_folder_that_is_not_readable_shows_itself \
   test_an_inbox_that_is_not_readable_covers_nothing \
   test_a_further_check_of_a_result \
-  test_a_further_check_that_dies_covers_nothing \
   test_a_final_message_without_lesson_refuses_the_end \
+  test_a_further_check_that_dies_covers_nothing \
   test_result_and_proof \
   test_only_the_line_of_the_message_covers \
   test_a_covered_end_starts_the_count_again \

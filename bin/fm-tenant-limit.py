@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import fcntl
 import ipaddress
 import itertools
@@ -20,11 +21,13 @@ import subprocess
 import sys
 import termios
 import threading
+import time
 import tty
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import IO, NoReturn
 
@@ -175,7 +178,43 @@ EXIT_SECONDS = 5
 SIGNAL_CODE_BASE = 128
 BUSY_SECONDS = 30
 BUSY_EVENTS = "tenant-busy-events"
-BUSY_SHIM = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> {target}\n"
+BUSY_SHIM = r"""line=$*
+case "$record:$line" in
+  "1:"*" --source claude-hook --event user-prompt-submit" | "1:"*" --source claude-hook --event session-end")
+    STATE=$2
+    . "$code/bin/fm-session-lock-lib.sh" >/dev/null 2>&1
+    . "$code/bin/fm-wake-lib.sh" >/dev/null 2>&1
+    path=$("$python" -I -c 'import json, sys; print(json.load(sys.stdin)["transcript_path"])' 2>/dev/null)
+    process=unknown
+    if identity=$(fm_pid_identity "$(fm_harness_ancestry_pids | head -n 1)"); then
+      process=$(printf '%s' "$identity" | cksum)
+      process=${process%% *}
+    fi
+    [ -z "$path" ] || line="$line"$'\t'"$process"$'\t'"$path"
+    ;;
+esac
+printf '%s\n' "$line" >> "$target"
+"""
+SESSION_EVENTS = ("user-prompt-submit", "session-end")
+SESSION_PATTERN = re.compile(r"(/[^\x00\t\n]*)/projects/[^\x00\t\n/]+/[^\x00\t\n/]+\.jsonl")
+PROCESS_PATTERN = re.compile(r"[0-9]+|unknown")
+SESSION_LIST_MAX_BYTES = 262144
+SESSION_LIST_MAX_LINES = 1000
+PR_SET_CHILD_SUBREAPER = 36
+END_SECONDS = 10
+END_PAUSE_SECONDS = 0.01
+DRAIN_SECONDS = 1
+POLL_SECONDS = 0.2
+TENANT_LIMIT = "tenant limit"
+WRITES_LIMIT = "system limit"
+FRESH_DIRS = (Path("/tmp"), Path("/run"))
+TERMINAL_PREFIXES = ("TMUX", "HC_", "ZELLIJ")
+TERMINAL_VARIABLES = ("STY", "SSH_AUTH_SOCK")
+CACHE_VARIABLES = ("XDG_CACHE_HOME", "GOCACHE", "npm_config_cache", "UV_CACHE_DIR")
+ACCOUNT_SHARED = "projects"
+ACCOUNT_PRIVATE = ("shell-snapshots", "session-env")
+ACCOUNT_FILES = (".claude.json", ".credentials.json")
+READ_ONLY_RECORDS = ("brief.md", "launch-brief.md", "contract.json")
 
 
 class TenantError(Exception):
@@ -368,7 +407,7 @@ def select_tenant(tenants: Mapping[str, Tenant], kind: str, identifier: str, req
 def find_bwrap() -> str:
     found = shutil.which("bwrap")
     if not found:
-        raise TenantError("this host has no bwrap program, so it cannot apply the tenant limit")
+        raise TenantError("this host has no bwrap program, so it cannot apply the limit")
     return found
 
 
@@ -923,9 +962,24 @@ def busy_arguments(line: str, task: Task) -> list[str]:
     return words if all(TOKEN_PATTERN.fullmatch(words[place]) for place in (5, 7, 9)) else []
 
 
+def add_once(path: Path, line: str) -> None:
+    descriptor = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(descriptor, "r+b") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            return
+        entry = line.encode()
+        content = stream.read(SESSION_LIST_MAX_BYTES + 1)
+        above = len(content) > SESSION_LIST_MAX_BYTES or content.count(b"\n") > SESSION_LIST_MAX_LINES
+        if not above and entry not in content.split(b"\n"):
+            stream.write(entry + b"\n")
+
+
 class StatusRelay:
-    def __init__(self, task: Task, private: Path) -> None:
+    def __init__(self, task: Task, private: Path, tenant: Tenant, ledger: Path, account: str) -> None:
         self.task = task
+        self.tenant = tenant
+        self.account = account and os.path.normpath(account)
+        self.ledger = ledger
         self.inside = private / "state"
         self.offsets = {name: 0 for name in (self.status_name, BUSY_EVENTS)}
         self.turn = 0
@@ -948,10 +1002,31 @@ class StatusRelay:
 
     def copy_busy(self) -> None:
         for line in self.take(BUSY_EVENTS):
-            arguments = busy_arguments(line, self.task)
+            event, _, session = line.partition("\t")
+            arguments = busy_arguments(event, self.task)
             if arguments:
                 script = str(self.task.code / "bin/fm-busy-event.sh")
-                subprocess.run([script, *arguments], capture_output=True, timeout=BUSY_SECONDS, check=False)
+                applied = subprocess.run(
+                    [script, *arguments], stdin=subprocess.DEVNULL, capture_output=True, timeout=BUSY_SECONDS, check=False
+                )
+                if applied.returncode == 0 and session and arguments[7] == "claude-hook" and arguments[9] in SESSION_EVENTS:
+                    self.record_session(arguments[9], session)
+
+    def record_session(self, event: str, session: str) -> None:
+        process, _, path = session.partition("\t")
+        found = SESSION_PATTERN.fullmatch(path)
+        if not (found and PROCESS_PATTERN.fullmatch(process) and os.path.normpath(path) == path and self.ledger.exists()):
+            return
+        if found[1] != self.account:
+            report("the session is not recorded: its path is not in the account folder of this worker")
+            return
+        try:
+            validate_account(self.tenant, found[1])
+            refuse_links(Path(path))
+            if event != "session-end" or Path(path).is_file():
+                add_once(self.task.state / f"{self.task.identifier}.sessions", f"{process}\t{path}")
+        except (OSError, TenantError) as error:
+            report(f"the session is not recorded: {error}")
 
     def copy_turn(self) -> None:
         name = f"{self.task.identifier}.turn-ended"
@@ -974,9 +1049,10 @@ class StatusRelay:
         while not self.stopped.wait(RELAY_SECONDS):
             self.copy_all()
 
-    def stop(self) -> None:
+    def stop(self, before_last_copy: Callable[[], None] = lambda: None) -> None:
         self.stopped.set()
         self.thread.join()
+        before_last_copy()
         self.copy_all()
 
 
@@ -1002,6 +1078,12 @@ def write_tool_shim(folder: Path, harness: str) -> None:
     write_private(folder / harness, text, 0o500)
 
 
+def busy_shim(task: Task, ledger: Path) -> str:
+    words = {"target": str(task.state / BUSY_EVENTS), "code": str(task.code), "python": INNER_PYTHON}
+    settings = "".join(f"{name}={shlex.quote(word)}\n" for name, word in words.items())
+    return f"#!/bin/bash\n{settings}record={int(ledger.exists())}\n{BUSY_SHIM}"
+
+
 def tool_names(value: str) -> set[str]:
     return set(TOOL_SEPARATOR.split(value)) - {""}
 
@@ -1025,7 +1107,7 @@ def one_tool_list(arguments: Sequence[str]) -> list[str]:
     return [f"{TOOLS_OPTION}={','.join(names)}", *kept]
 
 
-def prepare_private(task: Task, tenant: Tenant, harness: str) -> Path:
+def prepare_private(task: Task, tenant: Tenant, harness: str, ledger: Path) -> Path:
     private = task.launch_dir / f"tenant.{os.getpid()}"
     for folder in (private, private / "net", private / "state", private / "state/operational-inbox"):
         folder.mkdir(mode=0o700)
@@ -1033,7 +1115,7 @@ def prepare_private(task: Task, tenant: Tenant, harness: str) -> Path:
     write_private(private / "policy.json", tool_policy(tenant), 0o400)
     write_git_identity(private / "net" / INNER_GIT_CONFIG.name)
     write_tool_shim(private / "net" / SHIM_DIR, harness)
-    write_private(private / "busy-shim", BUSY_SHIM.format(target=shlex.quote(str(task.state / BUSY_EVENTS))), 0o500)
+    write_private(private / "busy-shim", busy_shim(task, ledger), 0o500)
     return private
 
 
@@ -1046,10 +1128,15 @@ def write_all(descriptor: int, data: bytes) -> None:
         data = data[os.write(descriptor, data):]
 
 
-def relay_terminal(master: int) -> None:
+def relay_terminal(master: int, child: subprocess.Popen[bytes]) -> None:
     sources = [sys.stdin.fileno(), master]
+    drain_end = None
     while True:
-        ready, _, _ = select.select(sources, [], [])
+        if drain_end is None and child.poll() is not None:
+            drain_end = time.monotonic() + DRAIN_SECONDS
+        ready, _, _ = select.select(sources, [], [], POLL_SECONDS)
+        if drain_end is not None and (master not in ready or time.monotonic() > drain_end):
+            return
         if master in ready:
             try:
                 data = os.read(master, BUFFER_SIZE)
@@ -1080,10 +1167,11 @@ def run_in_terminal(arguments: Sequence[str], environment: Mapping[str, str], de
     saved = termios.tcgetattr(outer)
     try:
         tty.setraw(outer)
-        relay_terminal(master)
+        relay_terminal(master, child)
     finally:
         code = finish(child)
-        termios.tcsetattr(outer, termios.TCSADRAIN, saved)
+        with suppress(termios.error):
+            termios.tcsetattr(outer, termios.TCSADRAIN, saved)
         os.close(master)
     return code
 
@@ -1103,6 +1191,46 @@ def finish(child: subprocess.Popen[bytes]) -> int:
     return code if code >= 0 else SIGNAL_CODE_BASE - code
 
 
+def adopt_lost_processes() -> None:
+    if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise TenantError("the host cannot give the limit the processes that a session leaves, so it cannot end them")
+
+
+def child_processes(parent: int) -> list[int]:
+    found = []
+    for entry in Path("/proc").iterdir():
+        if entry.name.isdigit():
+            with suppress(OSError):
+                if int((entry / "stat").read_text(errors="replace").rpartition(")")[2].split()[1]) == parent:
+                    found.append(int(entry.name))
+    return found
+
+
+def kill_process(child: int) -> None:
+    with suppress(ProcessLookupError, PermissionError):
+        if os.getsid(child) != os.getsid(0):
+            os.killpg(os.getpgid(child), signal.SIGKILL)
+    with suppress(ProcessLookupError):
+        os.kill(child, signal.SIGKILL)
+
+
+def end_processes(task: Task) -> None:
+    deadline = time.monotonic() + END_SECONDS
+    while children := child_processes(os.getpid()):
+        if time.monotonic() > deadline:
+            report_blocked(
+                task,
+                ["processes of the session did not end in time and can still write. End them before the next start."],
+            )
+            return
+        for child in children:
+            kill_process(child)
+        for child in children:
+            with suppress(ChildProcessError):
+                os.waitpid(child, os.WNOHANG)
+        time.sleep(END_PAUSE_SECONDS)
+
+
 def bind_in(server: socket.socket, folder: Path) -> None:
     descriptor = os.open(folder, os.O_PATH | os.O_DIRECTORY)
     try:
@@ -1111,9 +1239,10 @@ def bind_in(server: socket.socket, folder: Path) -> None:
         os.close(descriptor)
 
 
-def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], command: str, harness: str) -> int:
-    private = prepare_private(task, tenant, harness)
-    relay = StatusRelay(task, private)
+def run_limited(tenant: Tenant, task: Task, git: Sequence[Mount], options: argparse.Namespace) -> int:
+    command, harness, ledger = options.command, options.harness, Path(options.config).with_name("fleet-ledger")
+    private = prepare_private(task, tenant, harness, ledger)
+    relay = StatusRelay(task, private, tenant, ledger, options.account)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         try:
             bind_in(server, private / "net")
@@ -1139,8 +1268,8 @@ def run_inner(command: str) -> int:
     os.execv("/bin/bash", ["bash", "-c", command])
 
 
-def report(message: str) -> None:
-    print(f"error: tenant limit: {message}", file=sys.stderr)
+def report(message: str, limit: str = TENANT_LIMIT) -> None:
+    print(f"error: {limit}: {message}", file=sys.stderr)
 
 
 def absolute(value: str) -> Path:
@@ -1254,6 +1383,15 @@ def command_select(options: argparse.Namespace) -> int:
     return 0
 
 
+def command_programs(options: argparse.Namespace) -> int:
+    tenants = load_tenants(Path(options.config))
+    if options.tenant not in tenants:
+        raise TenantError(f"unknown tenant: {options.tenant}")
+    for name in options.names:
+        validate_program(tenants[options.tenant], name)
+    return 0
+
+
 def command_name(options: argparse.Namespace) -> int:
     tenants = load_tenants(Path(options.config))
     print(select_tenant(tenants, options.kind, options.id, "", options.recorded))
@@ -1297,14 +1435,232 @@ def command_run(options: argparse.Namespace) -> int:
     private_record(folder, record, common)
     if typed:
         refuse_hidden_hooks(tenant, task, git)
-    code = run_limited(tenant, task, git, options.command, options.harness)
+    code = run_limited(tenant, task, git, options)
     collect_at_end(folder, task)
     return code
 
 
 def command_inner(options: argparse.Namespace) -> int:
     refuse_swapped(options.mounted)
+    if options.writes:
+        os.execv("/bin/bash", ["bash", "-c", options.command])
     return run_inner(options.command)
+
+
+def refuse_special_rights(bwrap: str) -> None:
+    try:
+        capable = bool(os.getxattr(bwrap, "security.capability"))
+    except OSError:
+        capable = False
+    if capable or os.stat(bwrap).st_mode & (stat.S_ISUID | stat.S_ISGID):
+        raise TenantError(f"{bwrap} has special rights, so it cannot give the session its own user namespace")
+
+
+def probe_writes() -> None:
+    bwrap = find_bwrap()
+    refuse_special_rights(bwrap)
+    command = [bwrap, "--unshare-user", "--ro-bind", "/", "/", "--dev", "/dev", "true"]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=CONNECT_SECONDS, check=False)
+    if result.returncode != 0:
+        raise TenantError(f"this host cannot apply the limit: {result.stderr.strip()}")
+
+
+def account_parts(account: Path) -> tuple[Path, ...]:
+    return tuple(account / name for name in (ACCOUNT_SHARED, *ACCOUNT_PRIVATE, *ACCOUNT_FILES))
+
+
+def own_account(value: str) -> Path:
+    account = Path(value).absolute() if value else None
+    if account is None or account == home_directory() / ".claude":
+        raise TenantError("the session needs an account folder of its own, not the default folder")
+    refuse_links(account)
+    if not account.is_dir():
+        raise TenantError(f"the account folder does not exist: {account}")
+    for part in account_parts(account):
+        refuse_links(part)
+    return account
+
+
+def refuse_opened(folders: Sequence[Path], closed: Sequence[Path]) -> None:
+    for folder in folders:
+        for other in closed:
+            if related(folder, other):
+                raise TenantError(f"systemLimit.write: {folder} overlaps {other}, which the limit keeps closed")
+
+
+def extra_folders(values: Sequence[str], kept: Sequence[Path]) -> tuple[Path, ...]:
+    folders = tuple(parse_path(value, "systemLimit.write") for value in values)
+    for folder in folders:
+        if not folder.is_dir():
+            raise TenantError(f"systemLimit.write: not a folder: {folder}")
+        if folder == Path("/tmp"):
+            raise TenantError("systemLimit.write: /tmp is a new folder in the limit, so it cannot be listed")
+    refuse_opened(folders, kept)
+    return folders
+
+
+def validate_writes(options: argparse.Namespace) -> tuple[Path, tuple[Path, ...]]:
+    if options.copy != "read":
+        raise TenantError("a type that writes the copy needs the Git rule of this limit, which is not built")
+    account = own_account(options.account)
+    kept = (absolute(options.state), absolute(options.data), absolute(options.code), absolute(options.config), account)
+    folders = extra_folders(options.write, (*kept, Path("/run"), home_directory() / ".ssh"))
+    probe_writes()
+    return account, folders
+
+
+def make_account_places(account: Path) -> None:
+    for name in (ACCOUNT_SHARED, *ACCOUNT_PRIVATE):
+        (account / name).mkdir(mode=0o700, exist_ok=True)
+    for name in ACCOUNT_FILES:
+        with suppress(FileExistsError):
+            descriptor = os.open(account / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                write_all(descriptor, b"{}")
+            finally:
+                os.close(descriptor)
+
+
+def terminal_sockets(environment: Mapping[str, str]) -> tuple[Path, ...]:
+    tmux = Path(environment.get("TMUX", "").split(",")[0])
+    if not tmux.is_absolute() or not tmux.is_socket():
+        raise TenantError("cannot find the terminal socket, so the limit cannot hide it")
+    named = (tmux, Path(environment.get("HC_TERMINAL_SOCKET", "")))
+    found = (path.resolve() for path in named if path.is_absolute() and path.is_socket())
+    return tuple(path for path in found if not covered(path, FRESH_DIRS))
+
+
+def writes_environment(environment: Mapping[str, str], scratch: Path) -> dict[str, str]:
+    passed = {
+        name: value
+        for name, value in environment.items()
+        if not name.startswith(TERMINAL_PREFIXES) and name not in TERMINAL_VARIABLES
+    }
+    caches = {name: str(scratch / "cache" / name) for name in CACHE_VARIABLES}
+    return {**passed, **caches, "DISABLE_AUTOUPDATER": "1", LIMITED_VARIABLE: "system"}
+
+
+def writes_mounts(task: Task, private: Path, account: Path, folders: Sequence[Path]) -> list[Mount]:
+    own = task.data / task.identifier
+    inbox = task.state / f"{task.identifier}.inbox"
+    resolver = Path("/etc/resolv.conf").resolve()
+    git = (git_path(task.worktree, "--git-dir"), git_path(task.worktree, "--git-common-dir"))
+    readable = [task.code, task.data, task.worktree, *git, account, *task.visible]
+    if covered(resolver, FRESH_DIRS):
+        readable.append(resolver)
+    shared = (inbox, task.scratch, own, account / ACCOUNT_SHARED, *folders, *(account / name for name in ACCOUNT_FILES))
+    mounts = [Mount(path, path, Access.READ) for path in readable if os.path.lexists(path)]
+    mounts += [Mount(path, path, Access.WRITE) for path in shared]
+    mounts += [Mount(private / name, account / name, Access.WRITE) for name in ACCOUNT_PRIVATE]
+    mounts += [Mount(own / name, own / name, Access.READ) for name in READ_ONLY_RECORDS if os.path.lexists(own / name)]
+    mounts.append(Mount(private / "state", task.state, Access.WRITE))
+    mounts.append(Mount(private / "busy-shim", task.code / "bin/fm-busy-event.sh", Access.READ))
+    return ordered(mounts)
+
+
+def writes_arguments(
+    task: Task, mounts: Sequence[Mount], sockets: Sequence[Path], command: str
+) -> tuple[list[str], tuple[int, ...]]:
+    descriptors = tuple(open_without_links(mount.source) for mount in mounts)
+    arguments = [find_bwrap(), "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"]
+    for folder in FRESH_DIRS:
+        arguments += ["--tmpfs", str(folder)]
+    arguments += ["--dir", str(task.launch_dir)]
+    checks = []
+    for mount, descriptor in zip(mounts, descriptors, strict=True):
+        arguments += [mount.access.value, str(descriptor), str(mount.target)]
+        checks.append(f"--mounted={identity(os.fstat(descriptor))}:{mount.target}")
+    for path in sockets:
+        arguments += ["--ro-bind", os.devnull, str(path)]
+    arguments += ["--chdir", str(task.worktree)]
+    inner = [INNER_PYTHON, "-I", str(SCRIPT), "inner", "--writes", *checks, "--", command]
+    return [*arguments, "--", *inner], descriptors
+
+
+def prepare_writes(task: Task, ledger: Path) -> Path:
+    private = task.launch_dir / f"writes.{os.getpid()}"
+    for name in ("", "state", "state/operational-inbox", *ACCOUNT_PRIVATE):
+        (private / name).mkdir(mode=0o700)
+    (task.state / f"{task.identifier}.inbox/handled").mkdir(parents=True, exist_ok=True)
+    write_private(private / "busy-shim", busy_shim(task, ledger), 0o500)
+    status = f"{task.identifier}.status"
+    with suppress(FileNotFoundError):
+        shutil.copyfile(task.state / status, private / "state" / status)
+    return private
+
+
+def links_below(folder: Path) -> set[str]:
+    found = (os.path.join(root, name) for root, folders, files in os.walk(folder) for name in (*folders, *files))
+    return {path for path in found if os.path.islink(path)}
+
+
+def unclosed_paths(task: Task, account: Path) -> set[str]:
+    records = (task.data / task.identifier / name for name in READ_ONLY_RECORDS)
+    return links_below(account / ACCOUNT_SHARED) | {str(path) for path in records if os.path.lexists(path)}
+
+
+def report_blocked(task: Task, texts: Sequence[str]) -> None:
+    with open(task.state / f"{task.identifier}.status", "a", encoding="utf-8") as stream:
+        for text in texts:
+            stream.write(f"blocked [key=system-limit]: {text}\n")
+
+
+def report_made(task: Task, made: set[str]) -> None:
+    report_blocked(
+        task,
+        [
+            f"the session made {path!r}, which the limit cannot keep closed. "
+            "Examine it and remove it before the next start on this task or account."
+            for path in sorted(made)
+        ],
+    )
+
+
+def run_writes(task: Task, account: Path, folders: Sequence[Path], options: argparse.Namespace) -> int:
+    ledger = Path(options.config) / "fleet-ledger"
+    sockets = terminal_sockets(os.environ)
+    adopt_lost_processes()
+    make_account_places(account)
+    before = unclosed_paths(task, account)
+    private = prepare_writes(task, ledger)
+    relay = StatusRelay(task, private, Tenant("system", write=(account,)), ledger, str(account))
+    with suppress(FileNotFoundError):
+        relay.offsets[relay.status_name] = (relay.inside / relay.status_name).stat().st_size
+    try:
+        arguments, descriptors = writes_arguments(task, writes_mounts(task, private, account, folders), sockets, options.command)
+        relay.thread.start()
+        try:
+            code = run_command(arguments, writes_environment(os.environ, task.scratch), descriptors)
+        finally:
+            relay.stop(partial(end_processes, task))
+            made = unclosed_paths(task, account) - before
+            if made:
+                report_made(task, made)
+        return code
+    finally:
+        shutil.rmtree(private, ignore_errors=True)
+
+
+def command_select_writes(options: argparse.Namespace) -> int:
+    if options.harness not in SUPPORTED_HARNESSES or options.raw == "1":
+        raise TenantError("the limit works only with Claude Code and its normal start command")
+    if options.backend != "tmux":
+        raise TenantError("the limit works only with the tmux backend")
+    if options.mode == "no-mistakes":
+        raise TenantError("a no-mistakes task writes to a local repository that the limit keeps closed")
+    validate_writes(options)
+    return 0
+
+
+def command_run_writes(options: argparse.Namespace) -> int:
+    if sys.orig_argv[0] != options.harness:
+        os.execv(sys.executable, [options.harness, "-I", str(SCRIPT), *sys.argv[1:]])
+    account, folders = validate_writes(options)
+    task = task_from(options)
+    refuse_links(task.worktree / ".git")
+    git = (git_path(task.worktree, "--git-dir"), git_path(task.worktree, "--git-common-dir"))
+    refuse_opened(folders, (task.worktree, *git, task.launch_dir))
+    return run_writes(task, account, folders, options)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1314,6 +1670,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("config", "kind", "id", "requested", "recorded", "harness", "backend", "raw", "account"):
         select_parser.add_argument(f"--{name}", required=True)
     select_parser.set_defaults(run=command_select)
+    programs_parser = commands.add_parser("programs", help="Refuse a program that a tenant cannot run.")
+    for name in ("config", "tenant"):
+        programs_parser.add_argument(f"--{name}", required=True)
+    programs_parser.add_argument("names", nargs="+")
+    programs_parser.set_defaults(run=command_programs)
     name_parser = commands.add_parser("name", help="Print the tenant of a task record.")
     for name in ("config", "kind", "id", "recorded"):
         name_parser.add_argument(f"--{name}", required=True)
@@ -1326,6 +1687,7 @@ def build_parser() -> argparse.ArgumentParser:
     for name in ("config", "tenant", "harness", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"):
         run_parser.add_argument(f"--{name}", required=True)
     run_parser.add_argument("--visible", action="append", default=[], help="One more file that the session can read.")
+    run_parser.add_argument("--account", default="", help="The account folder of this worker.")
     run_parser.add_argument("command")
     run_parser.set_defaults(run=command_run)
     collect_parser = commands.add_parser("collect", help="Bring the branch of a task back from its private record.")
@@ -1335,7 +1697,22 @@ def build_parser() -> argparse.ArgumentParser:
     inner_parser = commands.add_parser("inner", help="Internal: the first process in the limit.")
     inner_parser.add_argument("--mounted", action="append", default=[], help="Device, file number, and path of a mount.")
     inner_parser.add_argument("command")
+    inner_parser.add_argument("--writes", action="store_true", help="The writes limit, which has no network relay.")
     inner_parser.set_defaults(run=command_inner)
+    check_parser = commands.add_parser("select-writes", help="Refuse a start that the writes limit cannot hold.")
+    for name in ("harness", "backend", "raw", "mode", "copy", "account", "config", "state", "data", "code"):
+        check_parser.add_argument(f"--{name}", required=True)
+    check_parser.add_argument("--write", action="append", default=[], help="One more folder that the session can write.")
+    check_parser.set_defaults(run=command_select_writes, limit=WRITES_LIMIT)
+    writes_parser = commands.add_parser("run-writes", help="Run one shell command in the writes limit.")
+    for name in (
+        "harness", "copy", "account", "config", "kind", "id", "state", "data", "worktree", "code", "scratch", "launch-dir"
+    ):
+        writes_parser.add_argument(f"--{name}", required=True)
+    writes_parser.add_argument("--write", action="append", default=[], help="One more folder that the session can write.")
+    writes_parser.add_argument("--visible", action="append", default=[], help="One more file that the session can read.")
+    writes_parser.add_argument("command")
+    writes_parser.set_defaults(run=command_run_writes, limit=WRITES_LIMIT)
     return parser
 
 
@@ -1347,7 +1724,7 @@ def main() -> int:
         code: int = options.run(options)
         return code
     except (TenantError, OSError, subprocess.SubprocessError) as error:
-        report(str(error))
+        report(str(error), getattr(options, "limit", TENANT_LIMIT))
         return 1
 
 

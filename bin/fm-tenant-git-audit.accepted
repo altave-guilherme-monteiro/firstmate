@@ -16,9 +16,9 @@ fm-claude-trust.sh|unset CDPATH GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_
 fm-commit-check.sh|git -C "$wt" checkout-index -a --prefix="$dir/" || { echo "commit-check: refused. The staged files cannot be exported" >&2; return 1; }
 fm-config-inherit-lib.sh|git -C "$top" check-ignore -q -- "$rel_path" 2>/dev/null
 fm-context-claims.py|return subprocess.run(["git", "-C", str(root), *arguments], capture_output=True, text=True, errors="replace")
-fm-context.sh|git -C "$STORE" add -- "$1.md" && git -C "$STORE" commit -q --allow-empty -m "set $1" -- "$1.md"
-fm-context.sh|git -C "$STORE" reset -q -- "$1.md"
-fm-context.sh|changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*') || die "cannot read the store repository"
+fm-context.sh|git -C "$STORE" add -- "$1.md" >/dev/null 2>&1 && git -C "$STORE" commit -q --allow-empty -m "set $1" -- "$1.md" >/dev/null 2>&1
+fm-context.sh|git -C "$STORE" reset -q -- "$1.md" >/dev/null 2>&1
+fm-context.sh|changed=$(git -C "$STORE" status --porcelain --untracked-files=all -- "$SCOPE/claims" ':(exclude,glob)**/.*' 2>/dev/null) || die "cannot read the store repository"
 fm-contract-check.sh|if ! { [ -n "$worktree" ] && copy=$(git -C "$worktree" rev-parse --verify HEAD 2>/dev/null) && dirty=$(git -C "$worktree" --no-optional-locks status --porcelain --untracked-files=normal 2>/dev/null); }; then
 fm-contributions.sh|fm_run_timed "$remaining" env GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 gh "$@" > "$out" 2> "$forge_err" || rc=$?
 fm-control.sh|status_output=$(git -C "$WT" status --porcelain 2>/dev/null) || die "task $ID's worktree status cannot be inspected; refusing to relaunch without accounting for local changes"
@@ -139,6 +139,9 @@ fm-skill-gate.sh|if GIT_INDEX_FILE="$copy_index" git -C "$COPY" add -A >/dev/nul
 fm-skill-gate.sh|tree=$(GIT_INDEX_FILE="$copy_index" git -C "$COPY" write-tree 2>/dev/null) && status=0
 fm-skill-gate.sh|(cd "$COPY" && export DISABLE_AUTOUPDATER=1 &&
 fm-skill-gate.sh|changed=$(git -C "$COPY" -c core.quotePath=false diff --name-only "$baseline" "$now" 2>/dev/null)
+fm-skill-gate.sh|GIT_OBJECT_DIRECTORY="$SESSION/objects" GIT_ALTERNATE_OBJECT_DIRECTORIES="$objects" git -C "$COPY" "$@"
+fm-spawn.sh|[[ " ${programs[*]} " != *' gh '* ]] || gh config get -h github.com user >/dev/null 2>&1 ||
+fm-teardown.sh|fm_run_timed "$left" env GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none GIT_OPTIONAL_LOCKS=0 git -C "$repo" -c core.fsmonitor=false -c core.hooksPath=/dev/null -c core.quotePath=false --git-dir="$git_dir" --work-tree="$repo" "$@"
 fm-spawn.sh|(cd "$PROJ_ABS" && treehouse return --force "$WT") >/dev/null 2>&1 || echo "warning: could not return the leased worktree $WT for $ID; run 'treehouse return --force $WT' from $PROJ_ABS" >&2
 fm-spawn.sh|herdr_slot_status=$(git -C "$WT" status --porcelain --untracked-files=all 2>/dev/null) &&
 fm-spawn.sh|(cd "$PROJ_ABS" && treehouse return --force "$WT") >/dev/null 2>&1; then

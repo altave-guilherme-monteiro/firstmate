@@ -41,8 +41,7 @@
 # call, and "claude plugin list --json".
 #
 # docs/architecture/worker-types.md owns the design. bin/fm-worker-type.jq owns
-# the form of type.json and of config/worker-types.json. skill-gate is not part
-# of this script.
+# the form of type.json and of config/worker-types.json.
 set -u
 set -o pipefail
 unset CDPATH
@@ -144,6 +143,14 @@ load_type() {
   TYPE_FILE="$TYPES/$TYPE/type.json"
   problems=$(jq -n --arg folder "$TYPE" --slurpfile type "$TYPE_FILE" -f "$SCRIPT_DIR/fm-worker-type.jq" 2>&1) \
     || fail "the type $TYPE is not valid:"$'\n'"$problems"
+  GATE=$(jq -r '
+    select(any(.hooks[]; . == "skill-gate"))
+    | .skills as $skills
+    | [("first", "ui", "end") as $open
+      | [$skills[] | select(.open == $open) | .name]
+      | select(length > 0)
+      | "\($open)=\(join(","))"]
+    | join(" ")' "$TYPE_FILE") || fail "cannot read the skills of $TYPE"
 }
 
 print_text() {
@@ -152,14 +159,9 @@ print_text() {
     {first: "open first", ui: "open before user interface work", end: "open last", any: "open when necessary"} as $when
     | .skills as $skills
     | "\n#### Model, effort, and skills\n\nModel and effort: \(.model), \(.effort).\n",
-      ($skills[] | "- `\(.name)` (\(if .from == "home" then "external" else "repository" end)): \($when[.open])."),
-      (select(any(.hooks[]; . == "skill-gate"))
-        | [("first", "ui", "end") as $open
-          | [$skills[] | select(.open == $open) | .name]
-          | select(length > 0)
-          | "\($open)=\(join(","))"]
-        | select(length > 0)
-        | "\nGate value for `bin/fm-brief.sh --skill-gate`: `\(join(" "))`.")' "$TYPE_FILE"
+      ($skills[] | "- `\(.name)` (\(if .from == "home" then "external" else "repository" end)): \($when[.open]).")' \
+    "$TYPE_FILE"
+  [ -z "$GATE" ] || printf '\nGate value for `bin/fm-brief.sh --skill-gate`: `%s`.\n' "$GATE"
 }
 
 source_settings() {
@@ -490,11 +492,16 @@ write_rules() {
     printf -- '- The file tools refuse a write outside your copy and the folders of your task.\n'
     printf -- '- When the work needs a different folder, send `blocked` with the path and the reason.\n'
     printf -- '- Write temporary files in the scratchpad folder of this session.\n'
+    [ -z "${LIMIT:-}" ] || printf -- '- A system limit is on, so a shell command cannot write outside these folders either. This session cannot renew its login, so it can stop with a login error, and a relaunch renews the login.\n'
   else
     printf -- '- This worker runtime has no limit of skills, tools, or writes for a type. Obey the rules as text.\n'
   fi
   [ -z "$MISSING" ] \
     || printf -- '- These skills of the type are absent: %s. Work without them, and record each one in your result.\n' "$MISSING"
+  if [ -n "$GATE" ]; then
+    printf -- '- Open the `first` skills with the Skill tool before your first edit, the `ui` skills before you edit a user interface file, and the `end` skills after your last change: `%s`.\n' "$GATE"
+    [ "${1:-}" != session ] || printf -- '- A hook refuses the edit and the end until you do.\n'
+  fi
   [ "${1:-}" = session ] || return 0
   printf -- '- The skills of this project are off. When a rule of the project needs one, read its file:\n'
   for skill in "$COPY"/.claude/skills/*/SKILL.md; do
@@ -598,7 +605,20 @@ rules() {
   copy_skills
   text=$(write_rules) || fail "cannot write the rules: a rule file is absent or not readable"
   [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
+  [ -z "$GATE" ] || report "has no skill gate, because this worker runtime has no hooks"
   printf '%s\n' "$text"
+}
+
+print_limit() {
+  [ -f "$HOME_FILE" ] || return 0
+  check_home
+  jq -e 'has("systemLimit")' "$HOME_FILE" > /dev/null || return 0
+  if jq -e 'any(.limits.write[]; . == "copy")' "$TYPE_FILE" > /dev/null; then
+    echo copy=write
+  else
+    echo copy=read
+  fi
+  jq -r '.systemLimit.write[] | "write=\(.)"' "$HOME_FILE"
 }
 
 report_lost() {
@@ -693,6 +713,7 @@ build() {
   jq -n --arg name "$PLUGIN_NAME" '{name: $name, version: "1.0.0"}' > "$NEW/plugin/.claude-plugin/plugin.json" \
     || fail "cannot write the plugin manifest"
   copy_skills
+  LIMIT=$(print_limit) || exit 1
   write_rules session > "$NEW/rules.md" ||fail "cannot write rules.md: a rule file is absent or not readable"
   excluded=$(fm_exclude_tools_names "$CONFIG") || exit 1
   TOOLS=$(jq -r --arg excluded "$excluded" '.tools - ($excluded | split(",")) | join(",")' "$TYPE_FILE")
@@ -718,10 +739,15 @@ build() {
     [ "$rc" != 2 ] || exit 1
     [ "$rc" != 1 ] || no_section=$(basename "$MAIN")
   fi
+  gate_state="$FINAL/gate"
+  [ -z "$LIMIT" ] || gate_state="/tmp/fm-$ID/skill-gate"
+  [ -z "$GATE" ] || "$SCRIPT_DIR/fm-skill-gate.sh" install "$NEW/settings.json" "$GATE" "$gate_state" "$COPY" \
+    "$STATE/$ID.status" "$FINAL/skills.txt" || fail "cannot add the skill gate"
   rm -rf "$FINAL" || fail "cannot remove the old session folder"
   mv "$NEW" "$FINAL" || fail "cannot replace the session folder"
   [ -z "$MISSING" ] || report "starts without these external skills: $MISSING"
   [ -z "$no_section" ] || report "has no commit check: config/commit-check has no section for $no_section"
+  [ -z "$LIMIT" ] || report "runs with the system limit: it cannot renew its login, so relaunch the task after a login error"
   if [ -n "$GUARD_NOTE" ]; then
     report "$GUARD_NOTE"
     [ "$CHECKING" = 1 ] || printf 'note: type %s %s\n' "$TYPE" "$GUARD_NOTE" >&2
@@ -735,6 +761,11 @@ case "${1:-}" in
     [ "$#" = 2 ] || usage
     load_type "$2"
     print_text
+    ;;
+  limit)
+    [ "$#" = 2 ] || { [ "$#" = 3 ] && [ "$3" = --relaunch ]; } || usage
+    load_type "$2"
+    print_limit
     ;;
   build)
     [ "$#" = 5 ] || { [ "$#" = 6 ] && [ "$6" = --relaunch ]; } || usage

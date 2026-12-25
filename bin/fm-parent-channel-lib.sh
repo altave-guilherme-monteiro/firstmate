@@ -105,7 +105,7 @@ fm_parent_channel_destination() {  # <home> <state>
   fm_secondmate_parent_record_parse "$home/.fm-secondmate-parent" || return 3
   case "$FM_SECONDMATE_PARENT_ROUTE" in
     local)
-      [ -n "$FM_SECONDMATE_PARENT_HOME" ] || return 3
+      [ -d "$FM_SECONDMATE_PARENT_HOME" ] || return 3
       # shellcheck disable=SC2034 # Output globals read by sourcing callers.
       FM_PARENT_CHANNEL_ID=$id
       # shellcheck disable=SC2034 # Output globals read by sourcing callers.

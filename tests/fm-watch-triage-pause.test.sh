@@ -2764,7 +2764,8 @@ if [ -n "${FM_TEST_ONLY:-}" ]; then
   exit 0
 fi
 
-fm_test_run \
+case "${1:-first}" in
+first) fm_test_run \
   test_pause_cadence_default_keeps_liveness_gate \
   test_required_captain_hold_tests_fail_without_tasks_axi \
   test_nonterminal_stale_not_working_surfaced \
@@ -2783,7 +2784,9 @@ fm_test_run \
   test_declared_wait_on_a_never_settling_pane_keeps_the_bounded_recheck \
   test_elapsed_until_on_a_never_settling_pane_is_rechecked_before_the_cadence \
   test_live_paused_until_controls_recheck_time \
-  test_open_captain_call_bounds_stale_churn \
+  test_open_captain_call_bounds_stale_churn
+  ;;
+second) fm_test_run \
   test_stale_churn_without_a_captain_call_still_alarms \
   test_failed_wake_append_does_not_arm_the_captain_hold_throttle \
   test_reheld_captain_call_starts_its_own_resurface_window \
@@ -2831,3 +2834,5 @@ fm_test_run \
   test_control_parked_quiet_pane_rechecks_in_away_mode \
   test_control_parked_quiet_pane_rechecks_after_away_mode \
   test_control_parked_unreadable_endpoint_never_escalates_in_away_mode
+  ;;
+esac

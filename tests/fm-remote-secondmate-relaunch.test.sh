@@ -189,4 +189,19 @@ fm_pr_poll_artifacts_valid "$HOME_DIR/state" ios "$ROOT/bin/fm-pr-poll.sh" \
   || fail "a remote relaunch broke PR poll authentication by writing harness/model/effort after pr="
 pass "a remote relaunch keeps an already-armed PR poll authenticating"
 
+RETIRE_HOME="$TMP/retire-home"
+mkdir -p "$RETIRE_HOME/state/uptime" "$RETIRE_HOME/config"
+cp -R "$HOME_DIR/data" "$RETIRE_HOME/data"
+reset_meta
+cp "$HOME_DIR/state/ios.meta" "$RETIRE_HOME/state/ios.meta"
+touch "$RETIRE_HOME/state/uptime/planned-ios" "$RETIRE_HOME/state/uptime/alarm-ios"
+RC=0
+FM_HOME="$RETIRE_HOME" FM_SSH_BIN=true "$ROOT/bin/fm-teardown.sh" ios >"$TMP/retire.out" 2>"$TMP/retire.err" || RC=$?
+expect_code 0 "$RC" "the retirement of a remote lead should succeed: $(cat "$TMP/retire.err")"
+assert_grep 'teardown ios complete (remote remote-mac:/srv/fm-home)' "$TMP/retire.out" \
+  "the retirement of a remote lead gave no completion line: $(cat "$TMP/retire.err")"
+assert_absent "$RETIRE_HOME/state/uptime/planned-ios" "the retirement left the mark of a planned stop"
+assert_absent "$RETIRE_HOME/state/uptime/alarm-ios" "the retirement left the mark of an alarm"
+pass "the retirement of a remote lead gives its completion line and removes its uptime marks"
+
 echo "ALL TESTS PASSED"

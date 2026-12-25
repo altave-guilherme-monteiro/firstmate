@@ -227,8 +227,9 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 . "$SCRIPT_DIR/fm-omp-profile-lib.sh"
 # shellcheck source=bin/fm-exclude-tools-lib.sh
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
-# shellcheck source=bin/fm-abacusai-lib.sh
 . "$SCRIPT_DIR/fm-abacusai-lib.sh"
+. "$SCRIPT_DIR/fm-dod-lib.sh"
+. "$SCRIPT_DIR/fm-secondmate-registry-lib.sh"
 . "$SCRIPT_DIR/fm-tenant-lib.sh"
 
 POLL=${FM_CONTROL_POLL:-0.5}
@@ -1213,6 +1214,13 @@ resolve_relaunch_profile() {
   # transaction, where nothing has changed yet.
   fm_control_harness_supports_kind "$TARGET_HARNESS" "$KIND" \
     || die "'$TARGET_HARNESS' is not verified to run a $KIND task, so relaunching $ID onto it would stop the running agent for a launch that must be refused; choose an adapter verified for this kind"
+  local contract_file="$DATA/$ID/contract.json" contract
+  if [ "$KIND" != secondmate ] && { [ -e "$contract_file" ] || [ -L "$contract_file" ]; }; then
+    if ! { contract=$(fm_contract_for_start "$contract_file" "$ID" "$(fm_contract_delivery "$KIND" "$(fm_meta_get "$META" mode)")") \
+      && "$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$contract") "$ID" "$TARGET_HARNESS" >/dev/null; }; then
+      die "the contract of $ID cannot start a worker, so a relaunch would stop the running agent for a launch that must be refused; correct $contract_file"
+    fi
+  fi
   # A model or effort chosen for the previous harness does not transfer to a
   # different one, so an explicit harness change resets both axes unless the
   # caller names them too.
@@ -1399,12 +1407,17 @@ check_tenant() {
 }
 
 check_worker_type() {
-  local selected root config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
+  local selected prior root limit line flags config=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
   [ -n "$NEW_WORKER_TYPE" ] || [ -f "$config/worker-types.json" ] || return 0
   [ "$NEW_WORKER_TYPE" != none ] || return 0
   selected=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
     "$SCRIPT_DIR/fm-worker-type.sh" select "$ID" "$NEW_WORKER_TYPE" --relaunch) || return 1
   [ -n "$selected" ] || return 0
+  prior=$(fm_meta_get "$META" worker_type)
+  if [[ $TARGET_HARNESS == claude* ]] && [ "${selected%@*}" != "${prior%@*}" ]; then
+    [ "$MODEL_SET" = 1 ] || TARGET_MODEL=default
+    [ "$EFFORT_SET" = 1 ] || TARGET_EFFORT=default
+  fi
   (
     if [ -n "$TARGET_ACCOUNT_ROW" ] && [ "$TARGET_HARNESS" = claude ]; then
       root=${TARGET_ACCOUNT_ROW#*$'\t'}
@@ -1413,14 +1426,25 @@ check_worker_type() {
     fi
     FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
       "$SCRIPT_DIR/fm-worker-type.sh" check "${selected%@*}" "$ID" "$(fm_meta_get "$META" worktree)" \
-      "$TARGET_HARNESS" --relaunch
+      "$TARGET_HARNESS" --relaunch || exit 1
+    limit=$(FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_DATA_OVERRIDE=$DATA FM_CONFIG_OVERRIDE=$config \
+      "$SCRIPT_DIR/fm-worker-type.sh" limit "${selected%@*}" --relaunch) || exit 1
+    [ -n "$limit" ] || exit 0
+    flags=()
+    while IFS= read -r line; do flags+=("--${line%%=*}" "${line#*=}"); done <<<"$limit"
+    . "$SCRIPT_DIR/fm-tenant-lib.sh"
+    fm_writes_select "$TARGET_HARNESS" "$BACKEND" 0 "$(fm_meta_get "$META" mode)" "${CLAUDE_CONFIG_DIR:-}" \
+      "$config" "$STATE" "$DATA" "$FM_ROOT" "${flags[@]}"
   )
 }
 
 do_relaunch() {
-  local exit_result state note_line
+  local exit_result state note_line home_path_refusal
   local -a spawn_args
 
+  if [ "$KIND" = secondmate ] && home_path_refusal=$(fm_secondmate_home_path_refusal "$STATE" "$ID"); then
+    die "secondmate $ID was not started again: $home_path_refusal; the running agent, if any, is untouched"
+  fi
   require_state_verified_backend relaunch
   fm_control_backend_relaunch_supported "$BACKEND" \
     || die "task $ID runs on the $BACKEND backend, where a thread keeps its conversation and a new turn or provider change continues the same agent, so no fresh replacement can be launched into its endpoint; 'interrupt' ends its turn, and a fresh task needs a teardown and a new dispatch"

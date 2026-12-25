@@ -263,6 +263,15 @@ home.dropped.plugins: must also name guard@example-plugins'
   done
   assert_refused "a home that is not an object" 'home: must be an object' \
     check_home "$(variant "$EXAMPLES/valid-home.json" list '[.]')"
+  assert_change home '.systemLimit = {write: []}' ''
+  assert_change home '.systemLimit = {write: ["/srv/build"]}' ''
+  assert_change home '.systemLimit = []' 'home.systemLimit: must be an object'
+  assert_change home '.systemLimit = {}' 'home.systemLimit.write: is necessary'
+  reason='must be a list of absolute paths, each one line, without control or direction characters'
+  for value in '"/a"' '["a"]' '[1]'; do
+    assert_change home ".systemLimit = {write: $value}" "home.systemLimit.write: $reason"
+  done
+  assert_change home '.systemLimit = {write: [], network: false}' 'home.systemLimit."network": is not a field'
   pass "each field of config/worker-types.json has its form"
 }
 
@@ -276,13 +285,13 @@ test_hook_form() {
     'home.claude.pluginHooks["guard@example-plugins"]: must be an object'
   for at in '.claude.hooks.PreToolUse' '.claude.pluginHooks["guard@example-plugins"].PreToolUse' '.dropped.hooks.Stop'; do
     assert_change home "$at = {}" "home$at: must be a list"
-    assert_change home "$at = [1]" "home$at[0]: must be an object"
-    assert_change home "$at = [{}]" "home$at[0].hooks: is necessary"
-    assert_change home "$at = [{hooks: []}]" "home$at[0].hooks: needs one or more hooks"
-    assert_change home "$at = [{hooks: [1]}]" "home$at[0].hooks[0]: must be an object"
-    assert_change home "$at = [{hooks: [{command: \"c\"}]}]" "home$at[0].hooks[0].type: is necessary"
+    assert_change home "$at = [1]" "home${at}[0]: must be an object"
+    assert_change home "$at = [{}]" "home${at}[0].hooks: is necessary"
+    assert_change home "$at = [{hooks: []}]" "home${at}[0].hooks: needs one or more hooks"
+    assert_change home "$at = [{hooks: [1]}]" "home${at}[0].hooks[0]: must be an object"
+    assert_change home "$at = [{hooks: [{command: \"c\"}]}]" "home${at}[0].hooks[0].type: is necessary"
     assert_change home "$at = [{matcher: 1, hooks: [{type: \"command\"}]}]" \
-      "home$at[0].matcher: must be one line, without control or direction characters"
+      "home${at}[0].matcher: must be one line, without control or direction characters"
   done
   assert_change home '.dropped.hooks["a b"] = []' 'home.dropped.hooks.a b: is not an event name'
   assert_change home '.claude.hooks.Stop = [{matcher: "", hooks: [{type: "a new type", newKey: {n: 1}}]}]' ''
@@ -582,7 +591,8 @@ $SESSION/settings.json" "the start options"
     || fail "working folders: $(setting .permissions.additionalDirectories)"
   [ "$(setting '.permissions.deny')" = "[\"Edit(/$ROOT/.agents/skills/**)\",\"Edit(/$state/operational-inbox/**)\",\"Edit(/$data/t1/brief.md)\",\"Edit(/$data/t1/launch-brief.md)\",\"Edit(/$data/t1/contract.json)\"]" ] \
     || fail "deny rules: $(setting .permissions.deny)"
-  [ "$(setting '.hooks.Stop[0].hooks[0].command')" = '"echo activity"' ] || fail "the start hooks are absent"
+  [ "$(setting '.hooks.Stop[0].hooks[0].command | endswith("echo activity")')" = true ] \
+    || fail "the start hooks are absent"
   [ "$(LC_ALL=C sort "$SESSION/skills.txt")" = $'worker-type:ponytail\nworker-type:ponytail-review' ] \
     || fail "skills.txt: $(cat "$SESSION/skills.txt")"
   assert_grep "type back-end@v1 starts without these external skills: engineering-standard" \
@@ -755,7 +765,7 @@ test_a_hook_of_the_user_before_a_tool_stays() {
   printf '%s\n' '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"python3 local-example.py"}]}]}}' \
     > "$PROJECT/.claude/settings.local.json"
   mkdir -p "$H/plugin/hooks"
-  printf '#!/bin/sh\n' > "$H/plugin/hooks/plug-example.sh"
+  cp "$ROOT/tests/fixtures/fm-plug-example.sh" "$H/plugin/hooks/plug-example.sh"
   printf '%s\n' '{"hooks":{"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"sh ${CLAUDE_PLUGIN_ROOT}/hooks/plug-example.sh"}]}]}}' \
     > "$H/plugin/hooks/hooks.json"
   jq -n --arg dir "$H/plugin" '[{id: "guard@example", version: "1", enabled: true, installPath: $dir}]' > "$H/fake/plugins.json"
@@ -951,6 +961,34 @@ assert_no_selection() {
   assert_contains "$OUTPUT" "$expected" "refusal of select ${*:-without an option}"
 }
 
+test_a_build_with_the_system_limit_says_what_a_person_sees() {
+  home_new limited
+  assert_built
+  assert_not_contains "$(cat "$SESSION/rules.md")" "renew" "a session without the limit has no login note"
+  assert_contains "$(setting .hooks.PreToolUse)" "$SESSION/gate" "the gate state without the limit"
+  home_set '.systemLimit = {write: []}'
+  assert_built
+  assert_contains "$(cat "$SESSION/rules.md")" "cannot renew its login" "the worker rules state the limit"
+  assert_contains "$(cat "$SESSION/rules.md")" "a relaunch renews" "the worker rules state what to do"
+  assert_grep "cannot renew its login, so relaunch the task after a login error" "$H/home/state/t1.status" \
+    "the lead gets the limit and the action"
+  assert_contains "$(setting .hooks.PreToolUse)" "/tmp/fm-t1/skill-gate" "the gate state is where the session can write"
+  assert_not_contains "$(setting .hooks.PreToolUse)" "$SESSION/gate" "the gate state is not in the session folder"
+  pass "a build with the system limit states the login limit and moves the gate state"
+}
+
+test_limit_gives_the_system_limit_of_a_type() {
+  home_new limit
+  OUTPUT=$(worker_type limit back-end) || fail "limit was refused: $OUTPUT"
+  [ -z "$OUTPUT" ] || fail "a home without the field has no system limit: $OUTPUT"
+  home_set '.systemLimit = {write: ["/srv/build"]}'
+  OUTPUT=$(worker_type limit back-end) || fail "limit was refused: $OUTPUT"
+  [ "$OUTPUT" = $'copy=write\nwrite=/srv/build' ] || fail "the limit of a type that writes the copy: $OUTPUT"
+  OUTPUT=$(worker_type limit reviewer --relaunch) || fail "limit was refused on a relaunch: $OUTPUT"
+  [ "$OUTPUT" = $'copy=read\nwrite=/srv/build' ] || fail "the limit of a type that does not write the copy: $OUTPUT"
+  pass "the system limit of a type is off unless the home has the field"
+}
+
 test_select_gives_the_type_of_a_task() {
   home_new select
   mkdir -p "$H/home/state"
@@ -959,13 +997,15 @@ test_select_gives_the_type_of_a_task() {
   assert_selected '' none
   assert_absent "$H/home/state/t1.status" "a status line without a lost type"
   assert_no_selection "unknown type: nothing" nothing
+  local reviewer
+  reviewer="reviewer@v$(jq -r .version "$TYPES/reviewer/type.json")"
   printf 'worker_type=reviewer@v1\n' > "$H/home/state/t1.meta"
-  assert_selected reviewer@v1
+  assert_selected "$reviewer"
   assert_selected back-end@v1 back-end
   task_contract worker@v1
-  assert_selected reviewer@v1
+  assert_selected "$reviewer"
   printf '{}\n' > "$H/home/data/t1/contract.json"
-  assert_selected reviewer@v1
+  assert_selected "$reviewer"
   task_contract researcher@v1
   assert_no_selection "the type researcher, which has no type folder"
   assert_no_selection "the contract of this task has the type researcher" back-end
@@ -1170,7 +1210,6 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   guard_plugin 1.0.0 with-file
   local unit='{"hooks":[{"command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh","type":"command"}],"matcher":"Write"}'
   assert_no_build 'drop, in dropped.plugins:  "guard@example"'
-  local shown='{"matcher":"Write","type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/hooks/scan.sh"}'
   assert_contains "$OUTPUT" "add it also in claude.pluginHooks[\"guard@example\"].PostToolUse, with the complete entry of its hook file:  {\"matcher\":\"Write\",\"type\":\"command\",\"command\":\"log\"}" \
     "the line that keeps the hook"
   assert_not_contains "$OUTPUT" "].PreToolUse:" "a hook before a tool needs no decision"
@@ -1179,7 +1218,8 @@ test_a_kept_hook_of_a_plugin_follows_an_update() {
   assert_contains "$(setting .hooks.PreToolUse)" "$H/cache/guard/1.0.0" "a hook of a plugin before a tool stays"
   home_set --argjson unit "$unit" '.claude = {pluginHooks: {"guard@example": {PreToolUse: [$unit]}}}'
   assert_built
-  [ "$(setting '.hooks.PreToolUse | length')" = 1 ] || fail "a hook that the home also keeps runs two times"
+  [ "$(setting '[.hooks.PreToolUse[].hooks[] | select(.command | contains("/hooks/scan.sh"))] | length')" = 1 ] \
+    || fail "a hook that the home also keeps runs two times"
   local command
   command=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$SESSION/settings.json")
   [ "$command" = "export CLAUDE_PLUGIN_ROOT='$H/cache/guard/1.0.0'; \"$H/cache/guard/1.0.0\"/hooks/scan.sh" ] \
@@ -1273,6 +1313,8 @@ fm_test_run \
   test_a_type_prints_as_text \
   test_rules_gives_the_rules_to_a_runtime_without_limits \
   test_rules_refuses_what_build_refuses \
+  test_a_build_with_the_system_limit_says_what_a_person_sees \
+  test_limit_gives_the_system_limit_of_a_type \
   test_select_gives_the_type_of_a_task \
   test_check_examines_and_leaves_nothing \
   test_document_has_each_example \

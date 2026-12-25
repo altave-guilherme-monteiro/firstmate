@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # fm-contract-check.sh - does a valid message cover this end of a worker turn?
 #
+# A task record with "contract=1" says that the start had a contract. The task is
+# then never "off" for a missing contract.json: the end is refused.
+#
 # Usage:
 #   FM_HOME=<home> fm-contract-check.sh [--read-only] [--no-running-job] <task-id> [-- <command>...]
 #   fm-contract-check.sh -h | --help
@@ -54,7 +57,7 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 PROGRAM="$SCRIPT_DIR/fm-contract.jq"
-BLOCKER_KEY=contract-check
+BLOCKER_KEY='contract-check'
 SCRIPT_KEYS="early-stop|$BLOCKER_KEY|skill-gate"
 REFUSAL_HEAD='no valid message covers this stop'
 REFUSAL_LIMIT=3
@@ -204,6 +207,10 @@ settle_covered() {
 
 contract_is_hidden() {
   { [ -d "$DATA" ] && [ ! -x "$DATA" ]; } || { [ -d "$DATA/$ID" ] && [ ! -x "$DATA/$ID" ]; }
+}
+
+contract_is_absent() {
+  [ ! -e "$CONTRACT" ] && [ ! -L "$CONTRACT" ] && ! contract_is_hidden
 }
 
 contract_is_readable() {
@@ -400,12 +407,13 @@ main() {
   COUNT_FILE="$STATE/$ID.contract-refusals"
   NEWEST_RECORD=0
   [ -e "$CONFIG/worker-contract" ] || permit off
-  [ -e "$CONTRACT" ] || [ -L "$CONTRACT" ] || contract_is_hidden || permit off
+  ! contract_is_absent || grep -qx 'contract=1' "$META" 2>/dev/null || permit off
   trap fail_open EXIT
   load_libraries || exit
   next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") \
     || { [ "$?" -eq 1 ] || exit; permit_uncovered 'the inbox is not readable'; }
   NEWEST_RECORD=$((10#$next - 1))
+  ! contract_is_absent || settle_refused 'contract.json of this task is gone'
   outcome=$(examine)
   code=$?
   case "$code" in
