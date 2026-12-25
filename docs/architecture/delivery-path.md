@@ -2,7 +2,7 @@
 
 Status: accepted. The tasks G1 to G5 are built.
 Two parts are open: the proof of the scan command with Semgrep (task G3), and a merge of a real project (task G6).
-Until a reviewer computer has Semgrep, `security-scan` is `not-run`, so each PR of an unregistered project needs the waiver of the user.
+Until a reviewer computer has Semgrep, `security-scan` is `not-run`, so each `direct-PR` merge that needs a proof needs the waiver of the user.
 The tables of the present behavior and of the places show the state before the build.
 This document is the design of task D14 in [`agent-hierarchy-build-plan.md`](agent-hierarchy-build-plan.md).
 It owns the default delivery path, the reviewer-proof rule at the merge, and the selection of the security scan.
@@ -12,7 +12,8 @@ It owns the default delivery path, the reviewer-proof rule at the merge, and the
 ## Summary
 
 - An unregistered project, or a home without a registry, gets `direct-PR` with a reviewer proof and `yolo` off.
-- The new registry token `proof=required` gives the same rule to a registered project.
+- A registered project without a recorded proof setting has the same rule for each `direct-PR` task, in each home.
+- Only the user removes the rule for a project, with the registry token `proof=none`. The token `proof=required` records the rule.
 - `bin/fm-pr-merge.sh` refuses the merge until a proof with the verdict `pass` exists for the exact head of the PR.
 - That proof must have the criteria `project-checks` and `security-scan`.
 - The user approval, the check of red results, and `yolo` do not become weaker.
@@ -47,7 +48,7 @@ It owns the default delivery path, the reviewer-proof rule at the merge, and the
 | B8 | An unknown registry token after the mode is ignored without a warning. | `bin/fm-project-mode.sh` | Test |
 
 B8 has a consequence: a home with old code reads `proof=required` and enforces nothing.
-Thus each home gets the new code before its registry gets the token.
+Thus the rule applies in a home only after that home has the new code.
 
 ## Places that select or need the pipeline
 
@@ -57,6 +58,7 @@ Thus each home gets the new code before its registry gets the token.
 |---|---|---|
 | `bin/fm-project-mode.sh` | Absent registry, and unregistered project | Change the answer to `direct-PR off`, and add the query `--proof` |
 | `bin/fm-pr-merge.sh` | After the live check of the head | Add the proof rule |
+| `bin/fm-home-seed.sh` | The registry line of an unregistered project in a new lead home | Write `[direct-PR proof=required]`, because a line without a mode means `no-mistakes` |
 | `AGENTS.md` | Sections 1 and 7 | Change six sentences, see [the text](#text-of-agentsmd) |
 | `.agents/skills/project-management/SKILL.md` | "Delivery posture", "Create a project" | Change the default of a new remote project from `no-mistakes-prod-only` to `direct-PR proof=required` |
 | `.agents/skills/ship-landing/SKILL.md` | The ready signal | Add the order of the review, and the approval after it |
@@ -157,11 +159,13 @@ The merge script reads the mode from the task record, and it asks `bin/fm-projec
 | No registry, or not registered | `required` | Proof |
 | `[direct-PR proof=required]` | `required` | Proof |
 | `[no-mistakes-prod-only proof=required]` | `required` | Proof. A `no-mistakes` task of this project does not change. |
-| `[direct-PR]`, or another entry without the token | `none` | No change |
+| `[direct-PR]`, or another entry without the token | `required` | Proof. The mode of the entry does not matter, because the script asks only for a `direct-PR` task. |
+| `[direct-PR proof=none]`, `[no-mistakes-prod-only proof=none]` | `none` | No proof. The user recorded this decision. |
 | Token with `no-mistakes`, `local-only`, `forge=gerrit`, or `forge=external`, or with a different value | Refused, exit 3 | No merge, also with a valid proof or a waiver. The registry line needs a correction. |
 
 An invalid token does not stop a `no-mistakes` task at the merge, because the script asks only for a `direct-PR` task.
-An unknown token, for example `prof=required`, removes the rule. `bin/fm-project-mode.sh` thus prints a warning for each unknown token.
+An unknown token, for example `prof=none`, does not remove the rule, and `bin/fm-project-mode.sh` prints a warning for it.
+The token `verify:<command>` is a note of the user, and it gives no warning.
 
 Example lines of the registry:
 
@@ -181,6 +185,8 @@ For such a task, the script does these steps after it reads the live head and be
    A damaged result of a different task does not stop the merge.
 2. From the results with the type `proof`, this task in `of`, and the live head in `head`, it takes the newest one by `at`.
    When two have the same time, both must pass.
+   An older proof with a different verdict does not stop the merge, and the script prints its reviewer and its verdict.
+   A selected result with the type `blocked` refuses the merge, unless a proof is newer.
 3. The verdict must be `pass`.
 4. The criteria `project-checks` and `security-scan` must exist.
 5. `bin/fm-proof.sh check <reviewer task>` must end with 0, and its line `examines:` must name the task and the head.
@@ -233,6 +239,7 @@ It does not waive the rule of the [examined head](proof-check.md#examined-head-a
 ### Test of the rule
 
 A private prototype on the code of D10 P3 and PR 46 passed 68 cases, with a forge command that only records its calls.
+In the prototype, an entry without the token needed no proof. `tests/fm-pr-merge.test.sh` tests the present rule.
 
 | Group | Cases | Result |
 |---|---|---|
@@ -371,11 +378,11 @@ The proof of this contract, as the merge script reads it:
 | Setting | After the change |
 |---|---|
 | `no-mistakes` | The same. The pipeline owns review, tests, push, PR, and CI. |
-| `no-mistakes-prod-only` | The same two paths. Internal work is `direct-PR`, and other work is `no-mistakes`. With the token, the `direct-PR` work needs a proof. |
+| `no-mistakes-prod-only` | The same two paths. Internal work is `direct-PR`, and other work is `no-mistakes`. The `direct-PR` work needs a proof, unless the entry has `proof=none`. |
 | `local-only` | The same. It has no PR, so the merge script does not run, and `bin/fm-merge-local.sh` keeps its rules. |
 | `forge=external` | The same. A person merges in the review tool, and the lead always sends the address to the user. |
 | `forge=gerrit` | The same. The script refuses to submit. |
-| `forge=forgejo` | The same without the token. With the token, the proof rule applies. |
+| `forge=forgejo` | The proof rule applies to a `direct-PR` task, unless the entry has `proof=none`. |
 
 ## Two real cases
 
@@ -389,15 +396,16 @@ The second case has one more effect on the scan: a baseline in a folder without 
 ## Present work and the way back
 
 **Active run:** its task record has the mode `no-mistakes`. The proof rule does not read that task, and each pipeline script stays.
-**Registered project:** its line decides, and D14 changes no line. D15 changes them.
-**Active `direct-PR` task of an unregistered project:** it needs a proof after task G5.
+**Registered project:** its line gives the mode, and D14 changes no line.
+Each `direct-PR` task of a line without a proof setting needs a proof after the update, so the user decides before the update which lines get `proof=none`.
+**Active `direct-PR` task without a recorded `proof=none`:** it needs a proof after the update.
 The lead of each home lists these tasks before the update, and merges them first or orders a review.
 
 | Return for | Action |
 |---|---|
 | One task | Select `no-mistakes` in the brief and at the start |
 | One PR | The waiver of the user |
-| One project | Register `[no-mistakes]`, or `[direct-PR]` without the token |
+| One project | Register `[no-mistakes]`, or `[direct-PR proof=none]` after the decision of the user |
 | All unregistered projects | Revert the PR of G5 |
 | The complete rule | Revert G5, and then remove each token, and then revert G2 and G1 |
 
@@ -447,7 +455,7 @@ flowchart LR
   The next task that changes this file for a different reason corrects it.
 - The default changes last. Before G5, a home without contracts could not make a proof, and each merge would need the waiver.
 - G5 is one PR, because a default in the script and a different default in the instructions would disagree.
-- G2 can come after G1 without a risk, because no registry has the token yet.
+- The table shows the first plan. After the review of 2026-12-25, an entry without a proof setting also needs the proof.
 
 A test of the changed default ran beside main, in two exports without a Git history.
 One result was different: `tests/fm-secondmate-safety.test.sh` expects the old answer.

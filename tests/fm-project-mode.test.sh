@@ -51,7 +51,11 @@ cat > "$DATA/projects.md" <<'EOF'
 - proved-gerrit [direct-PR forge=gerrit proof=required] - firstmate never submits there (added 2026-01-01)
 - proved-external [direct-PR forge=external proof=required] - firstmate never merges there (added 2026-01-01)
 - proved-empty [direct-PR proof=] - an empty value (added 2026-01-01)
-- proved-other [direct-PR proof=none] - none is the absence of the token (added 2026-01-01)
+- proved-other [direct-PR proof=off] - off is not a value (added 2026-01-01)
+- open-direct [direct-PR proof=none] - the user recorded that no proof is necessary (added 2026-01-01)
+- open-prod [no-mistakes-prod-only proof=none] - the same for the direct-PR leg (added 2026-01-01)
+- open-local [local-only proof=none] - local-only opens no PR (added 2026-01-01)
+- checked [direct-PR verify:make-test] - the check command of the user (added 2026-01-01)
 - proved-typo [direct-PR prof=required] - a typing error in the key (added 2026-01-01)
 - extra [direct-PR later] - a word after the mode (added 2026-01-01)
 EOF
@@ -188,15 +192,17 @@ done
 [ "$(run_mode proved-first)" = "direct-PR on" ] || fail "proof=required placed first displaced the mode or +yolo: $(run_mode proved-first)"
 [ "$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --branch-prefix proved-first 2>/dev/null)" = "" ] \
   || fail "proof=required displaced the empty branch= override"
-for name in legacy flagged reviewed hand; do
-  [ "$(run_proof "$name")" = none ] || fail "$name: an entry without the token must answer none: $(run_proof "$name")"
+for name in legacy flagged lead colon hand checked; do
+  [ "$(run_proof "$name")" = required ] || fail "$name: an entry without a proof setting must need the proof: $(run_proof "$name")"
 done
-pass "fm-project-mode: proof=required binds in any token order, and an entry without it answers none"
+for name in open-direct open-prod; do
+  [ "$(run_proof "$name")" = none ] || fail "$name: the recorded proof=none did not resolve: $(run_proof "$name")"
+done
+pass "fm-project-mode: only a recorded proof=none answers none, and an entry without a proof setting needs the proof"
 
-for name in proved-pipeline proved-default proved-local proved-gerrit proved-external proved-empty proved-other; do
+for name in proved-pipeline proved-default proved-local proved-gerrit proved-external proved-empty proved-other open-local; do
   for flag in "" --proof; do
-    # shellcheck disable=SC2086 # An empty flag must expand to nothing.
-    out=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" $flag "$name" 2>/dev/null)
+    out=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" ${flag:+"$flag"} "$name" 2>/dev/null)
     status=$?
     [ "$status" -eq 3 ] || fail "$name did not refuse${flag:+ under $flag} (status $status, got '$out')"
     [ -z "$out" ] || fail "a refused $name still handed the caller a posture: '$out'"
@@ -209,11 +215,14 @@ pass "fm-project-mode: proof= refuses another mode, a forge that firstmate does 
 for row in "proved-typo prof=required" "extra later"; do
   name=${row%% *}
   [ "$(run_mode "$name")" = "direct-PR off" ] || fail "$name: an unknown token changed the posture: $(run_mode "$name")"
-  [ "$(run_proof "$name")" = none ] || fail "$name: an unknown token bound a proof: $(run_proof "$name")"
+  [ "$(run_proof "$name")" = required ] || fail "$name: an unknown token removed the proof: $(run_proof "$name")"
   err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" --proof "$name" 2>&1 >/dev/null)
   assert_contains "$err" "unknown token \"${row#* }\"" "$name: the unknown token gave no warning"
 done
-pass "fm-project-mode: an unknown token changes nothing and gives a warning"
+[ "$(run_mode checked)" = "direct-PR off" ] || fail "verify: changed the posture: $(run_mode checked)"
+err=$(FM_DATA_OVERRIDE="$DATA" "$PROJECT_MODE" checked 2>&1 >/dev/null)
+[ -z "$err" ] || fail "a verify: token of the user gave a warning: $err"
+pass "fm-project-mode: an unknown token changes nothing and gives a warning, and verify: gives none"
 
 [ "$(run_mode missing-project)" = "direct-PR off" ] || fail "an unregistered project must default to direct-PR off: $(run_mode missing-project)"
 [ "$(run_proof missing-project)" = required ] || fail "an unregistered project must need a proof: $(run_proof missing-project)"
@@ -221,7 +230,6 @@ pass "fm-project-mode: an unknown token changes nothing and gives a warning"
   || fail "an absent registry must default to direct-PR off"
 [ "$(FM_DATA_OVERRIDE="$TMP_ROOT/no-such-dir" "$PROJECT_MODE" --proof legacy 2>/dev/null)" = required ] \
   || fail "an absent registry must need a proof"
-[ "$(run_proof colon)" = none ] || fail "a registered project got the default of an unregistered one"
-pass "fm-project-mode: an unregistered project gets direct-PR off with a proof, and a registered one keeps its answer"
+pass "fm-project-mode: an unregistered project gets direct-PR off with a proof"
 
 echo "# fm-project-mode.test.sh: all assertions passed"

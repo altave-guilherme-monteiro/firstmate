@@ -1473,8 +1473,6 @@ test_worker_role_scope() {
   pass "fm-brief: scaffolds leave the worker role scope to the launch boundary and keep the secondmate contract"
 }
 
-# The rebase gate belongs to the pipeline, so only a no-mistakes brief explains
-# it, one time, also in a home that links the brief additions of the fork.
 test_rebase_gate_text_is_only_in_a_no_mistakes_brief() {
   local home mode count
   home="$TMP_ROOT/rebase-gate-home"

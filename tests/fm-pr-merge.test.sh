@@ -6331,8 +6331,6 @@ test_review_record_on_a_merge_queue_base_names_no_auto_retry() {
   pass "fm-pr-merge proposes no --auto retry for a task with a review record"
 }
 
-# A direct-PR case whose project is registered with the given tokens. The live
-# head is the commit of the task copy, so fm-proof.sh records real runs there.
 PROOF_URL=https://github.com/example/repo/pull/400
 make_proof_case() {
   local case_dir head forge=${3:-github}
@@ -6356,10 +6354,8 @@ make_proof_case() {
   printf '%s\n' "$case_dir"
 }
 
-# Write one complete review: its contract, its two recorded runs, and its proof.
-# Args: case_dir reviewer at [jq edit of the proof] [jq edit of the contract]
 write_review() {
-  local case_dir=$1 reviewer=$2 at=$3 folder head name
+  local case_dir=$1 reviewer=$2 at=$3 proof_edit=${4:-.} contract_edit=${5:-.} folder head name
   folder="$case_dir/home/data/$reviewer"
   head=$(git -C "$case_dir/wt" rev-parse HEAD)
   mkdir -p "$folder"
@@ -6368,7 +6364,7 @@ write_review() {
     task: {goal: "Prove the change", source: "order", not_this: "no change"},
     success: {"project-checks": "The checks pass", "security-scan": "No new finding"},
     delivery: "document", examines: {task: "task-x1", head: $head, work: "back-end"}
-  }' | jq "${5:-.}" > "$folder/contract.json"
+  }' | jq "$contract_edit" > "$folder/contract.json"
   for name in checks-1 scan-1; do
     (cd "$case_dir/wt" && FM_HOME="$case_dir/home" "$ROOT/bin/fm-proof.sh" run "$reviewer" "$name" -- echo ok) \
       >/dev/null || fail "write_review: could not record $name"
@@ -6379,7 +6375,7 @@ write_review() {
     verdict: "pass", success: {
       "project-checks": {state: "pass", proof: "checks-1"},
       "security-scan": {state: "pass", proof: "scan-1"}}, lesson: "none"
-  }' | jq "${4:-.}" > "$folder/result.json"
+  }' | jq "$proof_edit" > "$folder/result.json"
 }
 
 REVIEW_FAIL='.verdict = "fail" | .success["project-checks"] = {state: "fail", proof: "checks-1", why: "a check fails"}'
@@ -6506,7 +6502,7 @@ test_required_proof_keeps_the_other_conditions() {
   sed -i.bak 's/^mode=.*/mode=no-mistakes/' "$case_dir/state/task-x1.meta"
   proof_merges "$case_dir" proof-token-pipeline
 
-  case_dir=$(make_proof_case proof-not-required 'direct-PR')
+  case_dir=$(make_proof_case proof-not-required 'direct-PR proof=none')
   proof_merges "$case_dir" proof-not-required
   review_merge "$case_dir" "$PROOF_URL" --allow-no-proof --instruction waiver || rc=$?
   expect_code 2 "$rc" "proof-not-required: a waiver without a rule must be a usage error"
@@ -6588,6 +6584,41 @@ test_required_proof_on_gitlab_and_forgejo() {
   pass "fm-pr-merge applies the proof rule to GitLab and Forgejo"
 }
 
+test_entry_without_a_proof_setting_needs_a_proof() {
+  local case_dir
+  case_dir=$(make_proof_case unset-direct 'direct-PR')
+  proof_refuses "$case_dir" unset-direct 'the project requires a reviewer proof, and no proof of'
+  write_review "$case_dir" review-a 100
+  proof_merges "$case_dir" unset-direct
+
+  case_dir=$(make_proof_case unset-mode 'direct-PR')
+  printf -- '- project - cloned project (added 2026-01-01)\n' > "$case_dir/home/data/projects.md"
+  proof_refuses "$case_dir" unset-mode 'the project requires a reviewer proof, and no proof of'
+  pass "fm-pr-merge needs a proof for each direct-PR task of an entry without a recorded proof setting"
+}
+
+test_other_reviews_of_the_head_are_not_hidden() {
+  local case_dir head blocked
+  blocked='{schema, type: "blocked", worker, contract, summary: "A secret is in the change", at, seen, key: "secret", needs: "a decision", tried: ["a scan"]}'
+  case_dir=$(make_proof_case proof-then-blocked 'direct-PR proof=required')
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  write_review "$case_dir" review-a 100
+  write_review "$case_dir" review-b 200 "$blocked"
+  proof_refuses "$case_dir" proof-then-blocked "the review review-b of $head is blocked"
+
+  case_dir=$(make_proof_case blocked-then-proof 'direct-PR proof=required')
+  write_review "$case_dir" review-b 100 "$blocked"
+  write_review "$case_dir" review-a 200
+  proof_merges "$case_dir" blocked-then-proof
+
+  case_dir=$(make_proof_case proof-older-fail-shown 'direct-PR proof=required')
+  write_review "$case_dir" review-a 100 "$REVIEW_FAIL"
+  write_review "$case_dir" review-b 200
+  proof_merges "$case_dir" proof-older-fail-shown
+  assert_grep 'the older review review-a has the verdict fail' "$case_dir/stderr" "proof-older-fail-shown: the older fail is hidden"
+  pass "fm-pr-merge refuses after a later blocked review, and shows an older review that did not pass"
+}
+
 test_unregistered_project_needs_a_proof_and_an_old_pipeline_record_does_not() {
   local case_dir
   case_dir=$(make_proof_case default-unregistered 'direct-PR')
@@ -6604,6 +6635,8 @@ test_unregistered_project_needs_a_proof_and_an_old_pipeline_record_does_not() {
 }
 
 test_required_proof_of_the_live_head_merges
+test_entry_without_a_proof_setting_needs_a_proof
+test_other_reviews_of_the_head_are_not_hidden
 test_unregistered_project_needs_a_proof_and_an_old_pipeline_record_does_not
 test_required_proof_refuses_each_invalid_review
 test_damaged_newer_result_stops_an_older_pass

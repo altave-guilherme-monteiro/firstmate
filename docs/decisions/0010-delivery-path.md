@@ -32,8 +32,8 @@ The script uses `bin/fm-proof.sh check` of D10 for the evidence. It has no evide
 
 | Option | Advantages | Disadvantages |
 |---|---|---|
-| **Unregistered projects, and the token `proof=required`, selected** | No registered project changes without a decision. `bin/fm-spawn.sh` does not change. | A home with old code ignores the token. |
-| Each `direct-PR` task | One simple rule | Each project that is registered `direct-PR` changes on the day of the update. |
+| **Each `direct-PR` task, unless the entry records `proof=none`, selected** | One rule in each home. An absent or lost setting never removes the proof. `bin/fm-spawn.sh` does not change. | Each project that is registered `direct-PR` changes on the day of the update, or the user records `proof=none` before it. |
+| Unregistered projects, and the token `proof=required`; selected first | No registered project changes without a decision. | The review of 2026-12-25 found two silent losses of the proof: a new lead home, and a project that is registered while its PR is open. |
 | A new delivery mode | The name shows the rule | Each script that reads a mode must change, also `bin/fm-spawn.sh`. |
 | A value in the brief and the task record | A running task keeps its rule | Three scripts change, also `bin/fm-spawn.sh`. |
 

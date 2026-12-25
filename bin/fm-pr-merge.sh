@@ -774,8 +774,6 @@ if [ "$FM_BACKLOG_META_SPAWN_GEN" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
   exit 1
 fi
 
-# A recorded mode other than direct-PR, and an old record without a mode, never
-# reads the registry, so an invalid proof token cannot stop such a task.
 FM_PR_PROOF_REQUIRED=false
 resolve_proof_requirement() {
   local mode project answer
@@ -946,9 +944,6 @@ note_examined_head() {
   FM_PR_REVIEW_REFUSAL=$lines
 }
 
-# Print one JSON line for each result that names this task and the live head,
-# through its contract or by itself: its time and folder for a proof, "other"
-# for another message, and "damaged" for a result that proves nothing.
 proof_results() {
   local live=$1 file folder seen=$'\n' ordered=".examines | objects | .task == \$task and .head == \$live"
   while IFS= read -r file; do
@@ -962,7 +957,8 @@ proof_results() {
       if length != 1 or (.[0] | type) != "object" then ["damaged", $worker]
       else .[0]
         | if (.at | type != "number" or . <= 0) or .worker != $worker then ["damaged", $worker]
-          elif .type == "proof" and .of == $task and .head == $live then [.at, $worker]
+          elif .type == "proof" and .of == $task and .head == $live then [.at, $worker, .verdict]
+          elif .type == "blocked" then ["blocked", $worker, .at]
           else ["other", $worker] end
       end' "$folder/result.json" 2>/dev/null || jq -cn --arg worker "${folder##*/}" '["damaged", $worker]'
   done < <(review_record_files)
@@ -973,7 +969,6 @@ proof_file_says() {
     "length == 1 and (.[0] | objects | $3)" "$1" >/dev/null 2>&1
 }
 
-# The reason that the proof of one reviewer gives no merge, or nothing.
 proof_problem() {
   local live=$1 reviewer=$2 problem output status=0
   problem=$(jq -r '
@@ -995,8 +990,6 @@ proof_problem() {
   [ -z "$problem" ] || printf '  - the reviewer proof %s of %s %s\n' "$reviewer" "$live" "$problem"
 }
 
-# Add each reason that a task with a necessary reviewer proof has no such proof
-# for the live head. An earlier refusal about a review already stops the merge.
 note_required_proof() {
   local live=$1 results reviewer lines='' problem
   [ "$FM_PR_PROOF_REQUIRED" = true ] && [ -z "$FM_PR_REVIEW_REFUSAL" ] || return 0
@@ -1014,6 +1007,13 @@ note_required_proof() {
     while IFS= read -r reviewer; do
       [ -z "$reviewer" ] || lines+="  - the result of the review $reviewer of $live is damaged"$'\n'
     done < <(jq -r 'select(.[0] == "damaged") | .[1]' <<< "$results")
+    while IFS= read -r reviewer; do
+      [ -z "$reviewer" ] || lines+="  - the review $reviewer of $live is blocked, and no newer proof exists"$'\n'
+    done < <(jq -rs '(map(.[0] | numbers) | max // 0) as $newest
+      | .[] | select(.[0] == "blocked" and .[2] >= $newest) | .[1]' <<< "$results")
+    jq -rs '(map(.[0] | numbers) | max) as $newest
+      | .[] | select((.[0] | type == "number") and .[0] < $newest and .[2] != "pass")
+      | "note: the older review \(.[1]) has the verdict \(.[2])"' <<< "$results" >&2
     results=$(jq -rs 'map(select(.[0] | type == "number")) | (map(.[0]) | max) as $newest
       | .[] | select(.[0] == $newest) | .[1]' <<< "$results")
     [ -n "$results" ] || lines+="  - the project requires a reviewer proof, and no proof of $live exists"$'\n'
@@ -1921,8 +1921,6 @@ refuse_github_queue_while_away() {
   return 2
 }
 
-# A queue merges a commit that no reviewer examined, and a merge command without
-# --auto can also enter it.
 refuse_github_queue_for_proof() {
   [ "$FM_PR_PROOF_REQUIRED" = true ] || return 0
   github_read_queue_method

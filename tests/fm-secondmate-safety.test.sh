@@ -143,6 +143,25 @@ EOF
   pass "seed allows overlapping project clone lists and drops the owns/owner routing"
 }
 
+test_seed_records_the_mode_and_the_proof_of_an_unregistered_project() {
+  local home lead
+  home="$TMP_ROOT/unregistered-main"
+  lead="$TMP_ROOT/unregistered-lead"
+  mkdir -p "$home/projects" "$home/data" "$home/state"
+  fm_git_init_commit "$home/projects/shop"
+  fm_git_add_origin "$home/projects/shop" "$TMP_ROOT/remotes/seed-unregistered-shop.git"
+  FM_HOME="$home" FM_SECONDMATE_CHARTER='work for shop' FM_SECONDMATE_SCOPE='work for shop' \
+    "$ROOT/bin/fm-home-seed.sh" shoplead "$lead" shop >/dev/null 2>&1 \
+    || fail "seed refused an unregistered project"
+  assert_grep '- shop [direct-PR proof=required] - cloned project' "$lead/data/projects.md" \
+    "the seed did not record the mode and the proof setting: $(cat "$lead/data/projects.md")"
+  [ "$(FM_HOME="$lead" "$ROOT/bin/fm-project-mode.sh" shop 2>/dev/null)" = "direct-PR off" ] \
+    || fail "the lead home gives a different mode than the main home"
+  [ "$(FM_HOME="$lead" "$ROOT/bin/fm-project-mode.sh" --proof shop 2>/dev/null)" = required ] \
+    || fail "the lead home needs no proof for a project that is not registered in the main home"
+  pass "seed records direct-PR and the necessary proof for an unregistered project"
+}
+
 test_home_seed_validate_rejects_unparseable_registry_entry() {
   local home err
   home="$TMP_ROOT/unparseable-registry-home"
@@ -3832,6 +3851,7 @@ EOF
 
 test_fm_home_parameterization
 test_lock_status_is_per_home
+test_seed_records_the_mode_and_the_proof_of_an_unregistered_project
 test_seed_allows_overlapping_clones_and_drops_owner
 test_home_seed_validate_rejects_unparseable_registry_entry
 test_home_seed_refuses_broken_registry_symlink

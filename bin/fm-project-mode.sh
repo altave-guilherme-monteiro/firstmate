@@ -12,7 +12,15 @@
 # With --pr it prints one word: the project's registered PR-text posture,
 # auto|manual, "auto" when the project registers none.
 # With --proof it prints one word: whether a direct-PR merge of this project
-# needs a reviewer proof, required|none.
+# needs a reviewer proof, required|none. Only a recorded `proof=none` answers
+# `none`. Each other project answers `required`: one without the token, one that
+# is not registered, and each one in a home without a registry.
+# The token `proof=required` or `proof=none` applies to direct-PR and to the
+# direct-PR leg of no-mistakes-prod-only, with no forge or with forge=forgejo. On
+# another mode or forge, and with another value, it is REFUSED like a malformed
+# pr token; --branch-prefix, --forge, and --pr do not make this check.
+# docs/architecture/delivery-path.md owns the rule.
+# A `verify:<command>` token is a note of the user, and it gives no warning.
 #
 # MECHANICAL CONSUMERS ONLY. This answers "what posture did the captain register
 # for this project", never "how does this task ship". A task's delivery mode,
@@ -103,15 +111,6 @@
 #   nothing on stdout, exit status 3, the token named. --branch-prefix and
 #   --forge do not make these checks.
 #
-# proof (orthogonal to yolo) = whether bin/fm-pr-merge.sh needs a reviewer proof
-#   for the exact head of a direct-PR task. `proof=required` is the one accepted
-#   value; an entry without the token answers `none`, and a project that is not
-#   registered answers `required`. The token applies to
-#   direct-PR and to the direct-PR leg of no-mistakes-prod-only, with no forge or
-#   with forge=forgejo. On another mode or forge, and with another value, it is
-#   REFUSED like a malformed pr token; --branch-prefix, --forge, and --pr do not
-#   make this check. docs/architecture/delivery-path.md owns the rule.
-#
 # A registered `forge=gerrit` project reports yolo=off with an explicit stderr
 # refusal, on the captain's decision of 2026-09-15: a Gerrit Code-Review+2 is a
 # positive attributed claim that a named human approved, read by colleagues and
@@ -175,13 +174,6 @@ if [ ! -f "$REG" ]; then
   exit 0
 fi
 
-# awk emits one "near <token>" line per keyed token whose key is a near miss of
-# `forge`, one "unknown <token>" line per other token beside the mode, then
-# "posture <mode> <yolo> <forge> <pr> <proof> <branch-prefix>" (branch-prefix
-# is the raw prefix, defaulting to "fm/"; forge is `none` or the whole
-# `forge=<value>` token, pr is `auto` or the whole `pr=<value>` token, and proof
-# is `none` or the whole `proof=<value>` token, so an empty value survives the
-# split), or nothing if the project is absent.
 parsed=$(awk -v n="$NAME" '
   function dist(x, y,   i, j, lx, ly, d, c, v) {
     lx = length(x); ly = length(y);
@@ -206,16 +198,13 @@ parsed=$(awk -v n="$NAME" '
     if (substr($0, 1, plen) != prefix) next
     after = substr($0, plen + 1);
     if (after != "" && substr(after, 1, 2) != " [" && substr(after, 1, 3) != " - ") next
-    mode="no-mistakes"; yolo="off"; branch="fm/"; forge="none"; pr="auto"; proof="none";
+    mode="no-mistakes"; yolo="off"; branch="fm/"; forge="none"; pr="auto"; proof="unset";
     if (substr(after, 1, 2) == " [") {
       s="";
       nk = split(after, rest, " ");
       for (i=1; i<=nk; i++) { s = s (s==""?"":" ") rest[i]; if (rest[i] ~ /\]$/) break }
       gsub(/^\[|\]$/, "", s);           # strip the surrounding brackets
       k = split(s, a, " ");
-      # Tokens are order-independent: +yolo, branch=<prefix>, forge=<value>,
-      # pr=<value>, and proof=<value> are recognized by their own shape wherever
-      # they appear, every other token is ignored with a warning, and the first token left over is the mode.
       mode_set = 0
       for (j=1; j<=k; j++) {
         if (a[j]=="+yolo") { yolo="on"; continue }
@@ -223,6 +212,7 @@ parsed=$(awk -v n="$NAME" '
         if (a[j] ~ /^forge=/) { forge = a[j]; continue }
         if (a[j] ~ /^pr=/) { pr = a[j]; continue }
         if (a[j] ~ /^proof=/) { proof = a[j]; continue }
+        if (a[j] ~ /^verify:/) continue
         if (a[j] ~ /^[^=]+=/) {
           key = substr(a[j], 1, index(a[j], "=") - 1);
           e = dist(key, "forge");
@@ -323,17 +313,17 @@ if [ "$WANT_PR" -eq 1 ]; then
 fi
 
 case "$proof" in
-  none) ;;
-  proof=required)
-    proof=required
+  unset) proof=required ;;
+  proof=required|proof=none)
     case "$mode/$forge" in
       direct-PR/none|direct-PR/forgejo|no-mistakes-prod-only/none|no-mistakes-prod-only/forgejo) ;;
       *)
-        echo "refused: $NAME is registered $mode with proof=required and forge=$forge in $REG; only a direct-PR merge that firstmate performs takes a reviewer proof; register direct-PR or no-mistakes-prod-only without that forge, or drop the proof token" >&2
+        echo "refused: $NAME is registered $mode with $proof and forge=$forge in $REG; only a direct-PR merge that firstmate performs takes a reviewer proof; register direct-PR or no-mistakes-prod-only without that forge, or drop the proof token" >&2
         exit 3 ;;
-    esac ;;
+    esac
+    proof=${proof#proof=} ;;
   *)
-    echo "refused: unknown proof binding \"$proof\" registered for $NAME in $REG; the only accepted value is proof=required, or no proof token at all; correct the registry entry" >&2
+    echo "refused: unknown proof binding \"$proof\" registered for $NAME in $REG; the accepted values are proof=required and proof=none, and an entry without the token needs the proof; correct the registry entry" >&2
     exit 3 ;;
 esac
 if [ "$WANT_PROOF" -eq 1 ]; then
