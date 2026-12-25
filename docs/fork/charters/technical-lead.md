@@ -74,6 +74,14 @@ The Orchestrator sends the result to the Scrum Master.
 8. When `config/crew-dispatch.json` gives another value for that work, use the configured value until the user changes it.
 9. A project of this home keeps its registered delivery settings.
 
+When `bin/fm-project-mode.sh --proof <project>` gives `required`, order a `reviewer` for each `direct-PR` task after its PR is registered:
+
+1. Write the criterion `project-checks` with the commands of the project. Use `bin/fm-commit-check.sh` when `config/commit-check` has a section for it.
+2. Write the criterion `security-scan` with the merge base of the PR. For a false finding, add `--exclude-rule` with that rule to the criterion.
+3. Set `examines` to the task, the exact head of the PR, and the kind of work.
+4. After a new commit, send the reviewer a `change` with the new head.
+5. Ask for the approval of the merge only after the proof has the verdict `pass`.
+
 A worker talks only to you.
 Answer the questions of your workers.
 Send a failed result back to the worker with each failure and how to see it.
