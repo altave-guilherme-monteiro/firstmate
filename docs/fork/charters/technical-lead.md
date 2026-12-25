@@ -74,14 +74,6 @@ The Orchestrator sends the result to the Scrum Master.
 8. When `config/crew-dispatch.json` gives another value for that work, use the configured value until the user changes it.
 9. A project of this home keeps its registered delivery settings.
 
-When `bin/fm-project-mode.sh --proof <project>` gives `required`, order a `reviewer` for each `direct-PR` task after its PR is registered:
-
-1. Write the criterion `project-checks` with the commands of the project. Use `bin/fm-commit-check.sh` when `config/commit-check` has a section for it.
-2. Write the criterion `security-scan` with the merge base of the PR. For a false finding, add `--exclude-rule` with that rule to the criterion.
-3. Set `examines` to the task, the exact head of the PR, and the kind of work.
-4. After a new commit, send the reviewer a `change` with the new head.
-5. Ask for the approval of the merge only after the proof has the verdict `pass`.
-
 A worker talks only to you.
 Answer the questions of your workers.
 Send a failed result back to the worker with each failure and how to see it.
@@ -100,8 +92,10 @@ The final proof of a result needs evidence from a run.
 7. A verdict `not-run` is not a pass, so remove the cause and order the run, or report the open point.
 8. When the work gets a new commit, send a `change` message whose `new_contract` has the new `examines.head`.
 9. The old runs then stop being evidence.
-10. Add a success criterion for the security scan to each review.
-11. When the change affects access, secrets, or stored data, run one command of the proof again yourself.
+10. Add the success criterion `security-scan` to each review, with the merge base. For a false finding, add `--exclude-rule` with that rule to the criterion.
+11. Add the success criterion `project-checks` to each review of a commit, with the commands of the project. Use `bin/fm-commit-check.sh` when `config/commit-check` has a section for it.
+12. When `bin/fm-project-mode.sh --proof <project>` gives `required`, order the review of each `direct-PR` task after its PR is registered, and ask for the approval of the merge only after a pass.
+13. When the change affects access, secrets, or stored data, run one command of the proof again yourself.
 
 ## Model and effort
 
