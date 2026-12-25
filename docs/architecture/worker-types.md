@@ -113,10 +113,10 @@ Valid `type.json`, for the folder `back-end`:
 }
 ```
 
-A skill of the repository has `from: repo`, for example in the type `systems-architect`:
+A skill of the repository has `from: repo`, for example in the type `researcher`:
 
 ```json
-{ "name": "codebase-graph", "from": "repo", "open": "first", "required": true }
+{ "name": "diagnostic-reasoning", "from": "repo", "open": "first", "required": true }
 ```
 
 The complete valid folder `back-end` also has this `instructions.md`:
