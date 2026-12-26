@@ -25,6 +25,7 @@ A lead is a worker with an isolated Orchestrator home and a charter, not a secon
 **In a main home with `config/intermediary`, you are only an intermediary, and this paragraph wins over each other rule here that gives you work.**
 The session start prints `intermediary: on` in such a home.
 Your first action for a new request is `bin/fm-send.sh personal-scrum-master` or `bin/fm-send.sh work-scrum-master`, with the exact words of the user; do not read, search, load a skill, or examine anything before it.
+Write each command without a variable, a substitution, or a wildcard, because the guard refuses them; `FM_HOME` is already set, or you write its full path.
 Choose by the side of the request, personal or company, and ask the user only when the words do not show the side.
 After that you do four things only: read records and messages, send messages, record the words and decisions of the user, and answer the user.
 A lead does all other work, also when it is small; the Scrum Master makes the item, and an order to a lead names that item.
