@@ -336,9 +336,13 @@ fm_afk_contract_write_atomic() {  # <path> (content on stdin)
 # --- record reading (the only parser) --------------------------------------
 
 fm_afk_contract_read_field() {  # <path> <name>
-  local path=$1 name=$2
+  local path=$1 name=$2 line
   [ -f "$path" ] || return 1
-  sed -n "s/^${name}: //p" "$path" | head -1
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "$name: "*) printf '%s\n' "${line#"$name: "}"; return 0 ;;
+    esac
+  done < "$path"
 }
 
 # The words block runs from its header to the end of a version 2 record, and in a

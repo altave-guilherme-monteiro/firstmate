@@ -20,6 +20,7 @@ CONFIG=${FM_CONFIG_OVERRIDE:-$FM_HOME/config}
 [ -e "$CONFIG/intermediary" ] || [ -L "$CONFIG/intermediary" ] || exit 0
 
 . "$SCRIPT_DIR/fm-primary-scope-lib.sh"
+command -v git >/dev/null || { echo '[intermediary] Refused: git is absent, so the guard cannot examine this home.' >&2; exit 2; }
 fm_primary_root_matches "$FM_ROOT" || exit 0
 ! fm_root_is_secondmate_home "$FM_HOME" || exit 0
 

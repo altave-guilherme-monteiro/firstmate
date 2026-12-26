@@ -24,7 +24,8 @@ make_home() {
   for file in fm-intermediary-pretool-check.sh fm-intermediary-policy.mjs fm-arm-command-policy.mjs fm-primary-scope-lib.sh; do
     cp "$ROOT/bin/$file" "$home/bin/$file"
   done
-  for file in fm-send fm-wake-drain fm-captain-hold fm-pr-merge fm-spawn fm-control fm-test-run fm-tasks-axi; do : >"$home/bin/$file.sh"; done
+  for file in fm-send fm-wake-drain fm-captain-hold fm-pr-merge fm-spawn fm-control fm-test-run fm-tasks-axi \
+    fm-inbox fm-peek fm-contributions fm-operational-input fm-afk-contract fm-afk-launch fm-afk-return; do : >"$home/bin/$file.sh"; done
 }
 
 make_home "$MAIN"
@@ -71,7 +72,6 @@ line two'"
   permits_command "bin/fm-captain-hold.sh answer idea --decision-file data/idea/decision.md --release"
   permits_command 'bin/fm-spawn.sh product-lead --secondmate'
   permits_command 'bin/fm-control.sh product-lead relaunch'
-  permits_command 'bin/fm-pr-merge.sh --help'
   permits Read "$(jq -cn --arg p "$LEAD/data/idea/report.md" '{file_path:$p}')"
   permits Write "$(jq -cn --arg p "$MAIN/data/new-idea/request.md" '{file_path:$p,content:"words"}')"
   permits AskUserQuestion '{}'
@@ -105,6 +105,46 @@ test_each_other_command_is_refused() {
   done
   refuses Bash '{"command":"date","run_in_background":true}'
   pass "each other command is refused, also behind a permitted one"
+}
+
+test_the_ways_around_the_guard_are_closed() {
+  local command
+  for command in 'echo x >&1# ; touch pwned' 'echo TEXT >&1file.md; date' 'echo x >&file' 'echo x 2>&-' $'echo \r# ; touch pwned' $'date\v' \
+    "\$'/usr/bin/git\\0/../../bin/fm-wake-drain.sh' log" "cat \$'projects\\457alpha\\457main.py'" 'cat $"data/idea/report.md"' \
+    'cat data/link/../alpha/main.py' 'data/link/../bin/fm-inbox.sh list' 'date -f .env' 'date -f projects/alpha/main.py' 'date -s 10:00' \
+    'wc --files0-from=.env' 'ls' 'ls -R' 'ls -a' 'ls -R ~' 'ls -R data' 'cat ~' 'cat ~/x' 'tail -f state/product-lead.status' \
+    'bin/fm-afk-contract.sh field url --path config/sample' 'bin/fm-afk-contract.sh field url --path=config/sample' \
+    "bin/fm-afk-contract.sh field 'x//;1e touch pwned' --path data/idea/report.md" 'bin/fm-afk-contract.sh archive' \
+    'bin/fm-captain-hold.sh answer q --decision-file projects/alpha/main.py' 'bin/fm-captain-hold.sh hold q --spec=.env' \
+    'bin/fm-captain-hold.sh adopt projects/alpha/main.py key' 'bin/fm-captain-hold.sh pr-policy q https://x merged close' \
+    'bin/fm-inbox.sh say projects/alpha/main.py' 'bin/fm-inbox.sh ask question' 'bin/fm-peek.sh projects/alpha/main.py' \
+    'bin/fm-test-run.sh --help' 'bin/fm-pr-merge.sh --help' 'bin/fm-inbox.sh --help' 'bin/fm-wake-drain.sh --help' \
+    'bin/fm-operational-input.sh open projects/alpha/main.py' 'bin/fm-operational-input.sh record away' \
+    'bin/fm-send.sh product-lead build a new screen now --resolve-key' 'bin/fm-send.sh product-lead --resolve-key choice'; do
+    refuses_command "$command"
+  done
+  pass "each way around the guard from the review is closed"
+}
+
+test_the_orders_of_the_permitted_skills_work() {
+  local settings="$TMP_ROOT/settings" output
+  output="$settings/projects/$(printf '%s' "$MAIN" | tr -c 'A-Za-z0-9' '-')/s/tool-results/hook.txt"
+  mkdir -p "$(dirname "$output")" "$settings/projects/other/s/tool-results" "$MAIN/state/operational-inbox"
+  printf 'x\n' | tee "$output" "$settings/projects/other/s/tool-results/hook.txt" "$MAIN/state/operational-inbox/1.msg" >/dev/null
+  export CLAUDE_CONFIG_DIR="$settings"
+  permits Read "$(jq -cn --arg p "$output" '{file_path:$p}')"
+  refuses Read "$(jq -cn --arg p "$settings/projects/other/s/tool-results/hook.txt" '{file_path:$p}')"
+  unset CLAUDE_CONFIG_DIR
+  permits_command "bin/fm-operational-input.sh open '$MAIN/state/operational-inbox/1.msg'"
+  permits_command 'bin/fm-contributions.sh pending'
+  permits_command 'bin/fm-afk-launch.sh enter --words-file data/idea/request.md'
+  permits_command 'bin/fm-afk-contract.sh field mode'
+  permits_command 'bin/fm-afk-return.sh; bin/fm-afk-return.sh check'
+  permits_command "bin/fm-captain-hold.sh hold q --spec data/idea/spec.json"
+  permits_command "bin/fm-captain-hold.sh hold q --title 'A / B' --reason 'see https://example.com/a'"
+  permits_command 'bin/fm-inbox.sh drain --ack 1; date +%s; bin/fm-captain-hold.sh --help'
+  permits Write "$(jq -cn --arg p "$MAIN/data/idea/spec.json" '{file_path:$p,content:"{}"}')"
+  pass "each order of the permitted skills works"
 }
 
 test_new_work_cannot_go_around_the_scrum_master() {
@@ -157,6 +197,8 @@ test_only_the_main_home_with_the_file_is_limited() {
 test_the_role_of_the_intermediary_is_permitted
 test_each_other_tool_and_skill_is_refused
 test_each_other_command_is_refused
+test_the_ways_around_the_guard_are_closed
+test_the_orders_of_the_permitted_skills_work
 test_new_work_cannot_go_around_the_scrum_master
 test_only_records_are_read_and_written
 test_a_call_that_is_not_clear_is_refused
