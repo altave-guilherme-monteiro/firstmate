@@ -73,6 +73,44 @@ fm_tenant_file() {
   esac
 }
 
+# fm_tenant_record <data> <task-id> <name>
+# The path of a start record: brief.md, launch-brief.md, contract.json, or
+# contract.v<n>.json. A task that started in the tenant limit has them in
+# data/.start-records/<task-id>, which no session can write.
+fm_tenant_record() {
+  local folder=$1/.start-records/$2
+  [ -d "$folder" ] || folder=$1/$2
+  printf '%s\n' "$folder/$3"
+}
+
+# fm_tenant_keep_records <state> <data> <task-id> <tenant>
+# Moves the start records of a task to that folder before its first session.
+fm_tenant_keep_records() {
+  local state=$1 data=$2 id=$3 tenant=$4 folder=$2/.start-records/$3 stage path source text
+  [ ! -d "$folder" ] || return 0
+  stage="$data/.start-records/.$id.${BASHPID:-$$}"
+  (umask 077 && mkdir -p "$data/.start-records" && mkdir "$stage") || return 1
+  for path in "$data/$id"/brief.md "$data/$id"/contract.json "$data/$id"/contract.v*.json; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    source=$(fm_tenant_file "$state" "$id" read "$path" "$tenant") &&
+      text=$(cat -- "$source" && printf x) &&
+      printf '%s' "${text%x}" > "$stage/${path##*/}" || {
+      rm -rf -- "$stage"
+      echo "error: tenant limit: cannot keep the start record $path" >&2
+      return 1
+    }
+  done
+  text=$(cat -- "$stage/brief.md" && printf x) &&
+    text=${text//"$data/$id/contract.json"/"$folder/contract.json"} &&
+    printf '%s' "${text%x}" > "$stage/brief.md" &&
+    mv -- "$stage" "$folder" || {
+    rm -rf -- "$stage"
+    echo "error: tenant limit: cannot make the folder of the start records $folder" >&2
+    return 1
+  }
+  rm -f -- "$data/$id"/brief.md "$data/$id"/contract.json "$data/$id"/contract.v*.json
+}
+
 fm_tenant_states() {
   local state line
   while IFS= read -r state; do

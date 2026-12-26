@@ -200,6 +200,8 @@ esac
 . "$SCRIPT_DIR/fm-classify-lib.sh"
 # shellcheck source=bin/fm-dod-lib.sh
 . "$SCRIPT_DIR/fm-dod-lib.sh"
+# shellcheck source=bin/fm-tenant-lib.sh
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 # shellcheck source=bin/fm-role-lib.sh
 . "$SCRIPT_DIR/fm-role-lib.sh"
 # shellcheck source=bin/fm-watch-doorbell.sh
@@ -570,7 +572,7 @@ append_brief_include() {
     "$BRIEF_INCLUDE_BODY" >> "$BRIEF"
 }
 
-BRIEF="$DATA/$ID/brief.md"
+BRIEF=$(fm_tenant_record "$DATA" "$ID" brief.md)
 [ -e "$BRIEF" ] && { echo "error: $BRIEF already exists" >&2; exit 1; }
 CONTRACT_FILE="$DATA/$ID/contract.json"
 CONTRACT=

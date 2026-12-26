@@ -251,6 +251,10 @@ fi
 grep -qx 'kind=scout' "$META" || { echo "error: task $ID is not a scout task (kind=scout not in meta)" >&2; exit 1; }
 fm_tenant_check_task "$(sed -n 's/^tenant=//p' "$META" | tail -n 1)" "$MODE" \
   "$(sed -n 's/^worktree=//p' "$META" | tail -n 1)" || exit 1
+if fm_tenant_limited "$STATE" "$ID" || [ -d "$DATA/.start-records/$ID" ]; then
+  echo "error: tenant limit: task $ID cannot be promoted, because its session keeps the instructions of its start; make a new ship task from its report" >&2
+  exit 1
+fi
 
 # Unlike the mode and yolo above, the forge is not a per-task decision: it is the
 # captain's project binding, so promotion takes it from the registry rather than

@@ -131,7 +131,7 @@ file_sum() {
 }
 
 load_contract() {
-  cat -- "$DATA/$ID/contract.json" > "$WORK/contract.json" 2>/dev/null \
+  cat -- "$(fm_tenant_record "$DATA" "$ID" contract.json)" > "$WORK/contract.json" 2>/dev/null \
     && jq -n --slurpfile contract "$WORK/contract.json" -f "$PROGRAM" >/dev/null 2>&1 \
     && [ "$(jq -r '.worker' "$WORK/contract.json")" = "$ID" ]
 }

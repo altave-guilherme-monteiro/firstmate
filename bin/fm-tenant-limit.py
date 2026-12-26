@@ -1198,6 +1198,10 @@ def type_sources(home: Path) -> tuple[Path, ...]:
         raise TenantError(f"cannot read the sources of the worker type in {home}: {error}") from error
 
 
+def start_records(task: Task) -> Path:
+    return task.data / ".start-records" / task.identifier
+
+
 def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     inbox = f"{task.identifier}.inbox"
     code = tuple(task.code / name for name in ("bin", ".agents", "docs", "AGENTS.md"))
@@ -1213,11 +1217,10 @@ def task_mounts(task: Task, private: Path) -> tuple[Mount, ...]:
     )
     if task.kind == "secondmate":
         return mounts
-    own = task.data / task.identifier
-    if absent := [name for name in READ_ONLY_RECORDS if not os.path.lexists(own / name)]:
-        raise TenantError(f"task {task.identifier} has no {absent[0]}, so its session could make that record")
-    records = (Mount(own / name, own / name, Access.READ) for name in READ_ONLY_RECORDS)
-    return (*mounts, Mount(own, own, Access.WRITE), *records)
+    own, records = task.data / task.identifier, start_records(task)
+    if absent := [name for name in READ_ONLY_RECORDS if not os.path.lexists(records / name)]:
+        raise TenantError(f"task {task.identifier} has no {absent[0]} in {records}")
+    return (*mounts, Mount(own, own, Access.WRITE), Mount(records, records, Access.READ))
 
 
 def ordered(mounts: Sequence[Mount]) -> list[Mount]:
@@ -1745,7 +1748,7 @@ def task_from(options: argparse.Namespace) -> Task:
 def validate_task(
     tenants: Mapping[str, Tenant], tenant: Tenant, task: Task, git: Sequence[Mount], copied: Sequence[Path]
 ) -> None:
-    granted = tuple(mount.source for mount in git) + (task.worktree, task.data / task.identifier, *copied)
+    granted = tuple(mount.source for mount in git) + (task.worktree, task.data / task.identifier, start_records(task), *copied)
     for other in tenants.values():
         if other.name != tenant.name:
             refuse_overlap(granted, other, f"task {task.identifier}")

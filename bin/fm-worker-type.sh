@@ -115,6 +115,8 @@ SUMMARY_JQ='
 
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 . "$SCRIPT_DIR/fm-exclude-tools-lib.sh"
+# shellcheck source=bin/fm-tenant-lib.sh
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 
 fail() {
   printf 'error: %s\n' "$1" >&2
@@ -627,7 +629,8 @@ report_lost() {
 }
 
 select_type() {
-  local option=$1 recorded contract='' wanted file="$DATA/$ID/contract.json"
+  local option=$1 recorded contract='' wanted file
+  file=$(fm_tenant_record "$DATA" "$ID" contract.json)
   recorded=$(sed -n 's/^worker_type=//p' "$STATE/$ID.meta" 2> /dev/null | tail -n 1)
   recorded=${recorded%@*}
   if [ -e "$file" ] || [ -L "$file" ]; then

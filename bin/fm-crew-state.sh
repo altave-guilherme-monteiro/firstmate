@@ -305,7 +305,8 @@ emit() {  # <state> <source> [detail]
 }
 
 contract_refusal() {
-  local contract="${FM_DATA_OVERRIDE:-$FM_HOME/data}/$ID/contract.json" verdict
+  local contract verdict
+  contract=$(fm_tenant_record "${FM_DATA_OVERRIDE:-$FM_HOME/data}" "$ID" contract.json)
   [ -e "$contract" ] || [ -L "$contract" ] || return 1
   verdict=$(FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-contract-check.sh" --read-only "$ID" 2>&1)
   case "$(printf '%s\n' "$verdict" | grep '^permit: ')" in

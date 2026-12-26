@@ -416,7 +416,7 @@ finished_record() {
     account=$(meta_value "$task" account)
     [ -z "$account" ] || account=$(account_label "$account" "$labels")
   fi
-  read_source "$DATA/$task/contract.json"
+  read_source "$(fm_tenant_record "$DATA" "$task" contract.json)"
   contract=$SOURCE_TEXT
   result=$(fm_tenant_file "$STATE" "$task" read "$DATA/$task/result.json")
   read_source "$result"

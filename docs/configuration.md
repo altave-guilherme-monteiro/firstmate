@@ -596,7 +596,9 @@ A path that is on no list is not visible to the session, so a new credential or 
 Use a `write=` line for a folder and not for one file, because some programs replace a file when they write it.
 Each tenant has its own store repository, and each list names only its own with a `read=` line.
 A start is refused when the store is on no `read=` line, or when a `write=` line names a Git repository.
-A start also needs `brief.md`, `launch-brief.md`, and `contract.json` in the folder of the task, and all three are read-only in the session.
+A start also needs `brief.md` and `contract.json`.
+The first start in the limit moves them from `data/<id>/` to `data/.start-records/<id>/`, which the session cannot write, and writes `launch-brief.md` there.
+Change the instructions of such a task in that folder, because a file in `data/<id>/` then has no effect.
 A note folder with work content is not named: name each personal note of a mixed folder with its own `read=` line, and give no line to a digest note.
 A file with an incorrect line, or with a private path that overlaps the other tenant, refuses each launch.
 

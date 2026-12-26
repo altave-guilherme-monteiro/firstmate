@@ -75,6 +75,7 @@ The `.git` file of the copy is read-only.
 The launch message of a session in the limit says that only the branch of the task comes back; `fm_tenant_launch_message` in `bin/fm-tenant-lib.sh` owns the text.
 
 A copy that has its own `.git` folder is refused, also a Scrum Master home: at a new start of the task, at a promotion, and at the launch in the terminal.
+A task that started in the tenant limit cannot be promoted, because its session operates during the promotion. The way out is a new ship task.
 
 A tenant start does not support symbolic links in the paths that the launcher gives to the session.
 These are the home path, the code folder, the account folder, the paths on the list, the copy, its `.git` entry, the task folder, and each start file, such as `machine-guard`.
@@ -215,7 +216,7 @@ It stops each direct read, and it does not stop all hostile content.
 The rule: nothing that a limited session can write is followed or executed by a call outside.
 Three parts enforce it:
 
-- The records that the start reads are read-only in the limit: `brief.md`, `launch-brief.md`, and `contract.json`. The start is refused when one of them is absent, because the session could then make it.
+- The records that the start reads lie in `data/.start-records/<id>/`: `brief.md`, `launch-brief.md`, `contract.json`, and each `contract.v<n>.json`. The session sees that folder read-only, and it cannot write the folder above it. A limit on each file does not hold, because a rename outside removes the mount of the file. The first start moves the records there, and it is refused when one of them is a link. Each call outside gets their paths from `fm_tenant_record`, so a file with the same name in `data/<id>/` has no effect.
 - The context store is read-only in the limit.
 - `fm_tenant_file` in `bin/fm-tenant-lib.sh` opens each other path that lies in a folder of the session. It opens one part of the path after the other from the root, with no link permitted, so no time stays between a check and the use.
 
@@ -235,16 +236,15 @@ These calls use the function:
 | Inbox: messages, `handled/`, `.busy-state`, `.ring-state`, `.retry-ring`, `.escalated` | `fm-task-inbox-lib.sh`, `fm-spawn.sh`: reads, and the new `handled/` folder |
 | `result.json` | `fm-fleet-ledger.sh`, `fm-kpi-note.sh`, `fm-proof.sh`, `fm-contract-check.sh`, `fm-pr-merge.sh`: reads |
 | Proof record and its evidence files | `fm-proof.sh`: reads |
-| `contract.v<n>.json` | `fm-message.sh`: reads |
 | `report.md` | `fm-teardown.sh`: test that the report is a regular file |
-| Ship instructions of a promotion | `fm-promote.sh`: read |
 | Copy and private Git record | `fm-tenant-limit.py`: collect and clean, with the same open function |
 
 These calls touch such a path without the function, and each has a reason:
 
 | Call | Reason |
 | --- | --- |
-| New message, new mark, and removal of a mark in the inbox, new contract version, new ship instructions | A rename or a removal of the last name follows no link, and the folder is a mount that the session cannot replace. |
+| New message, new mark, and removal of a mark in the inbox | The new file opens one time and only as a new file. A rename or a removal of the last name follows no link. The session cannot replace the folder, because it is a mount. |
+| New contract version, new launch instructions | They go to `data/.start-records/<id>/`, which the session cannot write. The new file opens one time and only as a new file. |
 | `fm-teardown.sh`: removal of `.claude/settings.local.json` and `.opencode/plugins/` | It runs after the clean step, when the session has ended and the copy holds only its `.git` file. |
 | `fm-control.sh` with the list of settings paths | It compares names and opens nothing. |
 | `fm-fleet-snapshot.sh`, `fm-inactive-reconcile.sh`, `fm-captain-hold.sh`, `fm-classify-lib.sh`, `fm-park.sh`, `fm-progress-sweep.sh` | They look only at the presence, the name, or the time of a file. |

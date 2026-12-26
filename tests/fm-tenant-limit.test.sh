@@ -359,9 +359,9 @@ run_limited() {
 
 write_records() {
   local name id=${1:-limited}
-  mkdir -p "$HOME_DIR/data/$id"
+  mkdir -p "$HOME_DIR/data/$id" "$HOME_DIR/data/.start-records/$id"
   for name in brief.md launch-brief.md contract.json; do
-    printf 'outside-%s\n' "$name" > "$HOME_DIR/data/$id/$name"
+    printf 'outside-%s\n' "$name" > "$HOME_DIR/data/.start-records/$id/$name"
   done
 }
 
@@ -681,7 +681,7 @@ test_a_limited_worker_sends_its_result() {
   fm_write_meta "$HOME_DIR/state/other.meta" kind=ship
   jq -n '{schema: "fm-contract.v1", version: 1, worker: "limited", type: "back-end@v1",
     task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"}' \
-    > "$HOME_DIR/data/limited/contract.json"
+    > "$HOME_DIR/data/.start-records/limited/contract.json"
   jq -n --arg head "$head" '{type: "result", summary: "PR https://example.com/pull/1",
     delivery: "https://example.com/pull/1", head: $head, success: {TEST_A: {state: "pass", proof: "p"}},
     skills_used: [], open: [], lesson: "none"}' > "$CASE/scratch/draft.json"
@@ -1647,20 +1647,128 @@ for mount in limit.ordered(limit.task_mounts(task, base / "private")):
 }
 
 test_the_start_records_are_read_only() {
-  local name out
+  local name out records
   CASE="$TMP_ROOT/start-records"
   HOME_DIR=$CASE
+  records="$CASE/data/.start-records/limited"
   write_records
   mkdir -p "$CASE/state"
-  out=$(record_mounts "$CASE")
-  assert_equals "WRITE data/limited" "$(printf '%s\n' "$out" | head -n 1)" "the task folder comes first: $out"
+  assert_equals "$(printf 'READ data/.start-records/limited\nWRITE data/limited')" "$(record_mounts "$CASE" | sort)" \
+    "the session can write the folder of its start records"
   for name in brief.md launch-brief.md contract.json; do
-    assert_contains "$out" "READ data/limited/$name" "the session can replace a start record"
-    mv "$CASE/data/limited/$name" "$CASE/kept"
-    assert_contains "$(record_mounts "$CASE")" "has no $name" "a start without the record lets the session make it"
-    mv "$CASE/kept" "$CASE/data/limited/$name"
+    mv "$records/$name" "$CASE/kept"
+    assert_contains "$(record_mounts "$CASE")" "has no $name" "a start without the record must be refused"
+    mv "$CASE/kept" "$records/$name"
   done
-  pass "each start record is read-only in the limit, and an absent one refuses the start"
+  pass "the folder of the start records is read-only in the limit, and an absent record refuses the start"
+}
+
+write_message_contract() {
+  jq -n '{schema: "fm-contract.v1", version: 1, worker: "limited", type: "worker@v1",
+    task: {goal: "g", source: "brief.md", not_this: "n"}, success: {TEST_A: "a check"}, delivery: "pr"}' > "$1"
+}
+
+test_a_new_start_reads_no_record_of_a_session() {
+  local out own records name ROOT=$ROOT
+  new_case record-link
+  ROOT=$(code_without_the_refusal)
+  write_tenants
+  own=$HOME_DIR/data/limited
+  records=$HOME_DIR/data/.start-records/limited
+  mkdir -p "$own"
+  write_message_contract "$own/contract.json"
+  out=$(spawn_ship limited --tenant personal) || fail "the first start should succeed: $out"
+  for name in brief.md contract.json launch-brief.md; do
+    assert_present "$records/$name" "the folder of the start records has no $name"
+    assert_absent "$own/$name" "a start record stays in a folder that the session can write"
+  done
+  assert_grep "$records/contract.json" "$records/launch-brief.md" "the instructions do not name the contract file"
+  sed -i '3i case "$*" in *"#{pane_current_command}"*) echo bash; exit 0 ;; esac' "$FAKEBIN/tmux"
+  printf '%s\n' "$WORK_MARKER" > "$CASE/target"
+  for name in brief.md contract.json launch-brief.md; do ln -s "$CASE/target" "$own/$name"; done
+  out=$(relaunch_limited) || fail "a new start should use its own records: $out"
+  ! grep -rqF -- "$WORK_MARKER" "$HOME_DIR/data/.start-records" "$HOME_DIR/state" || fail "a link of the session reached the new start"
+  assert_equals "$WORK_MARKER" "$(cat "$CASE/target")" "the new start changed the file behind the link"
+  pass "a new start reads no record that a session made"
+}
+
+test_a_linked_record_refuses_the_first_start() {
+  local out ROOT=$ROOT
+  new_case first-record-link
+  ROOT=$(code_without_the_refusal)
+  write_tenants
+  mkdir -p "$HOME_DIR/data/limited"
+  write_message_contract "$CASE/target"
+  ln -s "$CASE/target" "$HOME_DIR/data/limited/contract.json"
+  out=$(spawn_ship limited --tenant personal) && fail "a linked start record must refuse the start: $out"
+  assert_absent "$HOME_DIR/data/.start-records/limited" "a refused start must keep no start record"
+  assert_absent "$HOME_DIR/state/limited.meta" "a refused start must not write a task record"
+  pass "a linked start record refuses the first start"
+}
+
+test_a_limited_task_cannot_be_promoted() {
+  local out before ROOT=$ROOT
+  new_case promotion
+  ROOT=$(code_without_the_refusal)
+  write_tenants
+  write_records
+  fm_write_meta "$HOME_DIR/state/limited.meta" kind=scout tenant=personal "project=$PROJ" "worktree=$WT"
+  before=$(cd "$HOME_DIR" && find data state/limited.meta -type f -exec cksum {} + | sort)
+  out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-promote.sh" limited --mode direct-PR --yolo off 2>&1) \
+    && fail "a promotion of a limited task must be refused"
+  assert_contains "$out" "cannot be promoted" "the refusal of a promotion gives no reason: $out"
+  assert_contains "$out" "new ship task" "the refusal of a promotion names no way out"
+  assert_equals "$before" "$(cd "$HOME_DIR" && find data state/limited.meta -type f -exec cksum {} + | sort)" \
+    "a refused promotion must change nothing"
+  pass "a limited task cannot be promoted"
+}
+
+test_a_contract_change_stays_outside_the_folder_of_a_session() {
+  local out own records
+  prepare_outside_calls contract-change
+  own=$HOME_DIR/data/limited
+  records=$HOME_DIR/data/.start-records/limited
+  mkdir -p "$records"
+  write_message_contract "$records/contract.json"
+  : > "$HOME_DIR/config/worker-contract"
+  fm_write_meta "$HOME_DIR/state/limited.meta" kind=ship tenant=personal mode=direct-PR contract=1
+  jq '{type: "change", reason: "r", new_contract: (.task.goal = "h")}' "$records/contract.json" > "$CASE/draft.json"
+  ln -s "$CASE/target/file" "$own/contract.json"
+  ln -s "$CASE/target/file" "$own/contract.v1.json"
+  out=$(FM_HOME="$HOME_DIR" "$ROOT/bin/fm-message.sh" limited "$CASE/draft.json" 2>&1)
+  assert_equals 2 "$(jq .version "$records/contract.json")" "the new contract is not in the folder of the records: $out"
+  assert_present "$records/contract.v1.json" "the old contract is not in the folder of the records"
+  assert_equals kept "$(cat "$CASE/target/file")" "the contract change wrote through a link"
+  pass "a contract change stays outside the folder of a session"
+}
+
+test_a_contract_write_uses_one_open_file() {
+  local swapper number hits=0
+  CASE="$TMP_ROOT/one-open-file"
+  mkdir -p "$CASE/own" "$CASE/other"
+  python3 -I -c 'import os, sys, time
+own, target = sys.argv[1:]
+end = time.time() + 60
+while time.time() < end:
+    for name in os.listdir(own):
+        path = f"{own}/{name}"
+        if name.startswith(".") and name != ".swap" and not os.path.islink(path):
+            try:
+                os.symlink(target, f"{own}/.swap")
+                os.rename(f"{own}/.swap", path)
+            except OSError:
+                pass' "$CASE/own" "$CASE/other/file" &
+  swapper=$!
+  for number in $(seq 1 200); do
+    printf 'kept\n' > "$CASE/other/file"
+    rm -f "$CASE/own/contract.json"
+    bash -c '. "$1/bin/fm-dod-lib.sh"; fm_contract_publish "$2" "$3"' _ "$ROOT" "$CASE/own/contract.json" "{\"n\": $number}" 2>/dev/null
+    [ "$(cat "$CASE/other/file")" = kept ] || hits=$((hits + 1))
+  done
+  kill "$swapper"
+  wait "$swapper" 2>/dev/null
+  assert_equals 0 "$hits" "a link of a session took a contract write"
+  pass "a contract write uses one open file"
 }
 
 outside_file() {
@@ -2085,6 +2193,11 @@ if [ "${FM_TENANT_LIMIT_CASES:-all}" != live ]; then
   test_the_launcher_gives_one_tool_list
   test_the_session_folder_of_a_type_is_read_only
   test_the_start_records_are_read_only
+  test_a_new_start_reads_no_record_of_a_session
+  test_a_linked_record_refuses_the_first_start
+  test_a_limited_task_cannot_be_promoted
+  test_a_contract_change_stays_outside_the_folder_of_a_session
+  test_a_contract_write_uses_one_open_file
   test_the_shared_function_refuses_a_link_in_each_part
   test_the_inbox_calls_follow_no_link_of_a_session
   test_the_trust_entry_follows_no_link_of_a_session

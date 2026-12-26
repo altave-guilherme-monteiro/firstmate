@@ -828,33 +828,36 @@ review_head() {
   jq -rs --arg task "$ID" "select(length == 1) | .[0] | objects | $2 | $REVIEW_COMMIT" "$(review_file "$1")" 2>/dev/null || true
 }
 
-review_record_files() {
-  local file
-  for file in "$DATA"/*/contract.json "$DATA"/*/result.json; do
-    [ ! -f "$file" ] || ! grep -qF -- "\"$ID\"" "$(review_file "$file")" 2>/dev/null || printf '%s\n' "$file"
+review_record_folders() {
+  local folder file
+  for folder in "$DATA"/*/; do
+    folder=${folder%/}
+    for file in "$(fm_tenant_record "$DATA" "${folder##*/}" contract.json)" "$folder/result.json"; do
+      [ ! -f "$file" ] || ! grep -qF -- "\"$ID\"" "$(review_file "$file")" 2>/dev/null || printf '%s\n' "$folder"
+    done
   done
 }
 
 review_unreadable_files() {
-  local folder file
+  local folder file contract
   for folder in "$DATA"/*/; do
     [ -d "$folder" ] || continue
     if [ ! -r "$folder" ] || [ ! -x "$folder" ]; then
       printf '  - cannot read %s for a review of this task\n' "${folder%/}"
       continue
     fi
-    for file in "${folder}contract.json" "${folder}result.json"; do
+    contract=$(fm_tenant_record "$DATA" "$(basename "$folder")" contract.json)
+    for file in "$contract" "${folder}result.json"; do
       [ ! -f "$file" ] || [ -r "$file" ] || printf '  - cannot read %s for a review of this task\n' "$file"
     done
-    file="${folder}contract.json"
-    if [ -f "$file" ] && [ -r "$file" ] && ! jq -es 'length == 1' "$file" >/dev/null 2>&1; then
-      printf '  - the order file %s is not JSON, so a review of this task cannot be ruled out\n' "$file"
+    if [ -f "$contract" ] && [ -r "$contract" ] && ! jq -es 'length == 1' "$contract" >/dev/null 2>&1; then
+      printf '  - the order file %s is not JSON, so a review of this task cannot be ruled out\n' "$contract"
     fi
   done
 }
 
 note_examined_head() {
-  local live=$1 file folder seen=$'\n' proof ordered lines='' examined=false unreadable
+  local live=$1 folder seen=$'\n' proof ordered lines='' examined=false unreadable
   FM_PR_REVIEW_REFUSAL=
   FM_PR_REVIEW_RECORD=false
   if [ -d "$DATA" ] && { [ ! -r "$DATA" ] || [ ! -x "$DATA" ]; }; then
@@ -866,19 +869,18 @@ note_examined_head() {
     FM_PR_REVIEW_REFUSAL=$unreadable$'\n'
     return 0
   fi
-  while IFS= read -r file; do
-    folder=${file%/*}
+  while IFS= read -r folder; do
     case "$seen" in *$'\n'"$folder"$'\n'*) continue ;; esac
     seen+="$folder"$'\n'
     proof=$(review_head "$folder/result.json" "$REVIEW_PROOF_HEAD")
-    ordered=$(review_head "$folder/contract.json" "$REVIEW_ORDERED_HEAD")
+    ordered=$(review_head "$(fm_tenant_record "$DATA" "${folder##*/}" contract.json)" "$REVIEW_ORDERED_HEAD")
     if [ -n "$proof" ]; then
       [ "$proof" != "$live" ] || examined=true
       lines+="  - the live head is $live, not the examined head $proof of the review ${folder##*/}"$'\n'
     elif [ -n "$ordered" ]; then
       lines+="  - the live head is $live, and the review ${folder##*/} of $ordered has sent no proof"$'\n'
     fi
-  done < <(review_record_files)
+  done < <(review_record_folders)
   [ -n "$lines" ] || return 0
   FM_PR_REVIEW_RECORD=true
   [ "$examined" = false ] || lines=''

@@ -547,6 +547,7 @@ run_check() {
     . "$SCRIPT_DIR/fm-timeout-lib.sh"
     . "$SCRIPT_DIR/fm-dod-lib.sh"
     . "$SCRIPT_DIR/fm-item-rule-lib.sh"
+    . "$SCRIPT_DIR/fm-tenant-lib.sh"
     . <(sed -n "/^START_SEARCH_LIMIT_SECS=/p; /^start_say() {/,/^}/p; /^start_check_contract() {/,/^}/p
       /^start_check_item_tenant() {/,/^}/p; /^start_check_search() {/,/^}/p" "$SCRIPT_DIR/fm-spawn.sh")
     START_CHECK_CONTRACT=$(start_check_contract) || START_CHECK_CONTRACT=

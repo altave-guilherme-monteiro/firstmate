@@ -414,6 +414,7 @@ main() {
   ! contract_is_absent || grep -qx 'contract=1' "$META" 2>/dev/null || permit off
   trap fail_open EXIT
   load_libraries || exit
+  CONTRACT=$(fm_tenant_record "$DATA" "$ID" contract.json)
   next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") \
     || { [ "$?" -eq 1 ] || exit; permit_uncovered 'the inbox is not readable'; }
   NEWEST_RECORD=$((10#$next - 1))

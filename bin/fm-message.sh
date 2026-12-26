@@ -138,7 +138,8 @@ contract_problems() {
 }
 
 load_contract() {
-  local contract="$DATA/$ID/contract.json"
+  local contract
+  contract=$(fm_tenant_record "$DATA" "$ID" contract.json)
   CONTRACT_PROBLEMS=$(contract_problems "$contract")
   if [ -z "$CONTRACT_PROBLEMS" ]; then
     cp -- "$contract" "$WORK/contract.json"
@@ -323,16 +324,10 @@ check_done() {
 }
 
 publish() {
-  {
-    mkdir -p "${2%/*}" \
-      && STAGED=$(mktemp "${2%/*}/.staging.XXXXXX") \
-      && cat "$1" > "$STAGED" \
-      && perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$STAGED" "$2"
-  } 2>/dev/null || stop_incomplete "$3"
+  { mkdir -p "${2%/*}" && fm_replace_file "$2" < "$1"; } 2>/dev/null || stop_incomplete "$3"
 }
 
 remove_temporary_files() {
-  [ -z "$STAGED" ] || rm -f -- "$STAGED"
   rm -rf -- "$WORK"
 }
 
@@ -378,17 +373,18 @@ check_contract_file() {
 }
 
 prepare_change() {
-  local current="$DATA/$ID/contract.json" version=$VERSION base="$WORK/contract.json" problems
+  local current version=$VERSION base="$WORK/contract.json" problems
+  current=$(fm_tenant_record "$DATA" "$ID" contract.json)
   check_contract_file "$current"
   jq -e '.new_contract | type == "object"' "$WORK/draft.json" >/dev/null 2>&1 \
     || refuse "$SAME_COMMAND" 'draft.new_contract: must be the complete new contract'
   jq '.new_contract' "$WORK/draft.json" > "$WORK/requested.json"
   if same_terms "$WORK/requested.json" "$base"; then
-    base=$(fm_tenant_file "$STATE" "$ID" read "$DATA/$ID/contract.v$((version - 1)).json")
+    base=$(fm_tenant_file "$STATE" "$ID" read "${current%/*}/contract.v$((version - 1)).json")
     { [ -z "$(contract_problems "$base")" ] && ! same_terms "$WORK/requested.json" "$base"; } \
       || refuse "$SAME_COMMAND" 'draft.new_contract: does not differ from the contract'
   else
-    KEPT="$DATA/$ID/contract.v$version.json"
+    KEPT="${current%/*}/contract.v$version.json"
     check_contract_file "$KEPT"
     [ ! -e "$KEPT" ] || cmp -s "$(fm_tenant_file "$STATE" "$ID" read "$KEPT")" "$current" \
       || refuse 'move that file away, and run the same command again' "${KEPT##*/}: holds a different contract"
@@ -406,7 +402,7 @@ prepare_change() {
 }
 
 write_contract_change() {
-  local current="$DATA/$ID/contract.json"
+  local current="${KEPT%/*}/contract.json"
   publish "$current" "$KEPT" 'the old contract is not written.'
   publish "$WORK/next.json" "$current" 'the new contract is not written.'
 }
@@ -518,7 +514,6 @@ main() {
   # shellcheck source=bin/fm-task-inbox-lib.sh
   . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
   WORK=$(mktemp -d 2>/dev/null) || stop_incomplete 'no temporary folder is available.'
-  STAGED=''
   KEPT=''
   trap remove_temporary_files EXIT
   load_draft "$2"
