@@ -6494,7 +6494,7 @@ test_required_proof_of_a_limited_reviewer() {
   result="$case_dir/home/data/review-a/result.json"
   mv "$result" "$case_dir/outside.json"
   ln -s "$case_dir/outside.json" "$result"
-  proof_refuses "$case_dir" limited-link "the result of the review review-a of $head is damaged"
+  proof_refuses "$case_dir" limited-link "the live head is $head, and the review review-a of $head has sent no proof"
   pass "fm-pr-merge reads the start record of a limited reviewer, and follows no link of its session"
 }
 
