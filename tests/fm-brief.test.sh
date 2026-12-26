@@ -2222,13 +2222,13 @@ test_worker_contract_of_a_reviewer_names_the_examined_task() {
   out=$(reviewer_scaffold "$home" r-commit --worker-type reviewer --examines "service-a:$sha:back-end")
   assert_not_contains "$out" "examines" "a complete reviewer brief gave a warning"
   assert_reviewer_contract "$home/data/r-commit/contract.json" \
-    "[\"reviewer@v4\",{\"task\":\"service-a\",\"head\":\"$sha\",\"work\":\"back-end\"}]"
+    "[\"reviewer@v5\",{\"task\":\"service-a\",\"head\":\"$sha\",\"work\":\"back-end\"}]"
   reviewer_scaffold "$home" r-none --worker-type=reviewer --examines=page-b:none:requirements >/dev/null
   assert_reviewer_contract "$home/data/r-none/contract.json" \
-    '["reviewer@v4",{"task":"page-b","head":null,"work":"requirements"}]'
+    '["reviewer@v5",{"task":"page-b","head":null,"work":"requirements"}]'
   out=$(reviewer_scaffold "$home" r-bare --worker-type reviewer)
   assert_contains "$out" "has no 'examines'" "a reviewer without examines gave no warning"
-  assert_reviewer_contract "$home/data/r-bare/contract.json" '["reviewer@v4",null]'
+  assert_reviewer_contract "$home/data/r-bare/contract.json" '["reviewer@v5",null]'
   pass "fm-brief.sh: the contract of a reviewer names the examined task, and warns without it"
 }
 
