@@ -279,7 +279,7 @@ Before the terminal exists, the start reads each source that a worker loads toda
 | The user settings of the selected account | Hooks, deny rules, and enabled plugins |
 | `.claude/settings.local.json` of the main checkout, which a linked copy also loads (X27) | Hooks, deny rules, and enabled plugins |
 | Each folder with `.claude-plugin/plugin.json` below `skills/` of the account folder (X27) | The plugin, as `<name>@skills-dir` |
-| Each plugin folder below `plugins/synced/` of the account folder | The plugin, as `<name>@synced` |
+| Each folder with `.claude-plugin/plugin.json` below `plugins/synced/` of the account folder | The plugin, as `<name>@synced` |
 
 Two entries go into the session without a decision of the home:
 
