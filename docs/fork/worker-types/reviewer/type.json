@@ -1,7 +1,7 @@
 {
   "schema": "fm-worker-type.v1",
   "name": "reviewer",
-  "version": 4,
+  "version": 5,
   "model": "opus",
   "effort": "medium",
   "delivery": ["document"],

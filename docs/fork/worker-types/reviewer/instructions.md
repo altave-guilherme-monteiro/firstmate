@@ -65,7 +65,7 @@ fm-proof.sh run <your task id> scan-1 -- sh -c '
   : > .semgrepignore
   git add -f .semgrepignore
   git -c user.name=scan -c user.email=scan@localhost commit -q --allow-empty -m scan
-  semgrep scan --config=p/security-audit --config=p/secrets --baseline-commit "$1" \
+  semgrep scan --config=p/security-audit --config=p/secrets --config=p/gitleaks --baseline-commit "$1" \
     --error --disable-nosem --metrics=off' scan <merge base>
 ```
 
