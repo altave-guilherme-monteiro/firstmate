@@ -291,7 +291,7 @@ The selection is Semgrep, because the brief additions already name it, and becau
 
 ```sh
 FM_HOME=<home> bin/fm-proof.sh run <task> scan-1 -- \
-  semgrep scan --config=p/security-audit --config=p/secrets \
+  semgrep scan --config=p/security-audit --config=p/secrets --config=p/gitleaks \
   --baseline-commit <merge base> --error --disable-nosem --metrics=off
 ```
 

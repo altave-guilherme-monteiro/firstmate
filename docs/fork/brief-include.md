@@ -8,7 +8,7 @@ Use `graphify query "<question>"`, `graphify path A B`, and `graphify explain "<
 
 ## Security scan
 
-Before you report the work as complete, run `semgrep --config=p/security-audit --config=p/secrets`.
+Before you report the work as complete, run `semgrep --config=p/security-audit --config=p/secrets --config=p/gitleaks`.
 Do not use `--autofix`.
 The scan covers the full copy and has no baseline.
 Examine only the WARNING and ERROR findings on the lines that you changed.
