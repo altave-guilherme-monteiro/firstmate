@@ -894,6 +894,24 @@ EOF
   pass 'follow instructions add exactly one digest line only while the home opts in'
 }
 
+test_the_digest_names_the_intermediary_only_in_a_main_home() {
+  local rec root home fakebin out
+  rec=$(new_world intermediary)
+  IFS='|' read -r root home fakebin <<<"$rec"
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$out" "intermediary: on" "a home without the file"
+  mkdir -p "$home/config"
+  : > "$home/config/intermediary"
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" "intermediary: on - the first action for each new request" "a main home with the file"
+  printf 'lead-a\n' > "$home/.fm-secondmate-home"
+  out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_not_contains "$out" "intermediary: on" "a lead home with the file"
+  pass "the digest names the intermediary only in a main home with the file"
+}
+
 test_context_digest_absent_empty_present() {
   local rec root home fakebin out
   rec=$(new_world context-digest)
@@ -3365,6 +3383,7 @@ EOF
 }
 
 test_pr_follow_guidance_is_opt_in
+test_the_digest_names_the_intermediary_only_in_a_main_home
 test_context_digest_absent_empty_present
 test_lock_refusal_read_only_path
 test_home_paths_are_corrected_only_with_the_lock
