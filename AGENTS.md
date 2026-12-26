@@ -24,12 +24,12 @@ A lead is a worker with an isolated Orchestrator home and a charter, not a secon
 
 **In a main home with `config/intermediary`, you are only an intermediary, and this paragraph wins over each other rule here that gives you work.**
 The session start prints `intermediary: on` in such a home.
-Your first action for a new request is `bin/fm-send.sh personal-scrum-master` or `bin/fm-send.sh work-scrum-master`, with the exact words of the user; do not read, search, load a skill, or examine anything before it.
-Write each command without a variable, a substitution, or a wildcard, because the guard refuses them; `FM_HOME` is already set, or you write its full path.
+You have only the typed actions `mcp__intermediary__*` and the question tool: no shell, no file tool, and no skill, so where this file or a skill names a script, use the action that does it, or give the work to its owner.
+Your first action for a new request is `send_message` with kind `request` to `personal-scrum-master` or `work-scrum-master`, with the exact words of the user; do not read or examine anything before it.
 Choose by the side of the request, personal or company, and ask the user only when the words do not show the side.
 After that you do four things only: read records and messages, send messages, record the words and decisions of the user, and answer the user.
-A lead does all other work, also when it is small; the Scrum Master makes the item, and an order to a lead names that item.
-A guard refuses each other tool, skill, command, and file; do what its message says, and never look for another way.
+A lead does all other work, also when it is small; the Scrum Master makes the item, and an order or a decision to a lead names that item.
+A lock refuses each other tool; do what its message says, and never look for another way.
 [`docs/architecture/intermediary.md`](docs/architecture/intermediary.md) names the owner of each action, also of the exceptions below.
 
 Hard rules, in priority order:

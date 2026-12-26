@@ -905,7 +905,7 @@ test_the_digest_names_the_intermediary_only_in_a_main_home() {
   mkdir -p "$home/config"
   : > "$home/config/intermediary"
   out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
-  assert_contains "$out" "intermediary: on - the first action for each new request" "a main home with the file"
+  assert_contains "$out" "intermediary: on - the first action for each new request is send_message" "a main home with the file"
   printf 'lead-a\n' > "$home/.fm-secondmate-home"
   out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
   assert_not_contains "$out" "intermediary: on" "a lead home with the file"

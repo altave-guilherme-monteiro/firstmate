@@ -651,9 +651,12 @@ The optional local, gitignored `config/intermediary` limits the main session to 
 Its presence turns the limit on, and its content does not count.
 It has no effect in a lead home or for a worker, and lead homes do not inherit it.
 The registry `data/secondmates.md` must have a Scrum Master for each side, with an id that ends in `scrum-master`.
-Without `node`, the guard refuses each call.
+The session gets typed actions from a local server, and it has no shell, no file tool, and no skill.
+Create the file, and then start a new session in the folder of the main home.
+Without `node`, the session has no action, and without `jq`, the lock refuses each call.
 Delete the file from a terminal to turn the limit off, because the main session cannot do it.
-[`architecture/intermediary.md`](architecture/intermediary.md) owns the permitted actions and the owner of each other action.
+Each Claude Code session in a copy of this repository starts the server from `.mcp.json`, but it gives no action to a lead, a worker, or a home without the file.
+[`architecture/intermediary.md`](architecture/intermediary.md) owns the actions and the owner of each other action.
 
 ## Machines (config/machines)
 
