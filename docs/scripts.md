@@ -81,6 +81,9 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-kimi-turnend-hook.sh` | Surgically install or remove Kimi's guarded global crew turn-end hook                |
 | `fm-arm-pretool-check.sh` | Stable PreToolUse transport for the watcher-arm command policy (docs/arm-pretool-check.md) |
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
+| `fm-intermediary-pretool-check.sh` | Permit the main session only the names of the typed actions, opt-in with `config/intermediary` (docs/architecture/intermediary.md) |
+| `fm-intermediary.sh`     | Turn the intermediary limit of the main home on or off, and register its server with Claude Code |
+| `fm-intermediary-server.mjs` | The local server of the main home: the typed actions of the main session, which start the scripts without a shell |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction |
 | `fm-home-paths.sh`       | Correct the recorded paths of a home after it was copied or moved; session start runs it with the lock |

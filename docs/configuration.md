@@ -645,6 +645,20 @@ A new start of a present task does not run the check again.
 Delete the file to turn the check off.
 [`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
 
+## Intermediary (config/intermediary)
+
+The optional local, gitignored `config/intermediary` limits the main session to the actions of an intermediary.
+Its presence turns the limit on, and its content does not count.
+It has no effect in a lead home or for a worker, and lead homes do not inherit it.
+The registry `data/secondmates.md` must have a Scrum Master for each side, with an id that ends in `scrum-master`.
+The session gets typed actions from a local server, and it has no shell, no file tool, and no skill.
+Run `bin/fm-intermediary.sh on` in a terminal, and then start a new session in the folder of the main home.
+The command registers the server with Claude Code only for that folder, and it creates the file.
+With the file alone, the session has no action, and the lock refuses each other tool.
+Without `node`, the session has no action, and without `jq`, the lock refuses each call.
+Run `bin/fm-intermediary.sh off` in a terminal to turn the limit off, because the main session cannot do it.
+[`architecture/intermediary.md`](architecture/intermediary.md) owns the actions and the owner of each other action.
+
 ## Machines (config/machines)
 
 The optional local, gitignored `config/machines` lists the machines that can run a worker for this home, in the order of preference.

@@ -774,6 +774,9 @@ stage role
 subsection "HOME ROLE"
 FM_HOME="$FM_HOME" FM_CONFIG_OVERRIDE="$CONFIG" "$SCRIPT_DIR/fm-role.sh" report 2>/dev/null \
   || printf 'fm-role: unknown (bin/fm-role.sh report failed)\n'
+if [ -e "$CONFIG/intermediary" ] && [ ! -e "$FM_HOME/.fm-secondmate-home" ]; then
+  printf 'intermediary: on - the first action for each new request is send_message to the Scrum Master of its side; this session has typed actions and no shell (AGENTS.md section 1)\n'
+fi
 
 if [ "$READ_ONLY" -eq 0 ]; then
   if [ "$REEMIT" -eq 0 ]; then

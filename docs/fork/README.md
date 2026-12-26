@@ -150,6 +150,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 |---|---|
 | YouTrack issue gate on change spawns (`--issue`, `--no-issue`) | `bin/fm-spawn.sh` |
 | "No item, no work" for ship and scout starts and for promotions, opt-in with `config/item-rule` | `bin/fm-item-rule-lib.sh`, `bin/fm-spawn.sh`, `bin/fm-promote.sh`, `bin/fm-config-inherit-lib.sh`, `docs/architecture/item-rule.md` |
+| The main session as only an intermediary, without a shell, opt-in with `config/intermediary` | `bin/fm-intermediary-pretool-check.sh`, `bin/fm-intermediary-server.mjs`, `bin/fm-intermediary.sh`, `.claude/settings.json`, `bin/fm-session-start.sh`, `AGENTS.md`, `docs/architecture/intermediary.md` |
 | YouTrack board report at session start | `bin/fm-startup-network.sh`, `bin/fm-youtrack.sh` |
 | Evidence posted to the issue | `bin/fm-evidence.sh` |
 | Card template check before a new card (`card-shape`) | `bin/fm-card-shape.sh`, `bin/fm-youtrack.sh` |
