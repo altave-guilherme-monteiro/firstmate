@@ -5,7 +5,7 @@ Model and effort: opus, medium.
 
 #### Skills
 
-Open first: `deep-research` (external), `diagnostic-reasoning`, `codebase-graph`.
+Open first: `deep-research` (external), `diagnostic-reasoning`.
 Open last: no closing skill, but examine each source.
 
 #### Rules

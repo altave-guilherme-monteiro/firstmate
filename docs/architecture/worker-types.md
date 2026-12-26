@@ -113,10 +113,10 @@ Valid `type.json`, for the folder `back-end`:
 }
 ```
 
-A skill of the repository has `from: repo`, for example in the type `systems-architect`:
+A skill of the repository has `from: repo`, for example in the type `researcher`:
 
 ```json
-{ "name": "codebase-graph", "from": "repo", "open": "first", "required": true }
+{ "name": "diagnostic-reasoning", "from": "repo", "open": "first", "required": true }
 ```
 
 The complete valid folder `back-end` also has this `instructions.md`:
@@ -131,8 +131,6 @@ Work: services and contracts.
 - Keep the layer boundaries of the project.
 - A contract change needs its document in the same PR.
 - Run the format, lint, and fast test commands of the project before each commit.
-- After three failed fixes of one fault, stop and report `blocked` with the evidence.
-- Check each review finding against the code before you fix it. Report a wrong finding, with the reason.
 - Do not weaken, skip, or delete a test or a check to make a change pass. Ask first.
 
 #### Limits

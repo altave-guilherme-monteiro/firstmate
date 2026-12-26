@@ -5,7 +5,7 @@ Model and effort: opus, medium.
 
 #### Skills
 
-Open first: architecture decision (external), system requirement (external), `codebase-graph`.
+Open first: architecture decision (external), system requirement (external).
 Open last: no closing skill, but run the document checks.
 
 #### Rules
