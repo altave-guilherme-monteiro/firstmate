@@ -189,7 +189,10 @@ test_decisions_and_the_merge_word() {
     fm-captain-hold.sh hold which-way --spec "$MAIN/data/which-way/spec.json"
   assert_equals '["b",["First","Second"]]' "$(jq -c '.questions[0] | [.recommendation, [.options[].label]]' "$MAIN/data/which-way/spec.json")" "the question"
   refuses hold_decision '{"name":"w","item":"personal/items/panel","question":"A?","options":["One"],"class":"none","undo_cost":"hours"}' 'options has a wrong length'
-  starts close_decision '{"name":"which-way","option":"b","words":"the second"}' fm-captain-hold.sh decide which-way q --option b
+  starts close_decision '{"name":"which-way","option":"b","words":"b, but\nonly after Friday"}' \
+    fm-captain-hold.sh decide which-way q --option b --note $'b, but\nonly after Friday'
+  starts close_decision '{"name":"which-way","option":"b","words":"Second"}' fm-captain-hold.sh decide which-way q --option b
+  starts close_decision '{"name":"which-way","option":"b","words":"b"}' fm-captain-hold.sh decide which-way q --option b
   starts close_decision '{"name":"old-call","words":"--release","release":true}' \
     fm-captain-hold.sh answer old-call --decision-file "$MAIN/data/old-call/last-answer.txt" --release
   assert_equals '--release' "$(cat "$MAIN/data/old-call/last-answer.txt")" "the words of the answer"
@@ -215,8 +218,11 @@ test_notifications_and_away_mode_need_no_shell() {
   starts show_contributions '{}' fm-contributions.sh pending
   starts show_bearings '{}' fm-bearings-snapshot.sh
   starts show_bearings '{"board_data":"{}"}' fm-bearings-board.sh build "$MAIN/data/bearings/board-data.json"
-  starts set_away '{"mode":"away","words":"merge the green ones"}' fm-afk-launch.sh quiet-check \
-    fm-afk-launch.sh enter --words-file "$MAIN/data/away/words.txt"
+  starts set_away '{"mode":"quiet"}' fm-afk-launch.sh quiet-check
+  starts set_away '{"mode":"away","words":"merge the green ones"}' fm-afk-launch.sh enter --words-file "$MAIN/data/away/words.txt"
+  : >"$MAIN/config/supervision-host-off"
+  starts set_away '{"mode":"away"}' fm-afk-launch.sh enter fm-afk-launch.sh start
+  rm "$MAIN/config/supervision-host-off"
   : >"$CALLS.fail-fm-afk-launch.sh-quiet-check"
   starts set_away '{"mode":"quiet"}' fm-afk-launch.sh quiet-check fm-afk-launch.sh enter fm-afk-launch.sh start
   assert_contains "$RAN" 'mode=quiet' "the setting of quiet mode"
@@ -239,6 +245,9 @@ test_agents_and_states() {
   starts show_state '{"subject":"agent","name":"product-lead"}' fm-crew-state.sh product-lead
   starts show_state '{"subject":"task","name":"which-way"}' fm-tasks-axi.sh show which-way --full
   refuses show_state '{"subject":"agent"}' 'agent needs a name'
+  refuses show_state '{"subject":"screen","name":"private-shell"}' 'private-shell has no record as an agent'
+  printf 'kind=secondmate\n' >"$MAIN/state/product-lead.meta"
+  starts show_state '{"subject":"screen","name":"product-lead"}' fm-peek.sh product-lead
   refuses show_state '{"subject":"screen","name":"--help"}' 'name has a wrong form'
   refuses show_state '{"subject":"agents","command":"date"}' 'command is not a field'
   refuses show_state '{}' 'subject is necessary'

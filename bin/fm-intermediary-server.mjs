@@ -296,6 +296,7 @@ function listRecords(folder) {
 function showState({ subject, name }) {
   const needsName = ["agent", "screen", "task"].includes(subject);
   if (needsName !== (name !== undefined)) throw new Refusal(needsName ? `${subject} needs a name` : `${subject} takes no name`);
+  if (subject === "screen" && !existsSync(path.join(HOME, "state", `${name}.meta`))) throw new Refusal(`${name} has no record as an agent`);
   const [script, ...args] = {
     agent: ["fm-crew-state.sh", name],
     agents: ["fm-fleet-view.sh"],
@@ -348,8 +349,17 @@ function holdDecision({ name, item, question, options, recommendation, class: ri
   return run("fm-captain-hold.sh", ["hold", name, "--spec", file]);
 }
 
+function labelOf(name, question, option) {
+  const file = path.join(HOME, "data", name, "spec.json");
+  const spec = existsSync(file) && isRecordOfHome(file) ? JSON.parse(readFileSync(file, "utf8")) : { questions: [] };
+  return spec.questions.find(({ id }) => id === question)?.options.find(({ id }) => id === option)?.label;
+}
+
 function closeDecision({ name, question = "q", option, words, release }) {
-  if (option) return run("fm-captain-hold.sh", ["decide", name, question, "--option", option]);
+  if (option) {
+    const addsNothing = [option, labelOf(name, question, option)].includes(words.trim());
+    return run("fm-captain-hold.sh", ["decide", name, question, "--option", option, ...(addsNothing ? [] : ["--note", words])]);
+  }
   const file = writeFile(path.join(HOME, "data", name, "last-answer.txt"), `${words}\n`);
   return run("fm-captain-hold.sh", ["answer", name, "--decision-file", file, ...(release ? ["--release"] : [])]);
 }
@@ -407,13 +417,15 @@ function showBearings({ board_data: data }) {
 
 async function setAway({ mode, words }) {
   if (mode === "return" || mode === "check") return run("fm-afk-return.sh", mode === "check" ? ["check"] : []);
-  const needsNothing = !(await run("fm-afk-launch.sh", ["quiet-check"])).isError;
-  if (mode === "quiet" && needsNothing) return pageOf("Quiet mode needs nothing here. Routine notifications already stay away.");
+  if (mode === "quiet" && !(await run("fm-afk-launch.sh", ["quiet-check"])).isError) {
+    return pageOf("Quiet mode needs nothing here. Routine notifications already stay away.");
+  }
+  const needsDaemon = mode === "quiet" || existsSync(path.join(HOME, "config", "supervision-host-off"));
   const file = words ? writeFile(path.join(HOME, "data", "away", "words.txt"), words) : "";
   const settings = mode === "quiet" ? { FM_AFK_MODE: "quiet" } : {};
   return runAll([
     ["fm-afk-launch.sh", ["enter", ...(file ? ["--words-file", file] : [])], settings],
-    ...(needsNothing ? [] : [["fm-afk-launch.sh", ["start"], settings]]),
+    ...(needsDaemon ? [["fm-afk-launch.sh", ["start"], settings]] : []),
   ]);
 }
 
