@@ -348,6 +348,16 @@ fm_pr_head_valid() {
   [[ "$head" =~ ^[0-9a-f]{40}$|^[0-9a-f]{64}$ ]]
 }
 
+# A copy in the tenant limit has no Git entry outside its session, so a forge
+# call for it runs in the project of the task (bin/fm-tenant-lib.sh).
+fm_pr_call_folder() {  # <worktree>
+  if declare -F fm_tenant_call_folder >/dev/null; then
+    fm_tenant_call_folder "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 # Resolve the PR number for a task copy's branch via gh-axi, run inside that
 # copy so gh-axi resolves the copy's own repository. Echoes the number on a
 # single match and returns 0; returns non-zero on no match or any lookup
@@ -357,7 +367,7 @@ fm_pr_head_valid() {
 fm_pr_number_from_branch() {  # <worktree> <branch> [open|closed|all]
   local wt=$1 branch=$2 state=${3:-all} out n
   [ -n "$branch" ] && [ "$branch" != HEAD ] || return 1
-  out=$( cd "$wt" && gh-axi pr list --state "$state" --head "$branch" --limit 1 2>/dev/null ) || return 1
+  out=$( cd "$(fm_pr_call_folder "$wt")" && gh-axi pr list --state "$state" --head "$branch" --limit 1 2>/dev/null ) || return 1
   n=$(printf '%s\n' "$out" | sed -n 's/^[[:space:]]*\([0-9][0-9]*\),.*/\1/p' | head -1)
   [ -n "$n" ] || return 1
   printf '%s' "$n"

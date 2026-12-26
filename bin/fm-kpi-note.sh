@@ -40,6 +40,9 @@ MESSAGE_READ_SECS=10
 MESSAGE_MAX_BYTES=1048576
 COUNT_SCHEMA=fm-kpi-count.v1
 
+# shellcheck source=bin/fm-tenant-lib.sh
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+
 die() {
   printf 'fm-kpi-note: %s\n' "$1" >&2
   exit 1
@@ -121,6 +124,7 @@ count_skills() {
     task=$(jq -r .task <<<"$run")
     text=''
     message="$DATA/$task/result.json"
+    [[ ! $task =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || message=$(fm_tenant_file "$STATE" "$task" read "$message")
     if [[ $task =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && [ -f "$message" ] && [ ! -L "$message" ] && [ "$SECONDS" -lt "$deadline" ]; then
       text=$(fm_run_timed "$((deadline - SECONDS))" head -c "$MESSAGE_MAX_BYTES" -- "$message" 2>/dev/null) || text=''
     fi

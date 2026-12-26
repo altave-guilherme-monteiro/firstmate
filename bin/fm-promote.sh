@@ -251,6 +251,10 @@ fi
 grep -qx 'kind=scout' "$META" || { echo "error: task $ID is not a scout task (kind=scout not in meta)" >&2; exit 1; }
 fm_tenant_check_task "$(sed -n 's/^tenant=//p' "$META" | tail -n 1)" "$MODE" \
   "$(sed -n 's/^worktree=//p' "$META" | tail -n 1)" || exit 1
+if fm_tenant_limited "$STATE" "$ID" || [ -d "$DATA/.start-records/$ID" ]; then
+  echo "error: tenant limit: task $ID cannot be promoted, because its session keeps the instructions of its start; make a new ship task from its report" >&2
+  exit 1
+fi
 
 # Unlike the mode and yolo above, the forge is not a per-task decision: it is the
 # captain's project binding, so promotion takes it from the registry rather than
@@ -423,7 +427,7 @@ EOF
   promote_delivery_contract
 } >&3 || { echo "error: could not render ship instructions for mode=$MODE" >&2; exit 1; }
 exec 3>&-
-mv "$TMP" "$INSTRUCTIONS"
+perl -e 'rename($ARGV[0], $ARGV[1]) or exit 1' -- "$TMP" "$INSTRUCTIONS"
 TMP=
 [ -f "$INSTRUCTIONS" ] && [ -r "$INSTRUCTIONS" ] || { echo "error: ship instructions were not published as a readable file: $INSTRUCTIONS" >&2; exit 1; }
 
@@ -488,7 +492,7 @@ fm_lock_release "$META_LOCK"
 META_LOCK_HELD=0
 
 HOME_Q=$(printf '%q' "$FM_HOME")
-INSTRUCTIONS_Q=$(printf '%q' "$INSTRUCTIONS")
+INSTRUCTIONS_Q=$(printf '%q' "$(fm_tenant_file "$STATE" "$ID" read "$INSTRUCTIONS")")
 echo "promoted $ID to ship mode=$MODE yolo=$YOLO$PROMOTE_FORGE_WORDS$PROMOTE_PR_WORDS (teardown protection restored)"
 echo "wrote ship instructions for mode=$MODE$PROMOTE_FORGE_WORDS$PROMOTE_PR_WORDS: $INSTRUCTIONS"
 echo "next: FM_HOME=$HOME_Q bin/fm-send.sh fm-$ID \"\$(cat $INSTRUCTIONS_Q)\""

@@ -174,6 +174,22 @@ EOF
   pass 'known spend, including failed and cancelled invocations, is attributed to the task that ran it'
 }
 
+test_a_copy_in_the_tenant_limit_has_no_source() {
+  local d out
+  d=$(make_case private)
+  mkdir -p "$d/home/state/tenant-git/task"
+  seed_db "$d" current <<EOF
+repo r1 $d/project
+run one r1 fm/task completed 100
+inv one review cold ok 100 1 1 1 1 1 1 1 1
+EOF
+  out=$(FAKE_NM_LOG="$d/calls" recorded "$d") || fail "record failed for a copy in the tenant limit"
+  assert_equals '"unavailable"' "$(field "$out" .source)" 'the state of a copy in the tenant limit is unavailable'
+  assert_contains "$(field "$out" .reason)" 'tenant limit' 'the reason names the limit'
+  assert_absent "$d/calls" 'the validation tool must not start in the copy'
+  pass 'a copy in the tenant limit gives no spend, and no tool starts in it'
+}
+
 test_repeated_review_rounds_in_a_resumed_session_are_not_double_counted() {
   local d out
   d=$(make_case resumed)
@@ -469,6 +485,7 @@ test_refusals() {
 }
 
 test_known_spend_including_failed_and_cancelled_is_attributed_to_the_task
+test_a_copy_in_the_tenant_limit_has_no_source
 test_repeated_review_rounds_in_a_resumed_session_are_not_double_counted
 test_absent_spend_is_zero_or_unavailable_never_invented
 test_older_state_without_delta_columns_counts_only_provable_rounds

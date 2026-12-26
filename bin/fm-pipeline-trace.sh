@@ -13,6 +13,12 @@ cd -- "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
 . "bin/fm-trace-context-lib.sh"
 . "bin/fm-otel-cli-lib.sh"
 cd -- "$CALLER_PWD" || exit 1
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/fm-tenant-lib.sh"
+fm_tenant_guard_home "$(dirname -- "$1")"
+! fm_tenant_limited_copy "$CALLER_PWD" >/dev/null || {
+  echo "fm-pipeline-trace.sh: the validation state is not available for a copy in the tenant limit; not tracing" >&2
+  exit 0
+}
 
 META_FILE=$1
 EFFECTIVE_FILE=$2

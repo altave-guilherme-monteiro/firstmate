@@ -7,6 +7,10 @@ FM_WAKE_DEFAULT_ROOT="$(cd "$FM_WAKE_LIB_DIR/.." && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-${FM_ROOT:-$FM_WAKE_DEFAULT_ROOT}}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-${STATE:-$FM_HOME/state}}"
+if [ -d "$STATE/tenant-git" ] || [ -f "${FM_CONFIG_OVERRIDE:-$FM_HOME/config}/tenants" ]; then
+  . "$FM_WAKE_LIB_DIR/fm-tenant-lib.sh"
+  fm_tenant_guard_home "$STATE"
+fi
 FM_WAKE_QUEUE="${FM_WAKE_QUEUE:-$STATE/.wake-queue}"
 FM_WAKE_QUEUE_LOCK="${FM_WAKE_QUEUE_LOCK:-$STATE/.wake-queue.lock}"
 FM_LOCK_STALE_AFTER="${FM_LOCK_STALE_AFTER:-2}"
@@ -2112,6 +2116,24 @@ fm_treehouse_spawn_root() {  # <home>
     "$resolved"|"$resolved"/*) return 1 ;;
   esac
   printf '%s\n' "$printed"
+}
+
+# A limited task takes its slot from a pool of its own tenant, below the pool
+# root of its home. The .git file there names no repository, so Git that searches
+# upward from a slot finds none. docs/architecture/tenant-private-git.md owns it.
+fm_treehouse_tenant_root() {  # <home-root-or-empty> <tenant>
+  local base=$1 root
+  if [ -z "$base" ]; then
+    case "${TREEHOUSE_ROOT:-}" in
+      /*) base=$TREEHOUSE_ROOT ;;
+      *) base=${HOME:?}/.treehouse ;;
+    esac
+  fi
+  root=$base/fm-tenant/$2
+  mkdir -p "$root" || return 1
+  root=$(CDPATH='' cd -- "$root" && pwd -P) || return 1
+  [ -f "$root/.git" ] || printf 'no repository\n' > "$root/.git" || return 1
+  printf '%s\n' "$root"
 }
 
 # A Treehouse slot has the managed pool's fixed <pool>/<slot>/<repo> layout.

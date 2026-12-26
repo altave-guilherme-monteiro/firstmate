@@ -1214,7 +1214,8 @@ resolve_relaunch_profile() {
   # transaction, where nothing has changed yet.
   fm_control_harness_supports_kind "$TARGET_HARNESS" "$KIND" \
     || die "'$TARGET_HARNESS' is not verified to run a $KIND task, so relaunching $ID onto it would stop the running agent for a launch that must be refused; choose an adapter verified for this kind"
-  local contract_file="$DATA/$ID/contract.json" contract
+  local contract_file contract
+  contract_file=$(fm_tenant_record "$DATA" "$ID" contract.json)
   if [ "$KIND" != secondmate ] && { [ -e "$contract_file" ] || [ -L "$contract_file" ]; }; then
     if ! { contract=$(fm_contract_for_start "$contract_file" "$ID" "$(fm_contract_delivery "$KIND" "$(fm_meta_get "$META" mode)")") \
       && "$SCRIPT_DIR/fm-named-host.sh" spec <(printf '%s\n' "$contract") "$ID" "$TARGET_HARNESS" >/dev/null; }; then
@@ -1456,7 +1457,7 @@ do_relaunch() {
       FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$gate_config \
         "$SCRIPT_DIR/fm-capacity.sh" --relaunch-gate </dev/null \
         || die "task $ID was not started again; the running agent, if any, is untouched"
-      RELAUNCH_BRIEF="$DATA/$ID/brief.md"
+      RELAUNCH_BRIEF=$(fm_tenant_record "$DATA" "$ID" brief.md)
       [ -f "$RELAUNCH_BRIEF" ] \
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
       [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \

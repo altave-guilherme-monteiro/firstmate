@@ -169,6 +169,8 @@ load_libs() {
   . "$SCRIPT_DIR/fm-wake-lib.sh" || return 1
   # shellcheck source=bin/fm-classify-lib.sh
   . "$SCRIPT_DIR/fm-classify-lib.sh" || return 1
+  # shellcheck source=bin/fm-tenant-lib.sh
+  . "$SCRIPT_DIR/fm-tenant-lib.sh" || return 1
   LIBS_LOADED=1
 }
 
@@ -353,16 +355,17 @@ list_above_limit() {
 }
 
 session_total() {
-  local left=$((READ_DEADLINE - SECONDS))
+  local left=$((READ_DEADLINE - SECONDS)) source
   [ -f "$1" ] && no_link_in_path "$1" && [ "$left" -gt 0 ] || return 1
-  fm_run_timed "$left" jq -n -r "$SESSION_PROGRAM" "$1" 2>/dev/null
+  source=$(fm_tenant_file "$STATE" "$2" read "$1")
+  fm_run_timed "$left" jq -n -r "$SESSION_PROGRAM" "$source" 2>/dev/null
 }
 
 session_tokens() {
   local path counts input=0 output=0 cache_read=0 cache_write=0 one two three four
   [ -n "$1" ] || return 1
   while IFS= read -r path; do
-    counts=$(session_total "$path") && [ -n "$counts" ] || return 1
+    counts=$(session_total "$path" "$task") && [ -n "$counts" ] || return 1
     read -r one two three four <<< "$counts"
     input=$((input + one))
     output=$((output + two))
@@ -397,7 +400,7 @@ from_an_earlier_start() {
 }
 
 finished_record() {
-  local task=$1 account='' labels='' contract message machine stale='' list sessions paths tokens=''
+  local task=$1 account='' labels='' contract result message machine stale='' list sessions paths tokens=''
   [ "$(meta_value "$task" kind)" != secondmate ] || return 0
   READ_DEADLINE=$((SECONDS + READ_SECONDS))
   read_source "$CONFIG/account-labels"
@@ -413,11 +416,12 @@ finished_record() {
     account=$(meta_value "$task" account)
     [ -z "$account" ] || account=$(account_label "$account" "$labels")
   fi
-  read_source "$DATA/$task/contract.json"
+  read_source "$(fm_tenant_record "$DATA" "$task" contract.json)"
   contract=$SOURCE_TEXT
-  read_source "$DATA/$task/result.json"
+  result=$(fm_tenant_file "$STATE" "$task" read "$DATA/$task/result.json")
+  read_source "$result"
   message=$SOURCE_TEXT
-  if [ -n "$message" ] && from_an_earlier_start "$task" "$DATA/$task/result.json"; then
+  if [ -n "$message" ] && from_an_earlier_start "$task" "$result"; then
     message=''
     stale=yes
   fi

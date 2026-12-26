@@ -44,7 +44,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
+STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 PROGRAM="$SCRIPT_DIR/fm-contract.jq"
+# shellcheck source=bin/fm-tenant-lib.sh
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 RECORD_NAME=run.json
 LOG_NAME=output.log
 EXIT_REFUSED=1
@@ -128,7 +131,7 @@ file_sum() {
 }
 
 load_contract() {
-  cat -- "$DATA/$ID/contract.json" > "$WORK/contract.json" 2>/dev/null \
+  cat -- "$(fm_tenant_record "$DATA" "$ID" contract.json)" > "$WORK/contract.json" 2>/dev/null \
     && jq -n --slurpfile contract "$WORK/contract.json" -f "$PROGRAM" >/dev/null 2>&1 \
     && [ "$(jq -r '.worker' "$WORK/contract.json")" = "$ID" ]
 }
@@ -266,8 +269,9 @@ check_form() {
 }
 
 load_record() {
-  local name=$1 record="$RUN_DIR/$RECORD_NAME" complete recorded version
-  if [ -L "$DATA/$ID/proof" ] || [ -L "$RUN_DIR" ] || [ -L "$record" ]; then
+  local name=$1 record complete recorded version
+  record=$(fm_tenant_file "$STATE" "$ID" read "$RUN_DIR/$RECORD_NAME")
+  if [ -L "$DATA/$ID/proof" ] || [ -L "$RUN_DIR" ] || [ -L "$RUN_DIR/$RECORD_NAME" ]; then
     refuse "run $name: is a link"
   elif [ ! -d "$RUN_DIR" ]; then
     refuse "run $name: does not exist"
@@ -310,7 +314,7 @@ examine_files() {
     || stop 'not run' "run $name: its files cannot be listed"
   while IFS= read -r -d '' path && IFS= read -r -d '' sum; do
     is_plain_file "$path" || { refuse "run $name: the file $path is absent or is a link"; return 1; }
-    present=$(file_sum "$RUN_DIR/$path") || stop 'not run' "run $name: the file $path cannot be read"
+    present=$(file_sum "$(fm_tenant_file "$STATE" "$ID" read "$RUN_DIR/$path")") || stop 'not run' "run $name: the file $path cannot be read"
     [ "$present" = "$sum" ] || { refuse "run $name: the file $path changed after the run"; return 1; }
     printf '%s\0%s\0%s\0' "$name" "$path" "$sum" >> "$WORK/run-evidence" \
       || stop 'not run' "run $name: its files cannot be listed"
@@ -397,6 +401,7 @@ check_necessary_files() {
 check_proof() {
   local message=$1 examines entries criterion state name verdict total judged=0
   load_contract || stop 'not run' 'contract: is absent or not valid'
+  message=$(fm_tenant_file "$STATE" "$ID" read "$message")
   cat -- "$message" > "$WORK/message.json" 2>/dev/null || stop 'not run' 'message: cannot be read'
   check_form
   [ "$(jq -r '.type' "$WORK/message.json")" = proof ] || stop 'not run' 'message: is not a proof'

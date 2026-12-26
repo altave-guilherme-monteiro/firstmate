@@ -2256,6 +2256,10 @@ spawn_abort_cleanup() {
       echo "warning: the worktree $WT stays leased to $ID after the failed spawn; once inspected, run 'treehouse return --force $WT' from $PROJ_ABS" >&2
     fi
   fi
+  if [ "$status" -ne 0 ] && [ -n "${TENANT:-}" ] && [ -d "$STATE/tenant-git/$ID" ] &&
+    [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
+    echo "warning: $WT keeps the files of the limited session of $ID; once inspected, run '$SCRIPT_DIR/fm-tenant-limit.py release --state $STATE --id $ID --worktree $WT'" >&2
+  fi
   # A kept terminal can restart in the slot even after every process exits.
   # Return its lease only if no launch was sent, the exact endpoint is closed,
   # and the copy is clean. A worker may leave unpublished commits in a clean
@@ -2409,7 +2413,7 @@ clear_relaunch_harness_wiring() {
         "$wt"/*) git -C "$wt" ls-files --error-unmatch -- "$path" >/dev/null 2>&1 && continue ;;
       esac
     fi
-    rm -f -- "$path" || return 1
+    fm_tenant_file "$state" "$id" remove "$path" || return 1
   done <<EOF
 $(fm_control_harness_wiring_paths "$harness" "$wt" "$state" "$id" "$kind")
 EOF
@@ -3886,8 +3890,9 @@ RAW_COMMAND=
 [ "$RAW_LAUNCH" = 0 ] || RAW_COMMAND=$ARG3
 WORKER_ACCOUNT_MATE=
 [ "$KIND" != secondmate ] || WORKER_ACCOUNT_MATE=$ID
-if [ "$KIND" != secondmate ] && [ ! -f "$DATA/$ID/brief.md" ]; then
-  echo "error: task $ID has no brief at inaccessible data path $DATA/$ID/brief.md" >&2
+TASK_BRIEF=$(fm_tenant_record "$DATA" "$ID" brief.md)
+if [ "$KIND" != secondmate ] && [ ! -f "$TASK_BRIEF" ]; then
+  echo "error: task $ID has no brief at inaccessible data path $TASK_BRIEF" >&2
   exit 1
 fi
 # A declared account list (config/claude-accounts, config/codex-accounts)
@@ -3959,7 +3964,8 @@ START_CHECK_ITEM=
 START_CHECK_SEARCH=
 
 start_check_contract() {
-  local file="$DATA/$ID/contract.json" contract
+  local file contract
+  file=$(fm_tenant_record "$DATA" "$ID" contract.json)
   [ -f "$file" ] && fm_contract_target_ok "$file" 2>/dev/null &&
     contract=$(cat -- "$file") && fm_contract_checked "$contract" "$ID" 2>/dev/null
 }
@@ -4051,7 +4057,7 @@ start_check_login() {
 }
 
 start_check_needs() {
-  local brief="$DATA/$ID/brief.md" count in_task lines
+  local brief=$TASK_BRIEF count in_task lines
   local -a names=()
   [ -r "$brief" ] || return 1
   in_task=$(fm_brief_heading_body "$brief" '# Task' | grep -c '^Start needs:')
@@ -4638,8 +4644,10 @@ claude_task_channel_dirs() {  # <kind> <state-dir> <data-dir> <code-root> <task-
     data_real=$(cd "$data_dir" && pwd -P) || return 1
     root_real=$(cd "$code_root" && pwd -P) || return 1
     [ -d "$root_real/.agents/skills" ] || return 1
-    mkdir -p "$state_real/operational-inbox" "$state_real/$id.inbox/handled" "$data_real/$id" || return 1
+    mkdir -p "$state_real/operational-inbox" "$data_real/$id" || return 1
+    fm_tenant_file "$state_real" "$id" folder "$state_real/$id.inbox/handled" || return 1
     dirs=("$state_real/operational-inbox" "$state_real/$id.inbox" "$data_real/$id" "$root_real/.agents/skills")
+    [ ! -d "$data_real/.start-records/$id" ] || dirs+=("$data_real/.start-records/$id")
     ;;
   esac
   printf '%s\n' "${dirs[@]}"
@@ -4844,12 +4852,12 @@ if [ "$KIND" = secondmate ]; then
   if [ -f "$PROJ_ABS/data/charter.md" ]; then
     BRIEF="$PROJ_ABS/data/charter.md"
   else
-    BRIEF="$DATA/$ID/brief.md"
+    BRIEF=$TASK_BRIEF
   fi
 else
   PROJ_ABS="$(cd "$(resolve_project_dir_arg "$PROJ")" && pwd)"
   WT=""
-  BRIEF="$DATA/$ID/brief.md"
+  BRIEF=$TASK_BRIEF
 fi
 if [ "$START_CHECK_ON" -eq 1 ]; then
   START_CHECK_TOOLS=$(start_run start_check_tools) || { START_ANSWER=tools; exit 1; }
@@ -4903,6 +4911,10 @@ fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
   SPAWN_TREEHOUSE_ROOT=$(fm_treehouse_spawn_root "$FM_HOME") || {
     echo "error: could not resolve which Treehouse pool this home's clone of $PROJ_ABS uses" >&2
+    exit 1
+  }
+  [ -z "$TENANT" ] || SPAWN_TREEHOUSE_ROOT=$(fm_treehouse_tenant_root "$SPAWN_TREEHOUSE_ROOT" "$TENANT") || {
+    echo "error: could not make the Treehouse pool of tenant $TENANT" >&2
     exit 1
   }
 fi
@@ -5087,7 +5099,7 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     exit 1
   fi
   CONTRACT=
-  CONTRACT_FILE="$DATA/$ID/contract.json"
+  CONTRACT_FILE=$(fm_tenant_record "$DATA" "$ID" contract.json)
   if [ -e "$CONTRACT_FILE" ] || [ -L "$CONTRACT_FILE" ]; then
     CONTRACT=$(fm_contract_for_start "$CONTRACT_FILE" "$ID" "$(fm_contract_delivery "$KIND" "$MODE")") || {
       echo "error: spawn refused: $CONTRACT_FILE cannot start a worker" >&2
@@ -5754,8 +5766,13 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 fi
 
 if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
-  BRIEF="$DATA/$ID/launch-brief.md"
-  BRIEF_TMP="$DATA/$ID/.launch-brief.md.${BASHPID:-$$}"
+  if [ -n "$TENANT" ]; then
+    fm_tenant_keep_records "$STATE" "$DATA" "$ID" "$TENANT" || exit 1
+    SOURCE_BRIEF=$(fm_tenant_record "$DATA" "$ID" brief.md)
+    CONTRACT_FILE=$(fm_tenant_record "$DATA" "$ID" contract.json)
+  fi
+  BRIEF="${SOURCE_BRIEF%/*}/launch-brief.md"
+  BRIEF_TMP="${SOURCE_BRIEF%/*}/.launch-brief.md.${BASHPID:-$$}"
   set -C
   exec 3>"$BRIEF_TMP" || { echo "error: could not make the new file $BRIEF_TMP" >&2; exit 1; }
   set +C
@@ -7103,6 +7120,15 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
     SPAWN_SLOT_CLAIMED=1
   fi
 fi
+case "$WT/" in
+  */fm-tenant/*)
+    [ -n "$TENANT" ] || {
+      echo "error: $WT is in the pool of a tenant, and task $ID has no tenant; $(spawn_endpoint_hint)" >&2
+      exit 1
+    }
+    ;;
+esac
+[ -z "$TENANT" ] || fm_tenant_check_task "$TENANT" "$MODE" "$WT" || exit 1
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != t3code ]; then
   freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" "$PROJ_ABS" "$MODE" || exit 1
 fi
@@ -7145,7 +7171,7 @@ claude*)
   else
     spawn_trust_args=("$WT" "$PROJ_ABS")
   fi
-  if ! "$FM_ROOT/bin/fm-claude-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
+  if ! FM_TRUST_TENANT_STATE="${TENANT:+$STATE}" FM_TRUST_TENANT_TASK="$ID" "$FM_ROOT/bin/fm-claude-trust.sh" "${spawn_trust_args[@]}" >/dev/null; then
     echo "error: could not pre-register Claude workspace trust for $WT; refusing to launch a claude worker that would wedge on the trust dialog; $(spawn_endpoint_hint)" >&2
     exit 1
   fi
@@ -7509,8 +7535,9 @@ BUSY_GEN=
       claude_grant=$(claude_directory_grant "$KIND" "$STATE" "$DATA" "$FM_ROOT" "$ID") || exit 1
       printf '{%s%s,%s}\n' "$session_keys" "$claude_grant" "$hooks_json" >"$STATE_REAL/$ID.claude-settings.json"
     else
-      mkdir -p "$WT/.claude"
+      fm_tenant_file "$STATE_REAL" "$ID" folder "$WT/.claude" "$TENANT" || exit 1
       WORKER_HOOKS="$WT/.claude/settings.local.json"
+      [ -z "$TENANT" ] || WORKER_HOOKS="$STATE_REAL/$ID.tenant-hooks.json"
       [ -z "$WORKER_TYPE" ] || WORKER_HOOKS="$STATE_REAL/$ID.worker-type.hooks.json"
       printf '{%s}\n' "$hooks_json" >"$WORKER_HOOKS"
       exclude_path '.claude/settings.local.json'
@@ -7524,6 +7551,9 @@ BUSY_GEN=
           ${SKILL_GATE:+"$TASK_TMP/skill-gate" "$WT" "$STATE_REAL/$ID.status" "$SKILL_GATE"} || exit 1
       if [ -n "$WORKER_TYPE" ]; then
         WORKER_TYPE_OPTIONS=$(worker_type_run build "${WORKER_TYPE%@*}" "$ID" "$WT" "$WORKER_HOOKS") || exit 1
+      elif [ -n "$TENANT" ]; then
+        fm_tenant_file "$STATE_REAL" "$ID" write "$WT/.claude/settings.local.json" "$TENANT" < "$WORKER_HOOKS" || exit 1
+        rm -f "$WORKER_HOOKS"
       fi
     fi
     ;;

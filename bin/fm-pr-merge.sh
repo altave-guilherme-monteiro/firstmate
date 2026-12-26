@@ -727,6 +727,7 @@ META="$STATE/$ID.meta"
 
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
 # Role partition: merging is MAIN-owned while attended; the Pi supervision
 # branch reports the green PR and never merges (contract: bin/fm-lease-lib.sh;
 # no-op in homes without a branch actor). While the away-posture record exists
@@ -875,39 +876,46 @@ REVIEW_PROOF_HEAD="select(.type == \"proof\" and .of == \$task) | .head"
 REVIEW_ORDERED_HEAD=".examines | objects | select(.task == \$task) | .head"
 REVIEW_COMMIT='if type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$") then . else "none" end'
 
-review_head() {
-  [ -f "$1" ] || return 0
-  jq -rs --arg task "$ID" "select(length == 1) | .[0] | objects | $2 | $REVIEW_COMMIT" "$1" 2>/dev/null || true
+review_file() {
+  local folder=${1%/*}
+  fm_tenant_file "$STATE" "${folder##*/}" read "$1"
 }
 
-review_record_files() {
-  local file files=()
-  for file in "$DATA"/*/contract.json "$DATA"/*/result.json; do
-    [ ! -f "$file" ] || files+=("$file")
+review_head() {
+  [ -f "$1" ] || return 0
+  jq -rs --arg task "$ID" "select(length == 1) | .[0] | objects | $2 | $REVIEW_COMMIT" "$(review_file "$1")" 2>/dev/null || true
+}
+
+review_record_folders() {
+  local folder file
+  for folder in "$DATA"/*/; do
+    folder=${folder%/}
+    for file in "$(fm_tenant_record "$DATA" "${folder##*/}" contract.json)" "$folder/result.json"; do
+      [ ! -f "$file" ] || ! grep -qF -- "\"$ID\"" "$(review_file "$file")" 2>/dev/null || printf '%s\n' "$folder"
+    done
   done
-  [ "${#files[@]}" -eq 0 ] || grep -lF -- "\"$ID\"" "${files[@]}" 2>/dev/null || true
 }
 
 review_unreadable_files() {
-  local folder file
+  local folder file contract
   for folder in "$DATA"/*/; do
     [ -d "$folder" ] || continue
     if [ ! -r "$folder" ] || [ ! -x "$folder" ]; then
       printf '  - cannot read %s for a review of this task\n' "${folder%/}"
       continue
     fi
-    for file in "${folder}contract.json" "${folder}result.json"; do
+    contract=$(fm_tenant_record "$DATA" "$(basename "$folder")" contract.json)
+    for file in "$contract" "${folder}result.json"; do
       [ ! -f "$file" ] || [ -r "$file" ] || printf '  - cannot read %s for a review of this task\n' "$file"
     done
-    file="${folder}contract.json"
-    if [ -f "$file" ] && [ -r "$file" ] && ! jq -es 'length == 1' "$file" >/dev/null 2>&1; then
-      printf '  - the order file %s is not JSON, so a review of this task cannot be ruled out\n' "$file"
+    if [ -f "$contract" ] && [ -r "$contract" ] && ! jq -es 'length == 1' "$contract" >/dev/null 2>&1; then
+      printf '  - the order file %s is not JSON, so a review of this task cannot be ruled out\n' "$contract"
     fi
   done
 }
 
 note_examined_head() {
-  local live=$1 file folder seen=$'\n' proof ordered lines='' examined=false unreadable
+  local live=$1 folder seen=$'\n' proof ordered lines='' examined=false unreadable
   FM_PR_REVIEW_REFUSAL=
   FM_PR_REVIEW_RECORD=false
   if [ -d "$DATA" ] && { [ ! -r "$DATA" ] || [ ! -x "$DATA" ]; }; then
@@ -919,19 +927,18 @@ note_examined_head() {
     FM_PR_REVIEW_REFUSAL=$unreadable$'\n'
     return 0
   fi
-  while IFS= read -r file; do
-    folder=${file%/*}
+  while IFS= read -r folder; do
     case "$seen" in *$'\n'"$folder"$'\n'*) continue ;; esac
     seen+="$folder"$'\n'
     proof=$(review_head "$folder/result.json" "$REVIEW_PROOF_HEAD")
-    ordered=$(review_head "$folder/contract.json" "$REVIEW_ORDERED_HEAD")
+    ordered=$(review_head "$(fm_tenant_record "$DATA" "${folder##*/}" contract.json)" "$REVIEW_ORDERED_HEAD")
     if [ -n "$proof" ]; then
       [ "$proof" != "$live" ] || examined=true
       lines+="  - the live head is $live, not the examined head $proof of the review ${folder##*/}"$'\n'
     elif [ -n "$ordered" ]; then
       lines+="  - the live head is $live, and the review ${folder##*/} of $ordered has sent no proof"$'\n'
     fi
-  done < <(review_record_files)
+  done < <(review_record_folders)
   [ -n "$lines" ] || return 0
   FM_PR_REVIEW_RECORD=true
   [ "$examined" = false ] || lines=''
@@ -945,12 +952,11 @@ note_examined_head() {
 }
 
 proof_results() {
-  local live=$1 file folder seen=$'\n' ordered=".examines | objects | .task == \$task and .head == \$live"
-  while IFS= read -r file; do
-    folder=${file%/*}
+  local live=$1 folder seen=$'\n' ordered=".examines | objects | .task == \$task and .head == \$live"
+  while IFS= read -r folder; do
     case "$seen" in *$'\n'"$folder"$'\n'*) continue ;; esac
     seen+="$folder"$'\n'
-    proof_file_says "$folder/contract.json" "$live" "$ordered" \
+    proof_file_says "$(fm_tenant_record "$DATA" "${folder##*/}" contract.json)" "$live" "$ordered" \
       || proof_file_says "$folder/result.json" "$live" ".of == \$task and .head == \$live" || continue
     [ -e "$folder/result.json" ] || [ -L "$folder/result.json" ] || continue
     jq -cs --arg task "$ID" --arg live "$live" --arg worker "${folder##*/}" '
@@ -960,13 +966,13 @@ proof_results() {
           elif .type == "proof" and .of == $task and .head == $live then [.at, $worker, .verdict]
           elif .type == "blocked" then ["blocked", $worker, .at]
           else ["other", $worker] end
-      end' "$folder/result.json" 2>/dev/null || jq -cn --arg worker "${folder##*/}" '["damaged", $worker]'
-  done < <(review_record_files)
+      end' "$(review_file "$folder/result.json")" 2>/dev/null || jq -cn --arg worker "${folder##*/}" '["damaged", $worker]'
+  done < <(review_record_folders)
 }
 
 proof_file_says() {
   [ -f "$1" ] && jq -es --arg task "$ID" --arg live "$2" \
-    "length == 1 and (.[0] | objects | $3)" "$1" >/dev/null 2>&1
+    "length == 1 and (.[0] | objects | $3)" "$(review_file "$1")" >/dev/null 2>&1
 }
 
 proof_problem() {
@@ -975,7 +981,7 @@ proof_problem() {
     if .verdict != "pass" then "has the verdict \(.verdict)"
     else (["project-checks", "security-scan"] - (.success | keys)) as $absent
       | if $absent == [] then "" else "has no criterion \($absent | join(" and "))" end
-    end' "$DATA/$reviewer/result.json" 2>/dev/null) || problem='cannot be read'
+    end' "$(review_file "$DATA/$reviewer/result.json")" 2>/dev/null) || problem='cannot be read'
   if [ -z "$problem" ]; then
     output=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" "$SCRIPT_DIR/fm-proof.sh" check "$reviewer" 2>&1) || status=$?
     if [ "$status" -ne 0 ]; then

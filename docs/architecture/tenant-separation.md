@@ -68,32 +68,17 @@ The launcher adds only these paths:
 - The task folder, the steering inbox, the launch message, and the scripts of the Orchestrator, which are read-only.
 - For a Scrum Master, its home.
 
-The common Git folder is read-only in the limit, so a session cannot write a Git hook or configuration that Git outside runs, also not for a submodule.
-Only `objects`, `refs`, `logs`, and the record of the task copy are writable.
-In that record, `commondir`, `gitdir`, `config.worktree`, and `modules` are read-only, and the launcher makes an empty place for one that is absent.
-`refs/replace` and `objects/info` are also read-only, so a session cannot replace a file of a commit or add an object folder of a different repository.
-The session gets empty private folders for the shared `logs/` and for `logs/` of the record, so it cannot put a link where Git outside adds a line.
-The launcher removes these folders when the session ends: the reflog of the session is lost, and so are stash entries older than the last one.
-A commit, a new branch, a fetch, a rebase without a conflict, and a push use only the writable parts.
-A Git command that needs a new file in the common folder fails.
-Git locks `packed-refs` there for each removal of a reference, so these effects are known:
+The session does not see the shared Git folder.
+In its place it sees the private Git store of the task, and it reads a snapshot of the objects read-only.
+The `.git` file of the copy is read-only.
+[A private Git record](tenant-private-git.md) owns this design.
+The launch message of a session in the limit says that only the branch of the task comes back; `fm_tenant_launch_message` in `bin/fm-tenant-lib.sh` owns the text.
 
-- A branch or a tag cannot be deleted, and `git fetch --prune` fails.
-- `git rebase`, `git stash`, and `git reset` print an error about the lock and complete.
-- After a conflict in `git cherry-pick` or `git rebase`, the file `CHERRY_PICK_HEAD` remains, and `git merge` refuses until the session removes it from the record of the copy.
-- `git push -u` and `git config` cannot write the configuration.
-- A submodule cannot be added or initialized.
-- Git LFS cannot add a file, because `lfs/` is in the common folder. A fetch in a shallow copy fails, because `shallow` is there.
-- `git gc` cannot write `objects/info`.
-
-These effects come from a run with read-only folder permissions. The live cases prove the normal work in the limit.
-The launch message of a session in the limit names each effect with the step to take; `fm_tenant_launch_message` in `bin/fm-tenant-lib.sh` owns the text.
-
-A copy that has its own `.git` folder cannot commit in the limit, because that folder is the common folder.
-Such a copy is therefore refused, also a Scrum Master home: at a new start of the task, at a promotion, and at the launch in the terminal.
+A copy that has its own `.git` folder is refused, also a Scrum Master home: at a new start of the task, at a promotion, and at the launch in the terminal.
+A task that started in the tenant limit cannot be promoted, because its session operates during the promotion. The way out is a new ship task.
 
 A tenant start does not support symbolic links in the paths that the launcher gives to the session.
-These are the home path, the code folder, the account folder, the paths on the list, the copy, its `.git` entry, the protected Git files, the task folder, and each start file, such as `machine-guard`.
+These are the home path, the code folder, the account folder, the paths on the list, the copy, its `.git` entry, the task folder, and each start file, such as `machine-guard`.
 Git reports the path of its data folder with each link resolved, and the launcher uses that path.
 The start is refused when one of these paths has a link in a part of it.
 The launcher opens each path one part at a time, without following a link, and mounts that open file or folder.
@@ -112,8 +97,10 @@ The start is also refused when a path contains the home folder of the user, or i
 The history of one Git repository contains the notes of both tenants.
 The store thus has two repositories, one for each tenant. The user decided this on 2026-12-22.
 Each repository keeps the top folder of its tenant (`work/` or `personal/`), so the keys do not change.
-Each list has a `write=` line for the repository of its own tenant, and no line for the other one.
-`bin/fm-context.sh` operates in the limit, because the `path=` of its configuration is the repository of the tenant.
+Each list has a `read=` line for the repository of its own tenant, and no line for the other one.
+The complete repository is read-only in the limit, so `bin/fm-context.sh` can show and search notes there, and it can write none.
+A session that wants to save a fact puts it in its result message, and the home outside writes the fact with `bin/fm-context.sh`.
+The start refuses a store that is not on a `read=` line, and it refuses each Git repository on a `write=` line.
 A session of one tenant cannot read the objects, the history, or the folders of the other repository.
 The start refuses a configuration where one store repository is on the lists of two tenants.
 
@@ -165,6 +152,8 @@ A child `claude` process that starts through the shim keeps the same limit. A ch
 
 The task record folder contains records of both tenants, and scripts outside execute some of its files.
 The session thus gets a private folder in its place.
+
+At this time the code refuses each start, relaunch, and promotion in the tenant limit, until a security review of the private Git record passes.
 The launcher copies complete status lines, turn ends, and busy events of this task to the real records.
 It writes only the files of its own task.
 
@@ -201,15 +190,18 @@ The default folder is refused, because it contains the sessions of all agents.
 | `/proc` of other processes | Closed | The session has its own process list. |
 | Symbolic links | Closed | A link to a path outside has no target in the session. |
 | Git history of the store | Closed | See "Context store". |
+| Git settings and hooks of the store | Closed | The complete store is read-only in the session. |
 | Other copies of the store, and old sessions | Closed for files | They are not on the list. |
 | Terminal tool and system manager | Closed | The sockets are not visible. |
 | Input into the pane shell | Closed | The session has a different terminal. |
 | Browser profile, debug port, and local sockets | Closed | See "Browser and connectors". |
 | SSH to another machine | Closed | The relay refuses private addresses and port 22. |
 | Hard link in a permitted folder | **Open** | A process outside can link a private file into a permitted folder. |
-| Scripts outside that use files of the session | **Open** | A process outside runs Git and scripts on the copy and on the Scrum Master home. A hostile session can prepare content that such a process executes. The common Git folder is read-only, so the session cannot write a Git hook or configuration there, which decreases this risk. The files of the copy stay a route, and so does the record of the copy, for example a rebase list that contains commands. |
-| Links in the writable parts of the Git folder | **Open** | A link that the session puts at `index`, `FETCH_HEAD`, or `COMMIT_EDITMSG` of the record, or at a folder in `refs/` or `objects/`, makes Git outside write a file outside the repository, and the session selects a part of the text. This route is proved with real Git. Until it is closed, the code refuses each start, relaunch, and promotion in the limit, and no environment value, option, or file turns this refusal off. A private Git record for each session closes it, in its own change. |
-| Branches | **Open** | `refs` is shared, so a session can move each branch, also `main` and `origin/main`. |
+| Scripts outside that use files of the session | Closed for the listed calls | See "Calls outside on paths of a session" and [the private Git record](tenant-private-git.md). A program that is on no list, or a person who runs a file of a live copy, has no protection. |
+| A repository with its own `.git` inside a copy | **Open** | A Git call by a person or an agent in such a folder of a live copy runs the config of the session. [The design](tenant-private-git.md#a-call-in-a-nested-repository) closes this for scripts only. |
+| Links in the writable parts of the Git folder | Closed | Each session has [its own Git record](tenant-private-git.md). `bin/fm-tenant-limit.py` opens files of that record from outside, and it refuses a link in each part of the path when it opens the path. |
+| Links in the other folders of the session | Closed for the listed calls | See "Calls outside on paths of a session". |
+| Branches | Closed | The session writes only the refs of its private store. A collect brings back only the recorded branch of the task, and never a default branch. |
 | The cloud side of the model account | **Open** | The login of the session can get to the cloud sessions and connectors of the same account. The tool policy refuses the tools, but not a direct request with the login. Use a separate account for each tenant. |
 | A lead that sends data | **Open** | A lead sees both tenants, and its charter is the only control. |
 | Public servers | **Open** | The network access stays: the relay permits each public address on port 443, so a service of the other tenant with a public address and no login is available, and a session can send data to a public server. |
@@ -218,6 +210,51 @@ The default folder is refused, because it contains the sessions of all agents.
 
 The separation is thus not complete.
 It stops each direct read, and it does not stop all hostile content.
+
+## Calls outside on paths of a session
+
+The rule: nothing that a limited session can write is followed or executed by a call outside.
+Three parts enforce it:
+
+- The records that the start reads lie in `data/.start-records/<id>/`: `brief.md`, `launch-brief.md`, `contract.json`, and each `contract.v<n>.json`. The session sees that folder read-only, and it cannot write the folder above it. A limit on each file does not hold, because a rename outside removes the mount of the file. The first start moves the records there, and it is refused when one of them is a link. Each call outside gets their paths from `fm_tenant_record`, so a file with the same name in `data/<id>/` has no effect.
+- The context store is read-only in the limit.
+- `fm_tenant_file` in `bin/fm-tenant-lib.sh` opens each other path that lies in a folder of the session. It opens one part of the path after the other from the root, with no link permitted, so no time stays between a check and the use.
+
+`fm_tenant_file` has four actions.
+`read` makes a copy in `state/tenant-read/<id>/`, which the session does not see, and prints the path of that copy.
+`write` puts a new file in the folder that it opened, and replaces the old name.
+`folder` makes each missing folder, and `remove` removes one name.
+A task without a tenant gets the plain command.
+
+These calls use the function:
+
+| Path that the session can write | Calls outside |
+| --- | --- |
+| `.claude` and `.claude/settings.local.json` in the copy | `fm-spawn.sh`: new folder, new settings, removal of the old settings |
+| `.claude.json` in the account folder | `fm-claude-trust.sh`: read and write of the trust entry |
+| Session transcripts in the account folder | `fm-fleet-ledger.sh`: read of the use |
+| Inbox: messages, `handled/`, `.busy-state`, `.ring-state`, `.retry-ring`, `.escalated` | `fm-task-inbox-lib.sh`, `fm-spawn.sh`: reads, and the new `handled/` folder |
+| `result.json` | `fm-fleet-ledger.sh`, `fm-kpi-note.sh`, `fm-proof.sh`, `fm-contract-check.sh`, `fm-pr-merge.sh`: reads |
+| Proof record and its evidence files | `fm-proof.sh`: reads |
+| `report.md` | `fm-teardown.sh`: test that the report is a regular file |
+| Copy and private Git record | `fm-tenant-limit.py`: collect and clean, with the same open function |
+
+These calls touch such a path without the function, and each has a reason:
+
+| Call | Reason |
+| --- | --- |
+| New message, new mark, and removal of a mark in the inbox | The new file opens one time and only as a new file. A rename or a removal of the last name follows no link. The session cannot replace the folder, because it is a mount. |
+| New contract version, new launch instructions | They go to `data/.start-records/<id>/`, which the session cannot write. The new file opens one time and only as a new file. |
+| `fm-teardown.sh`: removal of `.claude/settings.local.json` and `.opencode/plugins/` | It runs after the clean step, when the session has ended and the copy holds only its `.git` file. |
+| `fm-control.sh` with the list of settings paths | It compares names and opens nothing. |
+| `fm-fleet-snapshot.sh`, `fm-inactive-reconcile.sh`, `fm-captain-hold.sh`, `fm-classify-lib.sh`, `fm-park.sh`, `fm-progress-sweep.sh` | They look only at the presence, the name, or the time of a file. |
+| `fm-record-export.py` | It opens each part of the path with no link permitted. |
+| `fm-tenant-limit.py`: record of the session path | It records only a path without a link in the account folder. `fm-fleet-ledger.sh` opens the path later with the function. |
+| `fm-worker-type.sh` | A start with a worker type and a tenant is refused. |
+| `fm-skill-gate.sh`, `fm-commit-check.sh`, and the check that a message arrived | They run in the session. |
+| `fm-crew-state.sh`, `fm-pipeline-spend.sh` | They read no validation record for a limited copy. |
+
+A new call outside on a path of a session must use the function or get a line in this table.
 
 ## Effect on a Scrum Master
 

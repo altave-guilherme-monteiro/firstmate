@@ -59,6 +59,8 @@ refuse() {
 }
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=bin/fm-tenant-lib.sh
+. "$ROOT/bin/fm-tenant-lib.sh"
 SETTINGS=()
 SESSIONS=()
 HOMES=()
@@ -207,10 +209,10 @@ home_types() {
     [ ! -f "$home/state/fleet-ledger.jsonl" ] || jq -nrR --arg state "$home/state/" '
       reduce (inputs | fromjson? | objects | select(.event == "task.finished" and (.type | type) == "string")) as $event ({};
         .[$event.task] = $event.type) | to_entries[] | "\($state)\(.key)\t\(.value)"' "$home/state/fleet-ledger.jsonl"
-    for file in "$home"/data/*/contract.json; do
-      [ -f "$file" ] || continue
-      file=${file%/contract.json}
-      jq -r --arg task "$home/state/${file##*/}" '.type | strings | $task + "\t" + .' "$file/contract.json" 2>/dev/null || true
+    for file in "$home"/data/*/; do
+      file=${file%/}
+      jq -r --arg task "$home/state/${file##*/}" '.type | strings | $task + "\t" + .' \
+        "$(fm_tenant_record "$home/data" "${file##*/}" contract.json)" 2>/dev/null || true
     done
   done | awk -F '\t' '!($1 in seen) { seen[$1] = 1; sub(/@v[0-9]+$/, "", $2); if ($2 ~ /^[a-z-]+$/ && $2 != "worker") print "type\t" $1 "\t" $2 }'
 }

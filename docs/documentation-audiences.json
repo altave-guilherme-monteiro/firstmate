@@ -470,6 +470,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/tenant-private-git.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/tenant-separation.md",
       "audience": "maintainer-architecture"
     },

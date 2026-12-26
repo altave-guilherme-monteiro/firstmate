@@ -93,6 +93,10 @@ fm_nm_home_resolver_applies() {  # <no-mistakes args...>
 fm_nm_run_bounded() {  # <dir> <timeout_secs> <args...>
   local dir=$1 timeout_secs=$2 home=''
   shift 2
+  if declare -F fm_tenant_limited_copy >/dev/null && fm_tenant_limited_copy "$dir" >/dev/null; then
+    echo "error: tenant limit: the validation state is not available for $dir" >&2
+    return 1
+  fi
   if fm_nm_home_resolver_applies "$@"; then
     home=$(fm_nm_home_resolver_home "$dir")
   fi

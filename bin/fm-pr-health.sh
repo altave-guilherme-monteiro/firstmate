@@ -119,6 +119,8 @@ export FM_HOME FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA"
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 . "$SCRIPT_DIR/fm-check-lib.sh"
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "$STATE"
 
 fail() { printf 'fm-pr-health: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,/^set -eu$/s/^# \{0,1\}//p' "$0"; }
@@ -387,7 +389,7 @@ lookup_branch_pr() { # worktree branch deadline -> url
   [ "$left" -le 5 ] || left=5
   number=$(fm_run_timed "$left" bash -c '. "$1/fm-pr-lib.sh"; fm_pr_number_from_branch "$2" "$3" open' \
     _ "$SCRIPT_DIR" "$wt" "$branch") || return 1
-  url=$(cd "$wt" && gh_read "$deadline" pr view "$number" --json url -q .url 2>/dev/null) || return 1
+  url=$(cd "$(fm_pr_call_folder "$wt")" && gh_read "$deadline" pr view "$number" --json url -q .url 2>/dev/null) || return 1
   printf '%s\n' "$url" | grep -Ex "$PR_URL_RE"
 }
 

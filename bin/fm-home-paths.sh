@@ -348,6 +348,7 @@ correct_home() {
   TARGET=$1
   for file in "$TARGET/.fm-secondmate-parent" "$TARGET/data/charter.md" \
     "$TARGET"/data/*/brief.md "$TARGET"/data/*/launch-brief.md \
+    "$TARGET"/data/.start-records/*/brief.md "$TARGET"/data/.start-records/*/launch-brief.md \
     "$TARGET"/state/*.meta "$TARGET"/state/*.inbox/*.msg "$TARGET"/state/*.backlog-close \
     "$TARGET"/state/pending-replies/* "$TARGET"/state/public-followup/registry/* \
     "$TARGET"/state/.secondmate-nudge-pending/*.pending "$TARGET"/state/.fm-inherited-config-reread*; do

@@ -40,6 +40,8 @@
 #     reuses the id and branch name starts a fresh reflog and never inherits an
 #     earlier task's runs. With no reflog, every run on the branch counts and
 #     since is null.
+# A copy in the tenant limit has no validation state outside its session, so its
+# source is unavailable.
 # Two live tasks sharing one branch name in one repository would both count
 # its runs; each record lists run ids, so such an overlap stays visible.
 #
@@ -89,6 +91,8 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 . "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-nm-run-lib.sh
 . "$SCRIPT_DIR/fm-nm-run-lib.sh"
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "$STATE"
 
 usage() {
   sed -n '2,/^set -eu$/s/^# \{0,1\}//p' "$0"
@@ -126,6 +130,8 @@ DB=
 REASON=
 if [ -z "$WT" ] || [ ! -d "$WT" ]; then
   REASON="the task copy ${WT:-<unrecorded>} is gone"
+elif fm_tenant_limited_copy "$WT" >/dev/null; then
+  REASON="the validation state is not available for a copy in the tenant limit"
 elif ! BRANCH=$(git -C "$WT" symbolic-ref --quiet --short HEAD 2>/dev/null) || [ -z "$BRANCH" ]; then
   BRANCH=
   REASON="the task copy is not on a branch"

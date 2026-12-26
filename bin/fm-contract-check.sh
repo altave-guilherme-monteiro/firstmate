@@ -356,6 +356,8 @@ examine() {
   }
   for file in "$DATA/$ID/result.json" "$DATA/$ID/messages"/*.json; do
     [ -f "$file" ] || continue
+    file=$(fm_tenant_file "$STATE" "$ID" read "$file")
+    [ -f "$file" ] || continue
     if message_covers "$file"; then
       printf '%s' "$TYPE"
       return 0
@@ -391,7 +393,9 @@ load_libraries() {
     && . "$SCRIPT_DIR/fm-dod-lib.sh" \
     && . "$SCRIPT_DIR/fm-watch-doorbell.sh" \
     && . "$SCRIPT_DIR/fm-timeout-lib.sh" \
-    && . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
+    && . "$SCRIPT_DIR/fm-task-inbox-lib.sh" \
+    && . "$SCRIPT_DIR/fm-tenant-lib.sh" \
+    && fm_tenant_guard_home "$STATE"
 }
 
 main() {
@@ -410,6 +414,7 @@ main() {
   ! contract_is_absent || grep -qx 'contract=1' "$META" 2>/dev/null || permit off
   trap fail_open EXIT
   load_libraries || exit
+  CONTRACT=$(fm_tenant_record "$DATA" "$ID" contract.json)
   next=$(fm_task_inbox_next_seq "$(fm_task_inbox_dir "$STATE" "$ID")") \
     || { [ "$?" -eq 1 ] || exit; permit_uncovered 'the inbox is not readable'; }
   NEWEST_RECORD=$((10#$next - 1))

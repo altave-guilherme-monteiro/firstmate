@@ -1300,6 +1300,12 @@ fi
 # validator rather than probing or closing an ambient current window.
 WT=$(fm_meta_get "$META" worktree)
 PROJ=$(fm_meta_get "$META" project)
+. "$SCRIPT_DIR/fm-tenant-lib.sh"
+fm_tenant_guard_home "$STATE"
+TENANT_RECORD=
+TENANT_REMOVAL_STARTED=
+[ ! -d "$STATE/tenant-git/$ID" ] || TENANT_RECORD="$STATE/tenant-git/$ID"
+[ ! -e "$STATE/tenant-git/$ID/removal-started" ] || TENANT_REMOVAL_STARTED=1
 T_ORCA=
 if [ "$TEARDOWN_WINDOWLESS" = 1 ]; then
   BACKEND=tmux
@@ -1337,7 +1343,7 @@ ORCA_PATH_MATCH_VERIFIED=0
 CLEANUP_RECOVERY=$TEARDOWN_CLEANUP_RECOVERY
 
 KIND=$TEARDOWN_META_KIND
-if [ "$FORCE" != --force ] && grep -qx 'contract=1' "$META" 2>/dev/null && [ ! -e "$DATA/$ID/contract.json" ]; then
+if [ "$FORCE" != --force ] && grep -qx 'contract=1' "$META" 2>/dev/null && [ ! -e "$(fm_tenant_record "$DATA" "$ID" contract.json)" ]; then
   echo "REFUSED: contract.json of $ID is gone, but the task started with a contract, so nothing was changed" >&2
   exit 1
 fi
@@ -1727,7 +1733,7 @@ patch_id_for_commit() {
   local commit=$1
   # Indentation can change semantics. Unsupported --verbatim yields no id,
   # so callers fall back to the content check or refuse, never ignore whitespace.
-  git -C "$WT" show --pretty=medium --no-ext-diff "$commit" 2>/dev/null \
+  git -C "$WT" log -1 --patch --pretty=medium --no-ext-diff "$commit" -- 2>/dev/null \
     | git patch-id --verbatim 2>/dev/null \
     | awk 'NR == 1 { print $1 }'
 }
@@ -1795,7 +1801,7 @@ pr_is_merged() {
     fm_pr_head_valid "$head" || return 1
     resolved_url=$FM_PR_URL
   else
-    view=$(cd "$WT" && gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' 2>/dev/null) || return 1
+    view=$(cd "$(fm_pr_call_folder "$WT")" && gh pr view "$target" --json state,headRefOid,url -q '.state + "\t" + .headRefOid + "\t" + .url' 2>/dev/null) || return 1
     state=${view%%$'\t'*}
     remainder=${view#*$'\t'}
     [ "$state" != "$view" ] || return 1
@@ -1882,7 +1888,7 @@ backlog_done_args() {
   case "$KIND" in
     scout)
       if [ "$BACKLOG_TRANSITION" = retain ]; then
-        if [ -f "$DATA/$ID/report.md" ]; then
+        if [ -f "$(fm_tenant_file "$STATE" "$ID" read "$DATA/$ID/report.md")" ]; then
           data_relative=$(fm_backlog_data_relative "$DATA") || return 1
           BACKLOG_DONE_ARGS=(--report "$data_relative/$ID/report.md")
         fi
@@ -2505,6 +2511,7 @@ nested_examination() {
 
 validate_nested_repo_safety() {
   local report
+  [ -z "$TENANT_RECORD" ] || return 0
   nested_limit_valid || return 1
   report=$(nested_examination "$WT" nested_task_scope) && [ "$report" = examined ] && return 0
   echo "REFUSED: worktree $WT holds repositories with work that cleanup would lose, or not all of it was examined." >&2
@@ -4077,6 +4084,9 @@ cleanup_firstmate_home_children() {
         require_owned_worktree_slot_record "$child_id" "$child_wt" || return 1
       else
         validate_child_worktree_for_removal "$child_wt" "$child_proj" >/dev/null || return 1
+        if [ -d "$sub_state/tenant-git/$child_id" ]; then
+          fm_tenant_clean "$sub_state" "$child_id" "$child_wt" "$(meta_value "$child_meta" branch)" "$home/data" --force || return 1
+        fi
         rm -f "$child_wt/.claude/settings.local.json" "$child_wt/.opencode/plugins/fm-turn-end.js" \
           "$child_wt/.opencode/plugins/fm-busy-state.js" \
           "$child_wt/.fm-grok-turnend" "$child_wt/.fm-kimi-turnend"
@@ -4209,7 +4219,7 @@ fi
 
 if [ "$KIND" = scout ] && [ "$FORCE" != "--force" ]; then
   REPORT="$DATA/$ID/report.md"
-  if [ ! -f "$REPORT" ]; then
+  if [ ! -f "$(fm_tenant_file "$STATE" "$ID" read "$REPORT")" ]; then
     echo "REFUSED: scout task $ID has no report at $REPORT." >&2
     echo "The report is the work product. Have the crewmate write it, or use --force after explicit discard approval." >&2
     exit 1
@@ -4270,7 +4280,14 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != scout ] && [ "$KIND" != secondmate ] &&
   ORCA_PATH_MATCH_VERIFIED=1
 fi
 
-if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ]; then
+if [ -d "$STATE/tenant-git/$ID" ] && [ "$KIND" = ship ] && [ "$FORCE" != "--force" ] &&
+   { ! teardown_owns_worktree || [ ! -d "$WT" ]; }; then
+  echo "REFUSED: task $ID has a private record and its copy cannot be examined: the copy is absent, or a different task has the slot." >&2
+  echo "The record at $STATE/tenant-git/$ID is kept. Get the captain's explicit OK to discard it, then --force." >&2
+  exit 1
+fi
+
+if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ] && [ ! -d "$STATE/tenant-git/$ID" ]; then
   if validate_worktree_teardown_safety; then
     :
   else
@@ -4418,12 +4435,17 @@ fi
 # recording a pending backlog close. On refusal, the reaper must leave the
 # terminal alone and the lease must stay held, even under --force.
 # See tests/fm-teardown-endpoint-safety.test.sh for the mismatched-label case.
-HC_KEEP_CLOSED=0
+ENDPOINT_CLOSED=0
 if [ "$BACKEND" = hc ] && [ "$TEARDOWN_WINDOWLESS" != 1 ] &&
    [ "$(meta_value "$META" hc_keep)" = 1 ]; then
   fm_backend_kill hc "$T" "" "fm-$ID" \
     || { endpoint_close_refusal "$ID" hc "$T" 0; exit 1; }
-  HC_KEEP_CLOSED=1
+  ENDPOINT_CLOSED=1
+fi
+if [ -d "$STATE/tenant-git/$ID" ] && [ "$TEARDOWN_WINDOWLESS" != 1 ] && [ "$ENDPOINT_CLOSED" = 0 ]; then
+  fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" zellij_tab_id)" "fm-$ID" \
+    || { endpoint_close_refusal "$ID" "$BACKEND" "$T" 0; exit 1; }
+  ENDPOINT_CLOSED=1
 fi
 
 if [ "$KIND" != secondmate ] && teardown_owns_worktree; then
@@ -4435,7 +4457,21 @@ fi
 # A worker can write after the first proof, including while its run is concluded
 # or its processes exit. Inspect the stopped copy before dropping its branch or
 # returning it on either backend path.
-if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ]; then
+if [ -n "$TENANT_RECORD" ] && [ -z "$TENANT_REMOVAL_STARTED" ] && [ "$KIND" = ship ] && [ "$FORCE" != "--force" ] &&
+   teardown_owns_worktree && [ -d "$WT" ]; then
+  tenant_branch=$(meta_value "$META" branch)
+  tenant_collected=$(fm_tenant_collect_ended "$STATE" "$ID" "$WT" "${tenant_branch:-fm/$ID}") || {
+    echo "REFUSED: the branch of task $ID did not come back from its private record; the copy and the record are kept." >&2
+    exit 1
+  }
+  if [ "${tenant_collected#* }" != none ]; then
+    echo "REFUSED: task $ID has work that does not come back from its private record: ${tenant_collected#* }." >&2
+    echo "Relaunch the task and commit the work on its branch, or get the captain's explicit OK to discard, then --force." >&2
+    exit 1
+  fi
+fi
+
+if teardown_owns_worktree && [ -d "$WT" ] && [ "$FORCE" != "--force" ] && [ -z "$TENANT_REMOVAL_STARTED" ]; then
   validate_worktree_teardown_safety || exit 1
 fi
 
@@ -4567,6 +4603,15 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
 elif [ "$KIND" != secondmate ] && ! teardown_owns_worktree; then
   :
 elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
+  if [ -n "$TENANT_RECORD" ]; then
+    tenant_branch=
+    [ "$KIND" != ship ] || tenant_branch=$(meta_value "$META" branch)
+    [ "$KIND" != ship ] || tenant_branch=${tenant_branch:-fm/$ID}
+    fm_tenant_clean "$STATE" "$ID" "$WT" "$tenant_branch" "$DATA" ${FORCE:+--force} || {
+      echo "REFUSED: the copy of task $ID was not cleaned, so the slot does not go back." >&2
+      exit 1
+    }
+  fi
   branch=$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
   if [ "$branch" != "HEAD" ]; then
     if git -C "$WT" checkout --detach -q 2>/dev/null; then
@@ -4588,7 +4633,7 @@ elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
   # the project. teardown_treehouse_return tolerates transient and stale git locks
   # left by a killed crew process; see the script header for retry and stale-lock proof.
   post_lock_cleanup_check=
-  if [ "$FORCE" != "--force" ] && [ "$KIND" != scout ] && [ "$KIND" != secondmate ]; then
+  if [ "$FORCE" != "--force" ] && [ "$KIND" != scout ] && [ "$KIND" != secondmate ] && [ -z "$TENANT_RECORD" ]; then
     post_lock_cleanup_check=validate_worktree_teardown_safety
   fi
   if [ "$KIND" = scout ] || [ "$FORCE" = "--force" ]; then
@@ -4616,7 +4661,7 @@ if [ "$BACKEND" = rex ] && [ "$KIND" = secondmate ] && [ "$TEARDOWN_WINDOWLESS" 
     fm_backend_kill "$BACKEND" "$T" "" "fm-$ID" ) \
     || endpoint_close_refusal "$ID" "$BACKEND" "$T" 1 || exit 1
 elif [ "$BACKEND" != orca ] && [ "$BACKEND" != t3code ] && [ "$BACKEND" != herdr ] &&
-     [ "$TEARDOWN_WINDOWLESS" != 1 ] && [ "$HC_KEEP_CLOSED" = 0 ]; then
+     [ "$TEARDOWN_WINDOWLESS" != 1 ] && [ "$ENDPOINT_CLOSED" = 0 ]; then
   # Undo Firstmate's own opt-in Rex attention mark, progress, and tint first
   # (bin/fm-rex-marks.sh), so a pane the close cannot reach is not left showing
   # a stale request. A task with no cached record costs nothing.
@@ -4711,7 +4756,7 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
 # agent config, the trust setting, and this task's sessions), so it needs a
 # recursive removal rather than the file rm above.
 rm -rf "$STATE/$ID.kiro-home" "$STATE/$ID.worker-type" "$STATE/$ID.worker-type.new" \
-  "$STATE/$ID.worker-type.hooks.json"
+  "$STATE/$ID.worker-type.hooks.json" "$STATE/tenant-git/$ID" "$STATE/tenant-git/.$ID.new" "$STATE/tenant-read/$ID"
 chmod u+w "$STATE/$ID.git-hooks" 2>/dev/null || true
 # A task's polytoken config dir and sessions roots are directory trees (the
 # mirrored worker config and the versioned session tree the launch wrote

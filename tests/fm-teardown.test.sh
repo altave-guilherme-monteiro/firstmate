@@ -2447,6 +2447,59 @@ test_forced_secondmate_dirty_child_return_warns_and_completes() {
   pass "a forced secondmate teardown warns about a dirty child return and still completes"
 }
 
+test_lead_cleanup_keeps_the_copy_of_a_child_with_an_unreadable_private_record() {
+  local case_dir home child_wt record folder rc
+  for record in yes no; do
+    case_dir=$(make_case "lead-nested-git-$record")
+    home="$TMP_ROOT/lead-nested-git-home-$record"
+    git -C "$case_dir/project" worktree add -q --detach "$home" main
+    ln -s "$ROOT/bin" "$case_dir/project/bin"
+    printf 'bin\nvendor/\nstate/\ndata/\nconfig/\nprojects/\n.fm-secondmate-home\n' \
+      >> "$case_dir/project/.git/info/exclude"
+    write_meta "$case_dir" local-only secondmate "$home"
+    mkdir -p "$home/state" "$home/data" "$home/config" "$home/projects"
+    printf '%s\n' task-x1 > "$home/.fm-secondmate-home"
+    printf '%s\n' "home=$home" >> "$case_dir/state/task-x1.meta"
+    child_wt="$case_dir/pool/6/repo"
+    mkdir -p "$case_dir/pool/6"
+    git -C "$case_dir/project" worktree add -q -b fm/child-scout "$child_wt" main
+    printf '{"worktrees":[{"name":"6","path":"%s"}]}\n' "$child_wt" > "$case_dir/pool/treehouse-state.json"
+    fm_write_meta "$home/state/child-scout.meta" \
+      "window=firstmate:fm-child-scout" \
+      "endpoint_task_id=child-scout" \
+      "worktree=$child_wt" \
+      "project=$case_dir/project" \
+      "kind=scout" \
+      "mode=local-only"
+    [ "$record" = no ] || mkdir -p "$home/state/tenant-git/child-scout"
+    for folder in "$home" "$child_wt"; do
+      git init -q "$folder/vendor/tool"
+      printf 'kept\n' > "$folder/vendor/tool/file"
+    done
+
+    rc=0
+    mkdir -p "$TMP_ROOT/lead-nested-git-active-$record/state"
+    FM_HOME="$TMP_ROOT/lead-nested-git-active-$record" FM_ROOT_OVERRIDE="$case_dir/project" \
+      FM_STATE_OVERRIDE="$case_dir/state" \
+      FM_DATA_OVERRIDE="$case_dir/data" FM_CONFIG_OVERRIDE="$case_dir/config" PATH="$case_dir/fakebin:$PATH" \
+      "$TEARDOWN" task-x1 --force > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+
+    if [ "$record" = no ]; then
+      expect_code 0 "$rc" "lead-nested-git-no: forced lead cleanup should succeed: $(cat "$case_dir/stderr")"
+    else
+      [ "$rc" -ne 0 ] || fail "lead-nested-git-yes: cleanup must stop when it cannot read the private record"
+      assert_grep "tenant limit" "$case_dir/stderr" "lead-nested-git-yes: the refusal does not name the limit"
+      assert_present "$home/state/child-scout.meta" "lead-nested-git-yes: cleanup removed the record of the child"
+      assert_present "$case_dir/state/task-x1.meta" "lead-nested-git-yes: cleanup removed the record of the lead"
+    fi
+    for folder in "$home" "$child_wt"; do
+      assert_present "$folder/vendor/tool/file" "lead-nested-git-$record: cleanup removed a file in $folder"
+      assert_present "$folder/vendor/tool/.git" "lead-nested-git-$record: cleanup removed the nested Git folder of $folder"
+    done
+  done
+  pass "a forced lead cleanup keeps the copy of a child when its private record cannot be read"
+}
+
 test_secondmate_teardown_removes_its_pool_root_and_leaves_a_sibling() {
   local case_dir home sibling pool_root sibling_root rc
   case_dir=$(make_case secondmate-pool-root)
@@ -7374,6 +7427,7 @@ test_returned_pool_slot_is_destroyed_when_opted_in
 test_unmerged_pool_slot_is_kept_after_destroy_skip
 test_pool_slot_is_kept_by_default_without_opt_in
 test_forced_secondmate_dirty_child_return_warns_and_completes
+test_lead_cleanup_keeps_the_copy_of_a_child_with_an_unreadable_private_record
 test_secondmate_teardown_removes_its_pool_root_and_leaves_a_sibling
 test_return_that_removes_copy_warns_cannot_verify
 test_scout_ignored_files_survive_scratch_clean

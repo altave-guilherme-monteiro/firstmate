@@ -67,7 +67,7 @@ The worker cannot correct these causes, so it must be able to tell the lead.
 
 ## Contract
 
-The contract is `data/<id>/contract.json`.
+The contract is `data/<id>/contract.json`, or `data/.start-records/<id>/contract.json` for a task in the tenant limit.
 `task.source` names the instructions, so the long text has one owner.
 The start script puts the contract into the launch instructions, so the worker sees it at the start.
 

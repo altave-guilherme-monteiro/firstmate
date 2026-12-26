@@ -251,13 +251,24 @@ fm_contract_next() {
   fm_contract_checked "$contract" "$task_id"
 }
 
+# fm_replace_file <path>
+# Replaces the file with the standard input. It opens the new file one time and
+# only as a new file, so a link that a session makes gets no text.
+fm_replace_file() {
+  perl -MFcntl -e '
+    my $path = shift;
+    my $new = sprintf "%s/.new.%d.%08x", $path =~ s{/[^/]*\z}{}r, $$, rand 2**32;
+    sysopen(my $file, $new, O_WRONLY | O_CREAT | O_EXCL, 0600) or exit 1;
+    local $/;
+    exit 0 if print {$file} <STDIN> // "" and close $file and rename $new, $path;
+    unlink $new;
+    exit 1' -- "$1"
+}
+
 fm_contract_publish() {
-  local path=$1 content=$2 staged
+  local path=$1 content=$2
   fm_contract_target_ok "$path" || return 1
-  staged=$(mktemp "${path%/*}/.contract.XXXXXX") \
-    && printf '%s\n' "$content" > "$staged" \
-    && mv -f -- "$staged" "$path" && return 0
-  [ -z "$staged" ] || rm -f -- "$staged"
+  printf '%s\n' "$content" | fm_replace_file "$path" && return 0
   echo "error: could not write $path" >&2
   return 1
 }
@@ -1336,7 +1347,7 @@ EOF
     fi
     pending=$((pending - 1))
     [ "$bound" -gt 0 ] \
-      && GIT_TERMINAL_PROMPT=0 fm_run_timed "$bound" git -C "$dir" fetch --quiet --no-prune --no-tags --no-recurse-submodules \
+      && GIT_TERMINAL_PROMPT=0 fm_run_timed "$bound" bash -c 'git "$@"' _ -C "$dir" fetch --quiet --no-prune --no-tags --no-recurse-submodules \
         "$remote" "+refs/heads/*:refs/remotes/$remote/*" </dev/null >/dev/null 2>&1 \
       || FM_DOD_REFRESH_FAILED="$FM_DOD_REFRESH_FAILED${FM_DOD_REFRESH_FAILED:+, }$remote$label"
   done <<EOF
