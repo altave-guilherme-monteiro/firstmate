@@ -1,4 +1,8 @@
 {
+  "enabledMcpjsonServers": ["intermediary"],
+  "permissions": {
+    "allow": ["mcp__intermediary"]
+  },
   "hooks": {
     "SessionStart": [
       {
