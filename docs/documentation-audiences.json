@@ -438,6 +438,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/intermediary.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/item-rule.md",
       "audience": "maintainer-architecture"
     },

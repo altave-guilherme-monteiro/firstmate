@@ -643,6 +643,16 @@ A new start of a present task does not run the check again.
 Delete the file to turn the check off.
 [`architecture/start-check.md`](architecture/start-check.md) owns the states of an answer, the form of the record, and the runtimes that have a sign-in check.
 
+## Intermediary (config/intermediary)
+
+The optional local, gitignored `config/intermediary` limits the main session to the actions of an intermediary.
+Its presence turns the limit on, and its content does not count.
+It has no effect in a lead home or for a worker, and lead homes do not inherit it.
+The registry `data/secondmates.md` must have a Scrum Master for each side, with an id that ends in `scrum-master`.
+Without `node`, the guard refuses each call.
+Delete the file from a terminal to turn the limit off, because the main session cannot do it.
+[`architecture/intermediary.md`](architecture/intermediary.md) owns the permitted actions and the owner of each other action.
+
 ## Item rule (config/item-rule)
 
 The optional local, gitignored `config/item-rule` turns on "no item, no work" for the ship and scout starts and the promotions of this home.
