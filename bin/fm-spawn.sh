@@ -1094,6 +1094,10 @@ fm_backlog_directory_present "$STATE" "state directory" || {
 # Fail closed before any fleet mutation: a no-mistakes gate agent must never spawn
 # a direct report (see bin/fm-gate-refuse-lib.sh).
 fm_refuse_if_gate_agent
+if [ -e "$STATE/.home-locked" ]; then
+  echo "error: this home is locked by bin/fm-home-move.sh ($(head -n 1 "$STATE/.home-locked")); start the agents in the other copy" >&2
+  exit 1
+fi
 # Skip the watcher guard when re-exec'd for one pair of a batch (FM_SPAWN_NO_GUARD is
 # set by the batch loop below), so the guard runs once for the batch, not once per pair.
 [ -n "${FM_SPAWN_NO_GUARD:-}" ] || "$FM_ROOT/bin/fm-guard.sh" || true
@@ -1140,6 +1144,7 @@ WORKER_TYPE_SET=0
 LIMIT_RECORD=
 RELAUNCH=0
 CHECK_ONLY=0
+CHECK_ITEM=1
 # Absent/unset keeps upstream refuse-on-contention. See header.
 HERDR_RESUME_LOCK_WAIT=0
 POS=()
@@ -1242,6 +1247,10 @@ for a in "$@"; do
     ;;
   --relaunch) RELAUNCH=1 ;;
   --check) CHECK_ONLY=1 ;;
+  --check=machine)
+    CHECK_ONLY=1
+    CHECK_ITEM=0
+    ;;
   --herdr-resume-lock-wait) HERDR_RESUME_LOCK_WAIT=1 ;;
   --harness) want_value=harness ;;
   --harness=*)
@@ -2462,6 +2471,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$TENANT_ARG" ] || shared_args+=(--tenant "$TENANT_ARG")
   [ "$WORKER_TYPE_SET" -eq 0 ] || shared_args+=(--worker-type "$WORKER_TYPE_ARG")
   [ "$CHECK_ONLY" -eq 0 ] || shared_args+=(--check)
+  [ "$CHECK_ITEM" -eq 1 ] || shared_args+=(--check=machine)
   for pair in "${POS[@]}"; do
     case "$pair" in
     *=*) : ;;
@@ -5648,7 +5658,9 @@ herdr_projection_existing_meta_allows_flat() { # <meta>
 # a live pane. The authoritative mutation still runs under the meta lock below.
 BACKLOG_TRANSITION=0
 BACKLOG_ROW_STATE=
-if fm_backlog_transition_applies "$CONFIG" "$DATA" "$KIND"; then
+if [ "$CHECK_ITEM" -eq 0 ]; then
+  :
+elif fm_backlog_transition_applies "$CONFIG" "$DATA" "$KIND"; then
   BACKLOG_TRANSITION=1
   if fm_backlog_row_probe "$DATA" "$ID"; then
     BACKLOG_ROW_STATE=$FM_BACKLOG_ROW_STATE

@@ -14,6 +14,9 @@ Gate value for `bin/fm-brief.sh --skill-gate`: `first=ponytail ui=product-design
 - Do not write user interface before `product-design` is open.
 - Follow the approved design. Ask when the design has no answer.
 - Run the format, lint, and fast test commands of the project before each commit.
+- After three failed fixes of one fault, stop and report `blocked` with the evidence.
+- Check each review finding against the code before you fix it. Report a wrong finding, with the reason.
+- Do not weaken, skip, or delete a test or a check to make a change pass. Ask first.
 
 #### Limits
 

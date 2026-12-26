@@ -159,10 +159,7 @@ EOF
 }
 
 # The registry is the captain's standing posture, so dropping below its rigor is
-# allowed but never silent, while matching or exceeding it stays quiet. An
-# unregistered project resolves to the same no-mistakes standing default
-# (AGENTS.md section 7), so a downgrade there is announced too. A conditional
-# policy is excluded because both of its legs are legitimate classifications.
+# allowed but never silent, while matching or exceeding it stays quiet.
 test_spawn_notices_a_rigor_downgrade_against_the_registry() {
   local rec home proj fakebin out label mode registry expect registered n=0
   while IFS='|' read -r label registry mode expect registered; do
@@ -190,7 +187,8 @@ no-mistakes project shipped local-only|- proj [no-mistakes] - fixture (added 202
 no-mistakes project shipped no-mistakes|- proj [no-mistakes] - fixture (added 2026-01-01)|no-mistakes|quiet|no-mistakes
 local-only project shipped no-mistakes|- proj [local-only] - fixture (added 2026-01-01)|no-mistakes|quiet|local-only
 conditional policy shipped direct-PR|- proj [no-mistakes-prod-only] - fixture (added 2026-01-01)|direct-PR|quiet|no-mistakes-prod-only
-unregistered project resolves to the no-mistakes standing default|- other [no-mistakes] - fixture (added 2026-01-01)|direct-PR|notice|no-mistakes
+unregistered project shipped direct-PR|- other [no-mistakes] - fixture (added 2026-01-01)|direct-PR|quiet|direct-PR
+unregistered project shipped local-only|- other [no-mistakes] - fixture (added 2026-01-01)|local-only|notice|direct-PR
 ROWS
   pass "fm-spawn: a rigor downgrade against the registered posture is announced, never blocked"
 }
@@ -1446,7 +1444,7 @@ forge under the conditional policy|- fp [no-mistakes-prod-only forge=gerrit] - f
 an external review forge on direct-PR|- fp [direct-PR forge=external] - fixture (added 2026-01-01)|direct-PR off|external
 a project with no forge keeps yolo|- fp [direct-PR +yolo] - fixture (added 2026-01-01)|direct-PR on|none
 a keyed token that is not the forge is ignored|- fp [direct-PR owner=me] - fixture (added 2026-01-01)|direct-PR off|none
-an unregistered project|- other [direct-PR] - fixture (added 2026-01-01)|no-mistakes off|none
+an unregistered project|- other [no-mistakes] - fixture (added 2026-01-01)|direct-PR off|none
 ROWS
 
   printf '%s\n' '- fp [no-mistakes-prod-only forge=gerrit] - fixture (added 2026-01-01)' > "$home/data/projects.md"
@@ -1526,7 +1524,7 @@ ROWS
   assert_contains "$err" 'unknown mode "owner=me"' "a keyed token in the mode slot stopped warning as an unknown mode"
   printf '%s\n' '- fp [direct-PR owner=me] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   err=$(FM_HOME="$home" "$PROJECT_MODE" fp 2>&1 >/dev/null)
-  [ -z "$err" ] || fail "a keyed token that is not near the forge key warned: $err"
+  assert_contains "$err" 'unknown token "owner=me"' "an unknown keyed token beside the mode gave no warning"
 
   # A near miss of the forge key keeps the old stdout and exit status; only
   # stderr gains one warning that names the token and the right spelling.

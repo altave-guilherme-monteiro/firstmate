@@ -485,6 +485,8 @@ With a refusal, it prints the present text and ends with the same exit status.
 The machine gate can still write its measurement and start its process.
 D9 can run it on each machine of its list, and it needs no second set of rules.
 D9 must copy the brief to that machine first, because step 2 and step 8 read it.
+`bin/fm-place.sh` does this only for a machine that is permitted for the tenant, and it removes the copy after the check.
+It uses `--check=machine`, which does not ask for the backlog item, because the item is still in the backlog of the first home.
 The result is not a reservation. The later start runs the checks again under the locks.
 The value of `start_check=` is the only line on standard output. Each other line goes to standard error.
 `--check` refuses `--relaunch`, `--secondmate`, and a home without `config/start-check`, because these run no check.

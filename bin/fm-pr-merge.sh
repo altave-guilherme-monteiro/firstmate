@@ -16,7 +16,7 @@
 #   fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch]
 #     [--expected-head <full-sha>]
 #     [--allow-red <check> --instruction <hold-id>] [--allow-missing <check>]
-#     [--allow-no-pipeline]
+#     [--allow-no-pipeline] [--allow-no-proof --instruction <hold-id>]
 #     [-- <forge merge flags>]
 #   fm-pr-merge.sh -h | --help
 #
@@ -196,6 +196,21 @@
 # flag and no posture waives this check, and a task without a review record
 # merges as before. docs/architecture/proof-check.md owns the rule.
 #
+# A direct-PR task whose project answers `required` to
+# `fm-project-mode.sh --proof` merges, on each forge, only with a reviewer proof
+# for the live head. Among the results that name the task and that head, the
+# newest proof by its `at` must have the verdict pass and the criteria
+# project-checks and security-scan, and `fm-proof.sh check` must accept it. A
+# result of such a review that is damaged stops the merge. For such a task
+# --auto, a delayed GitLab merge, --update-branch, and a GitHub base branch
+# whose rules do not prove that it has no merge queue are refused, also with the
+# waiver. --allow-no-proof --instruction <hold-id> waives the proof for one head,
+# also when a proof there failed or did not run a criterion: that hold must be released with the exact answer
+# `Merge <pr-url> without reviewer proof at <live head>`. The waiver is
+# attended-only, and it waives no red check, no examined head of a review
+# record, and no approval of the merge. A yolo posture does not replace the
+# proof. docs/architecture/delivery-path.md owns the rule.
+#
 # Before either forge merge, the task's existing per-task control lock
 # serializes the captain-hold check through the forge command. A still-held or
 # unreadable row refuses before that command, so a captain approval must be
@@ -249,7 +264,7 @@
 # exact check name; it applies whatever the yolo posture is. Both approvals are
 # read before any forge call and are never inferred.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name> --instruction <hold-id>] [--allow-missing <check-name>] [--allow-no-pipeline] [-- <extra forge merge args>]
+# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--update-branch] [--expected-head <full-sha>] [--allow-red <check-name> --instruction <hold-id>] [--allow-missing <check-name>] [--allow-no-pipeline] [--allow-no-proof --instruction <hold-id>] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -330,6 +345,7 @@ shift 2
 ATTENDED_OVERRIDE=false
 UPDATE_BRANCH=false
 ALLOW_NO_PIPELINE=false
+ALLOW_NO_PROOF=false
 ALLOW_RED=()
 ALLOW_MISSING=()
 EXPECTED_HEAD=
@@ -388,6 +404,14 @@ while [ "$#" -gt 0 ]; do
       ;;
     --allow-no-pipeline=*)
       echo "error: --allow-no-pipeline takes no value" >&2
+      exit 2
+      ;;
+    --allow-no-proof)
+      ALLOW_NO_PROOF=true
+      shift
+      ;;
+    --allow-no-proof=*)
+      echo "error: --allow-no-proof takes no value" >&2
       exit 2
       ;;
     --expected-head)
@@ -469,8 +493,16 @@ if [ "${#ALLOW_RED[@]}" -gt 0 ] && [ -z "$INSTRUCTION_HOLD" ]; then
   echo "error: --allow-red requires --instruction <hold-id>, naming a captain hold released with the user's words that name the check" >&2
   exit 2
 fi
-if [ -n "$INSTRUCTION_HOLD" ] && [ "${#ALLOW_RED[@]}" -eq 0 ]; then
-  echo "error: --instruction applies only to --allow-red" >&2
+if [ "$ALLOW_NO_PROOF" = true ] && [ -z "$INSTRUCTION_HOLD" ]; then
+  echo "error: --allow-no-proof requires --instruction <hold-id>, naming a captain hold released with the user's exact waiver" >&2
+  exit 2
+fi
+if [ "$ALLOW_NO_PROOF" = true ] && [ "${#ALLOW_RED[@]}" -gt 0 ]; then
+  echo "error: --allow-no-proof and --allow-red each need an answer of their own, and one run takes one --instruction" >&2
+  exit 2
+fi
+if [ -n "$INSTRUCTION_HOLD" ] && [ "${#ALLOW_RED[@]}" -eq 0 ] && [ "$ALLOW_NO_PROOF" != true ]; then
+  echo "error: --instruction applies only to --allow-red or --allow-no-proof" >&2
   exit 2
 fi
 
@@ -743,6 +775,32 @@ if [ "$FM_BACKLOG_META_SPAWN_GEN" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
   exit 1
 fi
 
+FM_PR_PROOF_REQUIRED=false
+resolve_proof_requirement() {
+  local mode project answer
+  mode=$(grep '^mode=' "$META" | tail -1 | cut -d= -f2- || true)
+  if [ "$mode" = direct-PR ]; then
+    project=$(grep '^project=' "$META" | tail -1 | cut -d= -f2- || true)
+    answer=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" \
+      "$SCRIPT_DIR/fm-project-mode.sh" --proof "${project##*/}") || answer=
+    case "$answer" in
+      required) FM_PR_PROOF_REQUIRED=true ;;
+      none) ;;
+      *)
+        echo "error: could not read whether the project of task $ID requires a reviewer proof; refusing to merge" >&2
+        return 1
+        ;;
+    esac
+  fi
+  if [ "$ALLOW_NO_PROOF" = true ] && [ "$FM_PR_PROOF_REQUIRED" != true ]; then
+    echo "error: --allow-no-proof applies only to a direct-PR task whose project requires a reviewer proof" >&2
+    return 2
+  fi
+}
+proof_status=0
+resolve_proof_requirement || proof_status=$?
+[ "$proof_status" -eq 0 ] || exit "$proof_status"
+
 # Reading the merge request state needs both tools. Report them together and
 # before anything is recorded, so a missing tool is a named prerequisite rather
 # than a merge that is armed and then refused for an unexplained reason.
@@ -893,6 +951,88 @@ note_examined_head() {
   FM_PR_REVIEW_REFUSAL=$lines
 }
 
+proof_results() {
+  local live=$1 file folder seen=$'\n' ordered=".examines | objects | .task == \$task and .head == \$live"
+  while IFS= read -r file; do
+    folder=${file%/*}
+    case "$seen" in *$'\n'"$folder"$'\n'*) continue ;; esac
+    seen+="$folder"$'\n'
+    proof_file_says "$folder/contract.json" "$live" "$ordered" \
+      || proof_file_says "$folder/result.json" "$live" ".of == \$task and .head == \$live" || continue
+    [ -e "$folder/result.json" ] || [ -L "$folder/result.json" ] || continue
+    jq -cs --arg task "$ID" --arg live "$live" --arg worker "${folder##*/}" '
+      if length != 1 or (.[0] | type) != "object" then ["damaged", $worker]
+      else .[0]
+        | if (.at | type != "number" or . <= 0) or .worker != $worker then ["damaged", $worker]
+          elif .type == "proof" and .of == $task and .head == $live then [.at, $worker, .verdict]
+          elif .type == "blocked" then ["blocked", $worker, .at]
+          else ["other", $worker] end
+      end' "$folder/result.json" 2>/dev/null || jq -cn --arg worker "${folder##*/}" '["damaged", $worker]'
+  done < <(review_record_files)
+}
+
+proof_file_says() {
+  [ -f "$1" ] && jq -es --arg task "$ID" --arg live "$2" \
+    "length == 1 and (.[0] | objects | $3)" "$1" >/dev/null 2>&1
+}
+
+proof_problem() {
+  local live=$1 reviewer=$2 problem output status=0
+  problem=$(jq -r '
+    if .verdict != "pass" then "has the verdict \(.verdict)"
+    else (["project-checks", "security-scan"] - (.success | keys)) as $absent
+      | if $absent == [] then "" else "has no criterion \($absent | join(" and "))" end
+    end' "$DATA/$reviewer/result.json" 2>/dev/null) || problem='cannot be read'
+  if [ -z "$problem" ]; then
+    output=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" "$SCRIPT_DIR/fm-proof.sh" check "$reviewer" 2>&1) || status=$?
+    if [ "$status" -ne 0 ]; then
+      problem="is not accepted by fm-proof.sh check $reviewer (exit $status)"
+    else
+      case $'\n'"$output" in
+        *$'\n'"examines: $ID $live "*) ;;
+        *) problem="has a contract that does not examine this task at that head" ;;
+      esac
+    fi
+  fi
+  [ -z "$problem" ] || printf '  - the reviewer proof %s of %s %s\n' "$reviewer" "$live" "$problem"
+}
+
+note_required_proof() {
+  local live=$1 results reviewer lines='' problem
+  [ "$FM_PR_PROOF_REQUIRED" = true ] && [ -z "$FM_PR_REVIEW_REFUSAL" ] || return 0
+  if [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ] || [ "$FM_PR_GITLAB_ASYNC_REQUESTED" = true ] \
+    || [ "$FM_PR_GITLAB_ASYNC_CONFIGURED" = true ]; then
+    lines+="  - the project requires a reviewer proof, so a delayed merge is refused, because a later commit can merge without a review"$'\n'
+  fi
+  if [ "$UPDATE_BRANCH" = true ]; then
+    lines+="  - the project requires a reviewer proof, so --update-branch is refused, because no review examined the new head"$'\n'
+  fi
+  if [ "$ALLOW_NO_PROOF" = true ]; then
+    require_recorded_proof_waiver "$live" || lines+="  - the reviewer proof of $live is not waived"$'\n'
+  else
+    results=$(proof_results "$live")
+    while IFS= read -r reviewer; do
+      [ -z "$reviewer" ] || lines+="  - the result of the review $reviewer of $live is damaged"$'\n'
+    done < <(jq -r 'select(.[0] == "damaged") | .[1]' <<< "$results")
+    while IFS= read -r reviewer; do
+      [ -z "$reviewer" ] || lines+="  - the review $reviewer of $live is blocked, and no newer proof exists"$'\n'
+    done < <(jq -rs '(map(.[0] | numbers) | max // 0) as $newest
+      | .[] | select(.[0] == "blocked" and .[2] >= $newest) | .[1]' <<< "$results")
+    jq -rs '(map(.[0] | numbers) | max) as $newest
+      | .[] | select((.[0] | type == "number") and .[0] < $newest and .[2] != "pass")
+      | "note: the older review \(.[1]) has the verdict \(.[2])"' <<< "$results" >&2
+    results=$(jq -rs 'map(select(.[0] | type == "number")) | (map(.[0]) | max) as $newest
+      | .[] | select(.[0] == $newest) | .[1]' <<< "$results")
+    [ -n "$results" ] || lines+="  - the project requires a reviewer proof, and no proof of $live exists"$'\n'
+    while IFS= read -r reviewer; do
+      [ -n "$reviewer" ] || continue
+      problem=$(proof_problem "$live" "$reviewer")
+      [ -z "$problem" ] || lines+="$problem"$'\n'
+    done <<< "$results"
+  fi
+  FM_PR_REVIEW_REFUSAL=$lines
+}
+
 gitlab_verify_mergeable() {
   local json fields line pipeline_waived
   local total=0 named=0 refusals=''
@@ -991,12 +1131,14 @@ FIELDS
 "
   fi
 
+  FM_PR_GITLAB_ASYNC_CONFIGURED=$async_configured
   note_expected_head "$live_head"
   if [ -n "$FM_PR_EXPECTED_HEAD_REFUSAL" ]; then
     refusals="$refusals$FM_PR_EXPECTED_HEAD_REFUSAL
 "
   fi
   note_examined_head "$live_head"
+  note_required_proof "$live_head"
   refusals="$refusals$FM_PR_REVIEW_REFUSAL"
 
   if [ -n "$refusals" ]; then
@@ -1013,7 +1155,6 @@ FIELDS
       "$URL" "$live_head" >&2
   fi
   FM_PR_MERGE_HEAD=$live_head
-  FM_PR_GITLAB_ASYNC_CONFIGURED=$async_configured
 }
 
 # Pre-merge conditions for a Forgejo pull request, read from one live view of
@@ -1141,6 +1282,7 @@ FIELDS
 "
   fi
   note_examined_head "$live_head"
+  note_required_proof "$live_head"
   refusals="$refusals$FM_PR_REVIEW_REFUSAL"
 
   if [ -n "$refusals" ]; then
@@ -1361,6 +1503,7 @@ EOF
 "
   fi
   note_examined_head "$live_head"
+  note_required_proof "$live_head"
   if [ -n "$FM_PR_REVIEW_REFUSAL" ]; then
     FM_PR_GITHUB_OTHER_REFUSAL=true
     refusals="$refusals$FM_PR_REVIEW_REFUSAL"
@@ -1673,6 +1816,17 @@ require_recorded_red_waiver() {
   return 1
 }
 
+require_recorded_proof_waiver() {
+  local live=$1 status=0
+  require_release_record "$INSTRUCTION_HOLD" --approves "$URL without reviewer proof at $live" || status=$?
+  case "$status" in
+    0) return 0 ;;
+    1) echo "error: --allow-no-proof needs hold $INSTRUCTION_HOLD to be released with the exact answer 'Merge $URL without reviewer proof at $live'" >&2 ;;
+    *) echo "error: could not read hold $INSTRUCTION_HOLD for the --allow-no-proof waiver; refusing to merge" >&2 ;;
+  esac
+  return 1
+}
+
 FM_PR_MERGE_AUTHORITY=
 # The authority read. bin/fm-merge-authority-lib.sh owns what the away-posture
 # record's presence means; this function owns what a merge run may do about it,
@@ -1729,6 +1883,10 @@ require_current_away_authority() {
     echo "error: --allow-no-pipeline is attended-only; while the away-posture record exists a GitLab merge requires a successful head pipeline" >&2
     return 2
   fi
+  if [ "$FM_PR_AWAY_POSTURE" = true ] && [ "$ALLOW_NO_PROOF" = true ]; then
+    echo "error: --allow-no-proof is attended-only; while the away-posture record exists a necessary reviewer proof must exist" >&2
+    return 2
+  fi
 }
 
 persist_accepted_merge_authority() {
@@ -1768,6 +1926,14 @@ refuse_github_queue_while_away() {
   [ "$FM_PR_GITHUB_QUEUE_STATUS" = none ] && return 0
   echo "error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
   return 2
+}
+
+refuse_github_queue_for_proof() {
+  [ "$FM_PR_PROOF_REQUIRED" = true ] || return 0
+  github_read_queue_method
+  [ "$FM_PR_GITHUB_QUEUE_STATUS" = none ] && return 0
+  echo "error: GitHub merge refused because the project requires a reviewer proof and the rules of base branch $FM_PR_GITHUB_BASE do not prove that it has no merge queue; nothing was handed to the forge" >&2
+  return 1
 }
 
 require_recorded_pr_identity() {
@@ -1998,6 +2164,7 @@ case "$PROVIDER" in
     require_current_away_authority || away_status=$?
     [ "$away_status" -eq 0 ] || exit "$away_status"
     refuse_github_queue_while_away || exit 2
+    refuse_github_queue_for_proof || exit 1
     if [ "$FM_PR_GITHUB_BEHIND" = true ]; then
       if [ "$UPDATE_BRANCH" != true ]; then
         echo "error: $URL is behind its base; updating its source branch requires explicit --update-branch consent on this authorized merge request (the update remains if new checks prevent merging)" >&2
@@ -2061,7 +2228,7 @@ case "$PROVIDER" in
     [ "$away_status" -eq 0 ] || exit "$away_status"
     merge_status=0
     gitlab_merge_args=()
-    if [ "$FM_PR_AWAY_POSTURE" = true ]; then
+    if [ "$FM_PR_AWAY_POSTURE" = true ] || [ "$FM_PR_PROOF_REQUIRED" = true ]; then
       gitlab_merge_args=(--auto-merge=false)
     fi
     GITLAB_HOST="$FM_PR_HOST" glab mr merge "$PR_NUMBER" -R "$PROJECT_URL" \

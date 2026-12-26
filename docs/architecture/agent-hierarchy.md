@@ -157,7 +157,7 @@ A lead copies them into the worker instructions, and only the skill gate blocks 
 |---|---|---|---|---|---|
 | Product | Figma designer | Screens in Figma | sonnet, medium | `product-design`, product UX, `figma-use` | `product-design-gate` |
 | Product | HTML designer | Pages and prototypes | sonnet, medium | `product-design`, `dataviz` | `product-design-gate` |
-| Product | Presenter | Presentations | opus, medium | `dataviz` | `skill-gate`, `slide-check` |
+| Product | Presenter | Presentations | opus, medium | `dataviz` | `skill-gate` |
 | Product | Flow reviewer | Use cases and user flows | opus, medium | `product-design`, product UX, `playwright-cli` | Common hooks only |
 | Product | Design reviewer | Review of a design from its images. It never edits. | opus, medium | `product-design` | Common hooks only |
 | Technical | Front end | Screens from an approved design | sonnet, low | `ponytail`, `product-design`, engineering standard | `skill-gate`, `commit-check`, `product-design-gate` |
@@ -187,7 +187,6 @@ A home connects them to its types in private configuration.
 | `skill-gate` | Refuses the first code edit until the required skills are open, and refuses the end until the review skill runs on the last change | Partial |
 | `commit-check` | Runs the format, lint, and fast test commands of the project. A ship worker gets it from `config/commit-check`, and a type folder does not yet name it. `git commit --no-verify` skips it, so the PR check and the reviewer must find that. | Partial |
 | `product-design-gate` | Refuses a user interface write until the design skill is open | Active in the user configuration |
-| `slide-check` | Measures text size, overflow, contrast, and list length on each slide | Planned |
 | `named-host` | Permits only the host that the contract names. [`named-host-and-card-shape.md`](named-host-and-card-shape.md) owns the routes that it does not see. | Partial |
 | `proof-check` | Refuses a review result without evidence, for a contract with `examines` | Partial |
 | `card-shape` | Refuses a tracker card without the mandatory template | Partial |
@@ -270,6 +269,7 @@ The presenter follows these rules:
 2. The titles alone tell the story.
 3. Each slide has one message and one proof.
 4. Each number has a source, a period, and a sample.
+   They are in the notes of the slide or on one last slide, with no footnote and no source line at the bottom of a slide.
 5. The smallest text is 28 px on a slide that is 1920 px wide, and body text is 36 px or more.
 6. A list has four items at most.
 7. Text has sufficient contrast, and nothing overflows.
@@ -284,15 +284,16 @@ flowchart TD
   A --> P[One proof for each title]
   P --> S[Three sample slides]
   S --> C[Automatic check]
-  C --> R[New reviewer session sees only images]
+  C --> R[New reviewer session sees only images and notes]
   R -->|returned, two times at most| P
   R -->|accepted| F([User accepts the deck])
 ```
 
-[`slide-check.md`](slide-check.md) owns the planned measures, the order of the images-only review, and the entry of the skill.
+The product lead runs `bin/fm-slide-check.sh` before each review. It is not a hook.
+[`slide-check.md`](slide-check.md) owns its measures, the order of the images-only review, and the gate value of the presenter.
 [`../decisions/0011-slide-check.md`](../decisions/0011-slide-check.md) owns the reasons.
 
-### Quality of skills, hooks, and rules - Planned
+### Quality of skills, hooks, and rules - Partial
 
 A list of skills does not prove their use.
 Each result records the skills that the worker opened.
@@ -300,6 +301,8 @@ A skill leaves a type when no task opens it in ten tasks of that type.
 The Orchestrator has one review surface that shows each skill, hook, and rule.
 The surface shows the owner, the types that use it, the last use, the number of uses, the last quality review, and the open problems.
 The user reviews this surface with the Orchestrator.
+`bin/fm-inventory.sh` prints this surface as text, without the open problems, and its `--help` owns the limits of the counts.
+No single rule has a record of its use, so a rule file is the unit of the count and of the review.
 
 ## Communication contract - Partial
 
@@ -399,7 +402,7 @@ With `config/item-rule` in a home, each ship and scout start needs an item.
 Without the file, company work still needs a card or a written reason.
 [`item-rule.md`](item-rule.md) owns the rule and the time of the change.
 
-## Placement - Planned
+## Placement - Partial
 
 The Orchestrator, the Scrum Masters, the leads, and the context store stay together on one machine.
 Workers can run on each permitted machine.
@@ -414,8 +417,10 @@ flowchart TD
 
 The machine that the user uses now is always the last choice.
 The user tells the Orchestrator which machine that is.
-A private file gives the machines and the order for each place.
-This table is an example:
+A private file gives the machines, their tenants, and one order of preference.
+The machine in use moves to the end of this order, so each place gets its own order.
+[`../configuration.md`](../configuration.md#machines-configmachines) owns the file.
+With the preference home desktop, second notebook, and work laptop, the result is:
 
 | Machine in use | Order |
 |---|---|
@@ -425,7 +430,8 @@ This table is an example:
 | Phone only | Home desktop, second notebook, work laptop |
 
 A home can give one machine a fixed last place, for example to protect a work laptop.
-A lead can request one machine, with a reason in the contract.
+A lead can request one machine, with a reason in the record of the choice.
+`bin/fm-place.sh` makes the choice and writes the record, but it starts nothing.
 A permitted machine can have all tools that the work needs, and this includes containers.
 The limit on local work protects the machine in use, and it is not a limit on all machines.
 
@@ -483,20 +489,22 @@ With an `early-stop` line in `config/machine-guard`, the early stop is active.
 The early stop does not use a priority, because no task has a priority field now.
 [`../configuration.md`](../configuration.md) owns the format of both settings and the rules of the early stop.
 
-### Move all permanent agents - Planned
+### Move all permanent agents - Partial
 
 | Command | Function |
 |---|---|
-| `sync` | Copies the context store, the roles, and the state to the reserve machine each hour |
-| `update` | Gives all agents the same version of the roles, skills, and hooks |
-| `move` | Stops new starts, saves the state, synchronizes, starts the agents on the new machine, compares both sides, and locks the old copy |
-| `copy` | Makes the same copy, but the new agents stay stopped |
+| `sync` | Copies the context store, the roles, and the state to a locked reserve on another machine |
+| `update` | Gives the locked copy the same version of the roles, skills, and hooks |
+| `move` | Locks the homes here, copies, compares both sides, and opens the homes on the new machine |
+| `copy` | Makes the same copy, but it stays locked |
 
+`bin/fm-home-move.sh` has these commands, and [`home-move.md`](home-move.md) owns the design.
+A `sync` each hour needs a timer, which does not exist.
 Credentials do not move.
-The user logs in on each machine.
+The user logs in on each machine and starts the Orchestrator there.
 Only one copy of the permanent agents can run at one time.
 [`../remote-secondmates.md`](../remote-secondmates.md) owns the current support for a full lead home on a remote machine.
-The current code cannot put one worker on another machine.
+The current code can choose another machine, but only the lead of that machine can start the worker there.
 
 The permanent agents can run on an always-on machine while the user talks to them from another machine.
 This is the second step, after one week of workers on that machine.
@@ -555,7 +563,7 @@ The lead reads the lines of the check before it accepts the proof.
 - The reviewer reads the code when the change affects access, secrets, or stored data.
 - The user approves each merge, unless a standing permission of the project says something different.
 
-[`delivery-path.md`](delivery-path.md) owns the planned default delivery path, the proof that a merge needs, and the security scan.
+[`delivery-path.md`](delivery-path.md) owns the default delivery path, the proof that a merge needs, and the security scan.
 [`../decisions/0010-delivery-path.md`](../decisions/0010-delivery-path.md) owns its reasons.
 
 ## Observability and KPIs - Partial

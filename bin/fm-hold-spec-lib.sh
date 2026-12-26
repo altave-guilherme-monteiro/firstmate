@@ -281,10 +281,15 @@ fm_hold_spec_open_count() {
   printf '%s' "$1" | jq -r '[.questions[] | select(.status == "open")] | length'
 }
 
+fm_hold_spec_summary_ids() {
+  fm_hold_spec_summary "$1" ids
+}
+
 fm_hold_spec_summary() {
-  printf '%s' "$1" | jq -r '
+  printf '%s' "$1" | jq -r --arg form "${2:-words}" '
     .questions[]
-    | "\(.id): \(.decision // "none") (\(.mode // "none")\(if .veto_until then ", veto until \(.veto_until)" else "" end))"
+    | (.decision as $d | [.options[]? | select($form == "words" and .id == $d) | .label | gsub("[\r\n]+"; " ")] | if length == 1 then " - " + .[0] else "" end) as $words
+    | "\(.id): \(.decision // "none")\($words) (\(.mode // "none")\(if .veto_until then ", veto until \(.veto_until)" else "" end))"
   '
 }
 

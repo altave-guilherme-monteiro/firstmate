@@ -441,7 +441,7 @@ family_for_basename() {
     fm-herdr-session-cleanup.test.sh|fm-send-resolve-key.test.sh|fm-send-strict.test.sh|\
     fm-send-inbox.test.sh|fm-spawn-batch.test.sh|\
     fm-spawn-dispatch-profile.test.sh|fm-claude-trust.test.sh|\
-    fm-worker-account.test.sh|fm-tenant-limit.test.sh|fm-start-check.test.sh|\
+    fm-worker-account.test.sh|fm-tenant-limit.test.sh|fm-start-check.test.sh|fm-place.test.sh|\
     fm-git-strip-ai-trailers.test.sh|\
     fm-trace-context-spawn.test.sh|fm-spawn-worktree-settle.test.sh|\
     fm-spawn-secondmate-pool.test.sh|\
@@ -489,7 +489,7 @@ family_for_basename() {
       ;;
     fm-branch-supervision.test.sh|fm-busy-adapter-wiring.test.sh|\
     fm-busy-state.test.sh|fm-capacity.test.sh|fm-capacity-auto.test.sh|fm-lane-vitals.test.sh|\
-    fm-machine-guard.test.sh|fm-skill-gate.test.sh|fm-early-stop.test.sh|fm-home-paths.test.sh|\
+    fm-machine-guard.test.sh|fm-skill-gate.test.sh|fm-early-stop.test.sh|fm-slide-check.test.sh|fm-home-paths.test.sh|fm-home-copy.test.sh|fm-home-move.test.sh|\
     fm-uptime.test.sh|fm-kpi-note.test.sh|\
     fm-classify-corr-token.test.sh|\
     fm-claude-account-quota.test.sh|fm-codex-account-quota.test.sh|\

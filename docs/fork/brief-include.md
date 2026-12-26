@@ -22,20 +22,6 @@ Use the `context7` MCP tool (`resolve-library-id`, then `query-docs`) when you w
 Do not rely on memory for library behavior.
 If `context7` is not available, record that and continue.
 
-## No-mistakes rebase gate
-
-The rebase gate can report unpushed main commits that are already on `origin/main`.
-Before you respond to that gate, do these steps:
-
-1. Run `git fetch origin`.
-2. Compare `git rev-parse origin/main` with `git ls-remote no-mistakes main`.
-3. A difference means that the gate compares an old internal mirror, not your copy, so the report is false.
-4. If `git rev-list --count origin/main..HEAD` shows only your commits, respond with `no-mistakes axi respond --action skip`.
-
-Do not respond with `--action approve` in this condition, because that action adds commits that are already merged to your PR.
-Do not restart the shared no-mistakes daemon, because a restart stops the runs of other workers.
-If the comparison does not give a clear result, escalate.
-
 ## No services on this machine
 
 This machine is a laptop that also runs the supervisor and its other workers.
