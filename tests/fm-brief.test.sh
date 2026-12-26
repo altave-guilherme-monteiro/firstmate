@@ -1473,6 +1473,23 @@ test_worker_role_scope() {
   pass "fm-brief: scaffolds leave the worker role scope to the launch boundary and keep the secondmate contract"
 }
 
+test_rebase_gate_text_is_only_in_a_no_mistakes_brief() {
+  local home mode count
+  home="$TMP_ROOT/rebase-gate-home"
+  mkdir -p "$home/config"
+  ln -s "$ROOT/docs/fork/brief-include.md" "$home/config/brief-include.md"
+  for mode in no-mistakes direct-PR local-only; do
+    FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "gate-$mode" some-proj --mode "$mode" >/dev/null \
+      || fail "$mode: the scaffold failed with the brief additions of the fork"
+    count=$(grep -c 'The rebase gate can report' "$home/data/gate-$mode/brief.md" || true)
+    case "$mode/$count" in
+      no-mistakes/1|direct-PR/0|local-only/0) ;;
+      *) fail "$mode: the brief has the rebase gate text $count times" ;;
+    esac
+  done
+  pass "fm-brief: only a no-mistakes brief has the rebase gate text, one time"
+}
+
 # A home can carry standing worker instructions in its gitignored
 # config/brief-include.md. The include must land last on ship and scout
 # scaffolds, stay out of charters, change nothing when absent or blank, and stop
@@ -1975,6 +1992,7 @@ test_inbox_listing_command_is_safe_on_empty_inbox
 test_workers_wait_without_spending_turns
 test_wait_no_turns_absent_keeps_the_previous_brief
 test_inbox_guidance_explains_marked_body_terminator
+test_rebase_gate_text_is_only_in_a_no_mistakes_brief
 test_home_brief_include_is_appended_last
 test_base_branch_is_rendered_and_bounded
 test_closes_is_rendered_only_when_set
@@ -2204,13 +2222,13 @@ test_worker_contract_of_a_reviewer_names_the_examined_task() {
   out=$(reviewer_scaffold "$home" r-commit --worker-type reviewer --examines "service-a:$sha:back-end")
   assert_not_contains "$out" "examines" "a complete reviewer brief gave a warning"
   assert_reviewer_contract "$home/data/r-commit/contract.json" \
-    "[\"reviewer@v3\",{\"task\":\"service-a\",\"head\":\"$sha\",\"work\":\"back-end\"}]"
+    "[\"reviewer@v4\",{\"task\":\"service-a\",\"head\":\"$sha\",\"work\":\"back-end\"}]"
   reviewer_scaffold "$home" r-none --worker-type=reviewer --examines=page-b:none:requirements >/dev/null
   assert_reviewer_contract "$home/data/r-none/contract.json" \
-    '["reviewer@v3",{"task":"page-b","head":null,"work":"requirements"}]'
+    '["reviewer@v4",{"task":"page-b","head":null,"work":"requirements"}]'
   out=$(reviewer_scaffold "$home" r-bare --worker-type reviewer)
   assert_contains "$out" "has no 'examines'" "a reviewer without examines gave no warning"
-  assert_reviewer_contract "$home/data/r-bare/contract.json" '["reviewer@v3",null]'
+  assert_reviewer_contract "$home/data/r-bare/contract.json" '["reviewer@v4",null]'
   pass "fm-brief.sh: the contract of a reviewer names the examined task, and warns without it"
 }
 

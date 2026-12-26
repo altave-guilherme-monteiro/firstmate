@@ -63,4 +63,5 @@ This record owns only the reasons.
 - Some defects stay invisible for the check. The design names the known ones, and who can find each one.
 - A deck in a different form is not measured, and it thus does not get a review.
 - Nothing prevents a reviewer that searches for the source. Its instructions and its copy make that unlikely.
-- The refusal of a start without the skill waits for the type folders of D4.
+- No start is refused for a missing skill, because no presentation skill is installed.
+- A deck does not pass without the slide check. No program enforces that.

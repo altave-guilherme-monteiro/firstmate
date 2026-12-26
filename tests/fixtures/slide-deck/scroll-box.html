@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invented deck in a box with its own scroll</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; font-family: Arial, sans-serif; }
+body { width: 1920px; color: #222222; }
+.box { height: 100vh; overflow-y: scroll; }
+.slide { position: relative; width: 1920px; height: 1080px; padding: 80px; overflow: hidden; background: #ffffff; }
+h1 { font-size: 64px; line-height: 1.2; margin-bottom: 60px; }
+p { font-size: 40px; }
+</style>
+</head>
+<body>
+<div class="box">
+<section class="slide">
+<h1>The first slide is correct</h1>
+<p>This text is dark.</p>
+</section>
+<section class="slide">
+<h1>The second slide is out of view</h1>
+<p style="color: #c8c8c8">This text has a low contrast.</p>
+</section>
+</div>
+</body>
+</html>

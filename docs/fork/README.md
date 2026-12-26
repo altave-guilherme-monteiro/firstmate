@@ -140,7 +140,7 @@ done
 
 ## Brief additions - Active
 
-`docs/fork/brief-include.md` contains the standing worker instructions of the fork: the code graph, the security scan, the library documentation, the no-mistakes rebase gate check, the rule that workers do not run services on this machine, and the PR review loop.
+`docs/fork/brief-include.md` contains the standing worker instructions of the fork: the code graph, the security scan, the library documentation, the rule that workers do not run services on this machine, and the PR review loop.
 Each home links `config/brief-include.md` to that file.
 Upstream `bin/fm-brief.sh` appends the file to each change and investigation brief.
 
@@ -174,6 +174,7 @@ Upstream `bin/fm-brief.sh` appends the file to each change and investigation bri
 | `named-host`, opt-in with `limits.hosts` in the task contract | `bin/fm-named-host.sh`, `bin/fm-named-host.mjs`, `bin/fm-spawn.sh`, `bin/fm-contract.jq` |
 | Worker contract and `contract-check`, opt-in with `config/worker-contract` | `bin/fm-contract.jq`, `bin/fm-message.sh`, `bin/fm-contract-check.sh`, `bin/fm-worker-stop.sh`, `bin/fm-spawn.sh`, `bin/fm-brief.sh`, `docs/architecture/worker-contract.md` |
 | `proof-check`, for a reviewer contract with `examines` | `bin/fm-proof.sh`, `bin/fm-contract.jq`, `bin/fm-message.sh`, `bin/fm-contract-check.sh`, `docs/architecture/proof-check.md` |
+| `direct-PR` with a reviewer proof as the default delivery path, and the registry token `proof=` | `bin/fm-project-mode.sh`, `bin/fm-pr-merge.sh`, `bin/fm-home-seed.sh`, `docs/fork/worker-types/reviewer/`, `docs/architecture/delivery-path.md` |
 | Event record fields of a completed task, such as tenant, account, tokens, and lesson, opt-in with `config/fleet-ledger` | `bin/fm-fleet-ledger.sh`, `bin/fm-busy-event.sh`, `bin/fm-tenant-limit.py`, `bin/fm-message.sh`, `docs/fleet-ledger.md`, `docs/architecture/event-record.md` |
 
 ## Upstream rule - Active

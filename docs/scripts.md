@@ -26,6 +26,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-secondmate-restart.sh` | Persist open conversational work, then restart eligible second mates or report the fallback outcome |
 | `fm-secondmate-restart-lib.sh` | Shared second-mate restart capability and persistence-request contract |
 | `fm-on.sh`               | Execute one tracked Firstmate command in a configured remote secondmate home, using its job worker except for the doctor bootstrap |
+| `fm-place.sh`            | Choose the machine for one new ship or scout from `config/machines` with the start check of each machine, and record the reasons |
 | `fm-remote-job-lib.sh`   | Shared bounded remote job queue, worker readiness, LaunchAgent contract, and filesystem-composed PATH |
 | `fm-remote-job-worker.sh` | Long-lived remote queue worker for tracked `fm-*.sh` commands in the account runtime |
 | `fm-remote-job-reap-orphans.sh` | Stop remote job workers left running by a pruned code root, never one whose checkout still exists |
@@ -85,6 +86,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction |
 | `fm-home-paths.sh`       | Correct the recorded paths of a home after it was copied or moved; session start runs it with the lock |
+| `fm-home-move.sh`        | Copy or move the Orchestrator home, its local leads, and the context store to another machine, with only one open copy |
 | `fm-home-seed.sh`        | Transactionally provision a local secondmate home and maintain `data/secondmates.md` |
 | `fm-remote-home-seed.sh` | Register and provision a whole secondmate home on an SSH-reachable host              |
 | `fm-remote-readiness-lib.sh` | Shared remote second-mate readiness gate: check and, when needed, repair then re-check through `fm-remote-doctor.sh` |
@@ -107,7 +109,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `backends/t3code.sh`     | Experimental T3 Code adapter driving the agent session through `fm-t3-mcp.mjs`       |
 | `backends/tern.sh`       | Experimental tern session-provider adapter                                           |
 | `fm-config-push.sh`      | Push declared inherited local material to live local or remote secondmates and send the placement-specific config reread when changed |
-| `fm-project-mode.sh`     | Resolve a project's registered delivery posture, forge binding, PR-text binding, or ship-branch prefix from `data/projects.md` for fleet sync, home seeding, and the forge and PR-text agreements a ship spawn or scout promotion applies |
+| `fm-project-mode.sh`     | Resolve a project's registered delivery posture, forge binding, PR-text binding, reviewer-proof rule, or ship-branch prefix from `data/projects.md` for fleet sync, home seeding, the forge and PR-text agreements a ship spawn or scout promotion applies, and the proof rule of a merge |
 | `fm-forge-detect.sh`     | Propose a clone's forge binding from its origin remote for project-add intake, never recording it |
 | [`fm-merge-local.sh`](../bin/fm-merge-local.sh) | Fast-forward a `local-only` task's local landing branch (its recorded base branch, else the default branch) to the approved recorded commit |
 | `fm-review-diff.sh`      | Review a crewmate branch or resolved PR head against the authoritative base          |
@@ -164,12 +166,13 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-worker-type.jq`      | Check the form of a `type.json` (`--slurpfile type`, `--arg folder`) or of `config/worker-types.json` (`--slurpfile home`) ([architecture/worker-types.md](architecture/worker-types.md)) |
 | `fm-form.jq`             | Form rules that `fm-contract.jq` and `fm-worker-type.jq` include |
 | `fm-worker-type.sh`      | Build and check the session folder of a worker type, or print a type as text; no script calls `build` yet; its header owns the call form ([architecture/worker-types.md](architecture/worker-types.md)) |
-| `fm-inventory.sh`        | Print a read-only inventory of the skills, hooks, and rules, their duplicates, and the skills that nothing names; its `--help` owns the call form |
+| `fm-inventory.sh`        | Print a read-only inventory of the skills, hooks, and rules, their duplicates, and the skills that nothing names, and on request their recorded use and last quality review; its `--help` owns the call form |
 | `fm-message.sh`          | Send one message of a task contract, from a worker to the lead or from the lead to a worker; its header owns the call form and the result lines |
 | `fm-card-shape.sh`       | Refuse a new tracker card that lacks the mandatory template; `fm-youtrack.sh` calls it |
 | `fm-contract-check.sh`   | Decide if a valid message covers the end of a worker turn, and count the refusals; its header owns the call form and the result lines |
 | `fm-worker-stop.sh`      | The one end command of a worker with a contract: run the contract check and the skill gate, then record busy or idle; its header owns the call form |
 | `fm-proof.sh`            | Record the runs of a review, and check the proof that names them ([architecture/proof-check.md](architecture/proof-check.md)); its header owns the call form and the exit statuses |
+| `fm-slide-check.sh`      | Measure one HTML deck in a browser and make the slide images ([architecture/slide-check.md](architecture/slide-check.md)); its `--help` owns the call form and the exit statuses |
 | `fm-classify-lib.sh`     | Shared wake classification, durable keyed-decision folds and scans, unread status selection, home-owned status-append ranges, and bounded latest-event snapshots |
 | `fm-send.sh`             | Steer a task via a durable inbox record plus doorbell, or send a supported key or typed harness invocation through the recorded backend |
 | `fm-branch-prompt.sh`    | Emit the shared supervision branch's byte-stable system prompt ([pi-supervision-branch.md](pi-supervision-branch.md), [supervision-host.md](supervision-host.md)) |
@@ -197,7 +200,7 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-pr-check.sh`         | Record validated task `pr=` and `pr_head=` values, then atomically arm a static merge poll that also wakes on degraded ready PR/MR states (GitHub checks, GitLab pipelines, and merge-train drops) when `config/pr-degraded-watch` is present; refuses GitHub drafts and persistent secondmate records (see [architecture.md](architecture.md)); `scan`, run by the watcher's check sweep when `config/pr-register-scan` is present, records a task's ready `done:` PR when no `pr=` exists, its matching poll is missing, or it replaces one its status log named |
 | `fm-review-check.sh`    | Record a forge=external task's validated `review=` and `review_head=` without arming a merge watch ([design](external-review-forge.md)) |
 | `fm-external-review-lib.sh` | Shared readers for the forge=external review tool adapter, ready-URL pattern, backup remote, and remote URLs |
-| `fm-pr-merge.sh`         | Record PR metadata, merge a task's canonical full GitHub, GitLab, or Forgejo URL, refuse a Gerrit change because firstmate never submits one, then refuse an outcome it cannot prove landed or queued |
+| `fm-pr-merge.sh`         | Record PR metadata, merge a task's canonical full GitHub, GitLab, or Forgejo URL, refuse a Gerrit change because firstmate never submits one, refuse a direct-PR merge without a necessary reviewer proof, then refuse an outcome it cannot prove landed or queued |
 | `fm-pr-state.sh`         | Read-only: print one line per GitHub pull-request blocker it can see, reporting on checks that have reported rather than verdicting merge-readiness |
 | `fm-pr-reviewers.sh`     | Read-only: suggest reviewers from GitHub's own author mapping of recent commits on a pull request's changed files, never requesting one |
 | `fm-merge-outcome-lib.sh` | Publish a confirmed merge's durable, role-routed supervision outcome                 |

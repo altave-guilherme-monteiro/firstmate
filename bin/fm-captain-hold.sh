@@ -2626,7 +2626,7 @@ released_approves() {  # <decision> <task-body> <url>
   local decision=$1 body spec answer
   body=$(decode_shown_value "$2") || return 1
   spec=$(fm_hold_spec_extract "$body")
-  if [ -n "$spec" ] && [ "$decision" = "$(fm_hold_spec_summary "$spec")" ]; then
+  if [ -n "$spec" ] && [ "$decision" = "$(fm_hold_spec_summary_ids "$spec")" ]; then
     fm_hold_spec_every_answer_is "$spec" "Merge $3"
     return
   fi
@@ -2646,6 +2646,17 @@ released_approves() {  # <decision> <task-body> <url>
       ;;
   esac
   [ "${answer%"${answer##*[![:space:]]}"}" = "Merge $3" ]
+}
+
+decision_without_option_words() {
+  local decision=$1 body spec
+  body=$(decode_shown_value "$2") || return 1
+  spec=$(fm_hold_spec_extract "$body")
+  if [ -n "$spec" ] && [ "$decision" = "$(fm_hold_spec_summary "$spec")" ]; then
+    fm_hold_spec_summary_ids "$spec"
+  else
+    printf '%s\n' "$decision"
+  fi
 }
 
 command_released() {
@@ -2680,6 +2691,7 @@ command_released() {
   [ "$(recorded_resolution_mode "$body" || true)" = released ] || return 1
   decision=$(newest_recorded_decision "$body") || return 1
   ! fm_hold_spec_summary_is_automatic "$decision" || return 1
+  decision=$(decision_without_option_words "$decision" "$body") || return 1
   [ -z "$url" ] || released_approves "$decision" "$body" "$url" || return 1
   [ -n "$needle" ] || return 0
   case " $decision " in

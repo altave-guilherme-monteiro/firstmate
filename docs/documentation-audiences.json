@@ -446,6 +446,10 @@
       "audience": "maintainer-architecture"
     },
     {
+      "path": "docs/architecture/home-move.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/architecture/home-paths.md",
       "audience": "maintainer-architecture"
     },
