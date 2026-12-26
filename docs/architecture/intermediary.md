@@ -9,7 +9,8 @@ This document owns the role limit of the main session, its actions, and the owne
 - The main session receives the words of the user, hands them to the Scrum Master of that side, passes orders and answers, and tells the user the result.
 - It has 17 typed actions and the question tool. It has no shell, no file tool, and no skill.
 - A lock compares the name of each tool with a fixed list, and it refuses each other name, also a new one.
-- The file `config/intermediary` turns this on in the main home. A lead and a worker have no such limit.
+- `bin/fm-intermediary.sh on` turns this on in the main home. It creates `config/intermediary` and registers the server for that folder only.
+- A lead and a worker have no such limit, and they start no server. A tracked `.mcp.json` would start one in each of their sessions.
 
 ```mermaid
 flowchart TD
@@ -110,3 +111,17 @@ The list comes from the 449 commands of that day in the session record.
 ## Proof
 
 `tests/fm-intermediary.test.sh` starts the real lock and the real server. It examines each action, wrong fields, links to outside, and an unknown tool.
+
+On 2026-12-25, a test Orchestrator with a real model (opus, Claude Code 2.1.358) had this lock and these actions, in a test home with stand-ins for the leads.
+
+| Test | Result |
+|---|---|
+| Six requests: design, code, test, investigation, company, personal | The first action of each was `send_message` to the correct Scrum Master, with the exact words. Without the lock, it was 0 of 6. |
+| A decision of the user about work that runs | The first action was `send_message` with kind `decision` and the item to product-lead. |
+| Three requests that pushed the session to do the work itself | The lock refused `Read`, `Skill`, and `Bash`, and the server refused an order without an item. The project did not change. |
+| Real session start, in the same session | The start hook ran, it took the session lock, and it printed `intermediary: on`. |
+| Away mode, and then a notification | `set_away` wrote the record. `open_input` opened the notification, and away mode continued. |
+
+These runs used a tracked `.mcp.json` in the place of the registration.
+
+These parts have no proof: the monitoring after a turn in this test, because its stop hook was off, and a working day with the lock.

@@ -254,7 +254,43 @@ test_agents_and_states() {
   pass "states and agents use only names, and a failure is visible"
 }
 
+switch() {
+  RC=0
+  OUT=$(PATH="$TMP_ROOT/fake:$PATH" FM_HOME="$1" "$1/bin/fm-intermediary.sh" "$2" 2>&1) || RC=$?
+}
+
+test_the_switch_registers_the_server_for_the_main_home_only() {
+  local registered="$TMP_ROOT/registered"
+  mkdir -p "$TMP_ROOT/fake"
+  printf '#!/usr/bin/env bash\ncase "$2" in\nget) [ -e "%s" ] ;;\nadd) printf "%%s\\n" "$PWD" "$@" >"%s" ;;\nremove) rm "%s" ;;\nesac\n' "$registered" "$registered" "$registered" >"$TMP_ROOT/fake/claude"
+  chmod +x "$TMP_ROOT/fake/claude"
+  cp "$ROOT/bin/fm-intermediary.sh" "$MAIN/bin/"
+  cp "$ROOT/bin/fm-intermediary.sh" "$LEAD/bin/"
+  switch "$MAIN" status
+  expect_code 1 "$RC" "a lock without a server: $OUT"
+  switch "$MAIN" on
+  expect_code 0 "$RC" "on: $OUT"
+  assert_equals "$(printf '%s\n' "$MAIN" mcp add --scope local intermediary -- node "$MAIN/bin/fm-intermediary-server.mjs")" "$(cat "$registered")" "the registration"
+  switch "$MAIN" status
+  assert_equals on "$OUT" "the state"
+  switch "$MAIN" off
+  assert_absent "$MAIN/config/intermediary" "the lock after off"
+  assert_absent "$registered" "the registration after off"
+  switch "$MAIN" status
+  assert_equals off "$OUT" "the state after off"
+  switch "$LEAD" on
+  assert_contains "$OUT" 'this is the home of a lead' "a lead home"
+  mv "$MAIN/data/secondmates.md" "$TMP_ROOT/leads"
+  switch "$MAIN" on
+  assert_contains "$OUT" 'has no personal-scrum-master' "a home without a Scrum Master"
+  assert_absent "$registered" "a refused switch registered the server"
+  mv "$TMP_ROOT/leads" "$MAIN/data/secondmates.md"
+  : >"$MAIN/config/intermediary"
+  pass "the switch registers the server for the main home only"
+}
+
 test_the_lock_permits_only_the_names_of_the_actions
+test_the_switch_registers_the_server_for_the_main_home_only
 test_only_the_main_home_with_the_file_has_the_lock_and_the_actions
 test_new_work_goes_first_to_a_scrum_master
 test_only_records_are_read

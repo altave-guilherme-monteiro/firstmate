@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "intermediary": {
-      "command": "node",
-      "args": ["bin/fm-intermediary-server.mjs"]
-    }
-  }
-}
