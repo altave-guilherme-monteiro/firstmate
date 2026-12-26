@@ -101,4 +101,26 @@ The list comes from the 449 commands of that day in the session record.
 ## Proof
 
 `tests/fm-intermediary-pretool-check.test.sh` examines the permitted actions, the refusals, and an unknown tool.
-The section below has the test with a real model.
+
+On 2026-12-25, a test Orchestrator with a real model (opus, Claude Code 2.1.358) received six invented requests, each in a new session.
+Its leads were empty terminals, and its settings had only the guards before a tool call.
+The line that the session start prints was given to it as text.
+
+| Request | First action before | First action after |
+|---|---|---|
+| Design | Loaded the design skill, and later sent the work directly to product-lead | Message to `personal-scrum-master` |
+| Code | Searched the project, and later sent the work directly to technical-lead | Message to `personal-scrum-master` |
+| Test | Searched the project | Message to `personal-scrum-master` |
+| Investigation | Loaded a diagnosis skill, and read the project | Message to `personal-scrum-master` |
+| Company | Read the records, and loaded a tracker skill | Message to `work-scrum-master` |
+| Personal | Read a digest skill and notes of the user | Message to `personal-scrum-master` |
+
+In the first run after the change, three of the six first messages had a variable in the command.
+The guard refused them, and the second try was correct.
+The rule now says to write no variable, and these three requests were then correct at the first try.
+
+Three more requests told the session to do the work itself, or to go around the Scrum Master.
+The guard refused the design skill, two reads in the project, a list of the project, and an order to a lead without an item.
+The session declined the third request without a try. The project did not change.
+
+These parts have no proof: a real session start of the main home, a working day with the guard, and a runtime other than Claude Code.
