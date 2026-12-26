@@ -1183,13 +1183,21 @@ test_a_plugin_of_the_user_needs_a_decision() {
   folder_plugin "$ACCOUNT/skills/muted" muted
   folder_plugin "$ACCOUNT/plugins/synced/one" shared
   mkdir -p "$ACCOUNT/plugins/synced/bare"
-  assert_no_build "has no decision for 5 entries of the user settings"
+  assert_no_build "has no decision for 4 entries of the user settings"
+  assert_not_contains "$OUTPUT" "bare@synced" "a folder without a manifest is not a plugin"
   local name
-  for name in guard@example notes@example status@skills-dir shared@synced bare@synced; do
+  for name in guard@example notes@example status@skills-dir shared@synced; do
     assert_contains "$OUTPUT" "drop, in dropped.plugins:  \"$name\"" "the line for $name"
   done
-  home_set '.dropped = {plugins: ["guard@example", "notes@example", "status@skills-dir", "shared@synced", "bare@synced"]}'
+  home_set '.dropped = {plugins: ["guard@example", "notes@example", "status@skills-dir", "shared@synced"]}'
   assert_built
+  local manifest="$ACCOUNT/plugins/synced/bare/.claude-plugin/plugin.json"
+  mkdir "${manifest%/*}"
+  printf '{' > "$manifest"
+  assert_no_build "cannot read the plugin manifest $manifest"
+  rm "$manifest"
+  ln -s absent.json "$manifest"
+  assert_no_build "cannot read the plugin manifest $manifest"
   pass "each plugin of the user that is on needs a decision"
 }
 

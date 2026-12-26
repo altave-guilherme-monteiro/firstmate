@@ -199,8 +199,6 @@ folder_plugins() {
       manifest="${dir}.claude-plugin/plugin.json"
       if [ -e "$manifest" ] || [ -L "$manifest" ]; then
         name=$(jq -er '.name | strings' "$manifest" 2> /dev/null) || fail "cannot read the plugin manifest $manifest"
-      elif [ "$source" = synced ]; then
-        name=$(basename "$dir")
       else
         continue
       fi
