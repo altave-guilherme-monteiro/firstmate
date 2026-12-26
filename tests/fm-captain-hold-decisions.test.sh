@@ -466,6 +466,40 @@ test_re_hold_never_reopens_an_answered_question() {
   pass "a re-hold merges new question ids, keeps answered questions closed, and refuses a repeated answered id"
 }
 
+test_a_changed_open_question_is_refused() {
+  local home spec change url=https://github.com/example/repo/pull/7
+  home=$(make_home changed-question)
+  spec="$home/again.json"
+  printf '{"kind":"question","questions":[{"id":"q","text":"Merge it?","options":[{"id":"a","label":"Wait"},{"id":"b","label":"Merge %s"}],"class":"merge","undo_cost":"hours"}]}' "$url" >"$home/first.json"
+  tasks_in "$home" add ship-it "Ship it" --kind ship --repo sample >/dev/null
+  captain "$home" "$T0" hold ship-it --spec "$home/first.json" >/dev/null || fail "hold --spec was refused"
+  for change in '.options = [{"id":"a","label":"Merge now"},{"id":"b","label":"Hold it"}]' '.options += [{"id":"c","label":"Later"}]' \
+    '.text = "Merge the other one?"' '.class = "none"' '.recommendation = "b"' '.undo_cost = "irreversible"'; do
+    jq -c "(.questions[0]) |= ($change)" "$home/first.json" >"$spec"
+    captain "$home" "$T1" hold ship-it --spec "$spec" >/dev/null 2>"$home/err" && fail "a changed open question was accepted: $change"
+    grep -q 'changes an open question (q)' "$home/err" || fail "the refusal does not name the question: $(cat "$home/err")"
+  done
+  assert_eq "$(items_of "$home" "$T1" | jq -r '.[0].options | map(.label) | join("|")')" "Wait|Merge $url" "the options after the refusals"
+  captain "$home" "$T1" hold ship-it --spec "$home/first.json" >/dev/null || fail "the same question was refused"
+  captain "$home" "$T1" decide ship-it q --option a >/dev/null || fail "the answer was refused"
+  captain "$home" "$T1" released ship-it --approves "$url" && fail "an answer that is not the merge approved it"
+  pass "an open question cannot change under the same id"
+}
+
+test_adopt_of_a_changed_question_keeps_the_key_open() {
+  local home status start='Upgrade the DDS stack on the third camera of the rig that holds the long capture of this week'
+  home=$(make_home adopt-changed)
+  status="$home/state/x35.status"
+  printf 'needs-decision [at=1] [key=dds-upgrade]: %s, on Friday?\n' "$start" > "$status"
+  captain "$home" "$T0" adopt "$status" dds-upgrade >/dev/null || fail "adopt refused a parsable line"
+  printf 'needs-decision [at=2] [key=dds-upgrade]: %s, on Monday?\n' "$start" >> "$status"
+  captain "$home" "$T1" adopt "$status" dds-upgrade >/dev/null 2>"$home/err" && fail "a changed question was adopted under the same key"
+  grep -q 'changes an open question (call)' "$home/err" || fail "the refusal does not name the question: $(cat "$home/err")"
+  tail -1 "$status" | grep -q '^needs-decision' || fail "the key of the changed question was closed"
+  assert_eq "$(items_of "$home" "$T1" | jq -r '.[0].text')" "$start, on Friday?" "the recorded question"
+  pass "adopt of a changed question keeps its key open"
+}
+
 test_answer_reaches_the_lead_status_and_the_main_wake() {
   local main lead out
   main=$(make_home answer-main)
@@ -686,6 +720,8 @@ fm_test_run \
   test_answer_reaches_the_lead_status_and_the_main_wake \
   test_answer_in_the_main_home_queues_its_own_wake \
   test_re_hold_never_reopens_an_answered_question \
+  test_a_changed_open_question_is_refused \
+  test_adopt_of_a_changed_question_keeps_the_key_open \
   test_hold_spec_computes_quadrants_and_stores_one_record \
   test_hold_spec_links_blocked_tasks_to_the_hold \
   test_hold_spec_refuses_topic_lists_and_unsafe_quadrants \

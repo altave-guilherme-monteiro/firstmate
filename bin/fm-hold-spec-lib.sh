@@ -257,10 +257,14 @@ fm_hold_spec_apply_answer() {
 fm_hold_spec_merge() {
   local out
   out=$(jq -cn --argjson existing "$1" --argjson incoming "$2" --arg now "$3" "$FM_HOLD_SPEC_JQ_DEFS"'
+    def asked: [.text, [(.options // [])[] | [.id, .label]], .class, .recommendation, .undo_cost];
     ($existing.questions | map(select(.status == "answered") | .id)) as $answered
     | ($existing.questions | map(.id)) as $known
+    | ([$incoming.questions[] | . as $new | select(any($existing.questions[]; .id == $new.id and asked != ($new | asked))) | .id]) as $changed
     | (if any($incoming.questions[]; .id | IN($answered[])) then
          refuse("a re-hold repeats an answered question id (\([$incoming.questions[] | select(.id | IN($answered[])) | .id] | join(", "))); add a follow-up as a new question id")
+       elif ($changed | length) > 0 then
+         refuse("a re-hold changes an open question (\($changed | join(", "))); the recorded question stays, so ask the changed one with a new question id or in a new task")
        else . end) as $_
     | $existing
     | .questions += [$incoming.questions[] | select(.id | IN($known[]) | not) | . + {added_at: $now}]

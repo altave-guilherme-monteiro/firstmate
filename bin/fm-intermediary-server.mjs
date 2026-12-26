@@ -350,9 +350,16 @@ function holdDecision({ name, item, question, options, recommendation, class: ri
 }
 
 function labelOf(name, question, option) {
-  const file = path.join(HOME, "data", name, "spec.json");
-  const spec = existsSync(file) && isRecordOfHome(file) ? JSON.parse(readFileSync(file, "utf8")) : { questions: [] };
-  return spec.questions.find(({ id }) => id === question)?.options.find(({ id }) => id === option)?.label;
+  const list = spawnSync(path.join(ROOT, "bin", "fm-captain-hold.sh"), ["list", "--json"], {
+    cwd: ROOT,
+    env: sessionEnvironment(),
+    encoding: "utf8",
+    maxBuffer: LONGEST_OUTPUT,
+    timeout: LONGEST_RUN_MS,
+  });
+  if (list.status !== 0) throw new Refusal("the recorded question cannot be read, so the answer is not recorded");
+  const recorded = JSON.parse(list.stdout).items.find((item) => item.task === name && item.question_id === question);
+  return recorded?.options.find(({ id }) => id === option)?.label;
 }
 
 function closeDecision({ name, question = "q", option, words, release }) {
