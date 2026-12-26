@@ -6474,6 +6474,30 @@ test_damaged_newer_result_stops_an_older_pass() {
   pass "fm-pr-merge does not use an older pass when the newer review failed or its result is damaged"
 }
 
+limit_review() {
+  local case_dir=$1 reviewer=$2 records="$1/home/data/.start-records/$2"
+  mkdir -p "$records" "$case_dir/state/tenant-git/$reviewer"
+  mv "$case_dir/home/data/$reviewer/contract.json" "$records/"
+}
+
+test_required_proof_of_a_limited_reviewer() {
+  local case_dir head result
+  case_dir=$(make_proof_case limited-pass 'direct-PR proof=required')
+  write_review "$case_dir" review-a 100
+  limit_review "$case_dir" review-a
+  proof_merges "$case_dir" limited-pass
+
+  case_dir=$(make_proof_case limited-link 'direct-PR proof=required')
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  write_review "$case_dir" review-a 100
+  limit_review "$case_dir" review-a
+  result="$case_dir/home/data/review-a/result.json"
+  mv "$result" "$case_dir/outside.json"
+  ln -s "$case_dir/outside.json" "$result"
+  proof_refuses "$case_dir" limited-link "the result of the review review-a of $head is damaged"
+  pass "fm-pr-merge reads the start record of a limited reviewer, and follows no link of its session"
+}
+
 test_required_proof_keeps_the_other_conditions() {
   local case_dir head rc=0
   case_dir=$(make_proof_case proof-red 'direct-PR proof=required')
@@ -6640,6 +6664,7 @@ test_other_reviews_of_the_head_are_not_hidden
 test_unregistered_project_needs_a_proof_and_an_old_pipeline_record_does_not
 test_required_proof_refuses_each_invalid_review
 test_damaged_newer_result_stops_an_older_pass
+test_required_proof_of_a_limited_reviewer
 test_required_proof_keeps_the_other_conditions
 test_proof_waiver_needs_the_exact_answer
 test_required_proof_on_gitlab_and_forgejo

@@ -952,12 +952,11 @@ note_examined_head() {
 }
 
 proof_results() {
-  local live=$1 file folder seen=$'\n' ordered=".examines | objects | .task == \$task and .head == \$live"
-  while IFS= read -r file; do
-    folder=${file%/*}
+  local live=$1 folder seen=$'\n' ordered=".examines | objects | .task == \$task and .head == \$live"
+  while IFS= read -r folder; do
     case "$seen" in *$'\n'"$folder"$'\n'*) continue ;; esac
     seen+="$folder"$'\n'
-    proof_file_says "$folder/contract.json" "$live" "$ordered" \
+    proof_file_says "$(fm_tenant_record "$DATA" "${folder##*/}" contract.json)" "$live" "$ordered" \
       || proof_file_says "$folder/result.json" "$live" ".of == \$task and .head == \$live" || continue
     [ -e "$folder/result.json" ] || [ -L "$folder/result.json" ] || continue
     jq -cs --arg task "$ID" --arg live "$live" --arg worker "${folder##*/}" '
@@ -967,13 +966,13 @@ proof_results() {
           elif .type == "proof" and .of == $task and .head == $live then [.at, $worker, .verdict]
           elif .type == "blocked" then ["blocked", $worker, .at]
           else ["other", $worker] end
-      end' "$folder/result.json" 2>/dev/null || jq -cn --arg worker "${folder##*/}" '["damaged", $worker]'
-  done < <(review_record_files)
+      end' "$(review_file "$folder/result.json")" 2>/dev/null || jq -cn --arg worker "${folder##*/}" '["damaged", $worker]'
+  done < <(review_record_folders)
 }
 
 proof_file_says() {
   [ -f "$1" ] && jq -es --arg task "$ID" --arg live "$2" \
-    "length == 1 and (.[0] | objects | $3)" "$1" >/dev/null 2>&1
+    "length == 1 and (.[0] | objects | $3)" "$(review_file "$1")" >/dev/null 2>&1
 }
 
 proof_problem() {
@@ -982,7 +981,7 @@ proof_problem() {
     if .verdict != "pass" then "has the verdict \(.verdict)"
     else (["project-checks", "security-scan"] - (.success | keys)) as $absent
       | if $absent == [] then "" else "has no criterion \($absent | join(" and "))" end
-    end' "$DATA/$reviewer/result.json" 2>/dev/null) || problem='cannot be read'
+    end' "$(review_file "$DATA/$reviewer/result.json")" 2>/dev/null) || problem='cannot be read'
   if [ -z "$problem" ]; then
     output=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" "$SCRIPT_DIR/fm-proof.sh" check "$reviewer" 2>&1) || status=$?
     if [ "$status" -ne 0 ]; then
